@@ -1384,6 +1384,15 @@ def _stand_of(blocks, mats, is_strip, cache, crowd_mats):
     return st
 
 
+def carries_crowd(blocks, mats, strip=None):
+    """True when add_crowds puts spectators on the object: a strip of painted people (strip(blocks,
+    mats), props3d.crowd_strip) or a terrace of faces looking up with a painted crowd texture."""
+    if strip and strip(blocks, mats):
+        return _strip_stand(blocks, mats) is not None
+    cm = crowd_materials(blocks, mats)
+    return bool(cm) and _terrace_stand(blocks, mats, cm) is not None
+
+
 def crowd_materials(blocks, mats):
     """Opaque crowd-textured materials of an object (carpets)."""
     out = set()

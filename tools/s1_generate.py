@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v17.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v18.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v18.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v19.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v17'
-PROFILES = {RECIPE_ID: ('17', 'realesrgan-x4'), 's1-map1-shadow-cpu-v18': ('18', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v18'
+PROFILES = {RECIPE_ID: ('18', 'realesrgan-x4'), 's1-map1-shadow-cpu-v19': ('19', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -61,6 +61,10 @@ PROFILES = {RECIPE_ID: ('17', 'realesrgan-x4'), 's1-map1-shadow-cpu-v18': ('18',
 # their shape, texels and placement instead of tables of their names (tools/props3d.py, tools/crowd3d.py), the physics
 # decoder labels its per-difficulty rows by the difficulty file's letter or their position instead of the menu's words
 # (tools/physics_decode.py), and this file's defaults; every output unchanged.
+# v18 / CPU v19: only sources changed: the plants (their kind, their snow and the style of a forest strip), the original
+# lamp posts and the stands the street lamps keep clear of or light are recognised by rules on their shape, texels and
+# placement instead of tables or parts of their names (tools/vegetation3d.py, tools/trees.py, tools/street_lamps.py,
+# tools/crowd3d.py, tools/export_track.py), and this file's defaults; every output unchanged.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
