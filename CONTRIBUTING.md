@@ -85,8 +85,10 @@ when everything is fine. See [docs/CONTRIBUTING_CONTENT.md](docs/CONTRIBUTING_CO
 
 ## 3. How we work
 
-- **The board.** Work is tracked as issues on the GitHub Project (Backlog, Ready, In progress,
-  Verification, Done), grouped by milestone; the frozen games carry the *frozen* label. Look for
+- **The board.** Work is tracked as issues on the
+  [project board](https://github.com/users/danmigdev/projects/3) (Backlog, Ready, In progress,
+  Verification, Done), grouped by milestone; the frozen games carry the *frozen* label. It is the
+  single place where work is planned: an idea or a bug becomes an issue there. Look for
   *good first issue*, *help wanted* and *agent-ready* (section 10).
 - **Claim before you start.** Comment on the issue, so that two people do not do the same work.
 - **Plan first for anything significant.** Add `docs/plans/YYYYMMDD_HHMMSS_short_name.md` with the
