@@ -145,7 +145,7 @@ class S1FrontFlowTests(unittest.TestCase):
         # S1-072 increment 5a: the NORMAL GAME race's start lights (its clock 6 s before GO), ESC as the original's PLAY
         # AGAIN? (the race stops, the question 0.33 s later, YES chosen, UP / DOWN without wrap, silent), the 0.5 s way out,
         # YES launching the same race without LOADING, NO and ESC leading to the S1 main page, the end screen's PLAY
-        # AGAIN?; the remaster's races keep their pause menu (tests/menu/s1_race_end.txt).
+        # AGAIN? (tests/menu/s1_race_end.txt). The remaster's pause menu is reached through SCREAMER WORLD, frozen (#63).
         self.menu_test(REPO/'tests/menu/s1_race_end.txt', self.index)
 
     def test_s1_special_modes_and_time_attack(self):

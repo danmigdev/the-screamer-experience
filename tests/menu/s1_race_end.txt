@@ -114,20 +114,7 @@ expect command menu
 menu
 expect screen S1 MAIN PAGE
 expect sound page
-# The remaster's races keep their pause menu.
 back
 expect command menu
 menu
 expect screen THE SCREAMER EXPERIENCE
-select world
-accept
-expect screen SCREAMER WORLD
-select quick
-accept
-select start
-accept
-expect command launch
-race
-expect s1-race no
-pause
-expect screen PAUSED

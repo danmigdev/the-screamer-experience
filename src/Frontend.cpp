@@ -1327,9 +1327,10 @@ std::vector<MenuRow> Frontend::Rows() const
     return {};
 }
 
-// The game selector (S1-071, owner option B): the four games and the settings they share. Screamer 2
-// and Rally are frozen (Screamer 1995 first): shown, greyed; their tracks race in Screamer World. The
-// selector has no multiplayer entry (owner decision 8): it lives in Screamer World's menu.
+// The game selector (S1-071, owner option B): the four games and the settings they share. Screamer 2,
+// Rally and Screamer World are frozen (Screamer 1995 first): shown, greyed, the focus skips them, so a
+// newcomer only reaches what is being worked on (#63). The selector has no multiplayer entry (owner
+// decision 8): it lives in Screamer World's menu, frozen with it.
 std::vector<MenuRow> Frontend::TitleRows() const
 {
     std::vector<MenuRow> rows;
@@ -1347,13 +1348,13 @@ std::vector<MenuRow> Frontend::TitleRows() const
         const ContentGame* g = index_->Game(id);
         const size_t tracks = g ? g->tracks.size() : 0;
         const std::string title = std::string(id) == "s2" ? "SCREAMER 2" : "SCREAMER RALLY";
-        rows.push_back(Button(id, title, tracks ? "Frozen while Screamer 1995 comes first: its tracks race in Screamer World" : missing,
+        rows.push_back(Button(id, title, tracks ? "Frozen while Screamer 1995 comes first" : missing,
                               false, std::string(id) == "s2" ? "1996" : "1997"));
     }
     rows.push_back(Button("world", "SCREAMER WORLD", index_->tracks.empty() && index_->routes.empty()
                               ? "Export original game data to unlock races and routes"
-                              : "World Tour, Quick Race, Time Trial and multiplayer",
-                          !index_->tracks.empty() || !index_->routes.empty(), "2027"));
+                              : "Frozen while Screamer 1995 comes first: World Tour, races across the games, multiplayer",
+                          false, "2027"));
     rows.push_back(Button("settings", "SETTINGS", "Graphics, display, upscaling, audio and controls, shared by every game"));
     rows.push_back(Button("quit", "QUIT", "Leave The Screamer Experience"));
     return rows;
