@@ -4,6 +4,8 @@ Run with the project's numpy-enabled Python: python -I tools/test_repair_shadow.
 """
 
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
+import io
 from pathlib import Path
 import struct
 import sys
@@ -16,13 +18,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import repair_shadow as repair
 import hole_finder
+import scr3d
 import shadow_mesh
 from check_shadow_views import holes
 from scrm_io import VERTEX_DTYPE
+from test_s1_drive_data import model3dx
+
+# Invented wheel pivots (model units, 1/256 m; front z < 0, left x > 0): the car of these tests, identified by them.
+PIVOTS = {'bl': (240, 100, 470), 'br': (-240, 100, 470), 'fl': (240, 90, -460), 'fr': (-240, 90, -460)}
+# Another game's first car, also exported as auto00: other wheel heights and axle positions.
+RALLY_PIVOTS = {'bl': (250, 96, 430), 'br': (-250, 96, 430), 'fl': (250, 96, -420), 'fr': (-250, 96, -420)}
+
+
+def model_blocks(pivots):
+    """An invented car model's blocks for model3dx: the body at the origin, and per wheel a hub disc block and a tyre
+    block at the wheel's pivot."""
+    blocks = [('body', 0x200, (0, 0, 0))]
+    for corner, pivot in sorted(pivots.items()):
+        blocks += [(corner + 'h', 0x800, pivot), (corner, 0x1, pivot)]
+    return blocks
+
+
+def extraction(root, track='MAP7', pivots=PIVOTS):
+    """An invented extraction: the track's graphics folder with the car model AUTO00.3DX."""
+    folder = Path(root) / 'extract' / (track + 'H')
+    folder.mkdir(parents=True)
+    (folder / 'AUTO00.3DX').write_bytes(model3dx(model_blocks(pivots)))
+    return folder.parent
+
+
+def car_parts(centres, revision=0., owner=0):
+    """An exported car: the body auto00 (its repair revision in the radius field) and a hub disc per centre."""
+    parts = [[b'auto00', 0, 3, 1, owner, 0., 0., 0., revision]]
+    parts += [[b'auto00_hub', 0, 3, 3, owner, x / 256, y / 256, z / 256, .4] for x, y, z in centres]
+    return parts
 
 
 def fixture(path, version=5, shadow=True):
-    """A cut-out fender, four original hub centres and one hollow tyre."""
+    """A cut-out fender, four hub centres at the invented PIVOTS and one hollow tyre."""
     vertices = np.zeros(12, dtype=VERTEX_DTYPE)
     vertices['pos'][:6] = [(1.4, .3, -2), (1.4, 1, -2), (1.4, 1, -1),
                            (1.4, .3, -2), (1.4, 1, -1), (1.4, .3, -1)]
@@ -34,9 +67,10 @@ def fixture(path, version=5, shadow=True):
     vertices['color'] = 0xFFFFFFFF
     indices = np.arange(12, dtype='<u4')
     parts = [[b'auto00', 0, 6, 1, 0, 0., 0., 0., 0.]]
-    for x, y, z in [(-226, 94, -445), (-226, 109, 490), (226, 94, -445), (226, 109, 490)]:
+    for x, y, z in PIVOTS.values():
         parts.append([b'hub', 6, 3, 3, 0, x / 256, y / 256, z / 256, .4])
-    parts.append([b'tyre', 9, 3, 2, 0, -226 / 256, 94 / 256, -445 / 256, .4])
+    x, y, z = PIVOTS['fr']
+    parts.append([b'tyre', 9, 3, 2, 0, x / 256, y / 256, z / 256, .4])
     if not shadow:
         parts[1][5] += .5
     header = struct.pack('<4s8I6f', b'SCRM', version, len(vertices), len(indices), len(parts),
@@ -165,7 +199,7 @@ class ShadowRepairTests(unittest.TestCase):
                     target = Path(directory) / f'repaired{version}.scrm'
                     old_parts, old_vertices, old_indices, tail = fixture(source, version)
                     original = source.read_bytes()
-                    self.assertTrue(repair.repair(source, target))
+                    self.assertTrue(repair.repair(source, target, pivots=PIVOTS))
                     self.assertEqual(source.read_bytes(), original)
                     parts, vertices, indices, actual_tail = read_mesh(target)
                     self.assertEqual(actual_tail, tail)
@@ -179,7 +213,7 @@ class ShadowRepairTests(unittest.TestCase):
                         self.assertEqual(part[2] % 3, 0)
                         self.assertLess(int(selected.max()), len(vertices))
                     patched = target.read_bytes()
-                    self.assertFalse(repair.repair(target))
+                    self.assertFalse(repair.repair(target, pivots=PIVOTS))
                     self.assertEqual(target.read_bytes(), patched)
 
     def test_current_geometry_still_repairs_a_later_hd_pack(self):
@@ -194,7 +228,7 @@ class ShadowRepairTests(unittest.TestCase):
                 return atlas, keys, np.empty(0, dtype=np.int64)
             with mock.patch.object(repair, 'prepare_bonnet_atlas', side_effect=prepared), mock.patch(
                     'shadow_bonnet_texture.repair_hd_sidecars', return_value={'status': 'repaired'}) as hd:
-                self.assertTrue(repair.repair(path))
+                self.assertTrue(repair.repair(path, pivots=PIVOTS))
                 hd.assert_called_once_with(path, path, keys, allow_inplace=True)
             self.assertEqual(path.read_bytes(), data)
 
@@ -248,17 +282,17 @@ class ShadowRepairTests(unittest.TestCase):
             second.write_bytes(bytes(header) + b''.join(repair.PART.pack(*p) for p in parts)
                                + padded_vertices.tobytes() + padded_indices.tobytes() + tail + b'other payload')
             cache = {}
-            repair.repair(first, root / 'first_out.scrm', cache=cache)
-            repair.repair(second, root / 'cached.scrm', cache=cache)
+            repair.repair(first, root / 'first_out.scrm', pivots=PIVOTS, cache=cache)
+            repair.repair(second, root / 'cached.scrm', pivots=PIVOTS, cache=cache)
             self.assertEqual(len(cache), 1)
-            repair.repair(second, root / 'uncached.scrm')
+            repair.repair(second, root / 'uncached.scrm', pivots=PIVOTS)
             self.assertEqual((root / 'cached.scrm').read_bytes(), (root / 'uncached.scrm').read_bytes())
             changed = bytearray(second.read_bytes())
             atlas_start = 60 + len(parts) * repair.PART.size + len(padded_vertices) * 48 + len(padded_indices) * 4
             changed[atlas_start] ^= 1
             third = root / 'third.scrm'
             third.write_bytes(changed)
-            repair.repair(third, root / 'third_out.scrm', cache=cache)
+            repair.repair(third, root / 'third_out.scrm', pivots=PIVOTS, cache=cache)
             self.assertEqual(len(cache), 2)
 
     def test_tyre_has_a_real_rim_aperture_and_closed_rubber(self):
@@ -293,7 +327,7 @@ class ShadowRepairTests(unittest.TestCase):
 
     def test_rim_geometry_and_artwork_share_the_rotation_axis(self):
         source = np.zeros(4, dtype=VERTEX_DTYPE)
-        source['pos'] = [(.4, -.37, -.38), (.4, -.37, .35), (.4, .37, .35), (.4, .37, -.38)]
+        source['pos'] = [(.4, -.35, -.36), (.4, -.35, .33), (.4, .35, .33), (.4, .35, -.36)]
         source['pattern'] = 6
         source['tex_size'] = 31 | (31 << 16)
         texture = np.zeros((32, 32, 4), dtype=np.uint8)
@@ -301,17 +335,17 @@ class ShadowRepairTests(unittest.TestCase):
         texture[:, :, 3] = ((x + .5 - 14.2)**2 + (y + .5 - 17.4)**2 <= 12**2) * 255
         atlas = np.zeros((32 * 256, 4), dtype=np.uint8)
         atlas[np.arange(32)[:, None] * 256 + np.arange(32)] = texture
-        hub = shadow_mesh.round_hub(source, (.88, .37, -1.7), .37, atlas)
+        hub = shadow_mesh.round_hub(source, (.93, .35, -1.8), .35, atlas)
         for axis in (1, 2):
-            self.assertAlmostEqual(float(hub['pos'][:, axis].min()), -.96 * .37, places=6)
-            self.assertAlmostEqual(float(hub['pos'][:, axis].max()), .96 * .37, places=6)
+            self.assertAlmostEqual(float(hub['pos'][:, axis].min()), -.96 * .35, places=6)
+            self.assertAlmostEqual(float(hub['pos'][:, axis].max()), .96 * .35, places=6)
         centre = np.linalg.norm(hub['pos'][:, 1:], axis=1) < 1e-8
         fitted, _ = shadow_mesh.texture_circle(texture)
         np.testing.assert_allclose(hub['uv'][centre], np.tile(np.array(fitted) * 8, (centre.sum(), 1)), atol=1e-5)
         self.assertFalse(np.any((hub['pattern'] & 255) == 6))
 
     def test_wheelhouse_contains_the_motion_envelope(self):
-        radius, half_width = .3671875, .225
+        radius, half_width = .35, .225
         opening, planes = shadow_mesh.wheel_clearance_profile(radius, half_width, True, radius, .17)
         angle = np.linspace(0, 2 * np.pi, 513)
         points = np.column_stack((np.full(len(angle), half_width), radius * np.cos(angle), radius * np.sin(angle)))
@@ -345,8 +379,85 @@ class ShadowRepairTests(unittest.TestCase):
             path = Path(directory) / 'rally.scrm'
             fixture(path, shadow=False)
             original = path.read_bytes()
-            self.assertFalse(repair.repair(path))
+            self.assertFalse(repair.repair(path, pivots=PIVOTS))
             self.assertEqual(path.read_bytes(), original)
+            # A car checked against another model's pivots (another game's auto00 against the Screamer 1 member).
+            fixture(path)
+            original = path.read_bytes()
+            self.assertFalse(repair.repair(path, pivots=RALLY_PIVOTS))
+            self.assertFalse(repair.repair(path, pivots=None))
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_wheel_pivots_follow_the_exporters_corners(self):
+        self.assertEqual(scr3d.wheel_pivots(scr3d.parse_object(model3dx(model_blocks(PIVOTS)))), PIVOTS)
+        # The tyre block (flag 1) gives the pivot even after another block of its corner; a corner without one takes
+        # its first block. The body at the origin is not a wheel.
+        model = model3dx([('body', 0x200, (0, 0, 0)), ('flh', 0x800, (250, 80, -470)), ('fl', 0x1, (240, 90, -460)),
+                          ('fr', 0x1, (-240, 90, -460)), ('bl', 0x800, (240, 100, 470)), ('blh', 0x800, (260, 0, 0)),
+                          ('br', 0x1, (-240, 100, 470))])
+        self.assertEqual(scr3d.wheel_pivots(scr3d.parse_object(model)), PIVOTS)
+        self.assertEqual(scr3d.wheel_pivots(scr3d.parse_object(model3dx([('body', 0x200, (0, 0, 0))]))), {})
+
+    def test_source_pivots_read_the_users_own_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extract = extraction(directory)
+            self.assertEqual(repair.source_pivots(extract, 'MAP7'), PIVOTS)
+            with self.assertRaises(FileNotFoundError):
+                repair.source_pivots(extract, 'MAP8')
+
+    def test_identity_is_the_users_model_not_the_name(self):
+        exact = list(PIVOTS.values())
+        # The reconstructed wheels steer about their tread centres: outboard, by a non-integer number of units.
+        outboard = [(x + (52.5 if x > 0 else -55.5), y, z) for x, y, z in exact]
+        inboard = [(x - (20 if x > 0 else -20), y, z) for x, y, z in exact]
+        parts = car_parts(exact)
+        self.assertTrue(repair.is_shadow(parts, parts[0], PIVOTS))
+        for revision in (0., -1., -2., -4., -5., -6.):
+            with self.subTest(revision=revision):
+                parts = car_parts(exact, revision)
+                self.assertTrue(repair.is_shadow(parts, parts[0], PIVOTS))
+                parts = car_parts(outboard, revision)
+                self.assertEqual(repair.is_shadow(parts, parts[0], PIVOTS), revision <= -2.)
+                parts = car_parts(inboard, revision)
+                self.assertFalse(repair.is_shadow(parts, parts[0], PIVOTS))
+        refused = {
+            'another game': car_parts(RALLY_PIVOTS.values(), -5.),
+            'another game, outboard': car_parts([(x * 1.2, y, z) for x, y, z in RALLY_PIVOTS.values()], -5.),
+            'three wheels': car_parts(exact[:3]),
+            'five wheels': car_parts(exact + [(0, 90, 0)]),
+            'other heights': car_parts([(x, y + 3, z) for x, y, z in exact]),
+            'other axles': car_parts([(x, y, z - 8) for x, y, z in exact], -5.),
+            'fronts left, rears right': car_parts([(abs(x) if z < 0 else -abs(x), y, z) for x, y, z in exact]),
+        }
+        for name, parts in refused.items():
+            with self.subTest(refused=name):
+                self.assertFalse(repair.is_shadow(parts, parts[0], PIVOTS))
+        parts = car_parts(exact)
+        self.assertFalse(repair.is_shadow(parts, parts[0], RALLY_PIVOTS))
+        for missing in (None, {}, dict(list(PIVOTS.items())[:3])):
+            self.assertFalse(repair.is_shadow(parts, parts[0], missing))
+        # Another car's hub discs do not count for this body.
+        parts = car_parts(exact[:2]) + car_parts(exact[2:], owner=1)[1:]
+        self.assertFalse(repair.is_shadow(parts, parts[0], PIVOTS))
+
+    def test_command_line_identifies_the_car_from_the_extraction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extract = extraction(root)
+            fixture(root / 'track.scrm')
+            argv = ['repair_shadow.py', str(root / 'track.scrm'), '--out', str(root / 'out.scrm')]
+            with mock.patch.object(sys, 'argv', argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                repair.main()
+            self.assertFalse((root / 'out.scrm').exists())
+            with mock.patch.object(sys, 'argv', argv + ['--extract', str(extract), '--track', 'MAP7']), \
+                    redirect_stdout(io.StringIO()):
+                repair.main()
+            self.assertEqual(read_mesh(root / 'out.scrm')[0][0][8], repair.REVISION)
+            other = extraction(root / 'rally', pivots=RALLY_PIVOTS)
+            with mock.patch.object(sys, 'argv', argv[:2] + ['--out', str(root / 'refused.scrm'), '--extract', str(other),
+                                                           '--track', 'MAP7']), redirect_stdout(io.StringIO()):
+                repair.main()
+            self.assertFalse((root / 'refused.scrm').exists())
 
     def test_glass_stays_glass_on_both_sides_of_the_pane(self):
         pane = shadow_mesh.solid_faces([[(0, 0, 0), (1, 0, 0), (0, 1, 0)]], 0xFFFFFFFF)

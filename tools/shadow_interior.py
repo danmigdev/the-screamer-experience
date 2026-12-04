@@ -17,11 +17,19 @@ METAL = np.array((136., 140., 145.))
 
 
 def is_shadow_car(car):
-    if car.model != 0 or car.name.lower() != 'auto00' or len(car.wheels) != 4:
+    """Whether the cockpit's car is the Shadow, by the rule of repair_shadow.is_shadow: model 0, the body auto00 (Rally
+    exports reuse the name), and four wheels where the user's own model of the car places them (car.source_pivots, read
+    by tools/cockpit3d.py from the member the body was exported from): the same side, height and axle position, at the
+    pivot or outboard of it (the reconstructed wheels steer about their tread centres). No pivots: not the Shadow."""
+    pivots = getattr(car, 'source_pivots', None)
+    if car.model != 0 or car.name.lower() != 'auto00' or len(car.wheels) != 4 or not pivots or len(pivots) != 4:
         return False
-    offsets = np.asarray([p['offset'] for p in car.wheels])
-    signature = sorted((round(y * 256), round(z * 256)) for _, y, z in offsets)
-    return signature == [(94, -445), (94, -445), (109, 490), (109, 490)] and np.sum(offsets[:, 0] > 0) == 2
+    def corner(point):
+        return point[0] > 0, point[1], point[2]
+    wheels = sorted((tuple(round(v * 256) for v in p['offset']) for p in car.wheels), key=corner)
+    reference = sorted(pivots.values(), key=corner)
+    return ([corner(w) for w in wheels] == [corner(p) for p in reference]
+            and all(abs(w[0]) >= abs(p[0]) for w, p in zip(wheels, reference)))
 
 
 def dial_texture(maximum, label, divisions=10, red_from=None):

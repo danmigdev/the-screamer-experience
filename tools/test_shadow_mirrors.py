@@ -13,7 +13,7 @@ import cockpit3d as c3
 import repair_shadow as repair
 import shadow_mirrors as mirrors
 import add_shadow_mirrors as upgrade
-from test_repair_shadow import fixture,read_mesh
+from test_repair_shadow import PIVOTS,RALLY_PIVOTS,fixture,read_mesh
 from test_shadow_interior import cockpit
 
 
@@ -97,6 +97,8 @@ class MirrorTests(unittest.TestCase):
     def test_wrong_car_or_glass_attachment_is_rejected(self):
         ck=cockpit();ck.car.model=2
         with self.assertRaises(ValueError):mirrors.build_exterior_mirrors(c3,ck.car,door_faces(),ck.E,paint=(230,18,18))
+        ck=cockpit();ck.car.source_pivots=None
+        with self.assertRaises(ValueError):mirrors.build_exterior_mirrors(c3,ck.car,door_faces(),ck.E,paint=(230,18,18))
         faces=door_faces();faces['pattern']=0x8005
         with self.assertRaises(ValueError):mirrors.body_mount(c3,faces,1,-1.3)
 
@@ -118,8 +120,11 @@ class MirrorTests(unittest.TestCase):
             write_eye(cp)
             before=source.read_bytes();old_parts,old_v,old_i,old_tail=read_mesh(source)
             ck=cockpit();mesh,report=mirrors.build_exterior_mirrors(c3,ck.car,door_faces(),ck.E,paint=(230,18,18))
+            with self.assertRaisesRegex(ValueError,'Not the Screamer 1995 Shadow'):
+                upgrade.add_mirrors(source,target,cp,RALLY_PIVOTS)
+            self.assertFalse(target.exists())
             with mock.patch.object(upgrade,'build_exterior_mirrors',return_value=(mesh,report)):
-                result=upgrade.add_mirrors(source,target,cp)
+                result=upgrade.add_mirrors(source,target,cp,PIVOTS)
             self.assertEqual(result['status'],'created')
             self.assertEqual(source.read_bytes(),before)
             parts,v,idx,tail=read_mesh(target)
@@ -130,8 +135,8 @@ class MirrorTests(unittest.TestCase):
             self.assertEqual(tail,old_tail)
             added=v[len(old_v):]
             self.assertTrue(np.all(added['pattern']>>29==6))
-            self.assertFalse(repair.repair(target))
-            self.assertEqual(upgrade.add_mirrors(target,root/'unused.scrm',cp)['status'],'already-present')
+            self.assertFalse(repair.repair(target,pivots=PIVOTS))
+            self.assertEqual(upgrade.add_mirrors(target,root/'unused.scrm',cp,PIVOTS)['status'],'already-present')
             self.assertFalse((root/'unused.scrm').exists())
 
     def test_zero_geometry_cockpit_metadata_is_rejected(self):

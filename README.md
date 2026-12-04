@@ -397,15 +397,17 @@ The original exterior artwork and proportions are retained; the underbody and li
 matte rather than clear-coated paint.
 
 The tool upgrades local v4/v5 exports, including its earlier revision; use `--out FILE.scrm`
-for a separate candidate and keep backups before upgrading existing assets. It checks the
-Shadow's hub signature to avoid confusing Rally's `AUTO00` with this car. Current-revision
-exports are left unchanged. Non-car meshes and all post-mesh data remain unchanged.
+for a separate candidate and keep backups before upgrading existing assets. It identifies the
+Shadow by its own model in the user's extraction (`--extract DIR --track MAP1`): the car's wheels
+must sit at the wheel pivots of `MAP1H/AUTO00.3DX`, so Rally's `AUTO00` is never taken for this
+car. Current-revision exports are left unchanged. Non-car meshes and all post-mesh data remain
+unchanged.
 
 Regression checks use the project's numpy-enabled Python:
 
 ```
 python -I tools/test_repair_shadow.py
-python -I tools/check_shadow_views.py work/MAP1.scrm --out work/shadow_views.json
+python -I tools/check_shadow_views.py work/MAP1.scrm --extract work/extract --track MAP1 --out work/shadow_views.json
 tse.exe --track work/MAP1.scrm --hole-check cars --hole-check-car 0 --hole-check-body --paused --mode off --width 1920 --height 1080
 tools\test_tyre_support.bat
 python -I tools/check_shadow_contacts.py --exe build/shadow-check/bin/tse.exe --track work/MAP1.scrm --out work/shadow_contacts

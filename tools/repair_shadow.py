@@ -5,6 +5,9 @@ wheelhouses, panel/glazing thickness, polygonal window trim and concentric wheel
 The original exterior artwork and proportions are retained, except for a bounded
 Shadow-only bonnet texture correction. Unrelated atlas texels, alpha, racing lines
 and trailing data remain unchanged; existing HD sidecars receive the same repair.
+The car is identified by its own model in the user's extraction (is_shadow: its
+wheels at the pivots of the member AUTO00.3DX of the track's graphics archive),
+never by its name alone, which other games' exports reuse.
 """
 
 import argparse
@@ -18,6 +21,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import scr3d
 from scrm_io import VERTEX_DTYPE
 
 HEADER = struct.Struct("<4s7I")
@@ -100,18 +104,33 @@ def shadow_hubs(parts, owner):
     return [part for part in parts if part[3] == 3 and part[4] == owner and part[2]]
 
 
-def is_shadow(parts, body):
-    # Rally exports can also name their first car AUTO00. The original Shadow
-    # has these four hub centres in the source's 1/256-metre coordinates.
-    hubs = sorted(tuple(round(v * 256) for v in part[5:8]) for part in shadow_hubs(parts, body[4]))
-    original = [(-226, 94, -445), (-226, 109, 490), (226, 94, -445), (226, 109, 490)]
-    if hubs == original:
+def source_pivots(extract, track):
+    """The wheel pivots (scr3d.wheel_pivots) of the Shadow's own model in the user's extraction: the member AUTO00.3DX
+    of the Screamer 1 track's graphics archive (the folder <track>H), which tools/export_track.py exports as the car
+    body auto00. A missing or unreadable member fails loudly: without it the car cannot be identified."""
+    path = Path(extract) / (track + 'H') / 'AUTO00.3DX'
+    return scr3d.wheel_pivots(scr3d.parse_object(path.read_bytes()))
+
+
+def _corner(point):
+    return point[0] > 0, point[1], point[2]
+
+
+def is_shadow(parts, body, pivots):
+    """Whether the exported car BODY (the part auto00, kind 1) is the Shadow. The name is not enough: Rally exports also
+    name their first car auto00. The car is the Shadow when its four hub discs sit at PIVOTS, the wheel pivots of the
+    Shadow's model read from the user's files (source_pivots), in the model's 1/256-metre units. No pivots: not the
+    Shadow."""
+    if not pivots or len(pivots) != 4:
+        return False
+    hubs = sorted((tuple(round(v * 256) for v in part[5:8]) for part in shadow_hubs(parts, body[4])), key=_corner)
+    reference = sorted(pivots.values(), key=_corner)
+    if sorted(hubs) == sorted(reference):
         return True
-    # Reconstructed wheels steer about their actual tread centres, not the original
-    # inboard sprite pivots. Y/Z, side and the tagged body still identify this car.
-    return (body[8] <= -2.0 and len(hubs) == 4
-            and sorted((x > 0, y, z) for x, y, z in hubs) == sorted((x > 0, y, z) for x, y, z in original)
-            and all(270 <= abs(x) <= 320 for x, _, _ in hubs))
+    # Reconstructed wheels steer about their actual tread centres, outboard of the original sprite pivots. The repair's
+    # own revision on the body, the side, the height and the axle position of every wheel still identify this car.
+    return (body[8] <= -2.0 and len(hubs) == 4 and [_corner(h) for h in hubs] == [_corner(p) for p in reference]
+            and all(abs(h[0]) > abs(p[0]) for h, p in zip(hubs, reference)))
 
 
 def normalise_reconstructed_normals(triangles):
@@ -351,8 +370,9 @@ def install_files(staged):
             source.unlink(missing_ok=True)
 
 
-def repair(path, output=None, *, cache=None):
-    """Upgrade an SCRM and existing HD sidecars. Stage a bundle before replacing files."""
+def repair(path, output=None, *, pivots, cache=None):
+    """Upgrade an SCRM and existing HD sidecars. Stage a bundle before replacing files. PIVOTS identify the Shadow: the
+    wheel pivots of its model in the user's files (source_pivots); any other car is left unchanged."""
     path = Path(path)
     destination = path if output is None else Path(output)
     with path.open("rb") as src:
@@ -362,7 +382,7 @@ def repair(path, output=None, *, cache=None):
             raise ValueError(f"{path}: expected SCRM v4 or v5")
         parts = [list(PART.unpack(src.read(PART.size))) for _ in range(nparts)]
         target = next((i for i, p in enumerate(parts) if p[0].split(b"\0", 1)[0] == b"auto00" and p[3] == 1), None)
-        if target is None or not is_shadow(parts, parts[target]):
+        if target is None or not is_shadow(parts, parts[target], pivots):
             return False
         current = parts[target][8] in CURRENT_REVISIONS
         if current and destination.resolve() != path.resolve():
@@ -434,11 +454,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", type=Path, nargs="+", help="locally generated SCRM exports")
     parser.add_argument("--out", type=Path, help="write a separate file for one input")
+    parser.add_argument("--extract", type=Path, required=True,
+                        help="the extraction of the user's archives the exports were made from")
+    parser.add_argument("--track", required=True, help="the exported track (MAPn): its graphics archive holds the Shadow")
     args = parser.parse_args()
     if args.out is not None and len(args.files) != 1:
         parser.error("--out requires one input")
+    pivots = source_pivots(args.extract, args.track)
     for path in args.files:
-        if repair(path, args.out):
+        if repair(path, args.out, pivots=pivots):
             print(f"{args.out or path}: Shadow wheelhouses sealed")
 
 

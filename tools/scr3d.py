@@ -123,6 +123,20 @@ def parse_object(buf: bytes, obj: int = 0) -> Object3D:
     return o
 
 
+def wheel_pivots(o: Object3D) -> dict:
+    """The wheel pivots of a car model, as tools/export_track.py places the car's wheels: {corner: (x, y, z)} in object
+    coordinates, the corner 'f' (front, z < 0) or 'b', then 'l' (left, x > 0) or 'r'. The blocks placed off the origin
+    are the wheels' (tyres and hub discs); a corner's pivot is the position of its tyre block (flag 0x1), else of its
+    first block. Identity guards compare an exported car's wheels with the pivots of the user's own model."""
+    corners = {}
+    for block in (o.lods[0] if o.lods else []):
+        x, _, z = block.position
+        if tuple(block.position) != (0, 0, 0):
+            corners.setdefault(("f" if z < 0 else "b") + ("l" if x > 0 else "r"), []).append(block)
+    return {corner: tuple(next((b for b in blocks if b.flags & 0x1), blocks[0]).position)
+            for corner, blocks in sorted(corners.items())}
+
+
 def parse_unr(buf: bytes):
     """Returns the list of objects of a .UNR track file."""
     size, count = struct.unpack_from("<2I", buf, 0)
