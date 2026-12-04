@@ -720,7 +720,8 @@ def crowd_score(rgb):
 
 
 def is_crowd_texture(rgb):
-    """Only asked for stand objects (STAND_STEMS): facades score alike."""
+    """Facades score alike: the stands' carpets are told apart by lying on a slope (only faces
+    looking up are carpets, see _terrace_stand)."""
     sk, busy, var = crowd_score(rgb)
     return 0.06 <= sk <= 0.6 and busy >= 0.6 and var >= 20.0
 
@@ -1151,8 +1152,6 @@ def mirror_x(v):
 # Stands (object space, metres), placed per instance by the hook
 
 UNITS = 256.0
-STRIP_STEMS = ("trb", "trib")         # see-through strips of painted people (props3d kind "crowd")
-STAND_STEMS = ("trb", "trib", "trbu")  # carpets must also have a crowd texture (is_crowd_texture)
 LOD_DIST = (13.0, 21.0, 31.0)          # racing-line distance (m) up to LOD 0, 1, 2; LOD 3 beyond
 STRIP_SPACING = 1.05                   # per row; two rows, staggered: ~1.9 people per metre seen
 TERRACE_PITCH = 1.9                    # row pitch along the slope (m)
@@ -1372,12 +1371,12 @@ def _terrace_stand(blocks, mats, crowd_mats):
     return st
 
 
-def _stand_of(blocks, mats, kind_hint, cache, crowd_mats):
+def _stand_of(blocks, mats, is_strip, cache, crowd_mats):
     key = id(blocks)
     if key in cache and cache[key][0] is blocks:
         return cache[key][1]
     st = None
-    if kind_hint == "crowd":
+    if is_strip:
         st = _strip_stand(blocks, mats)
     elif crowd_mats:
         st = _terrace_stand(blocks, mats, crowd_mats)
@@ -1434,11 +1433,13 @@ COLOURS = {"tread": (92, 90, 86), "riser": (70, 68, 66), "bench": (56, 66, 108),
            "carpet": (52, 50, 48)}
 
 
-def add_crowds(objects, inst, mats, out_v, out_i, spl_path=None, classify=None, cold=False, log=None):
+def add_crowds(objects, inst, mats, out_v, out_i, spl_path=None, strip=None, cold=False, log=None):
     """Exporter hook (tools/export_track.py): spectators on every stand, appended to the vertex /
-    index lists (exporter format, metres). Strips (objects that classify() calls "crowd") are
-    replaced by the props3d build (their floor only); terraces get concrete treads, risers and
-    benches over their crowd carpet, whose emitted faces are turned into the dark stand colour.
+    index lists (exporter format, metres). A stand is found by its shape and texels, on every
+    placed object: a strip of painted people (strip(blocks, mats) true: props3d.crowd_strip; the
+    props3d build keeps its floor only), or a terrace: faces looking up whose opaque texture is a
+    painted crowd (crowd_materials, _terrace_stand), which gets concrete treads, risers and
+    benches over that carpet, whose emitted faces are turned into the dark stand colour.
     Returns a stats dict."""
     import scrtrack
     line = racing_lines(spl_path)
@@ -1450,13 +1451,11 @@ def add_crowds(objects, inst, mats, out_v, out_i, spl_path=None, classify=None, 
         if i.obj >= len(objects) or not objects[i.obj].lods[0]:
             continue
         blocks = objects[i.obj].lods[0]
-        stem = blocks[0].name.lower().lstrip("a").lstrip("0123456789")
-        if stem not in STAND_STEMS:
-            continue
-        kind = classify(blocks, mats) if classify else None
         if i.obj not in cmats_cache:
-            cmats_cache[i.obj] = crowd_materials(blocks, mats) if kind != "crowd" else set()
-        st = _stand_of(blocks, mats, kind, cache, cmats_cache[i.obj])
+            is_strip = bool(strip and strip(blocks, mats))
+            cmats_cache[i.obj] = (is_strip, crowd_materials(blocks, mats) if not is_strip else set())
+        is_strip, cmats = cmats_cache[i.obj]
+        st = _stand_of(blocks, mats, is_strip, cache, cmats)
         if st is not None:
             stands.append((n_inst, i, st))
     # palette: the strips' painted people first (skin, hair), then the carpets

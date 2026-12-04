@@ -296,16 +296,18 @@ def parse_track_data(text):
 
 
 def parse_misc(text):
-    """MISC.DTR: SKILLS (3 rows x 7: Pro, Normal, Rookie), DISTANCER (Rally), DAMAGES, CD_TRACKS."""
+    """MISC.DTR: SKILLS (3 rows x 7, one row per difficulty), DISTANCER (Rally), DAMAGES (one
+    value per difficulty), CD_TRACKS. The per-difficulty rows are kept as lists in the file's
+    order (labelled by their position, not by the menu's words)."""
     lists = dtr_lists(text)
     out = {}
     if "SKILLS" in lists:
-        out["skills"] = {lvl: v for lvl, (_, v) in zip(("pro", "normal", "rookie"), lists["SKILLS"])}
+        out["skills"] = [v for _, v in lists["SKILLS"]]
     if "DISTANCER" in lists:
         v = [vals[0] for _, vals in lists["DISTANCER"]]
         out["distancer"] = dict(zip(["gap_km", "power", "overtake_period_s"], v))
     if "DAMAGES" in lists:
-        out["damages"] = {lvl: vals[0] for lvl, (_, vals) in zip(("pro", "normal", "rookie"), lists["DAMAGES"])}
+        out["damages"] = [vals[0] for _, vals in lists["DAMAGES"]]
     if "CD_TRACKS" in lists:
         out["cd_tracks"] = [v for _, vals in lists["CD_TRACKS"] for v in vals]
     return out
@@ -510,9 +512,7 @@ def build(s1=S1_DIR, s2=S2_DIR, sr=SR_DIR, dims=True, log=print):
                 if os.path.exists(p):
                     per[letter] = parse_s1_track_file(read_text(p))
             s1_tracks["MAP%d%s" % (n, var)] = per
-    data["s1"]["tracks"] = s1_tracks
-    data["s1"]["difficulty_files"] = {"A": "rookie", "B": "normal", "C": "pro", "D": "one opponent (open)",
-                                      "E": "all opponents on car 12 (open)"}
+    data["s1"]["tracks"] = s1_tracks  # per track folder, per difficulty file letter (MAPnA..E.DTR)
 
     # ---- tracks and road kinds
     for game, base, names, default in (("S2", s2, S2_TRACKS, S2_DEFAULT_TYRE), ("SR", sr, SR_TRACKS, SR_DEFAULT_TYRE)):
@@ -610,7 +610,7 @@ def markdown(data):
                 k["dispersion"], k["roll_sound"], k["skid_sound"], k["flags"]))
         L.append("")
     L += ["## Misc (AI and damage)", "", "```", json.dumps(data["misc"], indent=1), "```", "",
-          "## Screamer 1 opponents per track file (A rookie, B normal, C pro, D / E open)", ""]
+          "## Screamer 1 opponents per difficulty file (MAPnA..E.DTR, by its letter)", ""]
     for t, per in data["s1"]["tracks"].items():
         for letter, d in sorted(per.items()):
             opp = d.get("opponents", [])

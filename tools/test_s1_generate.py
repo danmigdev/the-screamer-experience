@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '16'), (generation.CPU_RECIPE_PATH, '17')):
+        for path, version in ((generation.RECIPE_PATH, '17'), (generation.CPU_RECIPE_PATH, '18')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,16 +351,36 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The Shadow-values revisions (v15 / CPU v16) differ from the current ones by the bonnet's original texture: the
+        # The bonnet revisions (v16 / CPU v17) differ from the current ones only by the source hashes of the tools that
+        # recognise the track's see-through objects, stands and tunnel pieces by rules on their shape, texels and placement
+        # instead of tables of their names (tools/props3d.py, tools/crowd3d.py), of the physics decoder, which labels its
+        # per-difficulty rows by the difficulty file's letter or their position (tools/physics_decode.py), and of
+        # tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
+        rules = {'crowd3d.py', 'physics_decode.py', 'props3d.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v16.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v17.json')):
+            with self.subTest(bonnet_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, rules)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in rules:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The Shadow-values revisions (v15 / CPU v16) differ from the bonnet ones by the bonnet's original texture: the
         # source hashes of tools/repair_shadow.py, which no longer paints over the artwork of the bonnet's texture, and of
         # tools/s1_generate.py (its defaults), and tools/shadow_bonnet_texture.py, removed, is no longer pinned. The
         # bonnet's texels and what is made from them change. Kept unchanged, no longer selectable.
         bonnet, removed = {'repair_shadow.py', 's1_generate.py'}, {'shadow_bonnet_texture.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v15.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v16.json')):
+        for bonneted, name in (('s1_map1_realesrgan_v16.json', 's1_map1_realesrgan_v15.json'),
+                               ('s1_map1_cpu_v17.json', 's1_map1_cpu_v16.json')):
             with self.subTest(shadow_values_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
-                new = json.loads(path.read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/bonneted).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(new['tools']), set(old['tools']) - removed)
                 self.assertEqual(set(old['tools']) - set(new['tools']), removed)

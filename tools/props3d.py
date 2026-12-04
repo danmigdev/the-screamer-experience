@@ -42,27 +42,9 @@ P_FLAT, P_TEX, P_ALPHA = 0, 5, 6
 # Random yaw / scale per placement (plants do it): only for free-standing round things.
 VARY = {"cactus": True}
 
-
-def stem_of(name):
-    """Block name without its leading 'a' and number (invented examples: 'a2xyz' -> 'xyz',
-    'aqrs' -> 'qrs')."""
-    s = name.lower()
-    if s.startswith("a"):
-        s = s[1:]
-    return s.lstrip("0123456789")
-
-
-# Block-name stems -> kind. Each builder checks the geometry and returns None when the object
-# does not look like what it expects (the original quads are then kept).
-SIGN_STEMS = ("nsc", "ccrt", "seg", "stop", "cart", "pcart", "profu", "inseg", "carte", "mexins", "alpen")
-LETTER_STEMS = ("megac", "skerr", "phila", "jhon", "start", "edel", "hotel", "bann", "queen", "furim",
-                "sooter", "ins", "infe", "giza", "flag", "check", "tcart", "insc", "poncart", "inse",
-                "trv", "close", "strc", "entra",
-                "albe", "sherw")  # cut-out lettering on MAP2 / MAP6: not plants (vegetation3d.NOT_PLANTS)
-FENCE_STEMS = ("mcc", "m", "mp", "gkm", "trb", "trbu", "mtsa", "mtca", "mtcb", "mctb", "mcta", "msa", "dca",
-               "mdba", "pon", "tra", "mura", "cca", "trp")
-CACTUS_STEMS = ("cact",)
-LAMP_STEMS = ("lam",)
+# The kind of an object comes from its shape and texels (classify, below the builders); each
+# builder checks the geometry again and returns None when the object does not look like what it
+# expects (the original quads are then kept).
 
 
 # ---------------------------------------------------------------------------------------------
@@ -950,6 +932,43 @@ def _neutral(cv, mask, side=1):
     return tuple(map(float, cv.uv[sd][i, j])), opaque_mat(f.mat)
 
 
+def _board_legs(A, res):
+    """Board and legs of a coverage mask (rows grow upwards): (bottom, top, board_bottom, legs),
+    None for fewer than six covered rows. The board starts at the first row from which three
+    rows in a row hold a run wider than a leg (board_bottom None without one); the legs are the
+    narrow runs under it, tracked upwards by their centre, that last at least half the rows
+    under the board (dicts: rows (row, first, last column))."""
+    rows = np.nonzero(A.any(axis=1))[0]
+    if len(rows) < 6:
+        return None
+    bottom, top = int(rows[0]), int(rows[-1])
+    runs = [_runs(A[i]) for i in range(A.shape[0])]
+    max_w = max((b - a + 1) for rr in runs for a, b in rr)
+    leg_max = max(2, int(0.42 * UNITS / res), int(0.1 * max_w))
+    wide = [any(b - a + 1 > leg_max for a, b in runs[i]) for i in range(A.shape[0])]
+    board_bottom = None
+    for i in range(bottom, top + 1):
+        if all(wide[k] for k in range(i, min(i + 3, top + 1))):
+            board_bottom = i
+            break
+    if board_bottom is None:
+        return bottom, top, None, []
+    # Legs: runs under the board, tracked upwards by their centre.
+    tracks = []
+    for i in range(bottom, board_bottom):
+        for a, b in runs[i]:
+            c = (a + b) / 2.0
+            for t in tracks:
+                if abs(t["c"] - c) <= leg_max / 2.0 + 1 and t["last"] >= i - 2:
+                    t["rows"].append((i, a, b))
+                    t["c"], t["last"] = c, i
+                    break
+            else:
+                tracks.append({"c": c, "last": i, "rows": [(i, a, b)]})
+    n_leg_rows = board_bottom - bottom
+    return bottom, top, board_bottom, [t for t in tracks if len(t["rows"]) >= max(2, 0.5 * n_leg_rows)]
+
+
 def build_sign(blocks, mats, seed=0):
     faces = object_faces(blocks, mats)
     if not any(f.pattern == P_ALPHA for f in faces):
@@ -965,35 +984,13 @@ def build_sign(blocks, mats, seed=0):
     cv = Canvas(pl, mats, fine=1.5)
     A = cv.mask
     res = cv.res
-    rows = np.nonzero(A.any(axis=1))[0]
-    if len(rows) < 6:
+    found = _board_legs(A, res)
+    if found is None:
         return None
-    bottom, top = int(rows[0]), int(rows[-1])
-    runs = [_runs(A[i]) for i in range(cv.H)]
-    max_w = max((b - a + 1) for rr in runs for a, b in rr)
-    leg_max = max(2, int(0.42 * UNITS / res), int(0.1 * max_w))
-    wide = [any(b - a + 1 > leg_max for a, b in runs[i]) for i in range(cv.H)]
-    board_bottom = None
-    for i in range(bottom, top + 1):
-        if all(wide[k] for k in range(i, min(i + 3, top + 1))):
-            board_bottom = i
-            break
+    bottom, top, board_bottom, legs = found
     if board_bottom is None:
         return None
-    # Legs: runs under the board, tracked upwards by their centre.
-    tracks = []
-    for i in range(bottom, board_bottom):
-        for a, b in runs[i]:
-            c = (a + b) / 2.0
-            for t in tracks:
-                if abs(t["c"] - c) <= leg_max / 2.0 + 1 and t["last"] >= i - 2:
-                    t["rows"].append((i, a, b))
-                    t["c"], t["last"] = c, i
-                    break
-            else:
-                tracks.append({"c": c, "last": i, "rows": [(i, a, b)]})
     n_leg_rows = board_bottom - bottom
-    legs = [t for t in tracks if len(t["rows"]) >= max(2, 0.5 * n_leg_rows)]
     if n_leg_rows >= 3 and not legs:
         return None
     # Board: everything from board_bottom up must be a solid shape.
@@ -1284,27 +1281,195 @@ def build_fence(blocks, mats, seed=0):
 # ---------------------------------------------------------------------------------------------
 # Hook for export_track.py
 
+def _solid_part(planes):
+    """A plane of opaque textured faces with no see-through face: the see-through faces belong to
+    a solid structure (a building, a stand, a screen), which keeps its original faces."""
+    return any(any(f.pattern == P_TEX for f in p.faces) and not any(f.pattern == P_ALPHA for f in p.faces)
+               for p in planes)
+
+
+def _has_floor(faces):
+    """An opaque face looking up: the floor a strip of painted people stands on."""
+    return any(f.pattern != P_ALPHA and f.vis[1] > 0.5 for f in faces)
+
+
+def _crossed(faces, aplanes):
+    """Crossed quads: every face see-through, in exactly two upright planes that cross within the
+    middle of each other (from 30 % to 70 % of each plane's width), the object at most 0.6 times
+    as wide as it is tall: the original's tall round things drawn as two crossed cards."""
+    if len(aplanes) != 2 or not all(p.vertical() for p in aplanes) or any(f.pattern != P_ALPHA for f in faces):
+        return False
+    a, b = aplanes
+    M = np.array([[a.N[0], a.N[2]], [b.N[0], b.N[2]]])
+    if abs(np.linalg.det(M)) <= 1e-6:
+        return False  # parallel planes
+    x, z = np.linalg.solve(M, [a.d, b.d])
+    axis = np.array([x, 0.0, z])
+    for pl in (a, b):
+        s = np.concatenate([f.p3 @ pl.U for f in pl.faces])
+        at = (float(axis @ pl.U) - s.min()) / max(float(s.max() - s.min()), 1e-6)
+        if not CROSS_MIDDLE[0] <= at <= CROSS_MIDDLE[1]:
+            return False
+    P3 = np.concatenate([f.p3 for f in faces])
+    ext = P3.max(axis=0) - P3.min(axis=0)
+    return math.hypot(ext[0], ext[2]) <= CROSS_SLENDER * ext[1]
+
+
+def _green_share(mats, faces):
+    """Share of the opaque texels of the see-through materials that are green (green above red
+    and blue by more than 8 levels)."""
+    tot = green = 0
+    for m in {f.mat for f in faces if f.pattern == P_ALPHA}:
+        t = Tex.get(mats, m)
+        rgb = t.rgb[t.alpha].astype(np.int32)
+        tot += len(rgb)
+        green += int(((rgb[:, 1] > rgb[:, 0] + 8) & (rgb[:, 1] > rgb[:, 2] + 8)).sum())
+    return green / tot if tot else 0.0
+
+
+def _plate_back(pl):
+    """The main plane's back carries a material its front does not: a board with its own back
+    plate (the same test build_sign makes)."""
+    fronts = {f.mat for f in pl.faces if f.side == 1 and f.textured()}
+    return any(f.mat not in fronts for f in pl.faces if f.side == -1 and f.textured())
+
+
+def _coverage_box(A):
+    """The covered rows and columns of a mask, cropped to their bounding box (None if empty)."""
+    rows = np.nonzero(A.any(axis=1))[0]
+    cols = np.nonzero(A.any(axis=0))[0]
+    if len(rows) < 2 or len(cols) < 2:
+        return None
+    return A[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+
+
+class _Panel:
+    """The see-through faces of one plane, rasterised as fence_plane does (the front side, the
+    slope of a fence following the ground sheared away): extents (metres), rails (bands of rows
+    covered for 90 % of the panel's length), posts (bands of columns covered for 90 % of its
+    height, no wider than fence_plane's posts) and whether posts close both ends."""
+
+    def __init__(self, pl, mats):
+        q = front_side(Plane(pl.N, pl.d, [f for f in pl.faces if f.pattern == P_ALPHA]), mats)
+        self.vertical = q.vertical()
+        cv = Canvas(q, mats, shear=_shear(q.faces), fine=1.0)
+        B = _coverage_box(cv.mask)
+        self.ok = B is not None
+        if not self.ok:
+            return
+        H, W = B.shape
+        res = cv.res
+        self.length, self.height = W * res / UNITS, H * res / UNITS
+        self.row = B.mean(axis=1)
+        self.rails = _groups(self.row >= 0.9)
+        post_max = max(1, int(0.45 * UNITS / res), int(0.04 * W))
+        self.posts = [(a, b) for a, b in _groups(B.mean(axis=0) >= 0.9) if b - a + 1 <= post_max]
+        end = max(1, int(round(0.03 * W)))
+        self.closed = any(a <= end for a, b in self.posts) and any(b >= W - 1 - end for a, b in self.posts)
+        # thin rails (each at most 30 % of the panel's height) with see-through rows between two of them
+        thin = [(a, b) for a, b in self.rails if b - a + 1 <= 0.3 * H]
+        self.open_between = any((self.row[b0 + 1:a1] < 0.5).any() for (a0, b0), (a1, b1) in zip(thin, thin[1:]))
+
+
+def _fence(panels):
+    """A fence, guard rail or railing: upright see-through panels at least three times as long
+    (all together) as they are high, each with a rail along its whole length; one panel is closed
+    by posts at both ends or shows rails with gaps between them; several panels (a fence turning
+    or zigzagging) are low (FENCE_LOW) and show posts or such rails."""
+    if not panels or not all(p.ok and p.vertical and p.rails for p in panels):
+        return False
+    height = max(p.height for p in panels)
+    if sum(p.length for p in panels) < 3.0 * height:
+        return False
+    if len(panels) == 1:
+        return panels[0].closed or panels[0].open_between
+    return height <= FENCE_LOW and any(p.posts or p.open_between for p in panels)
+
+
+def _on_supports(pl, mats):
+    """A board standing on supports, in the main plane's coverage: legs as build_sign finds them
+    (one to three, under at least 20 % of the height), or a board (rows covered for 60 % of the
+    width, from the top down to between 20 % and 70 % of the height) over a mostly see-through
+    part (at most 35 % covered) holding one to three supports (column bands at least half
+    covered)."""
+    cv = Canvas(pl, mats, fine=1.5)
+    found = _board_legs(cv.mask, cv.res)
+    if found is None:
+        return False
+    bottom, top, board_bottom, legs = found
+    if board_bottom is not None and board_bottom - bottom >= 3 and 1 <= len(legs) <= 3 and \
+            (board_bottom - bottom) / (top - bottom + 1) >= 0.2:
+        return True
+    B = _coverage_box(cv.mask)
+    H = B.shape[0]
+    solid = B.mean(axis=1) >= 0.6
+    k = H
+    for i in range(H - 1, -1, -1):  # from the top down; one see-through row is allowed
+        if solid[i]:
+            k = i
+        elif i + 1 < H and not solid[i + 1]:
+            break
+    if not 0.2 <= k / H <= 0.7:
+        return False
+    below = B[:k]
+    return below.mean() <= 0.35 and 1 <= len(_groups(below.mean(axis=0) >= 0.5)) <= 3
+
+
+def crowd_strip(blocks, mats):
+    """A see-through strip of painted people (_crowd_like) standing on a floor, in an object that
+    is not part of a solid structure: the kind "crowd" (also asked by crowd3d.add_crowds)."""
+    if len(blocks) != 1 or not any(mats.lookup(f.material, f.colour)[0] == P_ALPHA for f in blocks[0].faces):
+        return False
+    faces = object_faces(blocks, mats)
+    return not _solid_part(planes_of(faces)) and _crowd_like(blocks[0], mats) and _has_floor(faces)
+
+
+# The rules' own measures (design values of this project, not values of the game's files).
+CROSS_MIDDLE = (0.3, 0.7)  # where crossed cards meet, as a share of each card's width
+CROSS_SLENDER = 0.6        # crossed cards: width over height at most
+CACTUS_GREEN = 0.2         # crossed cards with this share of green texels are a cactus
+FENCE_LOW = 2.5            # m: a fence of several panels is no higher
+CUTOUT_LARGE = 15.0        # m: a cut-out at least this long and high keeps its faces (see classify)
+
+
 def classify(blocks, mats):
-    """Kind of a sprite object (see the *_STEMS tables), None to keep the original faces."""
+    """Kind of a see-through object, from its shape and texels; None keeps the original faces.
+
+    In order: an object with an opaque textured plane that has no see-through face is part of a
+    solid structure (None); a strip of painted people on a floor is a crowd; crossed cards are a
+    cactus when green, a lamp post otherwise; a board with its own back plate is a sign; panels
+    with rails are a fence; a board on supports is a sign; what is left is a cut-out (letters)
+    when it is one upright plane, unless it is CUTOUT_LARGE or more both ways (a building front, a
+    big hillside picture: a slab of 5 to 40 cm adds nothing at that size). Each builder still
+    checks the geometry and returns None when the object does not fit."""
     if len(blocks) != 1:
         return None  # animated / multi-part objects (windmills, cranes) stay as they are
-    faces = blocks[0].faces
-    if not any(mats.lookup(f.material, f.colour)[0] == P_ALPHA for f in faces):
+    if not any(mats.lookup(f.material, f.colour)[0] == P_ALPHA for f in blocks[0].faces):
         return None
-    stem = stem_of(blocks[0].name)
-    if stem in CACTUS_STEMS:
-        return "cactus"
-    if stem in LAMP_STEMS:
-        return "lamp"
-    if stem in ("trb", "trib") and _crowd_like(blocks[0], mats):
+    faces = object_faces(blocks, mats)
+    planes = planes_of(faces)
+    if _solid_part(planes):
+        return None
+    if _crowd_like(blocks[0], mats) and _has_floor(faces):
         return "crowd"
-    if stem in FENCE_STEMS:
-        return "fence"
-    if stem in SIGN_STEMS:
+    aplanes = [p for p in planes if any(f.pattern == P_ALPHA for f in p.faces)]
+    if _crossed(faces, aplanes):
+        return "cactus" if _green_share(mats, faces) >= CACTUS_GREEN else "lamp"
+    _, main, a_main, a_rest = _main_plane(object_faces(blocks, mats), mats)
+    single = main.vertical() and a_rest <= 0.15 * a_main
+    main = front_side(main, mats)
+    if single and _plate_back(main):
         return "sign"
-    if stem in LETTER_STEMS:
-        return "letters"
-    return None
+    panels = [_Panel(p, mats) for p in aplanes]
+    if _fence(panels):
+        return "fence"
+    if single and _on_supports(main, mats):
+        return "sign"
+    if len(aplanes) != 1 or not aplanes[0].vertical() or not panels[0].ok:
+        return None
+    if min(panels[0].length, panels[0].height) >= CUTOUT_LARGE:
+        return None
+    return "letters"
 
 
 def build(blocks, mats, kind, seed=0):
@@ -1696,7 +1861,7 @@ def add_crowds(objects, inst, mats, out_v, out_i, spl_path=None, track=None):
     surface under the new terraces. Returns a one-line summary."""
     import crowd3d
     start = len(out_i)
-    st = crowd3d.add_crowds(objects, inst, mats, out_v, out_i, spl_path=spl_path, classify=classify,
+    st = crowd3d.add_crowds(objects, inst, mats, out_v, out_i, spl_path=spl_path, strip=crowd_strip,
                             cold=(track or "").upper() in COLD_TRACKS)
     dark = crowd3d.darken_carpets(out_v, 0, st["carpet_mats"])
     return "%d figures (LOD %s) on %d strips + %d terraces, %d triangles (+%d terraces), %d carpet vertices "            "darkened%s" % (st["figures"], "/".join(map(str, st["by_lod"])), st["strips"], st["terraces"],
@@ -1710,8 +1875,8 @@ def add_crowds(objects, inst, mats, out_v, out_i, spl_path=None, track=None):
 # walls and roof keep the exporter's usual path: seams, depth layers, skirts); each housing
 # covers its painted lamp completely, so no lamp shows twice. export_track.py calls
 # add_fixtures(); the light list goes to <track>_lights.bin next to the .scrm (see write_lights).
+# A tunnel piece is found by where its lamps are (tunnel_pieces): under a roof, over the road.
 
-TUNNEL_STEMS = ("sof", "gall", "pasf", "tcur", "tsal", "tin", "tus", "tca", "tsca")  # and "tun*"
 # Diffusers of lit lamps use the content-pack pattern (integration's src/ContentPack.*): no
 # texture (texBase 0xFFFFFFFF), texSize bit 1 = unlit, drawn at their vertex colour whatever the
 # time of day: the emissive marking integration's Scene.hlsl already has. Engines without
@@ -1724,11 +1889,93 @@ FIX_MARGIN = 0.01 * UNITS     # housing footprint beyond the painted lamp, per s
 WALL_STANDOFF = 0.04 * UNITS  # wall lamps sit on two brackets in front of a back plate
 
 
-def tunnel_piece(blocks):
-    if len(blocks) != 1:
-        return False
-    stem = stem_of(blocks[0].name)
-    return stem in TUNNEL_STEMS or stem.startswith("tun")
+ROOF_PROBE = 0.5 * UNITS   # the probe point stands this far off the lamp's surface
+ROOF_REACH = 8.0 * UNITS   # a roof at most this high above the probe point
+ROAD_REACH = 12.0 * UNITS  # the road at most this far below it
+_ROOF_CELL = 8.0 * UNITS   # grid of the placed faces, for the vertical rays
+
+
+def _placed_triangles(objects, inst):
+    """Triangles of every placed face, world units: (a, b, c, normal y by the winding (the side
+    the faces are seen from), on the road (MMP list 0)), bucketed on a grid of _ROOF_CELL."""
+    import scrtrack
+    grid = {}
+    for i in inst:
+        if i.obj >= len(objects) or not objects[i.obj].lods[0]:
+            continue
+        for b in objects[i.obj].lods[0]:
+            bp = np.array(b.position, float)
+            for f in b.faces:
+                pts = [np.array(scrtrack.transform(tuple(np.array(b.vertices[j], float) + bp), i)) for j in f.indices]
+                g = np.zeros(3)
+                for t in range(1, len(pts) - 1):
+                    g += np.cross(pts[t] - pts[0], pts[t + 1] - pts[0])
+                ln = np.linalg.norm(g)
+                if ln < 1e-6:
+                    continue
+                for t in range(1, len(pts) - 1):
+                    tri = (pts[0], pts[t], pts[t + 1], float(g[1] / ln), i.raw[1] == 1)
+                    xs = [p[0] for p in tri[:3]]
+                    zs = [p[2] for p in tri[:3]]
+                    for gx in range(int(math.floor(min(xs) / _ROOF_CELL)), int(math.floor(max(xs) / _ROOF_CELL)) + 1):
+                        for gz in range(int(math.floor(min(zs) / _ROOF_CELL)), int(math.floor(max(zs) / _ROOF_CELL)) + 1):
+                            grid.setdefault((gx, gz), []).append(tri)
+    return grid
+
+
+def _faces_over(grid, x, z):
+    """(height, normal y, on the road) of every placed face over or under the point (x, z)."""
+    out = []
+    for a, b, c, ny, road in grid.get((int(math.floor(x / _ROOF_CELL)), int(math.floor(z / _ROOF_CELL))), ()):
+        det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+        if abs(det) < 1e-9:
+            continue
+        l0 = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det
+        l1 = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det
+        l2 = 1 - l0 - l1
+        if min(l0, l1, l2) >= -1e-6:
+            out.append((l0 * a[1] + l1 * b[1] + l2 * c[1], ny, road))
+    return out
+
+
+def tunnel_pieces(objects, inst, mats):
+    """Objects whose painted lamps are lit as tunnel lamps: {object: lamp_spots}. A tunnel piece
+    is one solid block (every face opaque and textured) whose every painted lamp, in every
+    placement, is under a roof over the road: straight above a point ROOF_PROBE off the lamp's
+    surface there is a downward-facing face of a placed object within ROOF_REACH, and straight
+    below it a face of the road (MMP list 0) within ROAD_REACH. Ceilings of tunnels and galleries
+    carry their own roof; their walls stand under one."""
+    import scrtrack
+    grid = None
+    out = {}
+    placements = {}
+    for i in inst:
+        if i.obj < len(objects) and objects[i.obj].lods[0]:
+            placements.setdefault(i.obj, []).append(i)
+    for o, where in placements.items():
+        blocks = objects[o].lods[0]
+        if len(blocks) != 1 or not blocks[0].uvs:
+            continue
+        if not all((mats.lookup(f.material, f.colour)[0] & 0xFF) == P_TEX for f in blocks[0].faces):
+            continue
+        spots = lamp_spots(blocks, mats)
+        if not spots:
+            continue
+        if grid is None:
+            grid = _placed_triangles(objects, inst)
+        covered = True
+        for i in where:
+            for s in spots:
+                w = scrtrack.transform(tuple(s.C + s.N * ROOF_PROBE), i)
+                hs = _faces_over(grid, w[0], w[2])
+                if not any(ny < -0.5 and 0 < h - w[1] <= ROOF_REACH for h, ny, road in hs) or                         not any(road and ny > 0.5 and 0 <= w[1] - h <= ROAD_REACH for h, ny, road in hs):
+                    covered = False
+                    break
+            if not covered:
+                break
+        if covered:
+            out[o] = spots
+    return out
 
 
 def _luma(rgb):
@@ -2296,18 +2543,18 @@ def _clean(q, eps=0.0005 * UNITS):
 _fixture_cache = {}
 
 
-def fixtures(blocks, mats):
-    """Tunnel light fixtures of an object (object units): (polys, lights, spots), or None.
+def fixtures(blocks, mats, spots=None):
+    """Light fixtures of a tunnel piece (see tunnel_pieces; object units): (polys, lights,
+    spots), or None. spots: its painted lamps (lamp_spots) when already found.
     polys: (points, uvs, (pattern, rgba, texBase, texSize)), the vertex colour in the
     material's colour slot. lights: dicts with pos, dir (spot axis: along the lamp's normal
     under ceilings, 45 degrees down from the wall for wall lamps), normal, axis, half (lens
     half extents, units), rgb."""
-    if not tunnel_piece(blocks):
-        return None
     key = (id(mats), id(blocks))
     if key in _fixture_cache and _fixture_cache[key][0] is blocks:
         return _fixture_cache[key][1]
-    spots = lamp_spots(blocks, mats)
+    if spots is None:
+        spots = lamp_spots(blocks, mats)
     polys, lights = [], []
     for s in spots:
         local, light = fixture_geometry(s)
@@ -2335,10 +2582,11 @@ def add_fixtures(objects, inst, mats, out_v, out_i, lights_path=None):
     to lights_path (see write_lights). Returns (fixtures, triangles, lights)."""
     import scrtrack
     lights, n_fix, n_tri = [], 0, 0
+    pieces = tunnel_pieces(objects, inst, mats)
     for i in inst:
-        if i.obj >= len(objects) or not objects[i.obj].lods[0]:
+        if i.obj not in pieces:
             continue
-        res = fixtures(objects[i.obj].lods[0], mats)
+        res = fixtures(objects[i.obj].lods[0], mats, pieces[i.obj])
         if not res:
             continue
         polys, lamps, spots = res
