@@ -1,7 +1,7 @@
 r"""Analyses the original cockpit pictures (GAME\COCKnnAH.PKC) for the 3D dashboards of
 tools/dash3d.py: dial circles, colour regions, vents, small round parts, edges.
 
-    python tools\dash_analyse.py EXTRACT_DIR OUT_DIR [--map MAPn] [--cars 0,1,...]
+    python tools\dash_analyse.py EXTRACT_DIR OUT_DIR [--map MAPn] [--cars 0,1,...] [--dial X,Y,R ...]
 
 Writes per car into OUT_DIR (derived from the user's game data: keep it local, never commit):
     dash_NN.json       measurements (picture pixels, 640 x 400; the picture is shown 4:3, so a
@@ -11,8 +11,9 @@ Writes per car into OUT_DIR (derived from the user's game data: keep it local, n
     dash_NN_edges.png  edge strength (Sobel of the luminance)
 
 The generator does not read these files: the per-car layout tables in tools/dash3d.py were
-written from them (dial centres and radii, the hood outline rows, vent and lamp positions) and
-are checked against the picture by tools/cockpit_preview.py.
+written from them (the hood outline rows, vent and lamp positions; the gauges are now measured on
+the user's picture by dash3d.measure_gauges) and are checked against the picture by
+tools/cockpit_preview.py.
 """
 
 import json
@@ -26,13 +27,12 @@ from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cockpit3d as c3  # noqa: E402
+import dash3d  # noqa: E402
 
 ASPECT_Y = 1.2  # picture rows are 1.2 times as tall as columns are wide (640 x 400 shown 4:3)
 
-# Seeds for the dial search: round 1's measurements (cockpit3d.CARS) and the small dials.
-EXTRA_DIALS = {
-    0: [("clock", 320, 265, 24)],
-}
+# Seeds for the dial search: the gauges measured on the picture (dash3d.measure_gauges) and the small
+# dials given on the command line (--dial X,Y,R).
 
 
 def hsv_of(rgb):
@@ -160,21 +160,20 @@ def blobs(cls, lum, mask):
     return out
 
 
-def analyse(extract, model, pal, out_dir):
+def analyse(extract, model, pal, out_dir, extra=()):
     idx, mask = c3.read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
     rgb = pal[idx].astype(np.uint8)
-    spec = c3.CARS[model]
     cls, names, lum01 = classes(rgb, mask)
     lum = luminance(rgb)
     res = dict(model=model, dials=[], top=[int(np.nonzero(mask[:, x])[0][0]) if mask[:, x].any() else 400
                                            for x in range(0, 640, 8)])
-    for name, gx, gy, grx, a0, a1, full in spec["gauges"]:
-        d = fit_dial(lum, mask, gx, gy, grx)
+    for name, gx, gy, grx, a0, a1, full in dash3d.gauge_rows(dash3d.measure_gauges(rgb, mask)):
+        d = fit_dial(lum, mask, int(gx), int(gy), int(round(grx)))
         d["name"] = name
         res["dials"].append(d)
-    for name, gx, gy, r in EXTRA_DIALS.get(model, []):
+    for k, (gx, gy, r) in enumerate(extra):
         d = fit_dial(lum, mask, gx, gy, r, search=4, rsearch=6)
-        d["name"] = name
+        d["name"] = "dial%d" % k
         res["dials"].append(d)
     share = {names[k]: round(float((cls == k).sum()) / max(1, mask.sum()), 4) for k in range(1, len(names))}
     res["class_share"] = share
@@ -240,10 +239,11 @@ def main():
     opts = sys.argv[1:]
     track = opts[opts.index("--map") + 1] if "--map" in opts else "MAP1"
     cars = [int(c) for c in opts[opts.index("--cars") + 1].split(",")] if "--cars" in opts else sorted(c3.CARS)
+    extra = [tuple(int(v) for v in opts[i + 1].split(",")) for i, o in enumerate(opts) if o == "--dial"]
     os.makedirs(out_dir, exist_ok=True)
     pal = c3.load_palette(os.path.join(extract, track + "H", track + ".COL"))
     for m in cars:
-        r = analyse(extract, m, pal, out_dir)
+        r = analyse(extract, m, pal, out_dir, extra)
         print("car %02d: dials %s; vents %d+%d; blobs %d; classes %s" % (
             m, ", ".join("%s (%d, %d) r %d" % (d["name"], d["cx"], d["cy"], d["r"]) for d in r["dials"]),
             len(r["vents_h"]), len(r["vents_v"]), len(r["blobs"]),

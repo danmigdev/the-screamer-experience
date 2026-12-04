@@ -30,8 +30,12 @@ the car's instrument tint (kind 12), lamps and displays are switched overlays (k
 glass is kind 14 (drawn in the engine's glass pass), needles glow; the model record carries one
 instrument light (position, direction, colour, range) for the engine's local lights.
 
-Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are wide); the per-car
-tables below were measured with tools/dash_analyse.py (dial fits, grids, colour classes).
+Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are wide). The gauges
+(the dials with needles: centre, face radius, scale) are measured on the user's own picture during
+the generation (measure_gauges). The other picture positions of the per-car tables below (outlines,
+boxes, details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to
+be measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
+the dials' bezels and tubes are the remaster's design.
 """
 
 import math
@@ -245,6 +249,473 @@ def pull_in(G, anchors, T, iters=30, step=0.88):
     return moved
 
 
+# ---- the gauges, measured on the picture --------------------------------------------------------
+#
+# The instruments with needles (the speedometer, the rev counter, an auxiliary gauge) are found and
+# measured on the user's own cockpit picture during the local generation: only the rules are written
+# here, never a particular picture's numbers. The work is done on the picture with its rows stretched
+# by ASPECT_Y, where a dial that is round on the screen is a circle; the results are in picture
+# pixels: X to the right, Y down, continuous (pixel (i, j) covers [i, i + 1) x [j, j + 1)), radii in
+# picture columns. Angles are degrees clockwise from 12 o'clock, as the driver sees the dial.
+#
+# - A dial's scale is a ring of short bright radial marks (ticks), or a coloured arc. Every short,
+#   straight bright line of the picture votes along itself for the point it points at; ticks point
+#   at their dial's pivot, so the pivots collect the votes. Curved marks that fit a circle (arcs) give
+#   centres too.
+# - At each candidate the ticks are the radial lines within the ring where most of them lie; the
+#   pivot is refined as the point closest to all their lines. The scale is what is left of the circle
+#   once its largest gap is taken out (at the bottom, where the needle never goes): its first mark is
+#   the zero, its last the full-scale mark. An arc scale runs as far as it is coloured.
+# - The face's radius is where the dark face ends: the inner edge of the brightest ring just outside
+#   its marks (the bezel, a chrome ring).
+# - A gauge lies wholly in the picture and dials do not overlap.
+# - The numbers painted along the scale (0, s, 2s, ...) give the full scale: their count, and their
+#   digit counts, which fix the step among the steps dial makers use (LABEL_STEPS). A dial whose
+#   numbers reach 100 or more is the speedometer (km/h); one whose numbers stay below 100 is the rev
+#   counter (thousands of rpm); a dial with a scale but no numbers is an auxiliary gauge (its needle
+#   follows a fraction, full scale 1).
+
+GAUGE_KINDS = ("speed", "rpm", "aux")
+LABEL_STEPS = (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000)
+GAUGE_RADII = (24.0, 100.0)  # picture columns: smaller round parts (lamps, knobs, a clock) carry no needle
+TICK_LENGTH = 16             # a straight bright line longer than this (pixels) is not a tick mark
+
+
+def stretched(a, order=1):
+    """The picture (H, W) or (H, W, C) with its rows stretched by ASPECT_Y (bilinear; nearest with
+    order 0). Pixel (i, j) of the result is centred on picture X = i + 0.5, Y = (j + 0.5) / ASPECT_Y."""
+    a = np.asarray(a)
+    H, W = a.shape[:2]
+    rows = (np.arange(int(round(H * ASPECT_Y))) + 0.5) / ASPECT_Y - 0.5
+    grid = np.meshgrid(rows, np.arange(W, dtype=float), indexing="ij")
+    planes = a.reshape(H, W, -1).astype(float)
+    out = np.stack([ndimage.map_coordinates(planes[..., c], grid, order=order, mode="nearest")
+                    for c in range(planes.shape[2])], -1)
+    return out[..., 0] if a.ndim == 2 else out
+
+
+def to_picture(x, y):
+    """Stretched pixel position (centres at integers) -> continuous picture X, Y."""
+    return float(x) + 0.5, (float(y) + 0.5) / ASPECT_Y
+
+
+def bright_lines(L, valid, sigma=1.0, floor=6.0):
+    """Thin bright lines (ticks, strokes): pixels whose Hessian says 'bright ridge' (strength above
+    floor) inside valid, the strength, and the unit direction along the line."""
+    Lxx = ndimage.gaussian_filter(L, sigma, order=(0, 2))
+    Lyy = ndimage.gaussian_filter(L, sigma, order=(2, 0))
+    Lxy = ndimage.gaussian_filter(L, sigma, order=(1, 1))
+    half = (Lxx + Lyy) / 2
+    disc = np.sqrt(np.maximum(half ** 2 - (Lxx * Lyy - Lxy ** 2), 0.0))
+    across, along = half - disc, half + disc
+    strength = np.maximum(-across, 0.0) - np.abs(along)
+    # eigenvector of `along`, from whichever row of (H - along I) is better conditioned
+    ax, ay = Lxy, along - Lxx
+    bx, by = along - Lyy, Lxy
+    first = np.hypot(ax, ay) >= np.hypot(bx, by)
+    vx, vy = np.where(first, ax, bx), np.where(first, ay, by)
+    n = np.hypot(vx, vy)
+    vx, vy = np.where(n > 1e-12, vx / np.maximum(n, 1e-12), 1.0), np.where(n > 1e-12, vy / np.maximum(n, 1e-12), 0.0)
+    return (strength > floor) & valid, strength, vx, vy
+
+
+def short_lines(lines, vx, vy, longest=TICK_LENGTH):
+    """The line pixels whose straight line through them (same direction within ~25 degrees) is at
+    most `longest` pixels long: tick marks and strokes, not edges, slats or frames."""
+    H, W = lines.shape
+    ys, xs = np.nonzero(lines)
+    ux, uy = vx[ys, xs], vy[ys, xs]
+    run = np.zeros(len(xs))
+    for sign in (-1.0, 1.0):
+        alive = np.ones(len(xs), bool)
+        for k in range(1, longest + 2):
+            px = np.round(xs + sign * ux * k).astype(int)
+            py = np.round(ys + sign * uy * k).astype(int)
+            inside = (px >= 0) & (px < W) & (py >= 0) & (py < H)
+            hit = np.zeros(len(xs), bool)
+            q = (py[inside], px[inside])
+            hit[inside] = lines[q] & (np.abs(vx[q] * ux[inside] + vy[q] * uy[inside]) > 0.9)
+            alive &= hit
+            run += alive
+    keep = run <= longest
+    return xs[keep], ys[keep], ux[keep], uy[keep]
+
+
+def pivot_votes(xs, ys, ux, uy, w, shape, near=10, far=GAUGE_RADII[1]):
+    """Every line pixel votes along its line, both ways, from `near` to `far` pixels away."""
+    H, W = shape
+    acc = np.zeros(H * W)
+    for d in range(int(near), int(far) + 1):
+        for sign in (-1.0, 1.0):
+            px = np.round(xs + sign * ux * d).astype(int)
+            py = np.round(ys + sign * uy * d).astype(int)
+            ok = (px >= 0) & (px < W) & (py >= 0) & (py < H)
+            np.add.at(acc, py[ok] * W + px[ok], w[ok])
+    return ndimage.gaussian_filter(acc.reshape(H, W), 1.2)
+
+
+def circular_gap(angles):
+    """Largest gap (degrees) between sorted angles on the circle: (gap, index of the angle that
+    ends the gap clockwise)."""
+    a = np.sort(np.asarray(angles, float) % 360.0)
+    gaps = np.diff(np.concatenate([a, a[:1] + 360.0]))
+    k = int(np.argmax(gaps))
+    return float(gaps[k]), (k + 1) % len(a), a
+
+
+def signed(angle):
+    """Angle in (-180, 180]."""
+    a = (float(angle) + 180.0) % 360.0 - 180.0
+    return 180.0 if a == -180.0 else a
+
+
+def arc_centres(L, valid):
+    """Centres of curved bright marks that follow a circle of a gauge's size over at least a quarter
+    turn (a gauge's coloured arc): (x, y, radius) in stretched pixels."""
+    marks = (L - ndimage.grey_opening(L, size=(9, 9)) > 30) & valid
+    lab, _ = ndimage.label(marks)
+    out = []
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        ys, xs = np.nonzero(lab[sl] == k)
+        if len(xs) < 60:
+            continue
+        x = xs + float(sl[1].start)
+        y = ys + float(sl[0].start)
+        D, E, F = np.linalg.lstsq(np.stack([x, y, np.ones_like(x)], 1), -(x * x + y * y), rcond=None)[0]
+        cx, cy = -D / 2, -E / 2
+        r2 = cx * cx + cy * cy - F
+        if r2 <= 0:
+            continue
+        d = np.hypot(x - cx, y - cy)
+        if not GAUGE_RADII[0] <= math.sqrt(r2) <= GAUGE_RADII[1] or np.std(d) > 3.0:
+            continue
+        gap, _, _ = circular_gap(np.degrees(np.arctan2(x - cx, cy - y)))
+        if 360.0 - gap >= 90.0:
+            out.append((cx, cy, math.sqrt(r2)))
+    return out
+
+
+def polar(img, cx, cy, radii, angles):
+    """img sampled (bilinear) at radius r and angle a (degrees clockwise from up) around (cx, cy);
+    (len(radii), len(angles)) or (..., C)."""
+    R, T = np.meshgrid(np.asarray(radii, float), np.radians(np.asarray(angles, float)), indexing="ij")
+    coords = [cy - R * np.cos(T), cx + R * np.sin(T)]
+    if img.ndim == 2:
+        return ndimage.map_coordinates(img, coords, order=1, mode="nearest")
+    return np.stack([ndimage.map_coordinates(img[..., c], coords, order=1, mode="nearest")
+                     for c in range(img.shape[2])], -1)
+
+
+def tick_scale(p, xs, ys, ux, uy, w):
+    """The ticks around a candidate pivot p (stretched pixels): refined pivot, the ring (r0, r1)
+    where the ticks lie and the ticks' angles (weighted mean per tick), or None."""
+    p = np.asarray(p, float)
+    for _ in range(5):
+        dx, dy = xs - p[0], ys - p[1]
+        d = np.hypot(dx, dy)
+        radial = (d > 8.0) & (d < GAUGE_RADII[1]) & (np.abs(dx * uy - dy * ux) < d * math.sin(math.radians(10.0)))
+        if radial.sum() < 24:
+            return None
+        hist = np.bincount(np.round(d[radial]).astype(int), weights=w[radial], minlength=int(GAUGE_RADII[1]) + 2)
+        hist = np.convolve(hist, np.ones(3) / 3.0, mode="same")
+        peak = int(np.argmax(hist))
+        r0 = r1 = peak
+        while r0 > 0 and hist[r0 - 1] >= 0.25 * hist[peak]:
+            r0 -= 1
+        while r1 + 1 < len(hist) and hist[r1 + 1] >= 0.25 * hist[peak]:
+            r1 += 1
+        tick = radial & (d >= r0 - 0.5) & (d <= r1 + 0.5)
+        if tick.sum() < 24:
+            return None
+        # the point closest to every tick pixel's line (weighted least squares)
+        nx, ny, ww = -uy[tick], ux[tick], w[tick]
+        M = np.array([[np.sum(ww * nx * nx), np.sum(ww * nx * ny)], [np.sum(ww * nx * ny), np.sum(ww * ny * ny)]])
+        b = np.array([np.sum(ww * nx * (nx * xs[tick] + ny * ys[tick])), np.sum(ww * ny * (nx * xs[tick] + ny * ys[tick]))])
+        if abs(np.linalg.det(M)) < 1e-9:
+            return None
+        q = np.linalg.solve(M, b)
+        if np.hypot(*(q - p)) > 12.0:
+            return None
+        moved, p = float(np.hypot(*(q - p))), q
+        if moved < 0.01:
+            break
+    ang = np.degrees(np.arctan2(xs[tick] - p[0], p[1] - ys[tick])) % 360.0
+    order = np.argsort(ang)
+    a, ww = ang[order], w[tick][order]
+    # ticks: runs of tick pixels without a gap of more than 2 degrees (closing the circle)
+    cut = np.nonzero(np.diff(a) > 2.0)[0] + 1
+    groups = np.split(np.arange(len(a)), cut)
+    if len(groups) > 1 and a[0] + 360.0 - a[-1] <= 2.0:
+        groups = [np.concatenate([groups[-1], groups[0]])] + groups[1:-1]
+    ticks = []
+    for g in groups:
+        if len(g) < 3:
+            continue
+        t = np.radians(a[g])
+        ticks.append(math.degrees(math.atan2(np.sum(ww[g] * np.sin(t)), np.sum(ww[g] * np.cos(t)))) % 360.0)
+    return p, (r0, r1), ticks
+
+
+def arc_scale(p, RGB, r_arc):
+    """A coloured arc around p: its ring (r0, r1) and the angles it covers (degrees), or None. A
+    pixel is coloured when its strongest channel exceeds 20 and its weakest is below 55 % of it (a
+    grey shading or a white mark is not); the ring is where most of the coloured pixels lie, and the
+    arc must be one continuous band over at least a quarter turn."""
+    angles = np.arange(0.0, 360.0, 0.5)
+    radii = np.arange(max(6.0, r_arc - 12.0), r_arc + 12.0, 0.5)
+    P = polar(RGB, p[0], p[1], radii, angles)
+    hi, lo = P.max(-1), P.min(-1)
+    coloured = (hi > 20.0) & (lo < 0.55 * hi)
+    ring = coloured.mean(1)
+    k = int(np.argmax(ring))
+    r0 = r1 = k
+    while r0 > 0 and ring[r0 - 1] >= 0.5 * ring[k]:
+        r0 -= 1
+    while r1 + 1 < len(ring) and ring[r1 + 1] >= 0.5 * ring[k]:
+        r1 += 1
+    on = coloured[r0:r1 + 1].any(0)
+    if on.mean() < 0.25 or on.all():
+        return None
+    gap, start, a = circular_gap(angles[on])
+    span = 360.0 - gap
+    if span < 90.0 or on.sum() * 0.5 < 0.9 * span:
+        return None  # not one continuous arc
+    return (radii[r0], radii[r1]), [float(x) for x in a]
+
+
+def face_radius(L, p, r_out, span, reach=12.0):
+    """Where the dark face ends outside its marks (radius r_out): the inner edge (half-way up) of
+    the brightest ring within `reach` pixels outside them (the bezel, a chrome ring), on the median
+    brightness over the scale's angles (the median ignores what covers part of the face)."""
+    radii = np.arange(max(4.0, r_out - 2.0), r_out + reach, 0.5)
+    prof = np.median(polar(L, p[0], p[1], radii, span), 1)
+    k = int(np.argmax(prof))
+    half = prof[:k + 1].min() + 0.5 * (prof[k] - prof[:k + 1].min())
+    j = k
+    while j > 0 and prof[j - 1] >= half:
+        j -= 1
+    if j == 0 or prof[j] <= prof[j - 1]:
+        return float(radii[j])
+    return float(radii[j - 1] + 0.5 * (half - prof[j - 1]) / (prof[j] - prof[j - 1]))
+
+
+def otsu(values, bins=64):
+    """Otsu's threshold: the level that best splits the values into a dark and a bright class."""
+    h, edges = np.histogram(np.asarray(values, float), bins)
+    c = (edges[:-1] + edges[1:]) / 2
+    w0 = np.cumsum(h)[:-1]
+    w1 = h.sum() - w0
+    m0 = np.cumsum(h * c)[:-1] / np.maximum(w0, 1)
+    m1 = ((h * c).sum() - np.cumsum(h * c)[:-1]) / np.maximum(w1, 1)
+    return float(edges[1 + int(np.argmax(w0 * w1 * (m0 - m1) ** 2))])
+
+
+def scale_labels(L, valid, p, r_face, r_ticks, zero, sweep, exclude):
+    """The numbers painted along the scale, clockwise from the zero mark: [(angle from the zero
+    mark, digits)], or [] when the dial has no numbers that follow its scale.
+
+    Glyphs: inside the tick ring, the pixels brighter than Otsu's threshold there (the face against
+    its markings), without the `exclude` pixels (the ticks, long lines such as a painted gloss). A
+    number: glyphs on one text line at most two empty columns apart (or stacked: a broken glyph).
+    Its digits: the runs of columns it covers that are as tall as the numbers, each counted as
+    round((width + 1) / pitch) digits and at least one (touching digits make one run), the pitch
+    being the median width of the runs as wide as a single digit, plus one. The numbers must sit at
+    one distance from the pivot, the first at the zero mark, the last at the full-scale mark and the
+    others evenly between them."""
+    H, W = L.shape
+    yy, xx = np.mgrid[0:H, 0:W]
+    d = np.hypot(xx - p[0], yy - p[1])
+    ring = valid & (d >= 0.25 * r_face) & (d <= r_ticks - 0.5)
+    if ring.sum() < 50:
+        return []
+    marks = ring & (L > otsu(L[ring])) & ~exclude
+
+    def text_groups(marks):
+        comp, _ = ndimage.label(marks, np.ones((3, 3), bool))
+        boxes = []
+        for k, sl in enumerate(ndimage.find_objects(comp), 1):
+            if np.sum(comp[sl] == k) >= 3:
+                boxes.append((k, sl[1].start, sl[1].stop, sl[0].start, sl[0].stop))
+        parent = {k: k for k, *_ in boxes}
+
+        def root(k):
+            while parent[k] != k:
+                parent[k] = parent[parent[k]]
+                k = parent[k]
+            return k
+        for i, (ka, ax0, ax1, ay0, ay1) in enumerate(boxes):
+            for kb, bx0, bx1, by0, by1 in boxes[i + 1:]:
+                vert = min(ay1, by1) - max(ay0, by0)
+                horiz = min(ax1, bx1) - max(ax0, bx0)
+                line = vert >= 0.5 * min(ay1 - ay0, by1 - by0) and -horiz <= 2
+                stacked = horiz >= 0.5 * min(ax1 - ax0, bx1 - bx0) and -vert <= 2
+                if line or stacked:
+                    parent[root(ka)] = root(kb)
+        groups = {}
+        for k, *_ in boxes:
+            groups.setdefault(root(k), []).append(k)
+        return [np.isin(comp, ks) for ks in groups.values()]
+    groups = text_groups(marks)
+    # A group taller than the numbers joins them through something dimmer (a painted gloss): split
+    # it at its own Otsu level, once.
+    heights = [np.ptp(np.nonzero(g)[0]) + 1 for g in groups]
+    if heights:
+        tall = 1.6 * float(np.median(heights))
+        for g, h in zip(groups, heights):
+            if h > tall:
+                marks &= ~(g & (L <= otsu(L[g])))
+        groups = text_groups(marks)
+    labels = []
+    for sel in groups:
+        ys, xs = np.nonzero(sel)
+        cols = np.unique(xs)
+        runs = []
+        for r in np.split(cols, np.nonzero(np.diff(cols) > 1)[0] + 1):
+            rows = ys[(xs >= r[0]) & (xs <= r[-1])]
+            runs.append((len(r), int(rows.max() - rows.min() + 1)))
+        cx, cy = xs.mean(), ys.mean()
+        labels.append(dict(rel=(math.degrees(math.atan2(cx - p[0], p[1] - cy)) - zero) % 360.0,
+                           dist=math.hypot(cx - p[0], cy - p[1]), height=ys.max() - ys.min() + 1, size=len(xs),
+                           runs=runs))
+    if len(labels) < 3:
+        return []
+    height = float(np.median([lb["height"] for lb in labels]))
+    size = float(np.median([lb["size"] for lb in labels]))
+    labels = [lb for lb in labels if lb["height"] >= 0.5 * height and lb["size"] >= 0.25 * size]
+    for lb in labels:
+        lb["rel"] = lb["rel"] - 360.0 if lb["rel"] >= 345.0 else lb["rel"]
+    labels = [lb for lb in labels if -15.0 <= lb["rel"] <= sweep + 15.0]
+    if len(labels) < 3:
+        return []
+    dist = float(np.median([lb["dist"] for lb in labels]))
+    labels = sorted((lb for lb in labels if abs(lb["dist"] - dist) <= 0.25 * dist), key=lambda lb: lb["rel"])
+    for lb in labels:
+        lb["runs"] = [w for w, h in lb["runs"] if h >= 0.6 * height]  # full-height glyphs only
+    single = [w for lb in labels for w in lb["runs"] if 0.4 * height <= w <= 1.0 * height]
+    if len(labels) < 3 or not single:
+        return []
+    pitch = float(np.median(single)) + 1.0
+    rel = np.array([lb["rel"] for lb in labels])
+    step = sweep / (len(labels) - 1)
+    if abs(rel[0]) > 15.0 or abs(rel[-1] - sweep) > 15.0 or np.any(np.abs(rel - step * np.arange(len(rel))) > 0.3 * step):
+        return []
+    return [(lb["rel"], sum(max(1, int(round((w + 1.0) / pitch))) for w in lb["runs"])) for lb in labels]
+
+
+def label_step(digits):
+    """The step s of LABEL_STEPS whose labels 0, s, 2s, ... best match the counted digits (the
+    first label, 0, is not checked): the best fit must be the only best one and miss by at most one
+    digit per four labels; else None."""
+    if len(digits) < 3:
+        return None
+    errors = sorted((sum(abs(len(str(k * s)) - n) for k, n in enumerate(digits) if k), s) for s in LABEL_STEPS)
+    (best, s), (second, _) = errors[0], errors[1]
+    return s if best <= max(1, (len(digits) - 1) // 4) and second > best else None
+
+
+def measure_gauges(rgb, mask):
+    """The picture's gauges, by the rules above: a list of dict(name (GAUGE_KINDS), centre (X, Y),
+    radius (the face's, picture columns), zero, full (the scale's first and last marks, degrees
+    clockwise from 12 o'clock), full_scale (km/h, rpm, or 1 for an auxiliary gauge), ticks (count),
+    labels (the numbers read, [] for an auxiliary gauge)), in GAUGE_KINDS order. A ring of ticks
+    without numbers that follow it is not a gauge (a vent, a bezel's bolts); an auxiliary gauge is a
+    coloured arc without numbers. Raises ValueError without a speedometer or when two dials read as
+    the same kind."""
+    L = stretched(np.asarray(rgb, float)[..., :3] @ np.array([0.3, 0.59, 0.11]))
+    RGB = stretched(np.asarray(rgb, float)[..., :3])
+    valid = ndimage.binary_erosion(stretched(np.asarray(mask, float), 0) > 0.5, iterations=3)
+    lines, strength, vx, vy = bright_lines(L, valid)
+    xs, ys, ux, uy = short_lines(lines, vx, vy)
+    short = np.zeros(L.shape, bool)
+    short[ys, xs] = True
+    long_px = ndimage.binary_dilation(lines & ~short, iterations=1)
+    w = np.minimum(strength[ys, xs], 40.0) / 40.0
+    acc = pivot_votes(xs, ys, ux, uy, w, L.shape)
+    peaks = (acc == ndimage.maximum_filter(acc, 31)) & (acc > 0.25 * acc.max())
+    py, px = np.nonzero(peaks)
+    candidates = [("ticks", (float(x), float(y))) for y, x in sorted(zip(py, px), key=lambda q: -acc[q])]
+    candidates += [("arc", c) for c in arc_centres(L, valid)]
+    found, unread = [], []
+    for kind, c in candidates:
+        if kind == "ticks":
+            ts = tick_scale(c, xs, ys, ux, uy, w)
+            if ts is None or len(ts[2]) < 8:
+                continue
+            p, (r0, r1), ticks = ts
+            gap, first, a = circular_gap(ticks)
+        else:
+            p = np.asarray(c[:2], float)
+            sc = arc_scale(p, RGB, c[2])
+            if sc is None:
+                continue
+            (r0, r1), a = sc
+            ticks = []
+            gap, first, a = circular_gap(a)
+        zero, full = a[first], a[first - 1]
+        if gap < 40.0 or abs(signed(full + gap / 2.0 - 180.0)) > 70.0:
+            continue  # a scale opens at the bottom
+        sweep = (full - zero) % 360.0
+        r_face = face_radius(L, p, r1, (zero + np.arange(0.0, sweep + 0.25, 0.5)) % 360.0)
+        if not GAUGE_RADII[0] <= r_face <= GAUGE_RADII[1]:
+            continue
+        if p[0] - r_face < 0 or p[0] + r_face > L.shape[1] or p[1] - r_face < 0 or p[1] + r_face > L.shape[0]:
+            continue  # a gauge lies wholly in the picture
+        if any(math.hypot(g["_p"][0] - p[0], g["_p"][1] - p[1]) < 0.9 * (g["radius"] + r_face) for g in found):
+            continue  # dials do not overlap: the first found (most votes, ticks before arcs) stays
+        if ticks:
+            dx, dy = xs - p[0], ys - p[1]
+            dd = np.hypot(dx, dy)
+            on = (dd >= r0 - 0.5) & (dd <= r1 + 0.5) & (np.abs(dx * uy - dy * ux) < dd * math.sin(math.radians(10.0)))
+            tick_px = np.zeros(L.shape, bool)
+            tick_px[ys[on], xs[on]] = True
+            labels = scale_labels(L, valid, p, r_face, r0, zero, sweep, ndimage.binary_dilation(tick_px) | long_px)
+            step = label_step([n for _, n in labels])
+            if step is None:
+                if labels:
+                    unread.append("(%.0f, %.0f): %d numbers, digits %s" % (*to_picture(*p), len(labels), [n for _, n in labels]))
+                continue
+            values = [k * step for k in range(len(labels))]
+            name, full_scale = ("speed", float(values[-1])) if values[-1] >= 100 else ("rpm", values[-1] * 1000.0)
+        else:
+            values, name, full_scale = [], "aux", 1.0
+        X, Y = to_picture(*p)
+        found.append(dict(name=name, centre=(X, Y), radius=r_face, zero=signed(zero), full=signed(full),
+                          full_scale=full_scale, ticks=len(ticks), labels=values, _p=(float(p[0]), float(p[1]))))
+    names = [g["name"] for g in found]
+    if "speed" not in names:
+        raise ValueError("no speedometer found on the cockpit picture" +
+                         ("; numbered dials not read: " + "; ".join(unread) if unread else ""))
+    for kind in GAUGE_KINDS:
+        if names.count(kind) > 1:
+            raise ValueError("two dials read as the %s gauge" % kind)
+    for g in found:
+        del g["_p"]
+    return sorted(found, key=lambda g: GAUGE_KINDS.index(g["name"]))
+
+
+def gauge_rows(gauges):
+    """measure_gauges' result as rows (name, X, Y, face radius, zero, full, full scale): picture
+    pixels and degrees, as tools/cockpit3d.py builds its needles from them."""
+    return [(g["name"], g["centre"][0], g["centre"][1], g["radius"], g["zero"], g["full"], g["full_scale"])
+            for g in gauges]
+
+
+def with_gauges(spec, rows):
+    """A car's layout (DASH) with its gauge dials on the measured gauges (gauge_rows): each dial
+    named like a gauge takes the gauge's centre and face radius; the dial's other entries are the
+    remaster's design. A gauge dial the picture does not have is an error."""
+    measured = {r[0]: r for r in rows}
+    dials = []
+    for d in spec.get("dials", []):
+        if d["name"] in GAUGE_KINDS:
+            if d["name"] not in measured:
+                raise ValueError("the layout has a %s dial the cockpit picture does not have" % d["name"])
+            r = measured[d["name"]]
+            d = dict(d, c=(r[1], r[2]), r=r[3])
+        dials.append(d)
+    return dict(spec, dials=dials)
+
+
 # ---- textures ---------------------------------------------------------------------------------
 
 def bicubic(img, X, Y):
@@ -318,6 +789,7 @@ def write_dial_inputs(c3, extract, track, out_dir):
     for model, spec in sorted(DASH.items()):
         idx, mask = c3.read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
         rgb = pal[idx].astype(np.uint8)
+        spec = with_gauges(spec, gauge_rows(measure_gauges(rgb, mask)))
         for d in spec.get("dials", []):
             img, (x0, y0) = dial_input(rgb, d["c"][0], d["c"][1], d["r"])
             name = "dial_%02d_%s.png" % (model, d["name"])
@@ -1718,9 +2190,11 @@ class DashKit:
 
 
 # ---- per-car layouts (picture pixels; depths in metres) -----------------------------------------
+# A gauge dial ("speed", "rpm", "aux") names the measured gauge it sits on (with_gauges); its own
+# entries (bezel width, bezel material, tube depth, how proud) are the remaster's design.
 
 DASH = {
-    # 00: red "1" (Testarossa-like): rounded black pod with a dark grey rim, two dials and a clock,
+    # 00: red "1" (a flat wedge sports car): rounded black pod with a dark grey rim, two dials and a clock,
     # a lamp strip, seven gear lamps N-6; tan leather lower dash, eyeball vents at both ends.
     0: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.05, wrap_from=110,
@@ -1738,8 +2212,8 @@ DASH = {
             centre=(318, 330), depth=0.615, rho=0.011, panel_depth=0.06,
             flare=[0.004, 0.004, 0.0, 0.0, 0.004, 0.004], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(233, 298), r=57, bezel=3, bezel_mat="dark", tube=0.03),
-               dict(name="rpm", c=(402, 298), r=57, bezel=3, bezel_mat="dark", tube=0.03),
+        dials=[dict(name="speed", bezel=3, bezel_mat="dark", tube=0.03),
+               dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03),
                dict(name="clock", c=(320, 264), r=19, bezel=3, bezel_mat="dark", tube=0.02)],
         bolts=[(179, 246), (286, 245), (349, 246), (452, 247), (161, 342), (474, 342)],
         insets=[dict(box=(281, 336, 359, 349), radius=6, frame=2, glow=True, glow_tex="alpha", glow_cut=40)],
@@ -1768,8 +2242,8 @@ DASH = {
             centre=(320, 330), depth=0.62, rho=0.014, panel_depth=0.065,
             flare=[0.012, 0.01, 0.0, 0.0, 0.01, 0.012], back=[0.10, 0.12, 0.22, 0.22, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(247, 323), r=57, bezel=3, bezel_mat="silver", tube=0.03),
-               dict(name="rpm", c=(392, 322), r=56, bezel=3, bezel_mat="silver", tube=0.03)],
+        dials=[dict(name="speed", bezel=3, bezel_mat="silver", tube=0.03),
+               dict(name="rpm", bezel=3, bezel_mat="silver", tube=0.03)],
         bolts=[(193, 280), (193, 366), (446, 279), (447, 365)],
         lamps=[dict(name="headlamp_ind", c=(275, 257), r=8, func=(LAMP_HIGHBEAM, 0), emission=2.0),
                dict(name="shift", c=(360, 256), r=8, func=(LAMP_SHIFT, 0), emission=2.4)] +
@@ -1803,8 +2277,8 @@ DASH = {
             centre=(300, 320), depth=0.64, rho=0.008, panel_depth=0.03, closure_wall=0.08,
             flare=[0.004, 0.006, 0.0, 0.0, 0.004], back=[0.08, 0.12, 0.2, 0.2, 0.08],
             rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=(118, 244, 466, 399)),
-        dials=[dict(name="speed", c=(229, 309), r=57, bezel=6, bezel_mat="black", tube=0.028),
-               dict(name="rpm", c=(391, 307), r=57, bezel=6, bezel_mat="black", tube=0.028)],
+        dials=[dict(name="speed", bezel=6, bezel_mat="black", tube=0.028),
+               dict(name="rpm", bezel=6, bezel_mat="black", tube=0.028)],
         bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
         insets=[dict(box=(300, 250, 320, 362), radius=1, frame=1.5, glow=True, glow_tex="alpha", glow_cut=30),
                 dict(box=(533, 243, 588, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
@@ -1844,8 +2318,8 @@ DASH = {
             centre=(320, 340), depth=0.62, rho=0.016, panel_depth=0.06,
             flare=[0.02, 0.01, 0.0, 0.0, 0.01, 0.02], back=[0.10, 0.14, 0.22, 0.22, 0.14, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(210, 337), r=58, bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
-               dict(name="rpm", c=(385, 335), r=57, bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
+        dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
+               dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
         bolts=[(152, 378), (267, 293), (267, 378), (327, 293), (327, 378), (450, 378)],
         insets=[dict(box=(283, 283, 312, 387), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=45),
                 dict(box=(558, 333, 592, 348), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.4,
@@ -1870,8 +2344,8 @@ DASH = {
             centre=(320, 340), depth=0.63, rho=0.03, panel_depth=0.06,
             flare=[0.01, 0.02, 0.03, 0.03, 0.02, 0.01], back=[0.10, 0.16, 0.22, 0.22, 0.16, 0.10],
             rim="plastic", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(218, 325), r=52, bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
-               dict(name="rpm", c=(421, 323), r=52, bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
+        dials=[dict(name="speed", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
+               dict(name="rpm", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
         bolts=[(177, 278), (258, 278), (149, 325), (289, 325), (177, 371), (258, 371),
                (380, 278), (462, 278), (352, 325), (491, 325), (380, 371), (463, 371)],
         insets=[dict(box=(302, 297, 337, 352), radius=3, frame=2, proud=0.006, glow=True, glow_tex="alpha",
@@ -1895,8 +2369,8 @@ DASH = {
             centre=(320, 350), depth=0.63, rho=0.016, panel_depth=0.06,
             flare=[0.01, 0.008, 0.0, 0.0, 0.008, 0.01], back=[0.10, 0.14, 0.2, 0.2, 0.14, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(237, 348), r=57, bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
-               dict(name="rpm", c=(400, 347), r=55, bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
+        dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
+               dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
         bolts=[(295, 295), (178, 388), (295, 388), (343, 295), (343, 388), (460, 388)],
         insets=[dict(box=(310, 293, 330, 385), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=60),
                 dict(box=(492, 314, 575, 368), radius=2, frame=2, glow=True, glow_tex="alpha", glow_cut=150),
@@ -1926,8 +2400,8 @@ DASH = {
             centre=(320, 340), depth=0.60, rho=0.014, panel_depth=0.06,
             flare=[0.008, 0.006, 0.0, 0.0, 0.006, 0.008], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
-        dials=[dict(name="speed", c=(258, 327), r=58, bezel=4, bezel_mat="chrome", tube=0.03),
-               dict(name="aux", c=(398, 305), r=42, bezel=4, bezel_mat="chrome", tube=0.025)],
+        dials=[dict(name="speed", bezel=4, bezel_mat="chrome", tube=0.03),
+               dict(name="aux", bezel=4, bezel_mat="chrome", tube=0.025)],
         bolts=[(202, 283), (313, 282), (202, 367), (313, 367), (360, 276), (436, 276), (360, 332), (436, 332)],
         insets=[dict(box=(370, 362, 477, 383), radius=2, frame=2, func=(LAMP_ALWAYS, 0), emission=1.4,
                      name="display"),

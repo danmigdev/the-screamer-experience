@@ -92,32 +92,29 @@ FILE_VERSION = 2
 REF_VFOV = 58.0
 ART_W, ART_H = 640, 400
 
-# Per car: driver seat and eye (model space), the gauges measured on the picture (centre x, y,
-# horizontal radius in picture pixels; angles of the zero and full-scale marks in degrees,
-# clockwise from 12 o'clock, as the driver sees them; full scale), the binnacle (rounded
-# rectangle x0, y0, x1, y1, corner radius) and the rows above which the picture is not dash
-# (canopy struts and bodywork painted in the picture, as a polyline of (x, row)).
+# Per car, the remaster's own design of the cabin: the driver's seat (the seat's centre across the
+# car) and eye (height and fore-aft position), model space, and the wipers (a tandem pair or one
+# central blade; the original has none). Still measured by hand on the original picture, until they
+# are measured on the user's picture like the gauges (issue #79): the binnacle (round 1's relief
+# only: a rounded rectangle x0, y0, x1, y1, corner radius) and the rows above which the picture is
+# not dash (canopy struts and bodywork painted in the picture, as a polyline of (x, row)). The
+# gauges (each dial's pivot, face radius, the angles of its zero and full-scale marks and its full
+# scale) are measured on the user's own picture during the generation (Art.gauges,
+# dash3d.measure_gauges); no gauge value is written here.
 CARS = {
     0: dict(seat_x=0.55, eye=(1.10, 0.38), wipers=2,
-            gauges=[("speed", 233, 294, 58, -132, 132, 350), ("rpm", 402, 294, 56, -127, 127, 10000)],
             binnacle=(145, 226, 500, 420, 60)),
     1: dict(seat_x=0.50, eye=(1.26, 0.80), wipers=1,
-            gauges=[("speed", 247, 319, 54, -135, 135, 350), ("rpm", 395, 319, 54, -132, 130, 10000)],
             binnacle=(145, 222, 505, 420, 80)),
     2: dict(seat_x=0.52, eye=(1.13, 0.30), wipers=1,
-            gauges=[("speed", 229, 307, 55, -134, 134, 350), ("rpm", 391, 307, 54, -128, 128, 10000)],
             binnacle=(128, 246, 458, 362, 24)),
     3: dict(seat_x=0.52, eye=(1.35, 0.42), wipers=2,
-            gauges=[("speed", 210, 335, 58, -130, 130, 350), ("rpm", 385, 335, 56, -128, 128, 10000)],
             binnacle=(80, 240, 518, 420, 90)),
     4: dict(seat_x=0.45, eye=(1.32, 0.40), wipers=1,
-            gauges=[("speed", 222, 325, 60, -124, 128, 350), ("rpm", 427, 325, 60, -132, 130, 10000)],
             binnacle=(140, 268, 505, 385, 34)),
     5: dict(seat_x=0.55, eye=(1.15, 0.80), wipers=2,
-            gauges=[("speed", 238, 347, 56, -129, 129, 350), ("rpm", 400, 347, 54, -128, 128, 10000)],
             binnacle=(165, 278, 462, 420, 40)),
     6: dict(seat_x=0.00, eye=(1.38, 0.72), wipers=1,
-            gauges=[("speed", 258, 328, 58, -142, 146, 450), ("aux", 398, 305, 42, -35, 150, 1.0)],
             binnacle=(140, 262, 470, 420, 44),
             dash_top=[(0, 262), (120, 258), (175, 252), (200, 240), (215, 236), (430, 236), (445, 240), (470, 250),
                       (520, 256), (640, 262)]),
@@ -613,6 +610,9 @@ class Art:
         idx, mask = read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
         self.rgb = pal[idx].astype(np.uint8)
         self.mask = mask.copy()
+        # The gauges, measured on the whole picture: (name, X, Y, face radius, zero and full-scale
+        # angles, full scale), dash3d.gauge_rows.
+        self.gauges = dash3d.gauge_rows(dash3d.measure_gauges(self.rgb, mask))
         # Not dash: rows above the given polyline (canopy struts, bodywork seen through the canopy).
         if "dash_top" in spec:
             xs, ys = zip(*spec["dash_top"])
@@ -1519,6 +1519,7 @@ class Cockpit:
     def record(self):
         w = self.wiper
         a = self.arms
+        full = {g[0]: float(g[6]) for g in self.spec["gauges"]}  # the gauges' full scales
         rec = dict(eye=self.E, pitch=[self.pitch], fov=[REF_VFOV])
         if w:
             rec.update(wiper_normal=w["N"], wiper_count=[w["count"]], wiper_sweep=[w["sweep"]], wiper_r0=[w["r0"]],
@@ -1527,7 +1528,7 @@ class Cockpit:
         rec.update(hip=a["H"], shoulder_l=a["shoulder_l"], shoulder_r=a["shoulder_r"], upper_len=[a["L1"]],
                    fore_len=[a["L2"]], pole_l=nrm(np.array([1.0, -0.7, 0.35])), wheel_centre=self.wheel["C"],
                    wheel_axis=self.wheel["axis"], steer_ratio=[8.0], wheel_max=[2.4], wrist_l=a["wrist_l"],
-                   wrist_r=a["wrist_r"], speed_full=[self.spec["gauges"][0][6]], rpm_full=[10000.0], redline=[8000.0],
+                   wrist_r=a["wrist_r"], speed_full=[full["speed"]], rpm_full=[full.get("rpm", 10000.0)], redline=[8000.0],
                    cabin_floor=[self.floor_y], cabin_roof=[self.roof_y])
         if getattr(self, "dash_light", None):
             dl = self.dash_light
@@ -1552,20 +1553,22 @@ class Cockpit:
             self.roof_y = roof_above(self.car, self.E[0], self.E[2])
             self.pitch = math.radians(8.0)
             self.info['pitch_deg'] = 8.0
-            self.info['camera_basis'] = 'raised, forward driver seat; fixed dashboard; period Diablo reference'
+            self.info['camera_basis'] = 'raised, forward driver seat; fixed dashboard; period mid-engined supercar reference'
         else:
             self.solve_pitch()
         static = Mesh()
         self.kit = None
         if custom_shadow:
+            # Its needles turn over its own dials' sweep (shadow_interior.dial_texture, the remaster's
+            # design), on the scales measured on the car's picture.
             self.spec = dict(self.spec, gauges=[tuple([*g[:4], -132, 132, g[6]]) for g in self.spec['gauges']])
             self.kit = ShadowInterior(self).build()
             self.trim, self.wall, self.head = np.array([61., 63., 66.]), np.array([130., 101., 73.]), np.array([105., 101., 95.])
             static.add(self.kit.mesh)
             self.info['dash3d'] = self.kit.info
         elif not round1 and self.car.model in dash3d.DASH:
-            # Round 2: the dashboard modelled in 3D (tools/dash3d.py).
-            self.kit = dash3d.DashKit(self, dash3d.DASH[self.car.model]).build(dial_hd)
+            # Round 2: the dashboard modelled in 3D (tools/dash3d.py), its dials on the measured gauges.
+            self.kit = dash3d.DashKit(self, dash3d.with_gauges(dash3d.DASH[self.car.model], self.spec["gauges"])).build(dial_hd)
             static.add(self.kit.mesh)
             self.info["dash3d"] = self.kit.info
         else:
@@ -1678,7 +1681,7 @@ def main():
             print("%s: no windscreen glass in this export, no cockpit" % car.name)
             continue
         art = Art(extract, model, pal, CARS[model])
-        ck = Cockpit(car, art, CARS[model], atlas)
+        ck = Cockpit(car, art, dict(CARS[model], gauges=art.gauges), atlas)
         ck.build(dial_hd, round1)
         cockpits.append(ck)
         print("%s: %d triangles (%s), eye %s, pitch %.1f deg, wipers %s" % (
