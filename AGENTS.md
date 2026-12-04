@@ -22,9 +22,14 @@ looks and runs, never what it is. Screamer 2, Screamer Rally, the "World" mode a
    GPL-3.0: read it only to understand behaviour). Write new code from a behavioural description.
    This applies to prompts too: do not paste decompiled code or another project's code into a
    model to "convert" it.
-3. **No values from the game's data files in code.** Per-track and per-car numbers, texts and names
-   are read at run time or during local generation from the user's files. Tests and fixtures use
-   invented data.
+3. **No values from the game's data files in code.** Per-track, per-car, per-object and per-material
+   numbers, texts and names are read at run time or during local generation from the user's files,
+   never written in code, comments, tests or fixtures; a specific object is found by a rule (shape,
+   material, animation), not by its name. Allowed: the names of the files and archive members to open,
+   indices into the files (line, sprite, font face), format descriptions, the project's own design
+   values; car and track names only as labels, never as data the code depends on. Menu scripts check
+   the original's words by key. Tests and fixtures use invented data. Details: CONTRIBUTING.md
+   section 5.
 4. **No personal data.** Use repository-relative paths only. No absolute paths such as
    `C:\Users\<name>\...`, no e-mail addresses, no tokens or keys. `tools/test_no_local_paths.py`
    fails if you add any.

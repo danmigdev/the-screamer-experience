@@ -135,6 +135,27 @@ used; list it in the plan with its evidence.
 - Secrets, tokens, personal data, personal paths.
 - Assets of unclear origin. Anything third-party needs its licence checked and an entry in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Values and names from the game's data files in code, comments, tests or fixtures (below).
+
+**Values from the game's files.** The code reads the game's content from the user's own files, at run
+time or during the local generation; it does not carry it. In practice:
+
+- **Not in code, comments, tests or fixtures:** per-track, per-car, per-object and per-material numbers
+  (positions, sizes, frame counts, material numbers, coordinates), the names of objects, materials and
+  sounds inside the files, and tables of names or values copied from them. To find a specific object,
+  the code uses a rule (its shape, material or animation) or data read from the user's files.
+- **Allowed:** the names of the files and archive members the code must open; indices into the files
+  (the n-th line of a text file, the n-th sprite of a bank, a font face), which say where to read, not
+  what is there; descriptions of a file format; the project's own design values (art direction,
+  depths, colours), documented as such.
+- **Car and track names** may be used as labels to talk about the work (documents, comments, issues,
+  module names), but the code never depends on them: when it needs one, it reads it from the user's
+  files. Real car brands are not used.
+- **Menu scripts** in `tests/menu/` check the original's words by their key, not by their text.
+- **Documents** (`docs/S1_ORIGINAL_FLOW_INVENTORY.md`, the plans) are the clean room's behavioural
+  specification: they may describe the original, including its values and words, when they say how
+  they were measured. They never hold data dumps (whole tables copied from the files).
+- **Tests and fixtures** use invented data.
 
 ## 6. Evidence
 
