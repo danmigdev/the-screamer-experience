@@ -26,7 +26,7 @@ The classic S1 driving model (owner-approved as the product default, 2026-12-03)
 
 ## Original S1 front-end assets (S1-072, increment 0)
 
-Recipes v6 (Real-ESRGAN) and CPU v7 also generate the original S1 front end's assets locally (`frontend/`: HD logos, menu sprites and shade fonts with their palettes, the HD pictures with side extensions, the menu 3D objects with their HD textures, and the texts, sounds and FM music as extracted members). The installer validates the pack and lists it; no game screen uses it yet, only the developer diagnostic `--s1-front-diag`. The later S1-072 increments build the intro, the menus and the end screens on it. See [local generation](LOCAL_GENERATION.md#original-front-end-s1-072-increment-0).
+Recipes v6 (Real-ESRGAN) and CPU v7 also generate the original S1 front end's assets locally (`frontend/`: HD logos, menu sprites and shade fonts with their palettes, the HD pictures with side extensions, the menu 3D objects with their HD textures, and the texts, sounds and FM music as extracted members). The installer validates the pack and lists it. The later S1-072 increments build Screamer 1's intro, menus, selection screens and race screens on it (their status: [the S1 flow inventory](S1_ORIGINAL_FLOW_INVENTORY.md)); `--s1-front-diag` remains a developer diagnostic that draws the pack. See [local generation](LOCAL_GENERATION.md#original-front-end-s1-072-increment-0).
 
 A version with driving data is a new staged candidate. The owner's working installation changes only through its own explicit activation; until then it keeps its current content and therefore the arcade model.
 
