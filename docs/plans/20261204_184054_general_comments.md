@@ -153,7 +153,10 @@ construction.
 
 ## Results
 
-- Base: `main` `e9efda7` (#86).
+- Base: `main` `e9efda7` (#86); rebased on `7452caf` (#87, #88: test fixtures, the installer and its test; no pinned
+  tool, no generation stage). The payload evidence below was produced on `e9efda7`'s tools. After the rebase the suite
+  has 440 tests; #88's two installation tests fail locally only because the local `tse.exe` predates #88 (its installer
+  still writes the old built-in title); the pipeline builds a fresh one.
 - Recipes: `s1_map1_realesrgan_v14.json` `e3a8cef654ce661feea7adc7fcce6afe51828c42805e5f6c7c52d21493b67111`,
   `s1_map1_cpu_v15.json` `c47e7de4ba1b331f5b546d15443b2d118104995bd0b355de899288618364b14c`: each is its predecessor
   with 13 lines changed (id, version and 11 of the 44 pinned source hashes: `crowd3d.py`, `export_track.py`,
