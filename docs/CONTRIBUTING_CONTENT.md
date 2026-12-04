@@ -239,6 +239,7 @@ tse.exe --track work\MAP1.scrm --car-pack content\build\cars\my_coupe.scpk
 tse.exe --track work\MAP1.scrm --track-pack content\build\tracks\lakeside_loop.scpk
 tse.exe --track-pack ... --car-pack a.scpk --car-pack b.scpk --pack-cars-only
 tse.exe --check-pack content\build\cars\my_coupe.scpk --track work\MAP1.scrm
+tse.exe --check-pack content\build\cars\my_coupe.scpk --track-pack content\build\tracks\lakeside_loop.scpk
 ```
 
 - A track pack alone uses the car packs given with `--car-pack`, or every car pack in
@@ -247,9 +248,9 @@ tse.exe --check-pack content\build\cars\my_coupe.scpk --track work\MAP1.scrm
   follows, is the first car pack) and the original cars the rest; `--pack-cars-only` puts
   contributed cars in every slot.
 - `--track` with `--track-pack` drives the original cars on the contributed track.
-- `--check-pack` validates a built pack, puts it in a scene (with `--track` for a car pack)
-  and simulates a race on the CPU (`--seconds N`, default 60), without opening a window or
-  using the GPU. Exit code 0 when everything is fine.
+- `--check-pack` validates a built pack, puts it in a scene (with `--track` for a car pack,
+  or `--track-pack`, which needs no game file) and simulates a race on the CPU (`--seconds N`,
+  default 60), without opening a window or using the GPU. Exit code 0 when everything is fine.
 
 ## Submitting
 

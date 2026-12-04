@@ -604,6 +604,7 @@ python tools/content/pack_build.py --all content  check and build every pack -> 
 tse.exe --track-pack content\build\tracks\cc0_greenhill_ring.scpk
 tse.exe --track work\MAP1.scrm --car-pack content\build\cars\cc0_roadster.scpk
 tse.exe --check-pack content\build\cars\cc0_roadster.scpk --track work\MAP1.scrm
+tse.exe --check-pack content\build\cars\cc0_roadster.scpk --track-pack content\build\tracks\cc0_greenhill_ring.scpk
 ```
 
 `--car-pack` is repeatable (pack cars take the first grid slots, `--pack-cars-only` all of

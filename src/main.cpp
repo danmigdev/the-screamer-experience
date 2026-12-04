@@ -380,7 +380,8 @@ void PrintUsage()
         "  --track-pack FILE.scpk   contributed track (replaces --track's track, or runs without game data)\n"
         "  --car-pack FILE.scpk     contributed car (repeatable; joins the original cars in the first slots)\n"
         "  --pack-cars-only         contributed cars in every slot\n"
-        "  --check-pack FILE.scpk   validate a pack, simulate a race on the CPU (--seconds N), no window\n"
+        "  --check-pack FILE.scpk   validate a pack, simulate a race on the CPU (--seconds N), no window;\n"
+        "                           a car pack races on --track FILE.scrm or --track-pack FILE.scpk\n"
         "  --rain R                 rain on the car glass at least R (0..1; the weather's rain drives the drops\n"
         "                           and the wipers: off / intermittent / normal / fast); not the road (--wetness)\n"
         "  --cockpit FILE           cockpits, drivers and wipers (tools/cockpit3d.py; default <track>_cockpit.bin)\n"
@@ -4187,7 +4188,8 @@ int wmain(int argc, wchar_t** argv)
     Options opt;
     if (!ParseArgs(argc, argv, opt)) return 1;
     if (!opt.checkPack.empty())
-        return CheckContentPack(opt.checkPack, opt.track, opt.carPacks, opt.seconds > 0.0 ? opt.seconds : 60.0);
+        return CheckContentPack(opt.checkPack, opt.track, opt.trackPack, opt.carPacks,
+                                opt.seconds > 0.0 ? opt.seconds : 60.0);
     try
     {
         // The S1 intro and main page as CPU previews (the content's front-end pack), no window.

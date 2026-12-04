@@ -706,8 +706,8 @@ void CheckTrackData(const ContentPack& p, Checker& ck)
 }
 } // namespace
 
-int CheckContentPack(const std::wstring& pack, const std::wstring& scrm, const std::vector<std::wstring>& carPacks,
-                     double seconds)
+int CheckContentPack(const std::wstring& pack, const std::wstring& scrm, const std::wstring& trackPack,
+                     const std::vector<std::wstring>& carPacks, double seconds)
 {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
     {
@@ -757,15 +757,19 @@ int CheckContentPack(const std::wstring& pack, const std::wstring& scrm, const s
     bool assembled = false;
     if (!scrm.empty() && !scene.Load(scrm)) ck.Fail("cannot load %s", WideToUtf8(scrm).c_str());
     else if (p.type == ContentPack::kTrack) assembled = scene.LoadPacks(pack, carPacks, false);
-    else if (!scrm.empty())
+    else if (!scrm.empty() || !trackPack.empty())
     {
+        // A car pack races on the original track (--track), on a contributed track (--track-pack, no game
+        // file needed), or on the track pack laid over the original track (both), as a race started with
+        // the same options would: the checked car is car 1 (the first grid slot), the --car-pack cars follow.
         std::vector<std::wstring> cars{pack};
         cars.insert(cars.end(), carPacks.begin(), carPacks.end());
-        assembled = scene.LoadPacks(L"", cars, false);
+        assembled = scene.LoadPacks(trackPack, cars, false);
     }
     else
         LogInfo("No track given (--track FILE.scrm or a track pack): race simulation skipped");
-    if (!assembled && (p.type == ContentPack::kTrack || !scrm.empty())) ck.Fail("the pack cannot be assembled into a scene");
+    if (!assembled && (p.type == ContentPack::kTrack || !scrm.empty() || !trackPack.empty()))
+        ck.Fail("the pack cannot be assembled into a scene");
 
     if (assembled)
     {

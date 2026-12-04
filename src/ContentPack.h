@@ -69,5 +69,7 @@ struct ContentPack
 // --check-pack: loads and validates a pack, assembles it into a ScreamerScene with the given
 // original track (.scrm, optional) and car packs, and simulates a race on the CPU. Creates no
 // window and no GPU device. Prints a report; returns the process exit code (0 = OK).
-int CheckContentPack(const std::wstring& pack, const std::wstring& scrm, const std::vector<std::wstring>& carPacks,
-                     double seconds);
+// trackPack (--track-pack, optional) is the track a car pack races on without any game file;
+// it is not used when the checked pack is itself a track.
+int CheckContentPack(const std::wstring& pack, const std::wstring& scrm, const std::wstring& trackPack,
+                     const std::vector<std::wstring>& carPacks, double seconds);
