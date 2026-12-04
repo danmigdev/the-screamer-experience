@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '18'), (generation.CPU_RECIPE_PATH, '19')):
+        for path, version in ((generation.RECIPE_PATH, '19'), (generation.CPU_RECIPE_PATH, '20')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,17 +351,36 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The props-rules revisions (v17 / CPU v18) differ from the current ones only by the source hashes of the tools that
-        # recognise the plants (their kind, snow and forest-strip style), the original lamp posts and the stands by rules
-        # on their shape, texels and placement instead of tables or parts of their names (tools/vegetation3d.py,
-        # tools/trees.py, tools/street_lamps.py, tools/crowd3d.py, tools/export_track.py), and of tools/s1_generate.py
-        # (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
-        plants = {'crowd3d.py', 'export_track.py', 's1_generate.py', 'street_lamps.py', 'trees.py', 'vegetation3d.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v17.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v18.json')):
-            with self.subTest(props_rules_revision=name):
+        # The plants-rules revisions (v18 / CPU v19) differ from the current ones only by the source hashes of the
+        # cockpit tools, whose gauges are measured on the user's cockpit picture instead of written in per-car tables and
+        # whose Shadow camera note names no real car (tools/cockpit3d.py, tools/dash3d.py), and of tools/s1_generate.py
+        # (its defaults); MAP1_cockpit.json differs only by that note. Kept unchanged, no longer selectable.
+        gauges = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v18.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v19.json')):
+            with self.subTest(plants_rules_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
                 new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, gauges)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in gauges:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The props-rules revisions (v17 / CPU v18) differ from the plants-rules ones only by the source hashes of the
+        # tools that recognise the plants (their kind, snow and forest-strip style), the original lamp posts and the
+        # stands by rules on their shape, texels and placement instead of tables or parts of their names
+        # (tools/vegetation3d.py, tools/trees.py, tools/street_lamps.py, tools/crowd3d.py, tools/export_track.py), and of
+        # tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
+        plants = {'crowd3d.py', 'export_track.py', 's1_generate.py', 'street_lamps.py', 'trees.py', 'vegetation3d.py'}
+        for planted, name in (('s1_map1_realesrgan_v18.json', 's1_map1_realesrgan_v17.json'),
+                              ('s1_map1_cpu_v19.json', 's1_map1_cpu_v18.json')):
+            with self.subTest(props_rules_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/planted).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, plants)

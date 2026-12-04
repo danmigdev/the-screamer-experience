@@ -14,6 +14,11 @@ from shadow_interior import ShadowInterior, dial_texture, is_shadow_car
 from test_repair_shadow import PIVOTS, RALLY_PIVOTS, extraction
 
 
+# Invented gauges, as tools/dash3d.py measures them on a cockpit picture (name, X, Y, face radius, zero and full-scale
+# angles, full scale).
+GAUGES = [('speed', 180.5, 330.5, 48.0, -120.0, 120.0, 300.0), ('rpm', 450.5, 330.5, 47.0, -115.0, 115.0, 9000.0)]
+
+
 def wheels_at(pivots, x=1.1):
     """Exported wheels (metres) at the pivots' heights and axle positions, X metres from the centre line."""
     return [{'offset':(x if px>0 else -x,py/256,pz/256)} for px,py,pz in pivots.values()]
@@ -31,7 +36,7 @@ def cockpit():
     normals=np.cross(panes[:,1]-panes[:,0],panes[:,2]-panes[:,0])
     ck.car=SimpleNamespace(model=0,name='auto00',wheels=wheels,T=panes,source_pivots=dict(PIVOTS),
                            glass=np.ones(4,bool),Nf=c3.nrm(normals),area=np.linalg.norm(normals,axis=1)*.5)
-    ck.spec=c3.CARS[0]
+    ck.spec=dict(c3.CARS[0],gauges=GAUGES)
     ck.E=np.array((.55,1.17,.15));ck.atlas=c3.Atlas();ck.floor_y=.24;ck.roof_y=1.33
     ck.trim=np.array((38.,39.,41.));ck.wall=np.array((130.,101.,73.));ck.head=np.array((105.,101.,95.))
     ck.info={};ck.pitch=math.radians(8)
@@ -97,7 +102,7 @@ class InteriorTests(unittest.TestCase):
 
     def test_other_car_keeps_the_existing_dashboard_builder(self):
         ck=cockpit();ck.car.model=1;ck.car.name='auto01'
-        ck.spec=c3.CARS[1];ck.parts=[];ck.paint=np.array((150.,20.,20.));ck.accent=np.array((100.,100.,100.));ck.leather=None
+        ck.spec=dict(c3.CARS[1],gauges=GAUGES);ck.parts=[];ck.paint=np.array((150.,20.,20.));ck.accent=np.array((100.,100.,100.));ck.leather=None
         ck.solve_pitch=lambda:None
         ck.build_shell=lambda:c3.Mesh()
         ck.build_interior=lambda:c3.Mesh()
@@ -109,7 +114,7 @@ class InteriorTests(unittest.TestCase):
         with mock.patch.object(c3.dash3d,'DashKit') as builder, mock.patch('shadow_interior.ShadowInterior') as custom:
             builder.return_value.build.return_value=legacy
             ck.build()
-            builder.assert_called_once_with(ck,c3.dash3d.DASH[1])
+            builder.assert_called_once_with(ck,c3.dash3d.with_gauges(c3.dash3d.DASH[1],GAUGES))
             custom.assert_not_called()
         self.assertTrue(ck.info['dash3d']['legacy'])
 
@@ -137,7 +142,7 @@ class InteriorTests(unittest.TestCase):
         self.assertEqual(set(self.kit.dials),{'speed','rpm','fuel','oil','water','volts'})
 
     def test_hands_reach_the_wheel_through_full_steering_and_body_lean(self):
-        ck=cockpit();ck.spec=c3.CARS[0];ck.parts=[]
+        ck=cockpit();ck.spec=dict(c3.CARS[0],gauges=GAUGES);ck.parts=[]
         ck.paint=np.array((180.,25.,25.));ck.accent=np.array((180.,100.,40.))
         ck.kit=ShadowInterior(ck).build()
         ck.build_wheel_and_driver()
