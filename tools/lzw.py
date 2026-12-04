@@ -1,6 +1,6 @@
-"""Screamer LZW decoder (reimplementation of STARTH.EXE sub_04D360/04D3FC/04D4C4/04D844).
+"""Screamer LZW decoder: decodes the LZW compression of the game's .DAT archive members.
 
-Format, as implemented by the game:
+Format of the compressed data:
     - variable-width codes, LSB-first bit packing, 9 bits initially, 12 bits maximum
     - 256 = clear (reset to 9 bits, next free code 258), 257 = end of stream
     - width grows when the next free code reaches 2^width (GIF semantics)

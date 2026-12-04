@@ -62,7 +62,8 @@ size_t RestoreOriginalAnimation(std::vector<Vertex>& vertices, const std::unorde
 
 uint32_t FlipbookFrameAt(uint32_t count, double t)
 {
-    // [0x12153C] = 65535 x a sawtooth advancing 0.3 per second; the fillers use its low 14 bits.
+    // The game's global animation clock is 65535 x a sawtooth advancing 0.3 per second; its
+    // span fillers use the clock's low 14 bits.
     if (count < 2 || count > 252 || !std::isfinite(t) || !std::isfinite(0.3 * t)) return 0;
     const double clock = 0.3 * t - std::floor(0.3 * t);
     const uint32_t phase = uint32_t(clock * 65535.0) & 0x3FFFu;

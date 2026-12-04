@@ -16,9 +16,9 @@ Outputs: cars.json, surfaces.json, tracks.json, misc.json, physics_tables.md
 
 Field meanings (executable evidence in docs/plans/20261129_203303_physics_data.md):
 
-CAR_PARAMS (Screamer 2 and Rally, sub_028EC0 loads 0x58 bytes per car into 0x11DD24 (Rally),
-copied to car + 0x5C at race start; 22 four-byte tokens):
-    0 MAX_SPEED       top speed in top gear at MAX_RPM, in the speed variable's units: car +0x500
+CAR_PARAMS (Screamer 2 and Rally: the game loads 0x58 bytes per car and copies them into the car's
+state at race start; 22 four-byte tokens):
+    0 MAX_SPEED       top speed in top gear at MAX_RPM, in the units of the game's speed variable
                       = |d pos| / dt * 3600 * 2.5e-6 ("km/h" at 400 units per metre; the world is
                       256 units per metre, so world km/h = value * 1.5625). The setup routine
                       multiplies it by 1.12 at race start; the HUD dial shows speed * 1.513.
@@ -27,9 +27,9 @@ copied to car + 0x5C at race start; 22 four-byte tokens):
     3 NUMERO MARCE    top gear (gear factors from a global table, not per car)
     4 MAX_STEER       steering lock factor (setup: * (0.7 + 0.15 * (handling - 2)); AI and
                       keyboard * 1.3)
-    5 ACCELERAZIONE   engine force factor (sub_01C304); the setup routine overwrites it with 1.0
-                      at race start (Rally 0x014467, Screamer 2 0x014FF0): no effect in a race
-    6 ADERENZA GLOBALE  global grip factor (tyre forces, sub_0185A4)
+    5 ACCELERAZIONE   engine force factor; the setup routine overwrites it with 1.0 at race start
+                      (in Rally and in Screamer 2): no effect in a race
+    6 ADERENZA GLOBALE  global grip factor (of the tyre forces)
     7..10 ADERENZA RUOTE F R  per-wheel grip, rows = sides, columns front / rear
     11..14 TRAZIONE   per-wheel drive share, same layout: (0.5 0.5) 4WD, (1 0) front, (0 1) rear
     15 DRITTIZER      straightening (yaw damping) factor * surface grip * speed / MAX_SPEED
@@ -43,7 +43,7 @@ speedometer = maxspd * 340 / 21000), maxrpm, grip, accel, shiftmode (1 automatic
 gear ratios. CARDAT.TXT (menu): name, manual flag, km/h, grip bar 0..4, acceleration bar 0..4,
 bonus flag.
 
-ROAD KINDS rows (MAPnDAT.DTR TRACK_DATA, copied to 0x11E51C + id * 0x24 in Rally):
+ROAD KINDS rows (MAPnDAT.DTR TRACK_DATA; the game looks a row up by its id):
     id (= MMP road-piece field 15), grip with slick / rain / snow tyres (indexed by the car's
     tyre type), bumpiness 'sconn.' (0..4: wheel height noise mask 0 / 15 / 31 / 63 / 127 units),
     smoke flags (bit 0 smoke colour 1, bit 1 colour 2, bit 2 dust only above 20 km/h),
@@ -81,15 +81,16 @@ SR_TRACKS = {1: "Wales", 2: "Sweden", 3: "China", 4: "Canada", 5: "Italy", 6: "A
 S1_TRACKS = {1: "Palm Town", 2: "Lake Valley", 3: "Lindburg", 4: "Palm Town Night", 5: "Sunbeach Hill",
              6: "Sandrock"}
 # Default tyre (index into the grip columns) when the car's setup has none: the setup routine's
-# per-track jump table (Rally sub_014388 0x0143BC, Screamer 2 sub_014E08 0x014E3C).
+# choice per track (in Rally and in Screamer 2).
 SR_DEFAULT_TYRE = {1: 1, 2: 2, 3: 2, 4: 1, 5: 1, 6: 2, 7: 1}
 S2_DEFAULT_TYRE = {1: 1, 2: 1, 3: 2, 4: 0, 5: 2, 6: 0, 7: 0}
 
 CAR_FIELDS = ["max_speed", "max_rpm", "gearbox_auto", "top_gear", "max_steer", "accel", "grip",
               "grip_w0", "grip_w1", "grip_w2", "grip_w3", "drive_w0", "drive_w1", "drive_w2", "drive_w3",
               "drittizer", "brake", "susp_stiffness", "susp_height", "susp_travel", "camera_0", "camera_1"]
-# Gear factors of Screamer 2 / Rally (global table 0x112B90 in Rally STARTH.EXE: gear 0..4).
-S2_GEAR_FACTORS = None  # read from the executable when present (see exe_gear_factors)
+# Gear factors of Screamer 2 / Rally (gears 0..4): one table for every car, in the game's program rather
+# than in its data files.
+S2_GEAR_FACTORS = None  # not decoded here (unused)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -261,7 +262,7 @@ def parse_s1_track_file(text):
 
 
 def parse_track_data(text):
-    """TRACK_DATA of a Screamer 2 / Rally MAPnDAT.DTR (0x110 bytes, loaded to 0x12588C in Rally):
+    """TRACK_DATA of a Screamer 2 / Rally MAPnDAT.DTR (0x110 bytes once loaded):
     fog depth, background rgb, background palette entry, smoke colours, tyre pressures and the six
     ROAD KINDS rows (id -1 = unused 'Void' row), with the comment names and the '*' column mark."""
     rows = dtr_lists(text).get("TRACK_DATA", [])
@@ -386,7 +387,7 @@ def unify_s2_car(game, c, names, dims):
                       "kmh_world": round(top * S2_SPEED_TO_WORLD_KMH, 1),
                       "ms_world": round(top * S2_SPEED_TO_WORLD_KMH / 3.6, 2),
                       "kmh_dial": round(top * S2_DIAL, 1),
-                      # Screamer 2's car-select plate: MAX_SPEED * 1.188 km/h (sub_03D819); Rally
+                      # Screamer 2's car-select plate: MAX_SPEED * 1.188 km/h; Rally
                       # draws a picture per car instead (open).
                       "kmh_menu": round(c["max_speed"] * S2_PLATE) if game == "S2" else None},
         "accel": {"game_value": c["accel"], "in_race": 1.0},
@@ -484,7 +485,7 @@ def build(s1=S1_DIR, s2=S2_DIR, sr=SR_DIR, dims=True, log=print):
     gen = os.path.join(s2, "GEN", "CARS.DTR")
     if os.path.exists(gen):
         data["misc"]["S2"]["gen_cars_dtr"] = "GEN\\CARS.DTR: an older CAR_PARAMS without SOSPENSIONI / camera " \
-                                             "(not loaded: the executable reads GAME\\CARS.DTR, 0x02DDA3)"
+                                             "(not loaded: the game reads GAME\\CARS.DTR)"
     data["misc"]["S2"]["car_names_menu"] = s2_strings.get("car_names")
 
     # ---- Screamer 1

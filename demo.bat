@@ -23,7 +23,7 @@ goto args
 if not exist "%PY%" (
     echo Python tools not set up. Run:
     echo   C:\Python312\python.exe -m venv tools\.venv
-    echo   tools\.venv\Scripts\python.exe -m pip install capstone unicorn numpy pillow
+    echo   tools\.venv\Scripts\python.exe -m pip install numpy pillow
     exit /b 1
 )
 if /i "%TRACK%"=="list" (

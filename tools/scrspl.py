@@ -1,4 +1,4 @@
-"""Screamer spline files (*.SPL inside DATA/MAPn.DAT), loader sub_01AF70.
+"""Screamer spline files (*.SPL inside DATA/MAPn.DAT).
 
 File = sequence of splines until EOF:
     u32 count, u32 start_node

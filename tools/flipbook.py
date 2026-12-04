@@ -3,7 +3,7 @@ r"""Flipbooks: the original's animated scenery textures (multi-frame .MLB record
 The original (STARTH.EXE, see docs/plans/20261129_194617_waterfalls.md) picks the frame of every
 face of a multi-frame material as
     frame = frame_count * phase >> 14,  texels = record[8 + 4 * frame]
-with phase = the global clock [0x12153C] & 0x3FFF for scenery: clock = 65535 x a sawtooth that
+with phase = the game's global animation clock & 0x3FFF for scenery: clock = 65535 x a sawtooth that
 advances 0.3 per second, so every animated scenery texture runs through all its frames 1.2
 times a second. Frames repeat in some records (a held frame, a ping-pong): the record's
 sequence is kept as it is.
@@ -169,7 +169,8 @@ class Flipbooks:
 
 
 def phase_frame(n, t):
-    """The original's frame at time t (s): (n * ([0x12153C] & 0x3FFF)) >> 14, clock = frac(0.3 t)."""
+    """The original's frame at time t (s): (n * (clock & 0x3FFF)) >> 14, the game's global animation
+    clock = 65535 x frac(0.3 t)."""
     clock = (0.3 * t) % 1.0
     phase = int(clock * 65535.0) & 0x3FFF
     return (n * phase) >> 14

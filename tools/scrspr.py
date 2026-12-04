@@ -7,8 +7,8 @@ work\extract\MAP1H\MAP1.COL (every track palette shares the HUD colours 0..127).
 Writes PNG previews of every sprite, font and picture for inspection; nothing derived
 from the game data is ever committed.
 
-Formats (STARTH.EXE: font loader / text drawing sub_025020, sprite drawing sub_025AF0,
-picture drawing sub_0102B0; the hi-res set is 640x400):
+Formats (as the game reads and draws its fonts, sprites and pictures; the hi-res set is
+640x400):
 
 .SPR  u32 count, u32 pixel bytes, count x 20 bytes (i32 dx, i32 dy, u32 w, u32 h,
       u32 offset into the pixel block), then the pixel block: w*h raw palette indices
@@ -23,11 +23,11 @@ picture drawing sub_0102B0; the hi-res set is 640x400):
 .PKC  a full-screen overlay (640 wide in hi-res): a stream of i32; a negative value skips
       that many pixels (transparent), a positive value is followed by that many palette
       indices. The stream ends with the data.
-.MMP  (per track, MAPnH\MAPn.MMP; loader sub_04CAE4, relocation sub_04CB4C) spatial grid of
+.MMP  (per track, MAPnH\MAPn.MMP) spatial grid of
       256 x 256 cells of 8192 units (32 m), cell = (coordinate + 0x100000) >> 13: 256 row
       offsets (i32, -1 = empty row), each row 256 cell offsets (-1 = empty), offsets from
       the file start; a cell is 5 list offsets (0 = none) + 5 counts. List 3 holds the walls
-      the radar draws (sub_01057C): 28-byte records, i32 x0, z0, x1, z1 at +12. A wall is
+      the radar draws: 28-byte records, i32 x0, z0, x1, z1 at +12. A wall is
       listed in every cell it crosses.
 """
 

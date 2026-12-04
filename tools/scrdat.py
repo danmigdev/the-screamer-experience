@@ -1,6 +1,6 @@
 """Screamer .DAT archive reader.
 
-Archive layout (from STARTH.EXE sub_04C128):
+Archive layout:
     [member data ...][directory: N x 32-byte entries][u32 directory size]
 Directory entry (32 bytes):
     char name[16]   XOR 0x3A, NUL terminated after decoding; empty name ends the list
