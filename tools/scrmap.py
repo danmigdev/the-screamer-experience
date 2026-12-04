@@ -1,4 +1,4 @@
-"""Screamer track layout (.MMP), from STARTH.EXE sub_04CB4C.
+"""Screamer track layout (.MMP): the spatial grid of the track's placed objects.
 
     u32 rows[256]                    file offsets of row tables, -1 = empty
     row:  u32 cells[256]             file offsets of cells, -1 = empty

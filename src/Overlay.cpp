@@ -430,7 +430,7 @@ float HudArt::MaxGlyphWidth(int font) const { return font >= 0 && font < 8 ? max
 
 // ---- Original HUD ------------------------------------------------------------------------
 //
-// STARTH.EXE race screen (sub_023420, instruments sub_02369C, radar 0x023A94): positions are
+// The original's race screen (STARTH.EXE: its instruments and radar): positions are
 // pixels of the hi-res 640x400 screen, which a VGA monitor shows at 4:3 (pixels 1.2 times
 // taller than wide). The layout keeps those proportions at the display height; on wider
 // displays the corner groups stay anchored to their corners. Text colours are palette
@@ -561,7 +561,7 @@ public:
         Image(e, x0, y0, c, 0.0f, 4, 4, false);
     }
 
-    // Game text (sub_025020): proportional glyphs advance width + 2 and are drawn one pixel
+    // Game text, as the game draws it: proportional glyphs advance width + 2 and are drawn one pixel
     // right; after code 1 the pitch is fixed (widest glyph + 2, glyph centred), code 2 ends it.
     // Characters the font lacks are skipped.
     float TextWidth(int font, int colour, const char* s) const
@@ -610,7 +610,7 @@ public:
         }
     }
 
-    // Sprite (sub_025AF0): drawn at (x, y) + its (dx, dy), clipped to the rectangle like the
+    // Sprite, as the game draws it: at (x, y) + its (dx, dy), clipped to the rectangle like the
     // game's sprite clip window (the drop shadow is the clipped quad, offset).
     void SpriteClipped(const char* name, float x, float y, float bevel, float cx0, float cy0, float cx1, float cy1)
     {
@@ -644,7 +644,7 @@ private:
 // "mm:ss:hh" as the race screen prints its clocks (minutes, seconds, hundredths).
 void FormatClock(char* buf, size_t n, float t)
 {
-    // Truncated like the game (sub_04D9F4 chops); the epsilon keeps 43.05 stored as 43.0499
+    // Truncated like the game's clocks (no rounding); the epsilon keeps 43.05 stored as 43.0499
     // at 43:05.
     const long total = std::max(0L, long(std::floor(double(t) * 100.0 + 1e-3)));
     snprintf(buf, n, "%02ld:%02ld:%02ld", std::min(99L, total / 6000), (total / 100) % 60, total % 100);
@@ -708,7 +708,7 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
     main.reserve(8192);
     Painter p(art, shadow, main, float(width), float(height), flat_);
 
-    // Start lights (0x020D38): sprite trunc(t) / 2 of 0..3 (off, one red, two red, green) at
+    // Start lights: sprite trunc(t) / 2 of 0..3 (off, one red, two red, green) at
     // (240, 108), 16 px right of the centre as in the game; the cars go at green (6 s), the
     // lights go at 8 s. With a player / network race (RaceHudInfo) the game's t is the race
     // clock + 6 s (green at GO); otherwise the engine's race starts at once, so green shows for
@@ -752,9 +752,9 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         snprintf(buf, sizeof(buf), "\x01%d", std::clamp(t.gear, 0, 9));
         p.Text(2, 1, buf, 608.0f, 374.0f, kBevelText);
     }
-    // Needle (sub_02392C): pivot (542, 336), 60 long, clock angle rpm / maxrpm * pi - 2;
+    // Rev-counter needle: pivot (542, 336), 60 long, clock angle rpm / maxrpm * pi - 2;
     // three lines from the tip to the pivot and to 1 px either side, in palette colour 0x75.
-    // Eased by sub_022B80 with factor 0x5a of the per-fps table built at 0x015720: each frame
+    // Eased like the game's, with factor 0x5a of its per-frame-rate table: each frame
     // v = target + (v - target) * 0.95 ^ (50 / (fps + 1)), fps = trunc(1 / frame time), about
     // 8 % of the gap left after a second (eased inside the car too: no jump when leaving it).
     if (dt > 0.0f)
@@ -784,7 +784,7 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         segment_ = segment;
         countdown_ = std::max(0.0f, countdown_ - dt);
         if (t.checkpointClock >= 0.0f) countdown_ = t.checkpointClock; // the race's own clock (classic model)
-        // Centred by sub_02E7CC in 320x200 units: x = 2 * ((320 - width / 2) / 2), y = 2 * 16.
+        // Centred as the game centres it, in 320x200 units: x = 2 * ((320 - width / 2) / 2), y = 2 * 16.
         snprintf(buf, sizeof(buf), "%d", int(countdown_));
         const float halfWidth = std::floor(p.TextWidth(6, 2, buf) * 0.5f);
         p.Text(6, 2, buf, 2.0f * std::floor((320.0f - halfWidth) * 0.5f), 32.0f, kBevelBig);
@@ -809,9 +809,9 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         p.Text(3, 2, buf, 16.0f, 112.0f + 32.0f * float(i), kBevelText);
     }
 
-    // Radar (sub_023A94, zoom option 1): window 144x144 at (8, 248) darkened to 75 %, nose up
-    // around (80, 320); 1 pixel = units * 96 / 65536 = 2.67 m. The track's walls (MAPn.MMP,
-    // sub_01057C) in white; without them two walls either side of the racing line.
+    // Radar (zoom option 1): window 144x144 at (8, 248) darkened to 75 %, nose up around
+    // (80, 320); 1 pixel = units * 96 / 65536 = 2.67 m. The track's walls (the walls MAPn.MMP
+    // lists for the radar) in white; without them two walls either side of the racing line.
     // Opponents: sprite 5 at (78, 318) + offset + (dx, dy), player: sprite 4 at (76, 316),
     // clipped to the window (the game's sprite placement, a few pixels right of and below
     // the walls' centre). The game turns the radar with the car's angle; the engine exposes

@@ -31,9 +31,8 @@ export_rally.py): every road-piece polygon knows its placement, so
     Screamer 2 / Rally   road pieces carry the game's ROAD KINDS id (MMP field 15): the entry is
                          that kind with its grips, bumpiness, smoke and sounds;
     Screamer 1           the game's own rule: a road-piece block whose name has 'e' as 4th letter
-                         (STARTH.EXE 0x011E0B reads mesh name[3]; 0x011B50 compares with 'e') is
-                         rough ground (grass physics); the class comes from the material
-                         (tools/hd_materials.py classification) and that rule;
+                         (mesh name[3] == 'e') is rough ground (grass physics); the class comes
+                         from the material (tools/hd_materials.py classification) and that rule;
     every game           scenery floors, ground fill and pieces without a known kind: the class
                          of their material, flagged off-road / derived.
 """

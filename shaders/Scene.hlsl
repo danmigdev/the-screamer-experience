@@ -489,7 +489,7 @@ float4 AtlasTexel(uint base, int2 t)
 
 // ---- Flipbooks: the original's animated scenery textures (tools/flipbook.py) -------------------
 // The original picks the frame of a multi-frame material as frame_count x phase >> 14, phase =
-// the global clock [0x12153C] & 0x3FFF, the clock 65535 x a sawtooth advancing 0.3 per second
+// the game's global animation clock & 0x3FFF, the clock 65535 x a sawtooth advancing 0.3 per second
 // (every animated texture runs through its frames 1.2 times a second). The exporter's table row
 // holds each frame's texBase - frame 0's; ptr = vertex colour RGB: row - texBase / 256 (16 bits),
 // frame count - 1 (8 bits). Returns the texBase of the frame shown now and its sequence index

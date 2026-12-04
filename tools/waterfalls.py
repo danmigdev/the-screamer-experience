@@ -6,11 +6,10 @@ tools/s2/s2_export.py); numpy only.
 
 What the original does (verified in STARTH.EXE, see docs/plans/*_waterfalls.md):
   * a material record holds several texture frames (MLB: frame count, flat colour, frame texel
-    offsets); the span fillers pick one per face as
-        frame = frames * phase >> 14,   texels = record[8 + 4 * frame]
-    (0x0CDBB4, 0x0D5C42, 0x0DCA68);
-  * phase = the placement's word +0x20 >> 2, or for scenery (word -1) the global clock
-    [0x12153C] & 0x3FFF (sub_08ADAC). The clock (sub_01FC38) is 65535 * a sawtooth that
+    offsets); the game's span fillers pick one per face as
+        frame = frames * phase >> 14,   texels = record[8 + 4 * frame];
+  * phase = the placement's word +0x20 >> 2, or for scenery (word -1) the game's global
+    animation clock & 0x3FFF. The clock is 65535 * a sawtooth that
     advances 0.3 per second of smoothed frame time: the low 14 bits wrap 1.2 times a second, so
     every animated scenery texture runs through all its frames in 0.83 s.
   * Screamer 1 MAP2: material 0x730 (type 64, 22 frames of 151 x 151: water flowing down a

@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v11.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v12.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v12.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v13.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v11'
-PROFILES = {RECIPE_ID: ('11', 'realesrgan-x4'), 's1-map1-shadow-cpu-v12': ('12', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v12'
+PROFILES = {RECIPE_ID: ('12', 'realesrgan-x4'), 's1-map1-shadow-cpu-v13': ('13', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -37,6 +37,8 @@ PROFILES = {RECIPE_ID: ('11', 'realesrgan-x4'), 's1-map1-shadow-cpu-v12': ('12',
 # the others, whose outputs are unchanged.
 # v11 / CPU v12: only this file's source changed (constrain_process fits the machine's cores, see affinity_mask); every
 # output unchanged.
+# v12 / CPU v13: only sources changed: the comments and docstrings of nine pinned tools no longer name addresses or
+# routines of the original executables (clean room), and this file's defaults; every output unchanged.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
