@@ -11,6 +11,9 @@ downloads or uses them on your machine.
 | Microsoft DirectX Shader Compiler (`dxc`) | Compiles the shaders at build time; part of the Windows SDK. | Microsoft Windows SDK licence terms. |
 | Python, NumPy, Pillow, SciPy | The tools and the local content generation, installed by the user (versions pinned in `tools/recipes/`). | PSF License; BSD-3-Clause; MIT-CMU (HPND); BSD-3-Clause. |
 | Real-ESRGAN and its models | Optional HD upscaling during the local generation, provisioned by the user (see [docs/REALESRGAN.md](docs/REALESRGAN.md)). | BSD-3-Clause (Real-ESRGAN); see the tool's and the models' own licence files. |
+| PyTorch | Runs Real-ESRGAN and the music tools' models; installed by the user in those tools' own environments. | BSD-3-Clause. |
+| ACE-Step 1.5 and its weights | Optional: `tools/gen_music.py` and `tools/music_style.py` generate new music from text descriptions, in ACE-Step's own environment created by the user; the weights are downloaded from Hugging Face by the tool. | MIT (code and weights); its text encoder Qwen3-Embedding-0.6B: Apache-2.0. |
+| FFmpeg | Optional: `tse.exe --record` sends the frames to an `ffmpeg.exe` the user installed (found on `PATH` or given with `--ffmpeg`); it runs as a separate program. | LGPL-2.1 or later, or GPL, depending on how the user's build was configured. |
 
 Screamer and its data belong to their rights holders. They are not part of this project and never
 distributed by it; each user generates the game-derived content locally from their own copy.
