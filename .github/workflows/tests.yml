@@ -65,16 +65,6 @@ jobs:
       - name: Python dependencies (the versions pinned in tools/recipes)
         run: python -m pip install --disable-pip-version-check numpy==2.5.5 pillow==13.0.0 scipy==1.18.1
 
-      # The NVIDIA Streamline SDK (about 490 MB unpacked) is kept between runs. The key is the download script, which
-      # pins the version and the archive's SHA-256, so a new version downloads again. A pull request can read the cache
-      # that streamline-cache.yml keeps on main; on a miss build.bat downloads and checks it (under a minute). The
-      # release build does not use the cache.
-      - name: Streamline SDK (cached)
-        uses: actions/cache@v6
-        with:
-          path: third_party/streamline
-          key: streamline-${{ runner.os }}-${{ hashFiles('tools/fetch_streamline.ps1') }}
-
       - name: Build the engine
         shell: cmd
         run: build.bat release
