@@ -70,8 +70,8 @@ all fit here.
 ## 3. How we work
 
 - **The board.** Work is tracked as issues on the GitHub Project (Backlog, Ready, In progress,
-  Verification, Done, Frozen), with a roadmap by milestone. Look for *good first issue* and
-  *help wanted*.
+  Verification, Done), grouped by milestone; the frozen games carry the *frozen* label. Look for
+  *good first issue*, *help wanted* and *agent-ready* (section 10).
 - **Claim before you start.** Comment on the issue, so that two people do not do the same work.
 - **Plan first for anything significant.** Add `docs/plans/YYYYMMDD_HHMMSS_short_name.md` with the
   goal, the measured behaviour, the design, the tests and the evidence; keep it updated.
@@ -160,3 +160,24 @@ change, or otherwise have the right to submit it under the project's licence, as
 
 We follow the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md): be welcoming, be patient, assume good
 faith, criticise ideas and not people. Harassment is not tolerated.
+
+## 10. AI-assisted contributions
+
+Using AI coding assistants is welcome: much of this project was built that way. The rules are the
+same for code written by hand or with an assistant, and you are responsible for what you submit.
+
+- **Your agent reads [AGENTS.md](AGENTS.md)** (and Claude Code also reads `CLAUDE.md`, which points
+  to it): the project's rules in a form an assistant can follow. Make sure yours loads it.
+- **Start from `agent-ready` issues.** They carry the goal, the files involved, the acceptance
+  criteria and the tests that must pass, so an agent can work from them directly.
+- **The clean-room rule covers prompts too.** Never give an assistant disassembled or decompiled code,
+  or another project's code (OpenScreamer included), to translate or "rewrite". Give it the
+  behavioural description instead.
+- **No game data in prompts that end up in the repository**, and no values copied from the game's
+  data files into code or tests.
+- **Review before you submit.** Read the diff, run the build and the tests, and check the evidence
+  yourself. The test pipeline is the gate, not a substitute for your own check.
+- **Sign-off is human.** The `Signed-off-by` line is yours: you certify the contribution. Mark the
+  assistant's help with a `Co-Authored-By:` line naming it.
+- **Keep pull requests small**, one issue each. A large AI-generated pull request is hard to review
+  and will be asked to be split.
