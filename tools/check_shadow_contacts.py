@@ -25,8 +25,8 @@ def main():
     args.exe, args.track, args.out = args.exe.resolve(), args.track.resolve(), args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     if os.name == 'nt':
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
-        ctypes.windll.kernel32.SetProcessAffinityMask(ctypes.windll.kernel32.GetCurrentProcess(), 0xF0)
+        # BelowNormal, on cores 4-7 or on the upper cores of a smaller machine (affinity_mask below).
+        limit_cpu()
     with args.track.open('rb') as asset:
         digest = hashlib.file_digest(asset, 'sha256').hexdigest()
     cases = [('race', 130, [], [0, 7]), ('rear', 25, ['--crash-test'], [0, 7]),
@@ -77,6 +77,34 @@ def main():
         (args.out / 'contacts.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         print(json.dumps(row), flush=True)
     return int(bool(failures))
+
+
+def affinity_mask(available, preferred=0xF0):
+    """The cores of the constrained process (bit n = logical core n), chosen from AVAILABLE, the process's current
+    affinity mask: the preferred cores 4-7 it may use; if it may use none of them (a machine with 4 or fewer logical
+    cores), the upper half of the available cores, or all of them when only 1 or 2 are available. The same choice as
+    tools/s1_generate.py affinity_mask."""
+    if available <= 0:
+        raise ValueError('No CPU core is available to this process')
+    if available & preferred:
+        return available & preferred
+    cores = [bit for bit in range(available.bit_length()) if available >> bit & 1]
+    return available if len(cores) <= 2 else sum(1 << bit for bit in cores[len(cores)//2:])
+
+
+def limit_cpu():
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    kernel.GetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+    kernel.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    handle = kernel.GetCurrentProcess()
+    available, system = ctypes.c_size_t(), ctypes.c_size_t()
+    if not kernel.SetPriorityClass(handle, 0x4000) or not kernel.GetProcessAffinityMask(
+            handle, ctypes.byref(available), ctypes.byref(system)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not kernel.SetProcessAffinityMask(handle, affinity_mask(available.value)):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 if __name__ == '__main__':

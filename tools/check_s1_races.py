@@ -16,14 +16,33 @@ def wall_counts(text):
     return tuple(map(int, matches[-1]))
 
 
+def affinity_mask(available, preferred=0xF0):
+    """The cores of the constrained process (bit n = logical core n), chosen from AVAILABLE, the process's current
+    affinity mask: the preferred cores 4-7 it may use; if it may use none of them (a machine with 4 or fewer logical
+    cores), the upper half of the available cores, or all of them when only 1 or 2 are available. The same choice as
+    tools/s1_generate.py affinity_mask."""
+    if available <= 0:
+        raise ValueError('No CPU core is available to this process')
+    if available & preferred:
+        return available & preferred
+    cores = [bit for bit in range(available.bit_length()) if available >> bit & 1]
+    return available if len(cores) <= 2 else sum(1 << bit for bit in cores[len(cores)//2:])
+
+
 def limit_cpu():
     if os.name == 'nt':
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         kernel.GetCurrentProcess.restype = ctypes.c_void_p
         kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        kernel.GetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                                                  ctypes.POINTER(ctypes.c_size_t)]
         kernel.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
         handle = kernel.GetCurrentProcess()
-        if not kernel.SetPriorityClass(handle, 0x4000) or not kernel.SetProcessAffinityMask(handle, 0xF0):
+        available, system = ctypes.c_size_t(), ctypes.c_size_t()
+        if not kernel.SetPriorityClass(handle, 0x4000) or not kernel.GetProcessAffinityMask(
+                handle, ctypes.byref(available), ctypes.byref(system)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not kernel.SetProcessAffinityMask(handle, affinity_mask(available.value)):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
