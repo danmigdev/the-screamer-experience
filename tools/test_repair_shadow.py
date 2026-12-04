@@ -247,21 +247,44 @@ class ShadowRepairTests(unittest.TestCase):
                     self.assertFalse(repair.repair(target, pivots=PIVOTS, windows=NO_WINDOWS))
                     self.assertEqual(target.read_bytes(), patched)
 
-    def test_current_geometry_still_repairs_a_later_hd_pack(self):
+    def test_current_geometry_and_its_hd_pair_are_left_unchanged(self):
+        # The repair changes geometry only: a car at a current revision, in place or to another file, and an HD pair next
+        # to it (invented bytes) are not rewritten, and no HD pair is written for another file.
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'current.scrm'
-            fixture(path)
-            data = bytearray(path.read_bytes())
-            struct.pack_into('<f', data, 60 + 60, repair.REVISION)
-            path.write_bytes(data)
-            keys = {(0, 9 | (5 << 16))}  # invented; the HD repair is mocked
-            def prepared(parts, target, vertices, indices, atlas):
-                return atlas, keys, np.empty(0, dtype=np.int64)
-            with mock.patch.object(repair, 'prepare_bonnet_atlas', side_effect=prepared), mock.patch(
-                    'shadow_bonnet_texture.repair_hd_sidecars', return_value={'status': 'repaired'}) as hd:
-                self.assertTrue(repair.repair(path, pivots=PIVOTS, windows=NO_WINDOWS))
-                hd.assert_called_once_with(path, path, keys, allow_inplace=True)
-            self.assertEqual(path.read_bytes(), data)
+            root = Path(directory)
+            for revision in repair.CURRENT_REVISIONS:
+                with self.subTest(revision=revision):
+                    path = root / 'current.scrm'
+                    fixture(path)
+                    data = bytearray(path.read_bytes())
+                    struct.pack_into('<f', data, 60 + 60, revision)
+                    path.write_bytes(data)
+                    pair = {root / 'current_hd.png': b'invented image', root / 'current_hd.bin': b'invented table'}
+                    for name, content in pair.items():
+                        name.write_bytes(content)
+                    self.assertFalse(repair.repair(path, pivots=PIVOTS, windows=NO_WINDOWS))
+                    self.assertFalse(repair.repair(path, root / 'other.scrm', pivots=PIVOTS, windows=NO_WINDOWS))
+                    self.assertEqual(path.read_bytes(), data)
+                    for name, content in pair.items():
+                        self.assertEqual(name.read_bytes(), content)
+                    self.assertEqual(sorted(p.name for p in root.iterdir()),
+                                     ['current.scrm', 'current_hd.bin', 'current_hd.png'])
+
+    def test_repair_to_another_file_writes_only_that_file(self):
+        # An HD pair next to the source belongs to it: the repaired copy is written alone, the pair is not copied.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'original.scrm'
+            _, _, _, tail = fixture(source)
+            pair = {root / 'original_hd.png': b'invented image', root / 'original_hd.bin': b'invented table'}
+            for name, content in pair.items():
+                name.write_bytes(content)
+            self.assertTrue(repair.repair(source, root / 'repaired.scrm', pivots=PIVOTS, windows=NO_WINDOWS))
+            self.assertEqual(read_mesh(root / 'repaired.scrm')[3], tail)
+            for name, content in pair.items():
+                self.assertEqual(name.read_bytes(), content)
+            self.assertEqual(sorted(p.name for p in root.iterdir()),
+                             ['original.scrm', 'original_hd.bin', 'original_hd.png', 'repaired.scrm'])
 
     def test_bundle_failure_restores_all_previous_files(self):
         with tempfile.TemporaryDirectory() as directory:

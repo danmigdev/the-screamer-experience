@@ -30,7 +30,7 @@ worked example, reuse the generic pieces, and write a new adapter for your car.
 | `tools/shadow_mesh.py` | Polygon clipping, alpha cut-outs to geometry, seam conforming, panel thickness, wheel clearance profiles, wheel openings, round hubs | Generic primitives |
 | `tools/repair_shadow.py` | Shadow body reconstruction: wheelhouses, panel and glass thickness, window trim, round wheels; repair revision; transactional writes | Shadow only: the pattern to follow |
 | `tools/shadow_glazing.py` | Restores the Shadow's windows as transparent panes | Shadow only |
-| `tools/shadow_bonnet.py`, `tools/shadow_bonnet_texture.py` | The Shadow's bonnet panels and texture correction | Shadow only |
+| `tools/shadow_bonnet.py` | The Shadow's bonnet panels over its front wheels, mapped with the original texture | Shadow only |
 | `tools/cockpit3d.py` | Builds every car's cockpit sidecar (`SCKP`): dashboard, cabin lining, seats, wheel, hands, driver, needles, wipers, interior mirror | Generic; selects the Shadow's interior builder for that car only |
 | `tools/dash3d.py` | The generic 3D dashboards, modelled after each car's original cockpit picture | Generic |
 | `tools/shadow_interior.py` | The Shadow's own 3D interior (dashboard, instrument pod, console, seats, mirror) | Shadow only: the pattern to follow |
@@ -111,8 +111,9 @@ Write a body adapter for this car, guarded by its identity, that runs from the e
   all behave like clear-coated paint.
 - Record a repair revision in the body part (as `repair_shadow.REVISION` does), refuse unknown or
   stale revisions, and write transactionally: unrelated parts, the atlas and trailing chunks stay
-  byte-identical (see `repair_shadow.install_files`). The HD sidecars must receive the same repair
-  or be regenerated after it: the repair runs before HD generation, never on a generated HD pack.
+  byte-identical (see `repair_shadow.install_files`). Keep the original artwork: the repair changes
+  geometry and mapping, not the texture atlas, so the HD pack generated from the export after it
+  upscales the original textures like every other car's.
 
 ### 5. Keep animation and collisions coherent
 

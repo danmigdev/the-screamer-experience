@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '15'), (generation.CPU_RECIPE_PATH, '16')):
+        for path, version in ((generation.RECIPE_PATH, '16'), (generation.CPU_RECIPE_PATH, '17')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,19 +351,41 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The general-comments revisions (v14 / CPU v15) differ from the current ones only by the source hashes of the six
-        # tools in which the Shadow's remaining per-car values are found by rules or read from the user's files instead of
-        # written in the code (the wheel-arch backing by its model's body flag, the windows from its own model's
-        # reflection faces, the bonnet panels over its own front tyres, the name on its dials from the user's
+        # The Shadow-values revisions (v15 / CPU v16) differ from the current ones by the bonnet's original texture: the
+        # source hashes of tools/repair_shadow.py, which no longer paints over the artwork of the bonnet's texture, and of
+        # tools/s1_generate.py (its defaults), and tools/shadow_bonnet_texture.py, removed, is no longer pinned. The
+        # bonnet's texels and what is made from them change. Kept unchanged, no longer selectable.
+        bonnet, removed = {'repair_shadow.py', 's1_generate.py'}, {'shadow_bonnet_texture.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v15.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v16.json')):
+            with self.subTest(shadow_values_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(new['tools']), set(old['tools']) - removed)
+                self.assertEqual(set(old['tools']) - set(new['tools']), removed)
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, bonnet)
+                for tool in removed:
+                    self.assertFalse((generation.TOOLS/tool).exists())
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in bonnet | removed:
+                        recipe['tools'].pop(tool, None)
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The general-comments revisions (v14 / CPU v15) differ from the Shadow-values ones only by the source hashes of
+        # the six tools in which the Shadow's remaining per-car values are found by rules or read from the user's files
+        # instead of written in the code (the wheel-arch backing by its model's body flag, the windows from its own
+        # model's reflection faces, the bonnet panels over its own front tyres, the name on its dials from the user's
         # CARDAT.TXT), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer
         # selectable.
         values = {'cockpit3d.py', 'export_track.py', 'repair_shadow.py', 'shadow_bonnet.py', 'shadow_glazing.py',
                   'shadow_interior.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v14.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v15.json')):
+        for valued, name in (('s1_map1_realesrgan_v15.json', 's1_map1_realesrgan_v14.json'),
+                             ('s1_map1_cpu_v16.json', 's1_map1_cpu_v15.json')):
             with self.subTest(general_comments_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
-                new = json.loads(path.read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/valued).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, values)

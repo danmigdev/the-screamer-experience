@@ -1,6 +1,7 @@
-"""Synthetic regressions for the paired black bonnet breaks; no original game data. The car, its front tyres, its bonnet
-panels and their mapping are invented; the tile's frame and the repaired region are the texture repair's own
-(tools/shadow_bonnet_texture.py), read from that module."""
+"""Synthetic regressions for the Shadow's bonnet panels (the paired dark breaks over the front wheels); no original game
+data. The car, its front tyres, its bonnet panels, their mapping, the texture tile and the dark mark painted on it are
+invented. The rebuild covers the exposed liners with the panel's own mapped skin and keeps the texture as it is: the
+painted mark stays where the panel's mapping puts it."""
 from pathlib import Path
 import struct
 import sys
@@ -10,16 +11,20 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import repair_shadow as repair
-import shadow_bonnet_texture as texture
 from scrm_io import VERTEX_DTYPE
 from shadow_bonnet import bonnet_reference, restore_bonnet_paint
 from shadow_mesh import MATTE_TAG
 from test_repair_shadow import NO_WINDOWS, PIVOTS, fixture, read_mesh
 
-SIZE = texture.BONNET_SIZE
-W, H = (SIZE & 65535) + 1, (SIZE >> 16) + 1
-MASK = texture.repair_mask(W, H)
-ROWS, COLUMNS = np.nonzero(MASK)
+# An invented texture tile (texels) and a dark mark painted on it (its rows and columns, end excluded): artwork the
+# bonnet panels show and the rebuild keeps.
+W, H = 48, 24
+SIZE = (W - 1) | ((H - 1) << 16)
+MARK_ROWS, MARK_COLUMNS = (8, 13), (30, 37)
+_yy, _xx = np.mgrid[:H, :W]
+DARK = (_yy >= MARK_ROWS[0]) & (_yy < MARK_ROWS[1]) & (_xx >= MARK_COLUMNS[0]) & (_xx < MARK_COLUMNS[1])
+ROWS, COLUMNS = np.nonzero(DARK)
+PAINT, MARK = (205, 28, 36), (18, 12, 9)  # invented colours
 # An invented car (metres, +x = left, -z = forward): the front tyres' tread centre (|x|, z), the bonnet panel over it
 # and a pair of exposed dark liners on the panel (|x| from, to, z from, to), and the panel's height.
 TREAD = (.80, -2.35)
@@ -32,7 +37,7 @@ def height(x, z):
 
 
 # The panel's spatial mapping in texels (both sides mirrored): its |x| spans the columns from a little before the
-# repaired region to the tile's edge, its z the rows from the top to a little below the region.
+# mark to the tile's edge, its z the rows from the top to a little below the mark.
 U_LOW, U_HIGH = max(0., COLUMNS.min() - 4.), W - .5
 V_LOW, V_HIGH = .5, min(H - .5, ROWS.max() + 4.)
 U_A = (U_HIGH - U_LOW) / (PANEL[1] - PANEL[0])
@@ -45,10 +50,8 @@ def texels(x, z):
     return U_A * x + U_B, V_A * z + V_B
 
 
-# A dark stripe in the middle of the repaired region, and the point of the panel that shows it.
+# The point of the panel that shows the middle of the mark.
 CENTRE_ROW, CENTRE_COLUMN = int(round(ROWS.mean())), int(round(COLUMNS.mean()))
-_yy, _xx = np.mgrid[:H, :W]
-DARK = MASK & (np.abs(_yy - CENTRE_ROW) <= 1) & (np.abs(_xx - CENTRE_COLUMN) <= 2)
 STRIPE = ((CENTRE_COLUMN + .5 - U_B) / U_A, (CENTRE_ROW + .5 - V_B) / V_A)
 LINER_MIDDLE = ((LINER[0] + LINER[1]) / 2, (LINER[2] + LINER[3]) / 2)
 
@@ -60,8 +63,8 @@ def treads():
 def surfaces():
     atlas = np.zeros((H * 256, 4), dtype=np.uint8)
     tile = np.zeros((H, W, 4), dtype=np.uint8)
-    tile[:] = (231, 16, 16, 255)
-    tile[DARK] = (12, 8, 4, 255)
+    tile[:] = (*PAINT, 255)
+    tile[DARK] = (*MARK, 255)
     atlas[np.arange(H)[:, None] * 256 + np.arange(W)] = tile
     faces = []
     for side in (-1, 1):
@@ -117,7 +120,8 @@ def hit(faces, atlas, x, z):
 
 
 def with_front_tyres(faces):
-    """The car's parts and buffers: the body (FACES, revision 2) and two front tyre parts whose treads are at TREAD."""
+    """The car's parts and buffers: the body (FACES, revision 2), two front tyre parts whose treads are at TREAD and a
+    hub disc at each of the invented PIVOTS (the car's identity)."""
     tyres = np.zeros(6, dtype=VERTEX_DTYPE)
     tyres['pos'][:, 0] = [-.2, .2, 0., -.2, .2, 0.]
     vertices = np.concatenate((faces.reshape(-1), tyres))
@@ -126,7 +130,17 @@ def with_front_tyres(faces):
     parts = [[b'auto00', 0, body, 1, 0, 0., 0., 0., -2.]]
     for k, side in enumerate((-1, 1)):
         parts.append([b'auto00_f', body + 3 * k, 3, 2, 0, side * TREAD[0], .35, TREAD[1], .35])
+    for x, y, z in PIVOTS.values():
+        parts.append([b'auto00_h', body, 3, 3, 0, x / 256, y / 256, z / 256, .3])
     return parts, vertices, indices
+
+
+def write_scrm(path, parts, vertices, indices, atlas, tail=b'SURFtest'):
+    """An SCRM v5 file of the given parts and buffers, the atlas (256 texels wide) and trailing data."""
+    header = struct.pack('<4s8I6f', b'SCRM', 5, len(vertices), len(indices), len(parts), 256, len(atlas) // 256,
+                         0, 0, 0., 0., 0., 0., 0., 0.)
+    path.write_bytes(header + b''.join(repair.PART.pack(*p) for p in parts) + vertices.tobytes() + indices.tobytes()
+                     + atlas.tobytes() + tail)
 
 
 class BonnetTests(unittest.TestCase):
@@ -134,38 +148,55 @@ class BonnetTests(unittest.TestCase):
     def setUpClass(cls):
         cls.original, cls.atlas = surfaces()
         cls.atlas_before = cls.atlas.copy()
-        cls.fixed_atlas, cls.allowed_texels = texture.clean_atlas(cls.atlas, {(0, SIZE)})
-        cls.fixed = restore_bonnet_paint(cls.original, cls.fixed_atlas, treads())
+        cls.fixed = restore_bonnet_paint(cls.original, cls.atlas, treads())
 
-    def test_fixture_shows_the_stripe_and_the_liners(self):
+    def test_fixture_shows_the_mark_and_the_liners(self):
         self.assertTrue(DARK.any())
         for side in (-1, 1):
             for x, z in (STRIPE, LINER_MIDDLE):
                 self.assertTrue(PANEL[0] < x < PANEL[1] and PANEL[2] < z < PANEL[3])
                 self.assertLess(int(hit(self.original, self.atlas, side * x, z)[1].max()), 60)
+            # The liner lies over plain paint of the tile, away from the mark.
+            u, v = texels(*LINER_MIDDLE)
+            self.assertFalse(DARK[int(v), int(u)])
 
-    def test_both_texture_stripes_and_exposed_liners_become_paint(self):
+    def test_exposed_liners_become_paint_and_the_painted_mark_stays(self):
         for side in (-1, 1):
-            for x, z in (STRIPE, LINER_MIDDLE):
-                old_y, old = hit(self.original, self.atlas, side * x, z)
-                new_y, new = hit(self.fixed, self.fixed_atlas, side * x, z)
-                self.assertLess(int(old.max()), 60)
-                self.assertGreater(int(new[0]), 180)
-                self.assertLess(int(new[1]), 60)
-                self.assertAlmostEqual(old_y, new_y, places=5)
+            old_y, old = hit(self.original, self.atlas, side * LINER_MIDDLE[0], LINER_MIDDLE[1])
+            new_y, new = hit(self.fixed, self.atlas, side * LINER_MIDDLE[0], LINER_MIDDLE[1])
+            self.assertLess(int(old.max()), 60)
+            np.testing.assert_array_equal(new, PAINT)
+            self.assertAlmostEqual(old_y, new_y, places=5)
+            old_y, old = hit(self.original, self.atlas, side * STRIPE[0], STRIPE[1])
+            new_y, new = hit(self.fixed, self.atlas, side * STRIPE[0], STRIPE[1])
+            np.testing.assert_array_equal(old, MARK)
+            np.testing.assert_array_equal(new, MARK)
+            self.assertAlmostEqual(old_y, new_y, places=5)
 
-    def test_paint_blend_does_not_create_a_new_dark_outline(self):
+    def test_rebuilt_panels_show_the_original_texture_everywhere(self):
+        # At the centre of every texel the panel covers (inset from its edges), the rebuilt surface shows that texel of
+        # the unchanged tile: paint around the mark, the mark itself, no outline and no blend.
+        shown = set()
         for side in (-1, 1):
-            for x in np.linspace(PANEL[0] + .05, PANEL[1] - .03, 9):
-                for z in np.linspace(PANEL[2] + .05, PANEL[3] - .05, 5):
-                    _, color = hit(self.fixed, self.fixed_atlas, side * x, z)
-                    self.assertGreater(int(color[0]), 180, (side, x, z, color))
+            for column in range(W):
+                x = (column + .5 - U_B) / U_A
+                if not PANEL[0] + .02 < x < PANEL[1] - .02:
+                    continue
+                for row in range(H):
+                    z = (row + .5 - V_B) / V_A
+                    if not PANEL[2] + .02 < z < PANEL[3] - .02:
+                        continue
+                    _, color = hit(self.fixed, self.atlas, side * x, z)
+                    expected = MARK if DARK[row, column] else PAINT
+                    np.testing.assert_array_equal(color, expected, (side, row, column))
+                    shown.add(DARK[row, column])
+        self.assertEqual(shown, {False, True})
 
     def test_unrelated_surface_and_atlas_are_unchanged(self):
         np.testing.assert_array_equal(self.atlas, self.atlas_before)
         for side in (-1, 1):
             old = hit(self.original, self.atlas, side * (PANEL[0] + .02), PANEL[2] + .02)
-            new = hit(self.fixed, self.fixed_atlas, side * (PANEL[0] + .02), PANEL[2] + .02)
+            new = hit(self.fixed, self.atlas, side * (PANEL[0] + .02), PANEL[2] + .02)
             self.assertAlmostEqual(old[0], new[0], places=5)
             np.testing.assert_array_equal(old[1], new[1])
 
@@ -231,16 +262,26 @@ class BonnetTests(unittest.TestCase):
         self.assertEqual(int(reference[0]['tex_base']), 4096)
         self.assertEqual(int(bonnet_reference(self.original, 1, TREAD)[0]['tex_base']), 0)
 
-    def test_texture_cleanup_rejects_non_shadow_material_alias(self):
+    def test_repair_rebuilds_the_panels_and_keeps_the_atlas(self):
+        # The whole repair on an invented car written as an SCRM: the bonnet panels over its own front tyres are
+        # rebuilt (the liners covered by paint) and the atlas, the painted mark included, is written byte for byte.
         parts, vertices, indices = with_front_tyres(self.original)
-        parts.append([b'other', 0, 3, 1, 1, 0., 0., 0., 0.])
-        with self.assertRaisesRegex(ValueError, 'shared with another surface'):
-            repair.prepare_bonnet_atlas(parts, 0, vertices, indices, self.atlas)
-        np.testing.assert_array_equal(self.atlas, self.atlas_before)
-        # The car's own front tyres find its panels: the same atlas is cleaned without the alias.
-        cleaned, keys, _ = repair.prepare_bonnet_atlas(parts[:-1], 0, vertices, indices, self.atlas)
-        self.assertEqual(keys, {(0, SIZE)})
-        np.testing.assert_array_equal(cleaned, self.fixed_atlas)
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / 'car.scrm', Path(directory) / 'repaired.scrm'
+            write_scrm(source, parts, vertices, indices, self.atlas)
+            original = source.read_bytes()
+            self.assertTrue(repair.repair(source, output, pivots=PIVOTS, windows=NO_WINDOWS))
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ['car.scrm', 'repaired.scrm'])
+            new_parts, new_vertices, new_indices, rest = read_mesh(output)
+            self.assertEqual(rest, self.atlas.tobytes() + b'SURFtest')
+            body = new_parts[0]
+            self.assertEqual(body[8], repair.REVISION)
+            faces = new_vertices[new_indices[body[1]:body[1] + body[2]]].reshape(-1, 3)
+            for side in (-1, 1):
+                np.testing.assert_array_equal(hit(faces, self.atlas, side * LINER_MIDDLE[0], LINER_MIDDLE[1])[1], PAINT)
+                np.testing.assert_array_equal(hit(faces, self.atlas, side * STRIPE[0], STRIPE[1])[1], MARK)
+            self.assertFalse(repair.repair(output, pivots=PIVOTS, windows=NO_WINDOWS))
 
     def test_revision_two_upgrade_does_not_rebuild_wheels(self):
         with tempfile.TemporaryDirectory() as directory:
