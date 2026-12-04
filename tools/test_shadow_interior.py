@@ -207,6 +207,56 @@ class InteriorTests(unittest.TestCase):
         self.assertGreater(np.unique(image.reshape(-1,4),axis=0).shape[0],10)
         np.testing.assert_array_equal(image,dial_texture(350,'km/h',7))
 
+    def test_dial_carries_the_name_read_from_the_users_files_or_none(self):
+        plain=dial_texture(350,'km/h',7)
+        named=dial_texture(350,'km/h',7,name='VORTEX')
+        np.testing.assert_array_equal(plain,dial_texture(350,'km/h',7,name=None))
+        np.testing.assert_array_equal(plain,dial_texture(350,'km/h',7,name=''))
+        changed=np.any(named!=plain,axis=2)
+        self.assertTrue(changed.any())
+        rows=np.nonzero(changed.any(axis=1))[0]
+        self.assertGreater(rows.min(),178)
+        self.assertLess(rows.max(),200)
+        self.assertFalse(np.array_equal(named,dial_texture(350,'km/h',7,name='ZEPHYR')))
+        # The cockpit's dials take the car's title (cockpit3d.model_title) when it has one.
+        ck=cockpit();ck.car.title='VORTEX'
+        titled=ShadowInterior(ck).build()
+        self.assertEqual(len(titled.ck.atlas.images),len(self.ck.atlas.images))
+        differing=[i for i,(a,b) in enumerate(zip(titled.ck.atlas.images,self.ck.atlas.images)) if not np.array_equal(a,b)]
+        self.assertEqual(len(differing),2*len(titled.dials))  # every dial face, lit and unlit
+
+    def test_car_title_is_read_from_the_users_cardat(self):
+        def cardat(text,raw=None):
+            directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
+            (Path(directory.name)/'LOCAL').mkdir()
+            (Path(directory.name)/'LOCAL'/'CARDAT.TXT').write_bytes(raw if raw is not None else text.encode('ascii'))
+            return directory.name
+        def car(name,manual=0,speed=280,grip=3,accel=2,bonus=0):
+            return '%s\r\n%d\r\n%d\r\n%d\r\n%d\r\n%d\r\n'%(name,manual,speed,grip,accel,bonus)
+        roster=('* invented roster\r\n\r\n'+car('  VORTEX \t')+car('VORTEX',1)+'*\tcomment\r\n'+car('ZEPHYR')
+                +car('ZEPHYR',1)+car('NOVA 9')+car('NOVA 9',1))
+        extract=cardat(roster)
+        # Each model is listed as an automatic then a manual: model nn's first entry is entry 2 * nn.
+        self.assertEqual(c3.model_title(extract,'auto00'),'VORTEX')
+        self.assertEqual(c3.model_title(extract,'AUTO01'),'ZEPHYR')
+        self.assertEqual(c3.model_title(extract,'auto02'),'NOVA 9')
+        self.assertIsNone(c3.model_title(extract,'auto03'))
+        for name in ('track','auto00_fl','auto0','../auto00'):
+            self.assertIsNone(c3.model_title(extract,name))
+        self.assertIsNone(c3.model_title(cardat('',b''),'auto00'))
+        self.assertIsNone(c3.model_title(str(Path(extract)/'missing'),'auto00'))
+        # A malformed group ends the list (the engine's reader); a numeric name is not a name.
+        self.assertIsNone(c3.model_title(cardat(car('VORTEX',speed=0)+car('VORTEX',1)),'auto00'))
+        self.assertEqual(c3.model_title(cardat(car('VORTEX')+car('VORTEX',grip=7)+car('ZEPHYR')),'auto00'),'VORTEX')
+        self.assertIsNone(c3.model_title(cardat(car('VORTEX')+car('VORTEX',grip=7)+car('ZEPHYR')),'auto01'))
+        self.assertIsNone(c3.model_title(cardat(car('4711')+car('4711',1)),'auto00'))
+        # A name the dial's font cannot draw as ASCII gives no name.
+        self.assertIsNone(c3.model_title(cardat('',car('V\xd6RTEX').encode('latin-1')+car('X',1).encode()),'auto00'))
+        scrm={'parts':[{'name':'auto00','kind':1,'owner':0,'start':0,'count':0,'offset':(0.,0.,0.)}],
+              'v':np.zeros(0,c3.VERTEX),'idx':np.zeros(0,np.int64),'atlas':np.zeros((1,256,4),np.uint8)}
+        self.assertEqual(c3.Car(scrm,0,None,c3.model_title(extract,'auto00')).title,'VORTEX')
+        self.assertIsNone(c3.Car(scrm,0).title)
+
     def test_night_backlight_covers_controls_and_aux_needles_not_whole_panels(self):
         self.assertEqual(len(self.kit.info['backlit_controls']),13)
         self.assertIn('radio',self.kit.info['backlit_controls'])

@@ -13,7 +13,7 @@ import cockpit3d as c3
 import repair_shadow as repair
 import shadow_mirrors as mirrors
 import add_shadow_mirrors as upgrade
-from test_repair_shadow import PIVOTS,RALLY_PIVOTS,fixture,read_mesh
+from test_repair_shadow import NO_WINDOWS,PIVOTS,RALLY_PIVOTS,fixture,read_mesh
 from test_shadow_interior import cockpit
 
 
@@ -135,7 +135,7 @@ class MirrorTests(unittest.TestCase):
             self.assertEqual(tail,old_tail)
             added=v[len(old_v):]
             self.assertTrue(np.all(added['pattern']>>29==6))
-            self.assertFalse(repair.repair(target,pivots=PIVOTS))
+            self.assertFalse(repair.repair(target,pivots=PIVOTS,windows=NO_WINDOWS))
             self.assertEqual(upgrade.add_mirrors(target,root/'unused.scrm',cp,PIVOTS)['status'],'already-present')
             self.assertFalse((root/'unused.scrm').exists())
 

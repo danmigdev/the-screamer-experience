@@ -7,7 +7,9 @@ Shadow-only bonnet texture correction. Unrelated atlas texels, alpha, racing lin
 and trailing data remain unchanged; existing HD sidecars receive the same repair.
 The car is identified by its own model in the user's extraction (is_shadow: its
 wheels at the pivots of the member AUTO00.3DX of the track's graphics archive),
-never by its name alone, which other games' exports reuse.
+never by its name alone, which other games' exports reuse; its windows are that
+model's reflection faces (source_windows), and its bonnet panels are found over
+its own front wheels (front_treads).
 """
 
 import argparse
@@ -112,6 +114,31 @@ def source_pivots(extract, track):
     return scr3d.wheel_pivots(scr3d.parse_object(path.read_bytes()))
 
 
+def source_windows(extract, track):
+    """The windows (shadow_glazing.Windows) of the Shadow's own model in the user's extraction: the reflection faces of
+    the member AUTO00.3DX, by the material table <track>.MLB of the same graphics archive (shadow_glazing.model_windows).
+    A missing or unreadable member fails loudly."""
+    from shadow_glazing import model_windows
+    folder = Path(extract) / (track + 'H')
+    return model_windows(scr3d.parse_object((folder / 'AUTO00.3DX').read_bytes()),
+                         (folder / (track + '.MLB')).read_bytes())
+
+
+def front_treads(parts, vertices, indices, owner):
+    """{side: (x, z)}: the tread centres of the car's front tyres (the tyre parts, kind 2, ahead of the centre: z < 0),
+    side -1 or 1 by the sign of x: the part's position plus the middle of its own tyre across the car. The bonnet panels
+    are found over them (shadow_bonnet.bonnet_reference)."""
+    treads = {}
+    for part in parts:
+        if part[3] != 2 or part[4] != owner or not part[2] or part[7] >= 0:
+            continue
+        x = vertices[indices[part[1]:part[1] + part[2]]]['pos'][:, 0].astype(np.float64)
+        centre = part[5] + (x.min() + x.max()) * .5
+        if centre:
+            treads[1 if centre > 0 else -1] = (float(centre), float(part[7]))
+    return treads
+
+
 def _corner(point):
     return point[0] > 0, point[1], point[2]
 
@@ -153,16 +180,18 @@ def normalise_reconstructed_normals(triangles):
     return result
 
 
-def close_shadow(parts, target, vertices, indices, atlas=None):
+def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
+    """WINDOWS: the windows of the Shadow's model in the user's files (source_windows)."""
     body = parts[target]
     owner = body[4]
     raw = indices[body[1]:body[1] + body[2]].reshape(-1, 3)
     from shadow_bonnet import restore_bonnet_paint
     from shadow_glazing import restore_glazing
+    treads = front_treads(parts, vertices, indices, owner)
     if body[8] in (-2.0, -4.0):
-        surface, _ = restore_glazing(vertices[raw].copy())
+        surface, _ = restore_glazing(vertices[raw].copy(), windows)
         if body[8] == -2.0:
-            surface = restore_bonnet_paint(surface, atlas)
+            surface = restore_bonnet_paint(surface, atlas, treads)
         painted = surface.ravel()
         body[1:3] = [len(indices), len(painted)]
         body[8] = REVISION
@@ -187,7 +216,7 @@ def close_shadow(parts, target, vertices, indices, atlas=None):
     p = triangles['pos']
     area2 = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
     triangles = triangles[area2 >= 1e-9]
-    triangles, _ = restore_glazing(triangles)
+    triangles, _ = restore_glazing(triangles, windows)
     cutout = (triangles['pattern'][:, 0] & 255) == 6
     fenders = set(int(t['tex_base'][0]) for t in triangles[cutout] if t['pos'][:, 1].min() < .30)
     outer = []
@@ -233,7 +262,7 @@ def close_shadow(parts, target, vertices, indices, atlas=None):
                           smooth=False, inside_color=INNER_SKIN_COLOR)
     reconstructed = conform_seams(np.concatenate((body_panels, glazing, *liners)))
     reconstructed = normalise_reconstructed_normals(reconstructed)
-    reconstructed = restore_bonnet_paint(reconstructed, atlas).ravel()
+    reconstructed = restore_bonnet_paint(reconstructed, atlas, treads).ravel()
     nv, ni = len(vertices), len(indices)
     new_vertices, new_indices = [], []
 
@@ -271,7 +300,7 @@ def close_shadow(parts, target, vertices, indices, atlas=None):
     return new_vertices, new_indices
 
 
-def cached_reconstruction(parts, target, vertices, indices, atlas, cache):
+def cached_reconstruction(parts, target, vertices, indices, atlas, cache, *, windows):
     """Reuse identical car inputs within one batch; never key geometry by object id()."""
     owner = parts[target][4]
     selected = [target]
@@ -279,6 +308,10 @@ def cached_reconstruction(parts, target, vertices, indices, atlas, cache):
         selected += [i for i, p in enumerate(parts) if p[4] == owner and p[3] in (2, 3) and p[2]]
     key = hashlib.sha256(struct.pack('<fI', REVISION, len(selected)))
     key.update(atlas)
+    key.update(np.ascontiguousarray(windows.patches, dtype='<f8').tobytes())
+    key.update(struct.pack('<I%dI' % len(windows.sizes), len(windows.sizes), *windows.sizes))
+    # The bonnet panels are found over the front tyres, which a reused body keeps: key them too.
+    key.update(repr(sorted(front_treads(parts, vertices, indices, owner).items())).encode())
     for i in selected:
         part = parts[i]
         key.update(PART.pack(part[0], 0, *part[2:]))
@@ -294,7 +327,7 @@ def cached_reconstruction(parts, target, vertices, indices, atlas, cache):
             parts[i][1:3] = [ni + start, count]
             parts[i][5:9] = offset
         return more_v, [block + nv for block in relative_i]
-    more_v, more_i = close_shadow(parts, target, vertices, indices, atlas)
+    more_v, more_i = close_shadow(parts, target, vertices, indices, atlas, windows=windows)
     if more_v:
         updates = [(parts[i][1] - ni, parts[i][2], parts[i][5:9].copy()) for i in selected]
         for block in more_v:
@@ -309,7 +342,8 @@ def prepare_bonnet_atlas(parts, target, vertices, indices, atlas):
     from shadow_bonnet_texture import clean_atlas
     body = parts[target]
     faces = vertices[indices[body[1]:body[1] + body[2]]].reshape(-1, 3)
-    refs = [bonnet_reference(faces, side) for side in (-1, 1)]
+    treads = front_treads(parts, vertices, indices, body[4])
+    refs = [bonnet_reference(faces, side, treads.get(side)) for side in (-1, 1)]
     if any(ref is None for ref in refs):
         return atlas, set(), np.empty(0, dtype=np.int64)
     keys = {(int(ref[0]['tex_base']), int(ref[0]['tex_size'])) for ref in refs}
@@ -370,9 +404,10 @@ def install_files(staged):
             source.unlink(missing_ok=True)
 
 
-def repair(path, output=None, *, pivots, cache=None):
+def repair(path, output=None, *, pivots, windows, cache=None):
     """Upgrade an SCRM and existing HD sidecars. Stage a bundle before replacing files. PIVOTS identify the Shadow: the
-    wheel pivots of its model in the user's files (source_pivots); any other car is left unchanged."""
+    wheel pivots of its model in the user's files (source_pivots); any other car is left unchanged. WINDOWS are the
+    windows of the same model (source_windows)."""
     path = Path(path)
     destination = path if output is None else Path(output)
     with path.open("rb") as src:
@@ -408,9 +443,9 @@ def repair(path, output=None, *, pivots, cache=None):
                 return result['status'] == 'repaired'
             return False
         if cache is None:
-            more_v, more_i = close_shadow(parts, target, vertices, indices, atlas)
+            more_v, more_i = close_shadow(parts, target, vertices, indices, atlas, windows=windows)
         else:
-            more_v, more_i = cached_reconstruction(parts, target, vertices, indices, atlas, cache)
+            more_v, more_i = cached_reconstruction(parts, target, vertices, indices, atlas, cache, windows=windows)
         if not more_v:
             raise ValueError(f"{path}: the Shadow's fender panels could not be identified")
         struct.pack_into("<2I", header, 8, nv + sum(map(len, more_v)), ni + sum(map(len, more_i)))
@@ -461,8 +496,9 @@ def main():
     if args.out is not None and len(args.files) != 1:
         parser.error("--out requires one input")
     pivots = source_pivots(args.extract, args.track)
+    windows = source_windows(args.extract, args.track)
     for path in args.files:
-        if repair(path, args.out, pivots=pivots):
+        if repair(path, args.out, pivots=pivots, windows=windows):
             print(f"{args.out or path}: Shadow wheelhouses sealed")
 
 

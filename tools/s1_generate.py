@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v14.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v15.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v15.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v16.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v14'
-PROFILES = {RECIPE_ID: ('14', 'realesrgan-x4'), 's1-map1-shadow-cpu-v15': ('15', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v15'
+PROFILES = {RECIPE_ID: ('15', 'realesrgan-x4'), 's1-map1-shadow-cpu-v16': ('16', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -47,6 +47,11 @@ PROFILES = {RECIPE_ID: ('14', 'realesrgan-x4'), 's1-map1-shadow-cpu-v15': ('15',
 # general terms, without values or names from the game's data files, and tools/physics_decode.py's own look-alike notes
 # name no real car makers (written only to its own cars.json, which no stage writes); and this file's defaults; every
 # output unchanged.
+# v15 / CPU v16: only sources changed: the Shadow's remaining per-car values are found by rules or read from the user's
+# files instead of written in the code (tools/export_track.py: the wheel-arch backing by its model's body flag;
+# tools/repair_shadow.py, tools/shadow_glazing.py: the windows from the reflection faces of its own model;
+# tools/shadow_bonnet.py: the bonnet panels over its own front tyres; tools/cockpit3d.py, tools/shadow_interior.py: the
+# name on its dials from the user's CARDAT.TXT), and this file's defaults; every output unchanged.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables

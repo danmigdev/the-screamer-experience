@@ -32,8 +32,9 @@ def is_shadow_car(car):
             and all(abs(w[0]) >= abs(p[0]) for w, p in zip(wheels, reference)))
 
 
-def dial_texture(maximum, label, divisions=10, red_from=None):
-    """Original, legible instrument artwork; only the dial face is a texture."""
+def dial_texture(maximum, label, divisions=10, red_from=None, name=None):
+    """Original, legible instrument artwork; only the dial face is a texture. NAME, the car's name read from the user's
+    files (cockpit3d.model_title), is printed under the label; without one the dial carries no name."""
     image = Image.new('RGBA', (256, 256), (13, 15, 17, 0))
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default(size=17)
@@ -51,7 +52,8 @@ def dial_texture(maximum, label, divisions=10, red_from=None):
             text = str(round(value))
             draw.text(point(77), text, font=font, anchor='mm', fill=(220, 223, 213, 255))
     draw.text((128, 172), label, font=small, anchor='mm', fill=(190, 195, 186, 255))
-    draw.text((128, 189), 'SHADOW', font=small, anchor='mm', fill=(123, 128, 124, 255))
+    if name:
+        draw.text((128, 189), name, font=small, anchor='mm', fill=(123, 128, 124, 255))
     return np.asarray(image).copy()
 
 
@@ -144,7 +146,7 @@ class ShadowInterior:
         self.circular_ring(mesh, centre, radius, .022, BLACK)
         c3.torus(mesh, centre+n*.002, n, radius+.003, .005, (93, 98, 102), nu=48, nv=8, up_hint=self.up)
         face = centre - n*.021
-        art = dial_texture(maximum, label, divisions, red_from)
+        art = dial_texture(maximum, label, divisions, red_from, getattr(self.ck.car, 'title', None))
         self.textured_disc(mesh, face, radius-.001, art)
         self.textured_disc(self.glow, face, radius-.001, art, glow=True)
         c3.disc(self.cover, centre+n*.006, n, radius+.001, (255,255,255), sides=48, up_hint=self.up)
