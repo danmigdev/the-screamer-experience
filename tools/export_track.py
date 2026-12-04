@@ -1371,8 +1371,10 @@ def main():
 
     exported_vertices, exported_indices = len(vertices), len(indices)
     if any(p[0] == "auto00" and p[3] == 1 for p in parts):
-        from repair_shadow import repair
-        if repair(out_path):
+        # The Shadow's repair, guarded by the car's identity: its wheels at the pivots of the member it was exported
+        # from (AUTO00.3DX of this track's graphics archive, read again from the user's extraction).
+        from repair_shadow import repair, source_pivots
+        if repair(out_path, pivots=source_pivots(extract_dir, track)):
             with open(out_path, "rb") as f:
                 exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 

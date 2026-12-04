@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -10,18 +11,25 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import numpy as np
 import cockpit3d as c3
 from shadow_interior import ShadowInterior, dial_texture, is_shadow_car
+from test_repair_shadow import PIVOTS, RALLY_PIVOTS, extraction
+
+
+def wheels_at(pivots, x=1.1):
+    """Exported wheels (metres) at the pivots' heights and axle positions, X metres from the centre line."""
+    return [{'offset':(x if px>0 else -x,py/256,pz/256)} for px,py,pz in pivots.values()]
 
 
 def cockpit():
     ck=object.__new__(c3.Cockpit)
-    wheels=[{'offset':(x,y/256,z/256)} for x,y,z in ((-1.1,94,-445),(1.1,94,-445),(-1.1,109,490),(1.1,109,490))]
+    # The reconstructed wheels steer about their tread centres, outboard of the invented model's pivots.
+    wheels=wheels_at(PIVOTS)
     rear=np.array([[[-.7,.95,1.], [.7,.95,1.], [.7,1.30,1.]],
                    [[-.7,.95,1.], [.7,1.30,1.], [-.7,1.30,1.]]])
     front=np.array([[[-.8,.93,-1.7],[.7,1.29,-.42],[.8,.93,-1.7]],
                     [[-.8,.93,-1.7],[-.7,1.29,-.42],[.7,1.29,-.42]]])
     panes=np.concatenate((rear,front))
     normals=np.cross(panes[:,1]-panes[:,0],panes[:,2]-panes[:,0])
-    ck.car=SimpleNamespace(model=0,name='auto00',wheels=wheels,T=panes,
+    ck.car=SimpleNamespace(model=0,name='auto00',wheels=wheels,T=panes,source_pivots=dict(PIVOTS),
                            glass=np.ones(4,bool),Nf=c3.nrm(normals),area=np.linalg.norm(normals,axis=1)*.5)
     ck.spec=c3.CARS[0]
     ck.E=np.array((.55,1.17,.15));ck.atlas=c3.Atlas();ck.floor_y=.24;ck.roof_y=1.33
@@ -39,18 +47,53 @@ class InteriorTests(unittest.TestCase):
         car=SimpleNamespace(name='auto00',glass_info=lambda:(None,None,np.zeros(0,bool)))
         with mock.patch.object(sys,'argv',['cockpit3d.py','extract','MAP1','track.scrm','cockpit.bin','--cars','0']), \
              mock.patch.object(c3,'load_palette',return_value=np.zeros((256,3),np.uint8)), \
-             mock.patch.object(c3,'read_scrm',return_value={'parts':[{'owner':0,'kind':1}]}), \
+             mock.patch.object(c3,'read_scrm',return_value={'parts':[{'name':'auto00','owner':0,'kind':1}]}), \
              mock.patch.object(c3,'Car',return_value=car), mock.patch.object(c3,'write_bin') as write:
             self.assertEqual(c3.main(),1)
             write.assert_not_called()
 
     def test_identity_does_not_match_other_models_or_reused_names(self):
         self.assertTrue(is_shadow_car(self.ck.car))
+        # Before the reconstruction the wheels sit exactly at the model's pivots.
+        car=cockpit().car;car.wheels=[{'offset':tuple(v/256 for v in p)} for p in PIVOTS.values()]
+        self.assertTrue(is_shadow_car(car))
         other=cockpit().car;other.model=1
+        self.assertFalse(is_shadow_car(other))
+        other=cockpit().car;other.name='auto01'
         self.assertFalse(is_shadow_car(other))
         other=cockpit().car;other.wheels[0]['offset']=(-1.1,.4,-1.7)
         self.assertFalse(is_shadow_car(other))
         with self.assertRaises(ValueError):ShadowInterior(SimpleNamespace(car=other))
+        # Another game's auto00: its wheels are not at the pivots of the Screamer 1 member.
+        other=cockpit().car;other.wheels=wheels_at(RALLY_PIVOTS)
+        self.assertFalse(is_shadow_car(other))
+        other=cockpit().car;other.source_pivots=dict(RALLY_PIVOTS)
+        self.assertFalse(is_shadow_car(other))
+        # Without the user's model nothing identifies the car.
+        for missing in (None,{},dict(list(PIVOTS.items())[:3])):
+            other=cockpit().car;other.source_pivots=missing
+            self.assertFalse(is_shadow_car(other))
+        other=cockpit().car;del other.source_pivots
+        self.assertFalse(is_shadow_car(other))
+        # Wheels inboard of the pivots, or both front wheels on one side, are not the reconstructed Shadow's.
+        other=cockpit().car;other.wheels=wheels_at(PIVOTS,x=.5)
+        self.assertFalse(is_shadow_car(other))
+        other=cockpit().car;other.wheels=[{'offset':(1.1 if w['offset'][2]<0 else -1.1,*w['offset'][1:])}
+                                          for w in other.wheels]
+        self.assertFalse(is_shadow_car(other))
+
+    def test_cockpit_reads_the_cars_own_model_from_the_extraction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extract=str(extraction(directory))
+            self.assertEqual(c3.model_pivots(extract,'MAP7','auto00'),PIVOTS)
+            self.assertEqual(c3.model_pivots(extract,'MAP7','AUTO00'),PIVOTS)
+            for name in ('auto01','track','auto00_fl','../auto00','auto0'):
+                self.assertIsNone(c3.model_pivots(extract,'MAP7',name))
+            self.assertIsNone(c3.model_pivots(extract,'MAP8','auto00'))
+            scrm={'parts':[{'name':'auto00','kind':1,'owner':0,'start':0,'count':0,'offset':(0.,0.,0.)}],
+                  'v':np.zeros(0,c3.VERTEX),'idx':np.zeros(0,np.int64),'atlas':np.zeros((1,256,4),np.uint8)}
+            self.assertEqual(c3.Car(scrm,0,c3.model_pivots(extract,'MAP7','auto00')).source_pivots,PIVOTS)
+            self.assertIsNone(c3.Car(scrm,0).source_pivots)
 
     def test_other_car_keeps_the_existing_dashboard_builder(self):
         ck=cockpit();ck.car.model=1;ck.car.name='auto01'

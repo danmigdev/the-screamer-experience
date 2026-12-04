@@ -47,6 +47,7 @@ the tip of the axis.
 import json
 import math
 import os
+import re
 import struct
 import sys
 
@@ -55,6 +56,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dash3d  # noqa: E402  (the 3D dashboards, round 2)
+import scr3d  # noqa: E402  (the cars' own models: their wheel pivots identify the Shadow)
 
 VERTEX = np.dtype([("pos", "<f4", 3), ("n", "<f4", 3), ("uv", "<f4", 2), ("color", "<u4"), ("pattern", "<u4"),
                    ("tb", "<u4"), ("ts", "<u4")])
@@ -461,9 +463,25 @@ class Atlas:
 
 # ---- car analysis -----------------------------------------------------------------------------
 
+def model_pivots(extract, track, name):
+    """The wheel pivots (scr3d.wheel_pivots) of the car model whose exported body is NAME, read from the user's
+    extraction: tools/export_track.py exports the member AUTOnn.3DX of the track's graphics archive (the folder
+    <track>H) as the body autonn. None when NAME is not such a body or the extraction has no such member."""
+    if re.fullmatch(r"auto[0-9]{2}", name, re.IGNORECASE) is None:
+        return None
+    path = os.path.join(extract, track + "H", name.upper() + ".3DX")
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as source:
+        return scr3d.wheel_pivots(scr3d.parse_object(source.read()))
+
+
 class Car:
-    def __init__(self, scrm, model):
+    def __init__(self, scrm, model, source_pivots=None):
         self.model = model
+        # The wheel pivots of the car's own model in the user's files (model_pivots), when known: the Shadow's identity
+        # guard (tools/shadow_interior.py) compares the exported wheels with them.
+        self.source_pivots = source_pivots
         body = next(p for p in scrm["parts"] if p["kind"] == 1 and p["owner"] == model)
         self.name = body["name"]
         v, idx = scrm["v"], scrm["idx"]
@@ -1618,7 +1636,8 @@ def main():
             continue
         if only is not None and model not in only:
             continue
-        car = Car(scrm, model)
+        name = next(p["name"] for p in scrm["parts"] if p["kind"] == 1 and p["owner"] == model)
+        car = Car(scrm, model, model_pivots(extract, track, name))
         g, gn, ws = car.glass_info()
         if not ws.any():
             print("%s: no windscreen glass in this export, no cockpit" % car.name)

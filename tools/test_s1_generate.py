@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '12'), (generation.CPU_RECIPE_PATH, '13')):
+        for path, version in ((generation.RECIPE_PATH, '13'), (generation.CPU_RECIPE_PATH, '14')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,16 +351,36 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The affinity revisions (v11 / CPU v12) differ from the current ones only by the source hashes of the nine tools
+        # The clean-room revisions (v12 / CPU v13) differ from the current ones only by the source hashes of the Shadow's
+        # identity guards, which compare the car's wheels with the pivots of its own model in the user's extraction
+        # instead of numbers written in the code (tools/repair_shadow.py, tools/shadow_interior.py, tools/scr3d.py and the
+        # callers tools/export_track.py and tools/cockpit3d.py), and of tools/s1_generate.py (its defaults); every output
+        # is unchanged. Kept unchanged, no longer selectable.
+        guards = {'cockpit3d.py', 'export_track.py', 'repair_shadow.py', 'scr3d.py', 'shadow_interior.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v12.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v13.json')):
+            with self.subTest(cleanroom_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, guards)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in guards:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The affinity revisions (v11 / CPU v12) differ from the clean-room ones only by the source hashes of the nine tools
         # whose comments and docstrings no longer name addresses or routines of the original executables (clean room) and
         # of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
         cleanroom = {'flipbook.py', 'lzw.py', 'physics_decode.py', 'scrdat.py', 'scrmap.py', 'scrspl.py', 'scrspr.py',
                      'surfaces.py', 'waterfalls.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v11.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v12.json')):
+        for cleaned, name in (('s1_map1_realesrgan_v12.json', 's1_map1_realesrgan_v11.json'),
+                              ('s1_map1_cpu_v13.json', 's1_map1_cpu_v12.json')):
             with self.subTest(affinity_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
-                new = json.loads(path.read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/cleaned).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, cleanroom)

@@ -34,7 +34,8 @@ def cockpit_eye(path):
     return eye
 
 
-def add_mirrors(source,destination,cockpit):
+def add_mirrors(source,destination,cockpit,pivots):
+    """PIVOTS identify the Shadow: the wheel pivots of its model in the user's files (repair_shadow.source_pivots)."""
     source,destination=Path(source),Path(destination)
     if source.resolve()==destination.resolve():raise ValueError('Use a separate candidate output')
     data=source.read_bytes();before=hashlib.sha256(data).hexdigest()
@@ -43,7 +44,7 @@ def add_mirrors(source,destination,cockpit):
     if magic!=b'SCRM' or version not in (4,5):raise ValueError('Expected SCRM v4/v5')
     parts=[list(repair.PART.unpack_from(data,60+i*64)) for i in range(count)]
     target=next((i for i,p in enumerate(parts) if p[0].split(b'\0')[0]==b'auto00' and p[3]==1),None)
-    if target is None or not repair.is_shadow(parts,parts[target]):raise ValueError('Not the Screamer 1995 Shadow')
+    if target is None or not repair.is_shadow(parts,parts[target],pivots):raise ValueError('Not the Screamer 1995 Shadow')
     body=parts[target]
     vo=60+count*64;io=vo+nv*48;payload=io+ni*4
     if payload+aw*ah*4>len(data):raise ValueError('Truncated SCRM buffers/atlas')
@@ -64,7 +65,7 @@ def add_mirrors(source,destination,cockpit):
     for suffix in ('_hd.bin','_hd.png'):
         if destination.with_name(destination.stem+suffix).exists():raise FileExistsError('Candidate sidecar already exists')
     eye=cockpit_eye(cockpit)
-    car=c3.Car(c3.read_scrm(source),0)
+    car=c3.Car(c3.read_scrm(source),0,pivots)
     mesh,report=build_exterior_mirrors(c3,car,faces,eye)
     added_v,added_i=mesh_vertices(mesh,repair.VERTEX_DTYPE)
     if not np.isfinite(added_v['pos']).all() or not np.isfinite(added_v['normal']).all():raise ValueError('Nonfinite mirror geometry')
@@ -118,7 +119,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source',type=Path);parser.add_argument('--out',required=True,type=Path)
     parser.add_argument('--cockpit',required=True,type=Path)
+    parser.add_argument('--extract',required=True,type=Path,help="the extraction of the user's archives the track was made from")
+    parser.add_argument('--track',required=True,help='the track (MAPn): its graphics archive holds the Shadow')
     args=parser.parse_args()
-    print(json.dumps(add_mirrors(args.source,args.out,args.cockpit),indent=2))
+    pivots=repair.source_pivots(args.extract,args.track)
+    print(json.dumps(add_mirrors(args.source,args.out,args.cockpit,pivots),indent=2))
 
 if __name__=='__main__':main()

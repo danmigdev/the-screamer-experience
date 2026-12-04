@@ -91,12 +91,14 @@ and `shadow_mirrors.build_exterior_mirrors`:
 The Shadow's stage, as an example of the command:
 
 ```
-python -I -B tools\add_shadow_mirrors.py CONTENT\MAP1.scrm --cockpit CONTENT\MAP1_cockpit.bin --out work\<run>\MAP1.scrm
+python -I -B tools\add_shadow_mirrors.py CONTENT\MAP1.scrm --cockpit CONTENT\MAP1_cockpit.bin --extract EXTRACT --track MAP1 --out work\<run>\MAP1.scrm
 ```
 
-It writes the candidate, its HD pair and a report `MAP1.mirrors.json` (the mounts, the aim, the
-driver side, the added triangles, the old and new body bounds). To recalibrate, rebuild from the
-preserved pre-mirror body; never append a second pair.
+`--extract` and `--track` name the extraction the content was generated from: the stage identifies
+the Shadow by its own model there (the guard of `repair_shadow.is_shadow`). It writes the
+candidate, its HD pair and a report `MAP1.mirrors.json` (the mounts, the aim, the driver side, the
+added triangles, the old and new body bounds). To recalibrate, rebuild from the preserved
+pre-mirror body; never append a second pair.
 
 ### 3. Regenerate the cockpit
 

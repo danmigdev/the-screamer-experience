@@ -1,8 +1,9 @@
 """Check the Shadow's silhouette over a full sphere, with steering and suspension poses.
 
 Uses the D3D-compatible CPU rasterizer, including real cut-out textures and culling.
-Requires local SCRM assets; no game data is stored with this test. This is a sampled
-visibility test, not a proof for every possible continuous camera position.
+Requires local SCRM assets and the extraction they were made from (--extract, --track:
+the Shadow is identified by its own model there); no game data is stored with this test.
+This is a sampled visibility test, not a proof for every possible continuous camera position.
 """
 
 import argparse
@@ -76,8 +77,8 @@ def check(path, args):
     parts = [[p['name'].encode(), p['start'], p['count'], p['kind'], p['owner'],
               *p['offset'], p['radius']] for p in scrm.parts]
     raw_body = next(p for p in parts if p[0] == b'auto00' and p[3] == 1)
-    if not repair.is_shadow(parts, raw_body):
-        raise ValueError(f'{path}: AUTO00 is not the Shadow (hub centres differ)')
+    if not repair.is_shadow(parts, raw_body, args.pivots):
+        raise ValueError(f"{path}: auto00 is not the Shadow (its wheels are not at the pivots of the extraction's model)")
     scene = h.Scene(scrm)
     centre = np.array((0, .65, 0))
     findings, clearances, views = [], [], 0
@@ -140,9 +141,13 @@ def main():
     parser.add_argument('--az-step', type=int, default=15)
     parser.add_argument('--neutral-only', action='store_true')
     parser.add_argument('--jobs', type=int, choices=range(1, 5), default=1)
+    parser.add_argument('--extract', required=True, type=Path,
+                        help="the extraction of the user's archives the tracks were made from")
+    parser.add_argument('--track', required=True, help='the track (MAPn): its graphics archive holds the Shadow')
     args = parser.parse_args()
     if not 1 <= args.az_step <= 90 or min(args.width, args.height) < 32:
         parser.error('use an azimuth step in 1..90 and dimensions >= 32')
+    args.pivots = repair.source_pivots(args.extract, args.track)
     h.below_normal_priority()
     results = []
     args.out.parent.mkdir(parents=True, exist_ok=True)

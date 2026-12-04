@@ -39,9 +39,14 @@ section 6).
 **Identity guards.** Every car-specific tool refuses any model other than its own, and a tool
 written for one car is never forced onto another by renaming the target or deleting its check.
 Write the guard from what the tool can verify without embedded numbers: the part name and kind in
-the export, structural facts computed at run time (four wheels, a symmetric hub layout, windscreen
-glazing present), and the recipe's pinned archive identities. The Shadow's current guard compares
-hub positions written in its code; do not copy that pattern.
+the export, the car's own model in the user's extraction (the archive member it was exported from,
+named in the code; its values read at run time), structural facts computed at run time (four
+wheels, a symmetric hub layout, windscreen glazing present), and the recipe's pinned archive
+identities. The Shadow's guards are the pattern (`repair_shadow.is_shadow`,
+`shadow_interior.is_shadow_car`): the body `auto00` whose wheels sit at the wheel pivots of the
+member `AUTO00.3DX` of the track's graphics archive (`scr3d.wheel_pivots`), or, after its repair
+(the repair's own revision on the body), at the same heights and axle positions and outboard of
+them. The name alone identifies nothing: other games' exports reuse it.
 
 **Reference photographs.** Period photographs of the real car the model evokes are used to judge
 proportions and layout only. Download them into a new, empty folder under `work/`, never run

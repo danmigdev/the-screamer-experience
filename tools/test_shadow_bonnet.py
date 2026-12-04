@@ -12,7 +12,7 @@ from scrm_io import VERTEX_DTYPE
 from shadow_bonnet import restore_bonnet_paint
 from shadow_bonnet_texture import clean_atlas
 from shadow_mesh import MATTE_TAG
-from test_repair_shadow import fixture, read_mesh
+from test_repair_shadow import PIVOTS, fixture, read_mesh
 
 
 def surfaces():
@@ -162,12 +162,12 @@ class BonnetTests(unittest.TestCase):
             path.write_bytes(data)
             before, _, _, tail = read_mesh(path)
             output = Path(directory) / 'new.scrm'
-            self.assertTrue(repair.repair(path, output))
+            self.assertTrue(repair.repair(path, output, pivots=PIVOTS))
             after, _, _, new_tail = read_mesh(output)
             self.assertEqual(before[1:], after[1:])
             self.assertEqual(after[0][8], repair.REVISION)
             self.assertEqual(tail, new_tail)
-            self.assertFalse(repair.repair(output))
+            self.assertFalse(repair.repair(output, pivots=PIVOTS))
 
 
 if __name__ == '__main__':
