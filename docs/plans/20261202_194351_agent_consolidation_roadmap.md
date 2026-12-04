@@ -271,7 +271,7 @@ For every `git status --porcelain -uall` entry: the CRLF-filtered blob of the wo
 | S1 tool, never executed | tools/upgrade_shadow_assets.py: an in-place upgrader for an explicit 46-file inventory (dry-run default, backups, prefix/payload validation). Its dependencies resolve against main's repair_shadow (VERTEX_DTYPE via scrm_io). Linked to board card S1-005 (backlog). It overlaps the newer recipe-locked generation and staged-installation model, so it needs an owner decision: integrate as a dev tool for S1-005, or record it as superseded |
 | Legacy Workshop copy, superseded | tools/project_board/*: UI files and .gitignore are byte-identical to the standalone app. In the standalone, server/tests/launcher/README replace the repo-coupled roots with explicit configuration. Removal waits for Phase D |
 | Project data: Phase C | docs/roadmap/* (features.json r52, 51 backups, ROADMAP.md, board_validation.json, shadow-mirrors-verification.md, lock) |
-| Project records: Phase B candidates | 7 experience plans (lamborghini_closed_body, shadow_bonnet_seams, shadow_bonnet_rebuild, shadow_diablo_interior, project_roadmap_kanban, shadow_mirrors, s1_main_consolidation) |
+| Project records: Phase B candidates | 7 experience plans (shadow_closed_body, shadow_bonnet_seams, shadow_bonnet_rebuild, shadow_3d_interior, project_roadmap_kanban, shadow_mirrors, s1_main_consolidation) |
 
 ### Phase A outcome
 

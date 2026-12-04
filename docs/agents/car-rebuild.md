@@ -43,8 +43,8 @@ worked example, reuse the generic pieces, and write a new adapter for your car.
 The engine side: `src/ScreamerScene.*` (model selection, wheel transforms, body pose),
 `src/ScreamerSuspension.cpp`, `src/ScreamerCollision.cpp`, `src/CollisionWorld.*` (suspension,
 contact bounds), `src/Cockpit.*` (cockpit loading and animation), `src/HoleCheck.*` (the
-see-through check). Design history: `docs/plans/20261130_184350_lamborghini_closed_body.md`,
-`docs/plans/20261201_134948_shadow_bonnet_rebuild.md`, `docs/plans/20261201_144807_shadow_diablo_interior.md`,
+see-through check). Design history: `docs/plans/20261130_184350_shadow_closed_body.md`,
+`docs/plans/20261201_134948_shadow_bonnet_rebuild.md`, `docs/plans/20261201_144807_shadow_3d_interior.md`,
 `docs/plans/20261129_062830_cockpit.md` and `docs/plans/20261129_163910_cockpit_r2.md`.
 
 ## Inputs
