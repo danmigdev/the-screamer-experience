@@ -175,6 +175,8 @@ same for code written by hand or with an assistant, and you are responsible for 
   to it): the project's rules in a form an assistant can follow. Make sure yours loads it.
 - **Start from `agent-ready` issues.** They carry the goal, the files involved, the acceptance
   criteria and the tests that must pass, so an agent can work from them directly.
+- **Standard procedures.** Repeated tasks have written procedures in [docs/agents/](docs/agents/README.md),
+  for example rebuilding a car, its cockpit and its mirrors. Point your assistant to the one that fits.
 - **The clean-room rule covers prompts too.** Never give an assistant disassembled or decompiled code,
   or another project's code (OpenScreamer included), to translate or "rewrite". Give it the
   behavioural description instead.
