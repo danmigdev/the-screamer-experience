@@ -142,9 +142,10 @@ def model3dx(parts):
 # Synthetic wheel anchors (units): front axle 512 ahead (model z -512), rear 640 behind, half track
 # 256 (model 0); model 1 a wider, shorter car. A body part and a centre part (flag 1 at x = 0) are
 # not tyres.
-TYRES = {0: [("rauto", 0x200, (0, 0, 0)), ("fai", 1, (0, 0, 0)), ("fli", 1, (256, 90, -512)), ("fri", 1, (-256, 90, -512)),
-             ("rli", 1, (256, 100, 640)), ("rri", 0x201, (-256, 100, 640))],
-         1: [("fli", 1, (320, 90, -384)), ("fri", 1, (-320, 90, -384)), ("rli", 1, (320, 90, 512)), ("rri", 1, (-320, 90, 512))]}
+TYRES = {0: [("shell", 0x200, (0, 0, 0)), ("centre", 1, (0, 0, 0)), ("wheel1", 1, (256, 90, -512)),
+             ("wheel2", 1, (-256, 90, -512)), ("wheel3", 1, (256, 100, 640)), ("wheel4", 0x201, (-256, 100, 640))],
+         1: [("wheel1", 1, (320, 90, -384)), ("wheel2", 1, (-320, 90, -384)), ("wheel3", 1, (320, 90, 512)),
+             ("wheel4", 1, (-320, 90, 512))]}
 BONUS = {"A": 47, "B": 38, "C": 33, "D": 31, "E": 29}
 # Synthetic OPPONENTS rows per difficulty file (max_spd accel brakes skill sband; invented values, units/s and units/s2):
 # the means of max_spd and accel are A 10240, 768; B 12800, 1024; C 15360, 1536; D 7680, 512; E 17920, 2048.
@@ -174,7 +175,7 @@ class Fixture:
         os.makedirs(os.path.join(self.extract, "MAP3H"))
         if geometry:
             with open(os.path.join(self.extract, "MAP3H", "MAP3.UNR"), "wb") as f:
-                f.write(unr([("ax1sa", ROAD), ("ax1ee", VERGE)]))
+                f.write(unr([("qq0road", ROAD), ("qq0edge", VERGE)]))
             placements = [(0, 0, z) for z in CENTRES] + [(1, 0, z) for z in CENTRES]
             with open(os.path.join(self.extract, "MAP3H", "MAP3.MMP"), "wb") as f:
                 f.write(mmp(placements, [(0.0, 0, z) for z in CENTRES], LEFT_WALL + RIGHT_WALL if walls is None else walls))
@@ -386,10 +387,10 @@ class SidecarTests(unittest.TestCase):
         self.assertRefused(Fixture(line=[(0, -1000), (4000, 8000), (0, 16000)]), "racing line leaves the drivable area")
 
     def test_rules(self):
-        self.assertTrue(dd.is_rough("ax2ee"))
-        self.assertTrue(dd.is_rough("AX1ECA"))
-        self.assertFalse(dd.is_rough("ax1sa"))
-        self.assertFalse(dd.is_rough("axe"))
+        self.assertTrue(dd.is_rough("qq2edge"))
+        self.assertTrue(dd.is_rough("QQ1EDGE"))
+        self.assertFalse(dd.is_rough("qq0road"))
+        self.assertFalse(dd.is_rough("qqe"))
         # Segments both ways round, a branch point and a closed loop.
         segs = [(0, 0, 10, 0, 0.0), (20, 0, 10, 0, 0.0), (20, 0, 30, 0, 0.0),
                 (100, 0, 110, 0, 0.0), (110, 0, 110, 10, 0.0), (110, 10, 100, 0, 0.0)]
