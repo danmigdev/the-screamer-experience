@@ -20,13 +20,103 @@ own original files.
 
 ## Status
 
-Screamer (1995) comes first; Screamer 2, Screamer Rally and the wider "World" mode are frozen until
-it is complete. Playable today on the first track: the game selector, the intro and attract race,
-the original menus with their sounds and options, name, track and car selection, NORMAL GAME races
-with the original start lights, HUD, end screen and PLAY AGAIN?, the replay, the record tables and
-VIEW RECORDS, and TIME ATTACK. Still to come: CONE CARNAGE and SLALOM, the championship and the
-unlocks, the other tracks and cars, the race sounds and the commentary, and the original FM music
-when no CD image is present. The roadmap and the work in progress are on the project board.
+Screamer (1995) comes first. Playable today on the first track with the Shadow: the game selector,
+the intro and attract race, the original menus with their sounds and options, name, track and car
+selection, NORMAL GAME races with the original start lights, HUD, end screen and PLAY AGAIN?, the
+replay, the record tables and VIEW RECORDS, and TIME ATTACK. Still to come: CONE CARNAGE and
+SLALOM, the championship with its unlocks and the cheats, the other five tracks and the other cars
+(with the manual gearbox), the race sounds, the commentary and the CD player screen, and the
+original FM music when no CD image is present. The
+[Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
+original with its status here.
+
+**Frozen:** Screamer 2, Screamer Rally, SCREAMER WORLD and all multiplayer (LAN and online) wait
+until Screamer (1995) is complete. Their code is kept, but they are not being developed, and the
+game selector shows them greyed out (see [frozen work](#frozen-work)).
+
+The roadmap and the work in progress are on the
+[project board](https://github.com/users/danmigdev/projects/3) and in the
+[issues](https://github.com/danmigdev/the-screamer-experience/issues).
+
+## What runs today
+
+### The game selector
+
+`tse.exe` opens the game selector over a slow orbit of a car racing on a track (or a static
+backdrop): SCREAMER (1995), SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER WORLD (2027),
+SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: they are shown greyed
+and cannot be selected. SETTINGS holds the modern options every game shares: graphics (quality
+preset, upscaling with DLSS, vsync, display), HUD and camera, time of day and weather, assists,
+controls, audio and the menu backdrop.
+
+### Screamer (1995), as the original
+
+SCREAMER boots like the original game. Its screens follow the original as measured on it, drawn by
+the engine in HD and widescreen:
+
+- **Intro.** The Virgin, Graffiti and SCREAMER logos and the credits of your own copy slide over an
+  attract race of the AI cars, filmed from the track's trackside cameras, with the title song. Esc,
+  Enter, Space or a pad button fade it out to the main page.
+- **Main page.** The original letter-cube menu with its sounds and its song: NORMAL GAME,
+  CHAMPIONSHIP, SPECIAL MODES, NETWORK GAME and OPTIONS. Left alone for 30 seconds it goes back to
+  the intro; Esc goes back to the game selector.
+- **NORMAL GAME.** ENTER YOUR NAME, TRACK SELECTION, CAR SELECTION (with the HD race cars) and
+  LOADING, then the race against nine opponents from the back of the grid, with the original start
+  lights, race HUD and checkpoint clock. The end screen shows the position and the total time (or
+  TIME OVER); a finished race is then shown again as a replay on the trackside cameras, and PLAY
+  AGAIN? asks whether to run the same race again or go back to the main page. **Esc in the race
+  opens PLAY AGAIN?** at once, as in the original, which has no pause menu.
+- **Records.** A finished race enters its best lap, and in a 3-lap race its total, into the track's
+  tables (five best totals and five best laps, each with its 3-letter name). A total keeps its
+  replay, marked R. BEST LAP in the race starts at the track's lap record: the record to beat.
+- **SPECIAL MODES.** TIME ATTACK (NEW or RESUME): one lap alone, against the ghost of your best run
+  once there is one. CONE CARNAGE and SLALOM are not offered yet.
+- **OPTIONS.** DETAIL (how far the races draw), DIFFICULTY, LAP NUMBER, SPEECH (there is no
+  commentary yet), MUSIC, and VIEW RECORDS: each installed track's tables, where Enter on a total
+  marked R plays its replay.
+- **CHAMPIONSHIP** opens its NEW / RESUME page; the championship itself is still to come.
+  **NETWORK GAME** blinks NETWORK NOT FOUND, as the original does without a network: network play is
+  frozen.
+
+Only the installed tracks and the cars that can be driven are offered: today the first track and
+the Shadow with its automatic gearbox. Screamer 1's profile (the name, the options, the records, the
+kept replays and the TIME ATTACK ghosts) is the remaster's own; the original's save file is never
+read.
+
+Content generated before the original front end existed has no front-end pack: SCREAMER then opens
+the remaster's own Screamer 1 page (QUICK RACE, TIME TRIAL) instead. Generate the content again to
+get the original flow.
+
+The engine's additions with no counterpart in the original (time of day, weather and the day cycle,
+the quality presets and DLSS, the free cameras, the reset key, car and environment damage, the
+slight 3D look of the HUD, the generated mirror tracks) stay in SETTINGS or are optional extras;
+they are not added to the original menus.
+
+### The classic driving model
+
+Screamer 1 races are driven with the **classic S1 driving model**: the remaster's own
+implementation of the original's driving behaviour, with its per-car and per-track values read from
+the content's driving data. The local generation writes that data (`MAP1_drive.json`) from your own
+original files, the installer validates it, and the installed `tse.exe` and its menus pass it to
+the race. Content generated before the driving data existed keeps the arcade model, and the log says
+so. The rule and the development override `--driving arcade` are described in
+[installation](docs/INSTALLATION.md#driving-model-of-s1-races).
+
+### Content generated from your own copy
+
+Nothing of the game is in this repository or in a release. The local generation reads the original
+archives of your copy and writes, on your machine, the track and the cars, their HD textures
+(Real-ESRGAN by default; the CPU path only when chosen explicitly), the cockpit, the classic driving
+data, the original front end's pictures, fonts, menu objects, texts and sounds, the trackside camera
+posts and the race HUD's art. The installer checks the result against your originals before the
+game uses it. Today the generation covers the first track and the Shadow. See
+[local generation](docs/LOCAL_GENERATION.md) and the
+[distribution policy](docs/DISTRIBUTION_POLICY.md).
+
+The songs are your copy's CD audio, read straight from its CD image when the engine finds it (see
+[music](#music)). An installed `tse.exe` does not find the CD image yet
+([issue #12](https://github.com/danmigdev/the-screamer-experience/issues/12)), and the original FM
+music, for copies without the CD audio, is still to come.
 
 ## Requirements
 
@@ -35,6 +125,30 @@ when no CD image is present. The roadmap and the work in progress are on the pro
 - **Recommended:** an NVIDIA RTX card: ray tracing and DLSS are used where the card supports them.
 - **Your own copy of Screamer (1995).** Any edition is the goal, on a best-effort basis; today the generator
   recognises the GOG release, and support for the others is being added.
+
+## Installing and starting
+
+There is one product, **`tse.exe`**. Players start it directly or through an ordinary shortcut, and
+it opens the game selector. An installation keeps validated versions side by side: the installed
+`tse.exe` checks the active version and its content before starting it, an update is staged and
+then activated explicitly, the previous version stays available for a rollback, and the profile is
+kept outside the versions ([installation and updates](docs/INSTALLATION.md)).
+
+**Not finished yet:** the graphical first-run setup that will find your copy, generate your content
+and install it in one go, and the managed setup of the conversion tools (issues
+[#9](https://github.com/danmigdev/the-screamer-experience/issues/9),
+[#10](https://github.com/danmigdev/the-screamer-experience/issues/10) and
+[#11](https://github.com/danmigdev/the-screamer-experience/issues/11)). Until then, generating and
+installing are developer commands ([local generation](docs/LOCAL_GENERATION.md#developer-integration),
+[installation](docs/INSTALLATION.md#maintenance-interface)). The batch and Python helpers in the
+repository (`tse.bat`, `demo.bat` and the others) are developer tools, not the way to play.
+
+**Where your saves are.** An installed `tse.exe` keeps the settings, the records, the ghosts and
+Screamer 1's profile (with its kept replays and TIME ATTACK ghosts) in the installation's
+`profiles/default/` folder, which updates never replace. A development build started outside an
+installation uses `%APPDATA%\OpenScreamerRTX\` instead: an older name of the project, which
+[issue #14](https://github.com/danmigdev/the-screamer-experience/issues/14) changes to the
+product's name.
 
 ## Contributing
 
@@ -60,64 +174,16 @@ is credited; no OpenScreamer code is used.
 
 ## Developer notes
 
-Plans and status (`docs/plans/`):
-- `20261128_203634_screamer_port_renderer.md` (renderer, DLSS),
-  `20261128_210608_phase2_data_formats.md` (original data formats),
-  `20261128_220405_phase3_visuals_rtx.md`, `20261128_232821_phase4_hd_assets.md` (visuals, HD assets)
-- `20261129_002900_track_variants.md` (generated tracks), `20261129_034516_coast_to_coast.md`
-  (coast-to-coast course), `20261129_123535_world_routes.md` (five world routes from the roads of
-  Screamer 1, Screamer 2 and Screamer Rally)
-- `20261129_003327_physics_collisions.md` (collisions), `20261129_004351_car_damage.md` (car damage),
-  `20261129_171411_env_damage.md` (environment damage),
-  `20261129_203303_physics_data.md` (cars and road surfaces of the three games, SURF chunk)
-- `20261129_003644_original_hud.md` (original HUD), `20261129_002750_player_multiplayer.md`
-  (player car, multiplayer)
-- `20261129_003010_rt_reflections.md` (ray-traced reflections, glass),
-  `20261129_002801_photoreal_textures.md` (photoreal HD textures), `20261129_002758_props3d.md`
-  (3D props), `20261129_045907_vegetation.md` (trees and grass)
-- `20261129_003528_content_pipeline.md` (contributed cars and tracks)
-- `20261129_003618_effects.md` (tyre smoke, skid marks, sparks, jet flame, water spray),
-  `20261129_003024_lighting_weather.md` (time of day, car lights, weather, wet driving)
-- `20261129_165118_jet_scorch.md` (paint charred and glass smoked behind the Bullet's jet)
-- `20261129_062200_integration.md` (how the feature branches were merged)
-- `20261129_173946_postfx.md` (motion blur, bloom, lens effects)
-- `20261129_205634_frontend.md` (menus, game modes: Quick Race, Time Trial with ghost, World Tour)
+The sections below are for people working on the engine and the tools. They describe what the code
+does today; the [design history](#design-history) explains how it got there. Most engine features
+can be tried from the command line on a track exported for development (`--track work\MAP1.scrm`);
+the menus start their races with the same options.
 
-- `20261129_194617_waterfalls.md` (waterfalls and animated scenery; content acceptance remains separate)
+### Build and test
 
-## Current version
-
-There is one evolving product: **The Screamer Experience**, executable **`tse.exe`**.
-Each validated increment advances the same product; temporary validation builds are not
-separate editions. Users launch **`tse.exe`** directly or through an installed shortcut.
-The native [installation/update backend](docs/INSTALLATION.md) now supports isolated
-version staging, validation, activation, rollback and installed-root startup. It is tested
-as a candidate, not automatically installed over the current working version. The [safe local-generation worker](docs/LOCAL_GENERATION.md) provides pinned MAP1 recipes
-with [Real-ESRGAN as the default](docs/REALESRGAN.md); CPU bicubic requires explicit selection. Graphical first-run setup and managed dependency provisioning remain
-unfinished.
-
-Screamer 1 races are played with the **classic S1 driving model** when the installed content
-carries its driving data: the local generation writes `MAP1_drive.json` from your own original
-files, the installer validates it, and the installed `tse.exe` and its menus pass it to the race.
-Content generated before the driving data existed keeps the arcade model, and the log says so.
-The rule and the development override `--driving arcade` are described in
-[installation](docs/INSTALLATION.md#driving-model-of-s1-races).
-
-`tse.bat` and `tse.bat --check` are development helpers for the explicitly selected,
-hash-checked S1 MAP1/Shadow configuration, not the user-facing installation contract.
-See [current-version operation and acceptance](docs/CURRENT_VERSION.md). Broader deployment
-and unfinished features remain explicit acceptance work, not a second product.
-
-
-## Game data
-
-You need a legitimate copy of Screamer (1995), for example the DRM-free GOG release. Put the
-installation under `game/` (`game/Screamer/SCREAMER/...`). Everything the tools generate under
-`work/` is derived from those files: keep it local and never redistribute it.
-
-## Build
-
-Requirements: Visual Studio 2019+ C++ build tools, Windows 10 SDK (dxc), PowerShell.
+Requirements: Visual Studio 2022 with "Desktop development with C++" and a current Windows SDK (it
+provides `dxc`), PowerShell, and Python 3.12 for the tools and the tests (see the
+[contributor guidelines](CONTRIBUTING.md)).
 
 ```
 build.bat            release build -> build\release\bin\tse.exe
@@ -128,6 +194,18 @@ build.bat devsl      use Streamline development DLLs (on-screen debug info)
 The Streamline SDK is fetched into `third_party/streamline` by `tools/fetch_streamline.ps1`
 on the first build.
 
+The tests run without any game file; tests that need generated content skip themselves:
+
+```
+tools\test_classic_driving.bat            native tests; also test_frontend_pack, test_s1_intro,
+                                          test_s1_attract, test_s1_menu, test_s1_sound,
+                                          test_s1_replay, test_s1_attack
+set TSE_INSTALL_TEST_EXE=%CD%\build\release\bin\tse.exe
+python tools\run_ci_tests.py              the Python suite (numpy, pillow, scipy)
+powershell -File tools\menu_tests.ps1     the front end's scripted tests (tests\menu\*.txt;
+                                          -Index FILE: with your own content index)
+```
+
 Python tools (extraction / export), one-time setup:
 
 ```
@@ -135,7 +213,181 @@ C:\Python312\python.exe -m venv tools\.venv
 tools\.venv\Scripts\python.exe -m pip install numpy pillow scipy
 ```
 
-## Shadow body geometry
+The local generation pins its own tool and dependency versions (`tools/recipes/`,
+[local generation](docs/LOCAL_GENERATION.md)).
+
+### Game data for development
+
+You need a legitimate copy of Screamer (1995), for example the DRM-free GOG release. The developer
+tools look for it under `game/` (`game/Screamer/SCREAMER/...`). Everything the tools generate under
+`work/` is derived from those files: keep it local and never redistribute it. Neither folder is part
+of the project.
+
+### Developer helpers
+
+These are development tools, not the product path (users start `tse.exe`):
+
+```
+tse.bat [--check]     the hash-checked local S1 MAP1/Shadow bundle of the early builds
+                      (build\s1_demo, work\s1-demo); --check verifies it without starting;
+                      demo_s1.bat is its older name
+demo.bat              track 1, raced directly without the menus (the first run extracts the
+                      archives from game\ and exports the track into work\)
+demo.bat MAP5         any of MAP1..MAP6
+demo.bat MAP1_reverse generated tracks, made on first use (demo.bat list shows all of them)
+```
+
+Generated tracks (tools/track_variants.py; `track_variants.py all` makes every one):
+`MAPn_reverse`, `MAPn_mirror`, `MAPn_mirror_reverse`; new circuits from the original road
+pieces (`MAP1_hills`, `MAP5_serpent`, `MAP6_spirals`) and alternative routes of the originals
+(`MAP1_alt`, `MAP4_alt`, `MAP5_alt`, `MAP6_alt`), laid out in `tools/track_layouts/*.json`
+and built by tools/track_builder.py. Options after the track name go to the engine. These are
+remaster extras: the original's reversed tracks come with the championship.
+
+### Front end
+
+Every menu choice is an engine option: the menus start a race with a command line (the log prints
+it). A command line that names a race (track, course, pack, test scene, frames, screenshots,
+headless modes) skips the menus; `--menu` forces them, `--test-scene` gives the old start without
+options. The front end reads a content index: an installed `tse.exe` passes its version's own; for
+development, `tools/content_index.py` writes one from your exports (`work\content_index.json`), and
+a listed export that has been moved or removed is skipped on the next launch.
+
+```
+python tools\content_index.py                          the tracks, cars and routes the menus offer
+                                                       (work\content_index.json; --help: folders)
+python tools\content_index.py --check work\content_index.json   validate track and route leg exports
+tse.exe                               the menus (arrows / Enter / Esc, pad, mouse)
+tse.exe --menu --menu-script tests\menu_video.txt --frames 900 --record menu.mp4
+tse.exe --menu-test tests\menu\s1_menu.txt --content-index FILE   one scripted menu test, headless
+tse.exe --menu-preview DIR --width 1920 --height 1080   CPU previews of every screen
+tse.exe --s1-intro-preview DIR --height 1080           CPU previews of the S1 intro and main page, 4:3 to 21:9
+tools\test_s1_intro.bat                                headless test of the S1 intro's timeline
+```
+
+Screamer 1's screens (`src/S1*.*`) are built on the front-end pack of the local generation
+(`frontend/S1_frontend.json` in the content). The installer's index of a version names it
+(`s1_frontend`, with the driving data and the camera posts); an index written by
+`tools/content_index.py` does not, so a development run that should show the original flow passes
+an installed version's index with `--content-index`. Without the pack, SCREAMER opens the
+remaster's own page: QUICK RACE (track, car, laps, opponents, time of day, weather) and TIME TRIAL
+(laps, lap records and the ghost of the best lap). These races, unlike Screamer 1's, have a pause
+menu on Esc (pad Start: resume, restart, camera, settings, quit to menu, quit game) and a results
+screen after the finish. `tse.exe --track work\MAP1.scrm --time-trial --laps 5` starts a time trial
+from the command line.
+
+Settings: `settings.json` in the profile folder (see [where your saves are](#installing-and-starting);
+lap records `records.json` and ghost laps `ghosts\` next to it, Screamer 1's `s1_profile.json` too;
+`--settings FILE`, `--records FILE`, `--ghost-dir DIR`). Plans: the S1-072 increments (below) and
+`docs/plans/20261129_205634_frontend.md` (the remaster's own menus).
+
+### Original HUD
+
+The in-race HUD is the game's own race screen (STARTH.EXE, hi-res set): the LAP / POSITION /
+TOTAL / LAP TIME / BEST LAP labels, the outside-view rev counter with its km/h and gear
+windows and needle, the GAMEH.FNT digits in the race screen's colours, the countdown, the
+start lights and the radar with the track's walls, opponents and player arrow. Positions,
+fonts, colours, the needle and its easing, the radar scale and the sprite placement follow the
+original's race screen; the art is only upscaled (x4), and the 640x400 screen keeps its 4:3
+proportions at the display height with the left and right groups anchored to the screen edges on
+wider displays.
+
+- `H` hides / shows the HUD, `--no-hud` starts without it.
+- `--hud-flat` draws the original look only upscaled. By default the HUD has a slight 3D
+  effect: the corner groups are turned 12 degrees towards the centre, with a soft drop
+  shadow and a bevel lit from the top left.
+
+In Screamer 1's races the HUD and its clocks follow the original: the start lights go from off to
+one red and two red at 2-second steps and turn green at 6 seconds, when the race starts; the
+checkpoint countdown is the classic model's own clock, with the bonus time of the chosen
+difficulty; TOTAL and LAP TIME run from the first crossing of the line; BEST LAP starts at the
+track's lap record; POSITION shows 10 on the grid. What still differs: the radar has one fixed zoom
+(M is the music's mute) and turns with the car's direction of motion. Elsewhere the first HUD's
+approximations remain: without the classic model the countdown adds time at three splits per lap,
+and in a race without a player car the start lights show green for the first two seconds (with
+`--player` they follow the race's countdown: red, red, green at GO). In a coast-to-coast course
+(frozen) the HUD shows TOTAL and POSITION only (the route map draws the clock).
+
+The art is generated from your game files by the local generation (never distributed): the pinned
+recipes (Real-ESRGAN by default, CPU by explicit choice; see
+[LOCAL_GENERATION](docs/LOCAL_GENERATION.md)) run `tools/hud_assets.py` as a stage that writes
+`GAME_hud.png`, `GAME_hud.bin` and `GAME_hud.json` next to the track, where the engine looks for them: the
+labels (IMPLET_H.PKC), the rev counter (IMPRES_H.PKC) and the radar's sprites (GAMEH.SPR 4-5) through the
+recipe's network, the HUD's glyphs (GAMEH.FNT) by scale4x like every font, and the track's radar walls
+(MAPnH\MAPn.MMP). The start lights and the big font are the front-end pack's. For development without
+the network:
+
+```
+tools\.venv\Scripts\python.exe tools\hud_assets.py --game DIR --palette COL --out STEM --nearest
+```
+
+writes a pixel-replicated atlas (with the start lights) from an extraction folder. Without the atlas
+the engine draws a plain HUD. `tools\scrspr.py export`
+writes previews of every sprite, font and picture to `work\agent_hud` for inspection.
+
+### Races, cars and keys
+
+In a race started from the command line the cars start from the grid, one per racing line of the
+track (up to ten; `--opponents N` sets the number of AI cars), and the AI cars follow the original
+opponent racing lines (the remaster's kinematic model: steering, body roll and pitch, drift,
+wheelspin, tyre smoke); the camera and the HUD follow car 1. Screamer 1's NORMAL GAME puts nine
+opponents ahead of the player, as the original.
+
+Keys: C chase / trackside / orbit / interior camera, H HUD, P pause, F1 cycle DLSS modes,
+F2 vsync, F3 debug views, F6 original nearest texels vs bilinear, F7 ray-traced shadows,
+F8 original / HD textures, F9 ray-traced reflections (car paint, glass, reflective HD texels),
+G glass look, V wind strength, B grass, K motion blur, J bloom, U post effects, M music mute,
+N next song, + / - music volume, Backspace repair all cars. Esc quits a race started from the
+command line; in the menus' races it opens the pause menu, or PLAY AGAIN? in Screamer 1's.
+
+The cars collide with each other and with the track: footprints from the car models, walls
+and objects from the track mesh near the racing lines (not what the original drivers go
+through: seam skirts, light shafts), impulse response mapped back onto the racing-line model (a player's car takes the response on
+its own driving model). Each tyre stands on the road under its own tread and the body rides on
+four spring-dampers (kerbs, crests and banking show in the suspension; the collision pass is
+unchanged). The contacts dent and break the cars in real time (`--no-damage` for
+the original meshes, Backspace repairs them). A car that stays close behind the Bullet's jet gets
+its paint browned and charred where the exhaust hits it and its windscreen lightly smoked
+(`--no-scorch` turns that off).
+
+The cars damage the track too: scrapes leave the car's paint, tyre rubber and gouges on walls
+and barriers, impacts leave crumples or cracks; hard hits bend guard rails, chip concrete
+(pieces fly off) and make fences, posts and signs lean or break (a deformable copy of the wall
+around the hit, ray traced like a damaged car; collisions stay as they were). Grass stays
+flattened along the tyre paths, under debris and under a car that stopped on it, with mud
+tracks. `--no-env-damage` turns it off, Shift+Backspace restores the track, a restart does too.
+
+### The player's car and the driving models
+
+`--player` puts you in car 1 (the AI drives the others) after a 3 s countdown: arrows / WASD,
+Space handbrake, R back to the road; or an XInput pad (RT / LT, left stick, B handbrake, Y
+reset). On an original S1 track whose content has the classic driving data (`--driving-data
+FILE`, which the installed `tse.exe` and its menus add) the car drives with the classic S1
+model; otherwise, and with `--driving arcade`, the driving model is arcade
+(speed-dependent steering, grip-limited yaw, drift at the limit, slopes, short jumps); the road
+edges are soft walls, and the collision pass adds the real walls, objects and the other cars.
+The log names the model and the reason.
+
+```
+tse.exe --track work\MAP1.scrm --player
+tse.exe --track work\MAP1.scrm --autopilot --sim-only 150   (3 laps, no window or GPU)
+```
+
+Test options: `--autopilot`, `--input-script FILE` (see `tests\wall_reset.txt`), `--sim-only S`,
+`--trace FILE`; `--help` lists them.
+
+### Music
+
+The music is the user's CD audio, played straight from the CD image of their copy (nothing is
+extracted): the title song in the intro, the menu song on Screamer 1's pages and each track's own
+song in its race, as the original. The engine looks for `game\Screamer\cd\Screamer.cue` in a
+development checkout, or takes `--music-cue FILE`; the installation does not pass one yet (issue
+#12). `--music original|new|off` chooses the source (`new`: songs from a folder, `--music-dir
+DIR`), `--music-volume V` the level. Without the CD image there is no original music yet: the
+original FM music is still to come (issue #44). `src/Music.*`; plan:
+`docs/plans/20261129_061157_soundtrack.md`.
+
+### Shadow body geometry
 
 Screamer 1's Shadow (`AUTO00`) is reconstructed by `tools/repair_shadow.py` at export: real
 geometric wheel openings, bounded wheelhouses, metal/glazing thickness, polygonal window trim,
@@ -175,7 +427,7 @@ between the old sample points; contact boxes include steering-dependent tyre ext
 contact regression checks racing, rear impacts, wall strikes, T-bones and sideswipes, including
 car-selection swaps.
 
-## Time of day and weather
+### Time of day and weather
 
 The default is the original look: noon, clear sky, the clock frozen. Some tracks have their
 own sky (`--track-sky off` gives every track the plain default): MAP2 dynamic weather, MAP4 a
@@ -220,10 +472,10 @@ on from there), F11 next weather (clear, cloudy, overcast, rain, fog, dynamic).
   slides more easily along walls. `--wetness W` makes the road at least that wet without rain
   (film, spray and driving alike).
 - Tracks painted at night (MAP4) keep their look and have their lamps on at any hour; on the
-  coast-to-coast course the MAP4 leg is a local night, and at night the fork and finish gantry
-  boards are lit (`--course ... --sky-run night` or `--time-of-day 22.5`).
+  coast-to-coast course (frozen) the MAP4 leg is a local night, and at night the fork and finish
+  gantry boards are lit (`--course ... --sky-run night` or `--time-of-day 22.5`).
 
-## Car effects
+### Car effects
 
 Tyre smoke (a lit, billowing flipbook), dust off the road, skid marks as wide as the tyres,
 sparks and glows where cars touch each other or the walls, and the Bullet's jet flame (heat
@@ -235,14 +487,14 @@ on / off, Shift+F12 quality; `--no-effects`, `--effects-quality low|medium|high`
 their CPU side too and prints what reached them ("Effects run:"). Plan:
 `docs/plans/20261129_003618_effects.md`.
 
-## Road and terrain relief
+### Road and terrain relief
 
 The modern renderer derives fine shading normals from the ground texture. Asphalt, dirt, gravel,
 grass, concrete and snow use material-dependent profiles that fade as details become distant.
 Fresh Rally exports tag cobbled road sections for a stronger profile and deeper-looking joints.
 Use `--look groundRelief=0,pavingRelief=0` to compare the same view with relief disabled.
 
-## Waterfalls
+### Waterfalls
 
 The original animates its waterfalls with texture frames (Screamer 1 MAP2: 22 frames, Screamer 2
 Columbia: 23; every animated texture runs through its frames 1.2 times a second). Here the water
@@ -257,6 +509,8 @@ away and ripples (ray-traced reflections; rain rings in the rain). The effects a
 out of the pool, spray and droplets, spray off the lower falls, and a faint rainbow in the mist
 with the sun behind the camera. The water casts no hard shadow (its rock does); reflections see
 it. Day, night and rain take the scene's lighting; the motion vectors stay the geometry's.
+The local generation's current recipes export without the flowing water and the animation tables
+(`--no-waterfalls`, `--no-anim`) until that content is accepted separately.
 
 ```
 --no-waterfalls          the original's first frame, no pool or mist (re-exporting with
@@ -279,7 +533,7 @@ each on the CPU.
 
 Plan: `docs/plans/20261129_194617_waterfalls.md`.
 
-## Post-processing
+### Post-processing
 
 After DLSS / DLAA (which always gets the sharp scene), at display resolution, before the effects
 overlay and the HUD (smoke, spray, sparks, lamp glows, rain streaks, HUD and route map stay sharp):
@@ -310,148 +564,7 @@ overlay and the HUD (smoke, spray, sparks, lamp glows, rain streaks, HUD and rou
 Keys: K motion blur, J bloom, U all post effects (A/B). `tools/postfx_preview.py` runs the same
 math on the CPU (screenshots, synthetic fields). Plan: `docs/plans/20261129_173946_postfx.md`.
 
-## Menus (front end)
-
-The menu enables each classic game from its local track exports. Export your own copy and
-regenerate the index with `python tools/content_index.py`. If a listed export has been moved or
-removed, the menu skips it on the next launch. World Tour needs every leg of a route, including
-both branches at each fork. Each complete route is available independently.
-
-`tse.exe` started without a race opens the game selector over a slow orbit of a car racing on a
-track (or a static backdrop): SCREAMER (1995), SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER
-WORLD (2027), SETTINGS (the modern options shared by every game), QUIT. Screamer 2 and Rally are
-frozen while Screamer 1995 comes first: shown greyed, their tracks race in Screamer World.
-SCREAMER boots like the original: its intro (the Virgin, Graffiti and SCREAMER logos and the
-credits of your own copy over an attract race on MAP1, CD track 2) fades in; Esc, Enter, Space or
-a pad button fade it out to Screamer 1's main page (the original letter-cube menu with its sounds;
-its OPTIONS set the laps, the difficulty, how far the races draw and the music of the S1 races; its
-first and third items open the remaster's S1 Quick Race and Time Trial meanwhile); Esc there goes
-back to the selector. Content without the original front-end pack opens the remaster's S1 page
-instead. Screamer World has World Tour (the world routes, with the world map), Quick Race on any
-track, Time Trial and multiplayer. Esc (pad Start) in a race opens the pause menu (resume,
-restart, camera, settings, quit to menu); a results screen follows the finish. Time trials keep
-lap records and the ghost of the best lap.
-
-Every menu choice is an engine option: the menus start a race with a command line (the log prints
-it). A command line that names a race (track, course, pack, test scene, frames, screenshots,
-headless modes) skips the menus as before; `--menu` forces them, `--test-scene` gives the old
-start without options.
-
-```
-python tools\content_index.py                          the tracks, cars and routes the menus offer
-                                                       (work\content_index.json; --help: folders)
-python tools\content_index.py --check work\content_index.json   validate track and route leg exports
-tse.exe                               the menus (arrows / Enter / Esc, pad, mouse)
-tse.exe --menu --menu-script tests\menu_video.txt --frames 900 --record menu.mp4
-tse.exe --track work\MAP1.scrm --time-trial --laps 5            time trial from the command line
-powershell -File tools\menu_tests.ps1                  headless menu tests (tests\menu\*.txt)
-tse.exe --menu-preview DIR --width 1920 --height 1080   CPU previews of every screen
-tse.exe --s1-intro-preview DIR --height 1080           CPU previews of the S1 intro and main page, 4:3 to 21:9
-tools	est_s1_intro.bat                                 headless test of the S1 intro's timeline
-```
-
-Settings: `%APPDATA%\OpenScreamerRTX\settings.json` (lap records `records.json` and ghost laps
-`ghosts\` next to it; `--settings FILE`, `--records FILE`, `--ghost-dir DIR`). Plan:
-`docs/plans/20261129_205634_frontend.md`.
-
-## Play the demo
-
-```
-demo.bat              track 1 (first run extracts the archives and exports the track)
-demo.bat MAP5         any of MAP1..MAP6
-demo.bat MAP1_reverse generated tracks, made on first use (demo.bat list shows all of them)
-```
-
-Generated tracks (tools/track_variants.py; `track_variants.py all` makes every one):
-`MAPn_reverse`, `MAPn_mirror`, `MAPn_mirror_reverse`; new circuits from the original road
-pieces (`MAP1_hills`, `MAP5_serpent`, `MAP6_spirals`) and alternative routes of the originals
-(`MAP1_alt`, `MAP4_alt`, `MAP5_alt`, `MAP6_alt`), laid out in `tools/track_layouts/*.json`
-and built by tools/track_builder.py. Options after the track name go to the engine.
-
-Coast to coast (point-to-point route, 5 stages / 15 legs with forks, clock, route map;
-`docs/plans/20261129_034516_coast_to_coast.md`): `tools\.venv\Scripts\python tools\route_builder.py
-build --maps` makes the legs into `work\agent_coast\legs\` (about 8 min), `tools\route_map.py`
-the map; then `tse.exe --course work\agent_coast\legs\course.txt` (Left / Right
-pick the arm before a fork; `--route LRRL`, `--seed N`, `--clock-scale X`, `--sim-only S`).
-Add `--course-player` to drive with keyboard or gamepad. Steer into the desired arm at the fork.
-World Tour from the menu uses these controls by default. Space or gamepad B applies the handbrake.
-
-World routes (USA, Europe from southern Italy, Asia, South America, Africa; 15 legs each from the
-roads of Screamer 1, Screamer 2 and Screamer Rally, dressed by the regional scenery kits;
-`docs/plans/20261129_123535_world_routes.md`): `python tools\route_builder.py build africa --maps`
-(legs into `work\agent_routes\africa\legs\`), `tools\route_map.py africa`, `tools\route_map.py
-world`; then `tse.exe --route-set africa` (`usa`, `europe`, `asia`, `samerica`), or
-`--route-set select` for the selection screen (Left / Right, Enter).
-
-Seven cars start from the grid and follow the original opponent racing lines (kinematic
-model: steering, body roll and pitch, drift, wheelspin, tyre smoke); the camera and the HUD
-follow car 1. The HUD is the game's own (labels, rev counter, fonts, start lights, radar, laid
-out as the 640x400 race screen, upscaled x4 by `tools/hud_assets.py` into `work\GAME_hud.*`
-with a slight bevel, drop shadow and tilt); without that atlas a plain HUD is drawn.
-Keys: C chase / trackside / orbit camera, H HUD, P pause, F1 cycle DLSS modes,
-F2 vsync, F3 debug views, F6 original nearest texels vs bilinear, F7 ray-traced shadows,
-F8 original / HD textures, F9 ray-traced reflections (car paint, glass, reflective HD texels),
-G glass look, V wind strength, B grass, K motion blur, J bloom, U post effects,
-Backspace repair all cars, Esc quit.
-
-The cars collide with each other and with the track: footprints from the car models, walls
-and objects from the track mesh near the racing lines (not what the original drivers go
-through: seam skirts, light shafts), impulse response mapped back onto the racing-line model (a player's car takes the response on
-its own driving model). Each tyre stands on the road under its own tread and the body rides on
-four spring-dampers (kerbs, crests and banking show in the suspension; the collision pass is
-unchanged). The contacts dent and break the cars in real time (`--no-damage` for
-the original meshes, Backspace repairs them). A car that stays close behind the Bullet's jet gets
-its paint browned and charred where the exhaust hits it and its windscreen lightly smoked
-(`--no-scorch` turns that off; local to each machine in a network race, like the dents).
-
-The cars damage the track too: scrapes leave the car's paint, tyre rubber and gouges on walls
-and barriers, impacts leave crumples or cracks; hard hits bend guard rails, chip concrete
-(pieces fly off) and make fences, posts and signs lean or break (a deformable copy of the wall
-around the hit, ray traced like a damaged car; collisions stay as they were). Grass stays
-flattened along the tyre paths, under debris and under a car that stopped on it, with mud
-tracks. `--no-env-damage` turns it off, Shift+Backspace restores the track, a restart does too.
-
-## Original HUD
-
-The in-race HUD is the game's own race screen (STARTH.EXE, hi-res set): the LAP / POSITION /
-TOTAL / LAP TIME / BEST LAP labels, the outside-view rev counter with its km/h and gear
-windows and needle, the GAMEH.FNT digits in the race screen's colours, the countdown, the
-start lights and the radar with the track's walls, opponents and player arrow. Positions,
-fonts, colours, the needle geometry and its easing, the radar scale and the sprite placement
-follow the original code; the art is only upscaled (x4), and the 640x400 screen keeps its 4:3
-proportions at the display height with the left and right groups anchored to the screen
-edges on wider displays.
-
-- `H` hides / shows the HUD, `--no-hud` starts without it.
-- `--hud-flat` draws the original look only upscaled. By default the HUD has a slight 3D
-  effect: the corner groups are turned 12 degrees towards the centre, with a soft drop
-  shadow and a bevel lit from the top left.
-
-The art is generated from your game files by the local generation (never distributed): since S1-072
-increment 5b the pinned recipes (now Real-ESRGAN v11 by default, CPU v12 by explicit choice; see
-[LOCAL_GENERATION](docs/LOCAL_GENERATION.md)) run `tools/hud_assets.py` as a stage that writes
-`GAME_hud.png`, `GAME_hud.bin` and `GAME_hud.json` next to the track, where the engine looks for them: the
-labels (IMPLET_H.PKC), the rev counter (IMPRES_H.PKC) and the radar's sprites (GAMEH.SPR 4-5) through the
-recipe's network, the HUD's glyphs (GAMEH.FNT) by scale4x like every font, and the track's radar walls
-(MAPnH\MAPn.MMP). The start lights and the big font are the front-end pack's. For development without
-the network:
-
-```
-tools\.venv\Scripts\python.exe tools\hud_assets.py --game DIR --palette COL --out STEM --nearest
-```
-
-writes a pixel-replicated atlas (with the start lights) from an extraction folder. Without the atlas
-the engine draws a plain HUD. `tools\scrspr.py export`
-writes previews of every sprite, font and picture to `work\agent_hud` for inspection.
-
-The engine has no game logic yet, so some values are approximations: the countdown is a
-checkpoint clock with three splits per lap, the start lights show green for the first two
-seconds (the race starts at once; with `--player` / `--host` / `--join` they follow the race's
-countdown: red, red, green at GO), the needle uses the engine's rev fraction, and the radar
-turns with the car's direction of motion. In a coast-to-coast course the HUD shows TOTAL and
-POSITION only (the route map draws the clock).
-
-## Command line
+### Command line
 
 ```
 tse.exe --track work\MAP1.scrm [--mode off|dlaa|quality|balanced|performance|ultraperf]
@@ -482,7 +595,7 @@ tse.exe --help
 DLSS needs an NVIDIA RTX GPU. Without one (or without the Streamline DLLs) the renderer runs
 at native resolution with no temporal anti-aliasing.
 
-## Ray-traced reflections and glass
+### Ray-traced reflections and glass
 
 Ray-traced reflections (DXR 1.1 inline ray queries, one ray per reflective pixel; nothing
 changes without DXR): clear-coated car paint, glass (material type 160, the car windows,
@@ -545,13 +658,14 @@ behind glass. `tools\cockpit_preview.py` renders the driver's view by day and at
 (next to the original picture), `tools\dash_analyse.py` measures the pictures.
 Plans: `docs/plans/20261129_062830_cockpit.md`, `docs/plans/20261129_163910_cockpit_r2.md`.
 
-## Textures, 3D props and vegetation
+### Textures, 3D props and vegetation
 
 HD textures (F8, `--no-hd`): `tools/hd_textures.py` upscales the original textures x4 with
-Upscayl into `work\MAPn_hd.png` + `.bin` next to the track (demo.bat does it when Upscayl is in
-Downloads). With `--detail` (default 0.6) it adds photoreal detail per material class (asphalt,
-grass, concrete, stone, metal, wood, foliage; signs, sky and cars untouched), writes SCHD v2
-(class per material) and reflectivity on polished metal only. The glass pass runs after it:
+Upscayl (Real-ESRGAN) into `work\MAPn_hd.png` + `.bin` next to the track (demo.bat does it when
+Upscayl is in Downloads; the local generation runs it with its pinned backend). With `--detail`
+(default 0.6) it adds photoreal detail per material class (asphalt, grass, concrete, stone, metal,
+wood, foliage; signs, sky and cars untouched), writes SCHD v2 (class per material) and reflectivity
+on polished metal only. The glass pass runs after it:
 
 ```
 python tools\hd_textures.py work\MAP1.scrm --out work\hd [--base-pack work\MAP1_hd] [--no-upscayl]
@@ -572,26 +686,7 @@ impostors fading in from the haze, and every LOD change is a short dithered cros
 `--no-grass-far`, `--no-grass-ground`, `--no-impostors`, `--no-veg-fades`). Re-export a track
 after updating the tools (demo.bat exports only a missing `work\MAPn.scrm`).
 
-## Screamer 2 tracks and cars
-
-With your own copy of Screamer 2 (1996), `tools/s2/` exports its seven tracks (England,
-Columbia, Egypt, California, Finland, Switzerland, The Tunnel; day, and night where the game
-has it) with Screamer 2 cars to `.scrm` files the engine loads like the originals. The game
-data is only read (nothing in it is run); everything goes to `work\agent_s2\`. Formats, the
-track / car inventory and the region notes for the routes:
-`docs/plans/20261129_110954_screamer2.md`.
-
-```
-set PY=work\agent_s2\venv\Scripts\python.exe        (numpy, pillow, scipy)
-%PY% -I tools\s2\s2_extract.py unzip game\Screamer2\Screamer_2_1996.zip work\agent_s2\extract\zip
-%PY% -I tools\s2\s2dat.py extract-all work\agent_s2\extract\zip\Screamr2\S2 work\agent_s2\extract\dat
-%PY% -I tools\s2\s2_export.py work\agent_s2\extract\dat all work\agent_s2\tracks [--night]
-tse.exe --track work\agent_s2\tracks\S2MAP1D.scrm
-%PY% -I tools\s2\s2_gpu.py hd %PY% work\agent_s2\tracks work\agent_s2\hd_glass   HD packs (Upscayl) + glass
-tse.exe --track work\agent_s2\hd_glass\S2MAP6D.scrm
-```
-
-## Contributed cars and tracks
+### Contributed cars and tracks
 
 Besides the original data, the engine loads **content packs**: new cars and tracks made by
 contributors as glTF 2.0 models, original work under their own licences, kept in `content/`
@@ -610,7 +705,169 @@ tse.exe --check-pack content\build\cars\cc0_roadster.scpk --track work\MAP1.scrm
 them); `--track` with `--track-pack` drives the original cars on a contributed track;
 `--check-pack` validates a pack and simulates a race on the CPU without a window.
 
-## Screamer Rally tracks
+### Layout
+
+- `src/Device.*`          D3D12 device, swap chain, frame pacing, adapter selection
+- `src/Renderer.*`        render targets, scene/sky/blit passes, DLSS dispatch, capture,
+                          ray-traced shadows and reflections; `src/RendererDamage.cpp` (deformed
+                          cars), `src/RendererVegetation.cpp` (trees and grass),
+                          `src/PackTextures.cpp` (content pack texture array)
+- `src/StreamlineDlss.*`  Streamline loading, DLSS options, tagging, constants, evaluation
+- `src/PostFx.*`          post-processing after DLSS: motion blur, bloom, vignette, grain
+- `src/Music.*`           music: the CD tracks straight from the image, or new songs (XAudio2, Media Foundation;
+                          tools/cd_audio.py, music_analysis.py, gen_music.py, music_check.py; soundtrack plan)
+- `src/ScreamerScene.*`   original track and cars loaded from `.scrm` (tools/export_track.py);
+                          `src/ScreamerReplay.cpp` the recording and replay of a race's frames
+- `src/ScreamerCollision.cpp` the cars' collisions: footprints, chassis on the road surface,
+                          contact pass in substeps, `Contacts()` events, AI racing manners
+- `src/CollisionWorld.*`  walls and road surface from the track mesh (grid, slab tests)
+- `src/CarCollision.*`    car-car / car-wall contact solver (impulses on planar rigid bodies)
+- `src/KnockProps.*`      knock-over props inside the original drivable area (`src/ScreamerKnockProps.cpp`)
+- `src/Contacts.h`        `ContactEvent`, shared with the effects and damage
+- `src/Damage.*`          car damage: re-tessellated bodies, dents, broken parts, debris (with
+                          `src/ScreamerDamage.cpp`, `shaders/Damage.hlsli`); jet scorch: heat from
+                          the Bullet's exhaust in `src/DamageHeat.cpp` (`src/JetScorch.*` its nozzle,
+                          `src/ScreamerScorch.cpp` the scene hooks and `--scorch-test`)
+- `src/EnvDamage.*`       environment damage: wall marks, deformable wall patches, debris chunks,
+                          trample map (with `src/ScreamerEnvDamage.cpp`, `src/RendererEnvDamage.cpp`,
+                          `shaders/EnvDamage.hlsl`; `tools/env_damage_preview.py`)
+- `src/Vegetation.*`      realistic vegetation data (VEG1), culling, LOD, grass tiles (with
+                          `src/ScreamerVegetation.cpp`, `shaders/Vegetation.hlsl`)
+- `src/TerrainBlend.*`    soft transitions between ground materials (BLND chunk, tools/terrain_blend.py)
+- `src/Surfaces.*`        road surfaces (SURF chunk, tools/surfaces.py): surface table and a
+                          surface per track face; loaded and logged, for the vehicle model
+- `src/Overlay.*`         HUD (original race-screen art, or a plain fallback), rain and lamp
+                          glows, drawn after upscaling
+- `src/Effects.*`         car effects on the CPU: smoke, dust, skid marks, sparks, water spray,
+                          jet flame (`src/EffectsRenderer.*`, `src/SmokeFlipbook.*`,
+                          `shaders/Effects.hlsl`: their passes); `src/TyreContact.h`
+- `src/Race.*`            the player's race: countdown, laps, clocks, reset, chase camera, the
+                          player's contact response (and the network cars of the frozen
+                          multiplayer); `src/RaceHud.*` its HUD information (data)
+- `src/DrivingChoice.*`   which driving model a race uses (classic S1 or arcade) and why
+- `src/ClassicDriving.*`  the classic S1 driving model; `src/ClassicCamera.*` its chase views;
+                          `src/ClassicTestDriver.*` the scripted test driver
+- `src/PlayerCar.*`       `IDrivingModel`, the arcade driving model, the autopilot
+- `src/Road.*`            road model: reference line projection, road extents, surface heights
+- `src/Input.*`           keyboard, XInput pad, input scripts
+- `src/Installation.*`    the installed root: version staging, checks, activation, rollback, startup
+- `src/ContentPack.*`     contributed content packs (`.scpk`, tools/content/pack_build.py)
+- `src/TestScene.*`       procedural test track (no game data needed)
+- `src/Cockpit.*`         cockpits, drivers and wipers (tools/cockpit3d.py): loading, animation
+- `src/VideoWriter.*`     frame capture to H.264 through ffmpeg
+- `src/Environment.*`     time of day, weather, wind, look parameters, car light list
+- `src/EnvironmentTools.*` lighting / weather options and CPU checks (--env-dump, --sim-only)
+- `src/WeatherFx.*`       rain streaks, lamp glow sprites, spray (overlay)
+- `src/Frontend.*`        the menus' state machine and screen stack: rows, navigation, the command
+                          line of each race (`src/FrontendTest.cpp`: headless tests and previews)
+- `src/MenuView.*`        the remaster's menus drawn as overlay HUD triangles (own glyph sets), CPU previews
+- `src/MenuInput.*`       menu keys, pad and mouse; `src/Settings.*` settings JSON;
+                          `src/ContentIndex.*` the content index; `src/Json.*` JSON reader / writer
+- `src/Ghost.*`, `src/Records.*` the remaster's time trial: ghost laps, lap records
+- `src/FrontEndPack.*`    the locally generated pack of Screamer 1's front end (`src/FrontEndDiag.*`:
+                          its developer diagnostic)
+- `src/S1Intro.*`, `src/S1Attract.*` Screamer 1's intro and its attract, end and replay cameras
+- `src/S1Menu.*`, `src/S1MenuScene.*`, `src/S1Select.*` the letter-cube pages, the name ring, the
+                          track and car rows; `src/S1FrontView.*` their 2D layer; `src/S1RaceCars.*`
+                          the HD race cars of CAR SELECTION
+- `src/S1RaceEnd.*`, `src/S1Records.*`, `src/S1Replay.*`, `src/S1Attack.*` start lights, end
+                          screen and PLAY AGAIN?; race clocks and record tables; the replay; TIME ATTACK
+- `src/S1Profile.*`       Screamer 1's own profile; `src/S1File.h` its replay and ghost files
+- `src/S1Sound.*`, `src/S1SoundPlay.*` Screamer 1's menu sounds
+- `src/Waterfalls.*`      waterfalls found in the mesh (patterns 10 / 11, tools/waterfalls.py) for the
+                          effects' mist and spray; `shaders/Water.hlsli` draws the falls and pools
+- `src/Flipbook.*`        animated textures' frame tables (tools/flipbook.py), --original-anim
+- `src/Net.*`             UDP protocol, host / client session, interpolation, clock sync (frozen)
+- `src/Course.*`          coast-to-coast course logic: legs, forks, clock, checkpoints (frozen)
+- `src/CourseScene.*`     the course as a scene: cars on rolling racing lines, legs in stage slots (frozen)
+- `src/Staged.h`, `src/StageGpu.*` the course's streamed content: arenas, paged atlas, HD regions,
+                          BLAS per slot (frozen)
+- `src/RouteMap.*`, `src/RouteArt.*` route map, fork panel, course clock, illustrated maps (frozen)
+- `src/RouteSelect.*`     world routes: --route-set NAME / select (selection screen) (frozen)
+- `shaders/`              HLSL (compiled to headers by `build.bat`)
+- `tools/`                local generation (`s1_generate.py` and its stages) and export tools:
+                          safe archive extraction with its LZW decoder, 3D / map / spline / sprite
+                          parsers, HD textures, glass, props, trees, HUD art, the S1 front-end pack,
+                          track and route builders; the Python tests (`test_*.py`) and native test
+                          drivers (`test_*.bat`); `tools/recipes/` the pinned generation recipes
+- `tools/content/`        content pack tools: glTF reader, pack builder, CC0 sample generator
+- `tests/`                input scripts of the headless player tests; `tests/menu/` menu tests
+- `content/`              contributed cars and tracks (each pack under its own licence)
+- `game/`                 original game files (user supplied, not part of the project)
+- `work/`                 extracted and exported game data (generated, not part of the project)
+
+## Frozen work
+
+Screamer 2, Screamer Rally, SCREAMER WORLD and all multiplayer (LAN and online) are **frozen** until
+Screamer (1995) is complete (issues
+[#60](https://github.com/danmigdev/the-screamer-experience/issues/60),
+[#61](https://github.com/danmigdev/the-screamer-experience/issues/61) and
+[#62](https://github.com/danmigdev/the-screamer-experience/issues/62), labelled *frozen*). Their
+code and their documentation are kept and still build with the engine, but they are not developed
+or fixed unless an issue says so, and the game selector shows them greyed out. What follows
+describes them as they were left; none of it is part of the product path.
+
+### Screamer World (frozen)
+
+The SCREAMER WORLD menu (World Tour on the world routes, with the world map; Quick Race on any track
+of the three games; Time Trial; MULTIPLAYER) is kept in the code, but the selector does not open it.
+World Tour needs every leg of a route, including both branches at each fork; each complete route
+is available independently.
+
+Coast to coast (point-to-point route, 5 stages / 15 legs with forks, clock, route map;
+`docs/plans/20261129_034516_coast_to_coast.md`): `tools\.venv\Scripts\python tools\route_builder.py
+build --maps` makes the legs into `work\agent_coast\legs\` (about 8 min), `tools\route_map.py`
+the map; then `tse.exe --course work\agent_coast\legs\course.txt` (Left / Right
+pick the arm before a fork; `--route LRRL`, `--seed N`, `--clock-scale X`, `--sim-only S`).
+Add `--course-player` to drive with keyboard or gamepad. Steer into the desired arm at the fork.
+World Tour from the menu uses these controls by default. Space or gamepad B applies the handbrake.
+
+World routes (USA, Europe from southern Italy, Asia, South America, Africa; 15 legs each from the
+roads of Screamer 1, Screamer 2 and Screamer Rally, dressed by the regional scenery kits;
+`docs/plans/20261129_123535_world_routes.md`): `python tools\route_builder.py build africa --maps`
+(legs into `work\agent_routes\africa\legs\`), `tools\route_map.py africa`, `tools\route_map.py
+world`; then `tse.exe --route-set africa` (`usa`, `europe`, `asia`, `samerica`), or
+`--route-set select` for the selection screen (Left / Right, Enter).
+
+### Multiplayer (frozen)
+
+Screamer 1's NETWORK GAME only shows the original's NETWORK NOT FOUND. The remaster's own
+multiplayer is kept in the code: `--host [IP:]PORT` hosts a race for up to 7 players over UDP (the
+AI drives the free cars on the host), `--join IP:PORT` joins it with the same track. Enter (pad:
+Start) on the host starts the countdown, or `--autostart N` once N players are in. Every player
+simulates their own car; the host owns the race clock and the AI and relays the players; remote
+cars are shown about 100 ms in the past, interpolated. A player who joins a running race takes over
+the AI car of their slot; a player who leaves or times out (5 s) hands it back to the AI. Network
+races use the arcade model; dents and jet scorch are local to each machine.
+
+```
+tse.exe --track work\MAP1.scrm --host 27600            (all interfaces)
+tse.exe --track work\MAP1.scrm --join 192.168.1.10:27600
+python tools\net_test.py pair|three|lossy        (local multiplayer tests on 127.0.0.1)
+```
+
+Test options: `--net-sim LOSS,MS`, `--net-no-bye`. Plan: `docs/plans/20261129_002750_player_multiplayer.md`.
+
+### Screamer 2 tracks and cars (frozen)
+
+With your own copy of Screamer 2 (1996), `tools/s2/` exports its seven tracks (England,
+Columbia, Egypt, California, Finland, Switzerland, The Tunnel; day, and night where the game
+has it) with Screamer 2 cars to `.scrm` files the engine loads like the originals. The game
+data is only read (nothing in it is run); everything goes to `work\agent_s2\`. Formats, the
+track / car inventory and the region notes for the routes:
+`docs/plans/20261129_110954_screamer2.md`.
+
+```
+set PY=work\agent_s2\venv\Scripts\python.exe        (numpy, pillow, scipy)
+%PY% -I tools\s2\s2_extract.py unzip game\Screamer2\Screamer_2_1996.zip work\agent_s2\extract\zip
+%PY% -I tools\s2\s2dat.py extract-all work\agent_s2\extract\zip\Screamr2\S2 work\agent_s2\extract\dat
+%PY% -I tools\s2\s2_export.py work\agent_s2\extract\dat all work\agent_s2\tracks [--night]
+tse.exe --track work\agent_s2\tracks\S2MAP1D.scrm
+%PY% -I tools\s2\s2_gpu.py hd %PY% work\agent_s2\tracks work\agent_s2\hd_glass   HD packs (Upscayl) + glass
+tse.exe --track work\agent_s2\hd_glass\S2MAP6D.scrm
+```
+
+### Screamer Rally tracks (frozen)
 
 The seven stages and five cars of Screamer Rally (1997) from your own CD image (a raw .bin;
 plan `docs/plans/20261129_110942_screamer_rally.md`). Tools in `tools/rally/`, outputs under
@@ -630,105 +887,72 @@ large Rally textures into the atlas (halving the biggest where needed) and keeps
 full-resolution copies in `<track>_fullres`, which `hd_textures.py` upscales, so the HD pack
 has every texture at full detail.
 
-## Layout
+## Design history
 
-- `src/Device.*`          D3D12 device, swap chain, frame pacing, adapter selection
-- `src/Renderer.*`        render targets, scene/sky/blit passes, DLSS dispatch, capture,
-                          ray-traced shadows and reflections; `src/RendererDamage.cpp` (deformed
-                          cars), `src/RendererVegetation.cpp` (trees and grass),
-                          `src/PackTextures.cpp` (content pack texture array)
-- `src/StreamlineDlss.*`  Streamline loading, DLSS options, tagging, constants, evaluation
-- `src/Music.*`           music: the CD tracks straight from the image, or new songs (XAudio2, Media Foundation;
-                          tools/cd_audio.py, music_analysis.py, gen_music.py, music_check.py; soundtrack plan)
-- `src/ScreamerScene.*`   original track and cars loaded from `.scrm` (tools/export_track.py)
-- `src/ScreamerCollision.cpp` the cars' collisions: footprints, chassis on the road surface,
-                          contact pass in substeps, `Contacts()` events, AI racing manners
-- `src/CollisionWorld.*`  walls and road surface from the track mesh (grid, slab tests)
-- `src/CarCollision.*`    car-car / car-wall contact solver (impulses on planar rigid bodies)
-- `src/Contacts.h`        `ContactEvent`, shared with the effects and damage
-- `src/Damage.*`          car damage: re-tessellated bodies, dents, broken parts, debris (with
-                          `src/ScreamerDamage.cpp`, `shaders/Damage.hlsli`); jet scorch: heat from
-                          the Bullet's exhaust in `src/DamageHeat.cpp` (`src/JetScorch.*` its nozzle,
-                          `src/ScreamerScorch.cpp` the scene hooks and `--scorch-test`)
-- `src/EnvDamage.*`       environment damage: wall marks, deformable wall patches, debris chunks,
-                          trample map (with `src/ScreamerEnvDamage.cpp`, `src/RendererEnvDamage.cpp`,
-                          `shaders/EnvDamage.hlsl`; `tools/env_damage_preview.py`)
-- `src/Vegetation.*`      realistic vegetation data (VEG1), culling, LOD, grass tiles (with
-                          `src/ScreamerVegetation.cpp`, `shaders/Vegetation.hlsl`)
-- `src/Surfaces.*`        road surfaces (SURF chunk, tools/surfaces.py): surface table and a
-                          surface per track face; loaded and logged, for the vehicle model
-- `src/Overlay.*`         HUD (original race-screen art, or a plain fallback), rain and lamp
-                          glows, drawn after upscaling
-- `src/Effects.*`         car effects on the CPU: smoke, dust, skid marks, sparks, water spray,
-                          jet flame (`src/EffectsRenderer.*`, `src/SmokeFlipbook.*`,
-                          `shaders/Effects.hlsl`: their passes); `src/TyreContact.h`
-- `src/Race.*`            player car and multiplayer race: countdown, laps, reset, chase camera,
-                          network cars, the player's contact response; `src/RaceHud.*` its HUD
-                          information (data)
-- `src/PlayerCar.*`       `IDrivingModel`, the arcade driving model, the autopilot
-- `src/Road.*`            road model: reference line projection, road extents, surface heights
-- `src/Input.*`           keyboard, XInput pad, input scripts
-- `src/Net.*`             UDP protocol, host / client session, interpolation, clock sync
-- `src/Course.*`          coast-to-coast course logic: legs, forks, clock, checkpoints
-- `src/CourseScene.*`     the course as a scene: cars on rolling racing lines, legs in stage slots
-- `src/Staged.h`, `src/StageGpu.*` streamed content: arenas, paged atlas, HD regions, BLAS per slot
-- `src/RouteMap.*`        route map, fork panel and course clock (HUD triangles)
-- `src/RouteSelect.*`     world routes: --route-set NAME / select (selection screen)
-- `src/ContentPack.*`     contributed content packs (`.scpk`, tools/content/pack_build.py)
-- `src/TestScene.*`       procedural test track (no game data needed)
-- `src/Cockpit.*`         cockpits, drivers and wipers (tools/cockpit3d.py): loading, animation
-- `src/VideoWriter.*`     frame capture to H.264 through ffmpeg
-- `src/Environment.*`     time of day, weather, wind, look parameters, car light list
-- `src/EnvironmentTools.*` lighting / weather options and CPU checks (--env-dump, --sim-only)
-- `src/WeatherFx.*`       rain streaks, lamp glow sprites, spray (overlay)
-- `src/Frontend.*`        the menus' state machine and screen stack: rows, navigation, the command
-                          line of each race (`src/FrontendTest.cpp`: headless tests and previews)
-- `src/MenuView.*`        the menus drawn as overlay HUD triangles (own glyph sets), CPU previews
-- `src/MenuInput.*`       menu keys, pad and mouse; `src/Settings.*` settings JSON;
-                          `src/ContentIndex.*` the content index; `src/Json.*` JSON reader / writer
-- `src/Ghost.*`, `src/Records.*` the time trial's ghost laps, lap records
+The plans in `docs/plans/` record why and how each part was built. They are history: older plans
+describe states that have changed since, and the per-game Classic / Remastered look switches that
+some of them describe were retired in favour of one modern renderer
+(`20261129_234500_modern_demo.md`). This README and the
+[Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) describe what runs today.
 
-- `src/Waterfalls.*`      waterfalls found in the mesh (patterns 10 / 11, tools/waterfalls.py) for the
-                          effects' mist and spray; `shaders/Water.hlsli` draws the falls and pools
-- `src/Flipbook.*`        animated textures' frame tables (tools/flipbook.py), --original-anim
-- `shaders/`              HLSL (compiled to headers by `build.bat`)
-- `tools/`                reverse-engineering and export tools (LE loader, disassembler,
-                          LZW + emulator check, archive extractor, 3D / map / spline parsers),
-                          HD textures, glass, props, trees, HUD art, track and route builders
-- `tools/content/`        content pack tools: glTF reader, pack builder, CC0 sample generator
-- `tests/`                input scripts of the headless player tests; `tests/menu/` menu tests
-- `content/`              contributed cars and tracks (each pack under its own licence)
-- `game/`                 original game files (user supplied, not part of the project)
-- `work/`                 extracted and exported game data (generated, not part of the project)
+Screamer (1995), the current work:
+- `20261203_131547_s1_front_inc0_assets.md` (the front end's assets, generated locally) to
+  `20261204_083627_s1_front_inc7a_time_attack.md`: the original Screamer 1 flow, increment by
+  increment (board card S1-072): the selector and the intro (1), the attract cameras (2), the menu
+  scene, sounds and options (3a, 3b), the name, track and car screens and the NORMAL GAME race (4a,
+  4b), the start lights, end screen and PLAY AGAIN? (5a), the HUD and the records (5b), the replay
+  (6), SPECIAL MODES and TIME ATTACK (7a)
+- `20261202_204005_s1_original_driving_model.md`, `20261202_213634_s1_classic_driving_model.md`,
+  `20261203_101040_s1_classic_default.md`, `20261203_140729_s1_classic_c7_contacts.md` (the
+  classic S1 driving model)
+- `20261202_083410_safe_s1_generation.md` (local generation), `20261202_100401_realesrgan_default.md`
+  (Real-ESRGAN by default), `20261202_004943_local_asset_distribution.md` (what is generated
+  locally), `20261202_012818_local_install_updates.md` (installation and updates)
+- `20261129_003644_original_hud.md` (original HUD)
 
-## Player and multiplayer
+The engine, shared by every game:
+- `20261128_203634_screamer_port_renderer.md` (renderer, DLSS),
+  `20261128_210608_phase2_data_formats.md` (original data formats),
+  `20261128_220405_phase3_visuals_rtx.md`, `20261128_232821_phase4_hd_assets.md` (visuals, HD assets)
+- `20261129_003327_physics_collisions.md` (collisions), `20261129_004351_car_damage.md` (car damage),
+  `20261129_171411_env_damage.md` (environment damage),
+  `20261129_203303_physics_data.md` (cars and road surfaces of the three games, SURF chunk)
+- `20261129_002750_player_multiplayer.md` (the player's car; its multiplayer part is frozen)
+- `20261129_003010_rt_reflections.md` (ray-traced reflections, glass),
+  `20261129_002801_photoreal_textures.md` (photoreal HD textures), `20261129_002758_props3d.md`
+  (3D props), `20261129_045907_vegetation.md` (trees and grass)
+- `20261129_003618_effects.md` (tyre smoke, skid marks, sparks, jet flame, water spray),
+  `20261129_003024_lighting_weather.md` (time of day, car lights, weather, wet driving)
+- `20261129_165118_jet_scorch.md` (paint charred and glass smoked behind the Bullet's jet)
+- `20261129_173946_postfx.md` (motion blur, bloom, lens effects)
+- `20261129_194617_waterfalls.md` (waterfalls and animated scenery; content acceptance remains separate)
+- `20261129_062830_cockpit.md`, `20261129_163910_cockpit_r2.md` (cockpits, drivers, wipers)
+- `20261129_003528_content_pipeline.md` (contributed cars and tracks)
+- `20261129_002900_track_variants.md` (generated tracks)
+- `20261129_062200_integration.md` (how the feature branches were merged)
 
-`--player` puts you in car 1 (the AI drives the others) after a 3 s countdown: arrows / WASD,
-Space handbrake, R back to the road; or an XInput pad (RT / LT, left stick, B handbrake, Y
-reset). On an original S1 track whose content has the classic driving data (`--driving-data
-FILE`, which the installed `tse.exe` and its menus add) the car drives with the classic S1
-model; otherwise, in network races and with `--driving arcade`, the driving model is arcade
-(speed-dependent steering, grip-limited yaw, drift at the limit, slopes, short jumps); the road
-edges are soft walls, and the collision pass adds the real walls, objects and the other cars
-(a remote player's car is resolved on its own machine). The log names the model and the reason.
+Frozen work:
+- `20261129_205634_frontend.md` (the remaster's menus and modes: Quick Race, Time Trial with ghost,
+  World Tour)
+- `20261129_034516_coast_to_coast.md` (coast-to-coast course), `20261129_123535_world_routes.md`
+  (five world routes from the roads of Screamer 1, Screamer 2 and Screamer Rally)
+- `20261129_110954_screamer2.md` (Screamer 2), `20261129_110942_screamer_rally.md` (Screamer Rally)
 
-`--host [IP:]PORT` hosts a race for up to 7 players over UDP (the AI drives the free cars on
-the host), `--join IP:PORT` joins it with the same track. Enter (pad: Start) on the host
-starts the countdown, or `--autostart N` once N players are in. Every player simulates their
-own car; the host owns the race clock and the AI and relays the players; remote cars are
-shown about 100 ms in the past, interpolated. A player who joins a running race takes over
-the AI car of their slot; a player who leaves or times out (5 s) hands it back to the AI.
+## History
 
-```
-tse.exe --track work\MAP1.scrm --player
-tse.exe --track work\MAP1.scrm --host 27600            (all interfaces)
-tse.exe --track work\MAP1.scrm --join 192.168.1.10:27600
-tse.exe --track work\MAP1.scrm --autopilot --sim-only 150   (3 laps, no window or GPU)
-python tools\net_test.py pair|three|lossy        (local multiplayer tests on 127.0.0.1)
-```
+Older states of the product that this README described before:
 
-Test options: `--autopilot`, `--input-script FILE` (see `tests\wall_reset.txt`), `--sim-only S`,
-`--net-sim LOSS,MS`, `--net-no-bye`, `--trace FILE`; `--help` lists them.
+- Before the original Screamer 1 flow (S1-072), SCREAMER's main page opened the remaster's Quick
+  Race and Time Trial, and Esc in a race opened the pause menu. NORMAL GAME and SPECIAL MODES now
+  follow the original's screens and Esc in a Screamer 1 race opens PLAY AGAIN?; the remaster's page
+  remains only for content without the front-end pack.
+- The first original HUD was drawn before the engine had the game's rules, with approximations (a
+  countdown with three splits per lap, start lights green at once). Screamer 1's races now run the
+  original's clocks and start lights.
+- `demo.bat` ("Play the demo") was once the way to try the engine; the product is `tse.exe`, and the
+  batch and Python helpers are developer tools.
+- The per-game Classic / Remastered look switches were retired: there is one modern renderer.
+- `docs/TODO.md` held an early wish list; its items are now issues on the project board.
 
 ## Credits
 
