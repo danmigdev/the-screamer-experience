@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v15.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v16.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v16.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v17.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v15'
-PROFILES = {RECIPE_ID: ('15', 'realesrgan-x4'), 's1-map1-shadow-cpu-v16': ('16', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v16'
+PROFILES = {RECIPE_ID: ('16', 'realesrgan-x4'), 's1-map1-shadow-cpu-v17': ('17', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -52,6 +52,11 @@ PROFILES = {RECIPE_ID: ('15', 'realesrgan-x4'), 's1-map1-shadow-cpu-v16': ('16',
 # tools/repair_shadow.py, tools/shadow_glazing.py: the windows from the reflection faces of its own model;
 # tools/shadow_bonnet.py: the bonnet panels over its own front tyres; tools/cockpit3d.py, tools/shadow_interior.py: the
 # name on its dials from the user's CARDAT.TXT), and this file's defaults; every output unchanged.
+# v16 / CPU v17: the Shadow's bonnet keeps its original texture: tools/repair_shadow.py no longer paints over the vent
+# painted on the bonnet's texture (tools/shadow_bonnet_texture.py removed, no longer pinned), and this file's defaults.
+# What changes is made from the bonnet's texels: those texels in MAP1.scrm's atlas, their HD rectangle (and its gutter) in
+# MAP1_hd.png, and the paint, accent and suit colours the cockpit stage samples from the car's texture (some vertex
+# colours of MAP1_cockpit.bin and those colours in MAP1_cockpit.json); the geometry and every other output are unchanged.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables

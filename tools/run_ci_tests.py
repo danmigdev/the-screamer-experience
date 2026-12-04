@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parent
 MODULES = [
     'test_no_local_paths',
     'test_installation', 'test_run_s1_demo', 'test_s1_upscaler', 'test_safe_scrdat', 'test_s1_generate',
-    'test_repair_shadow', 'test_shadow_bonnet', 'test_shadow_bonnet_texture', 'test_shadow_glazing',
+    'test_repair_shadow', 'test_shadow_bonnet', 'test_shadow_glazing',
     'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_surfaces',
     'test_terrain_contract', 'test_flipbook', 'test_animation_integration', 'test_s1_drive_data', 'test_s1_frontend',
     'test_s1_front_flow', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',

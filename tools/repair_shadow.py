@@ -2,9 +2,10 @@
 
 Replace transparent body cutouts and eccentric wheel sprites with physical
 wheelhouses, panel/glazing thickness, polygonal window trim and concentric wheels.
-The original exterior artwork and proportions are retained, except for a bounded
-Shadow-only bonnet texture correction. Unrelated atlas texels, alpha, racing lines
-and trailing data remain unchanged; existing HD sidecars receive the same repair.
+The original exterior artwork and proportions are retained: the texture atlas (the
+bonnet's painted artwork included), racing lines and trailing data are written as
+read, and the repair changes geometry only, so HD sidecars made from the atlas stay
+valid; it does not touch them.
 The car is identified by its own model in the user's extraction (is_shadow: its
 wheels at the pivots of the member AUTO00.3DX of the track's graphics archive),
 never by its name alone, which other games' exports reuse; its windows are that
@@ -336,35 +337,6 @@ def cached_reconstruction(parts, target, vertices, indices, atlas, cache, *, win
     return more_v, more_i
 
 
-def prepare_bonnet_atlas(parts, target, vertices, indices, atlas):
-    """Allow only the model-owned bonnet texels, rejecting shared/aliased materials."""
-    from shadow_bonnet import bonnet_reference
-    from shadow_bonnet_texture import clean_atlas
-    body = parts[target]
-    faces = vertices[indices[body[1]:body[1] + body[2]]].reshape(-1, 3)
-    treads = front_treads(parts, vertices, indices, body[4])
-    refs = [bonnet_reference(faces, side, treads.get(side)) for side in (-1, 1)]
-    if any(ref is None for ref in refs):
-        return atlas, set(), np.empty(0, dtype=np.int64)
-    keys = {(int(ref[0]['tex_base']), int(ref[0]['tex_size'])) for ref in refs}
-    cleaned, allowed = clean_atlas(atlas, keys)
-    allowed = np.asarray(allowed, dtype=np.int64)
-    for number, part in enumerate(parts):
-        selected = vertices[indices[part[1]:part[1] + part[2]]]
-        textured = np.isin(selected['pattern'] & 255, (5, 6))
-        materials = np.unique(np.column_stack((selected['tex_base'][textured],
-                                               selected['tex_size'][textured])), axis=0)
-        for base, size in materials:
-            base, size = int(base), int(size)
-            if number == target and (base, size) in keys:
-                continue
-            width, height = (size & 65535) + 1, (size >> 16) + 1
-            relative = allowed - base
-            if np.any((relative >= 0) & (relative // 256 < height) & (relative % 256 < width)):
-                raise ValueError('Bonnet paint is shared with another surface material; refusing recolour')
-    return cleaned, keys, allowed
-
-
 def install_files(staged):
     """Replace a local asset bundle only after staging; restore old files on failure."""
     rollback, installed, retained = [], [], set()
@@ -405,9 +377,10 @@ def install_files(staged):
 
 
 def repair(path, output=None, *, pivots, windows, cache=None):
-    """Upgrade an SCRM and existing HD sidecars. Stage a bundle before replacing files. PIVOTS identify the Shadow: the
-    wheel pivots of its model in the user's files (source_pivots); any other car is left unchanged. WINDOWS are the
-    windows of the same model (source_windows)."""
+    """Upgrade the Shadow's geometry in an SCRM, staged before it replaces the destination. The texture atlas is written
+    as read and HD sidecars are not touched: the repair changes no artwork. A car already at a current revision is left
+    unchanged. PIVOTS identify the Shadow: the wheel pivots of its model in the user's files (source_pivots); any other
+    car is left unchanged. WINDOWS are the windows of the same model (source_windows)."""
     path = Path(path)
     destination = path if output is None else Path(output)
     with path.open("rb") as src:
@@ -426,22 +399,13 @@ def repair(path, output=None, *, pivots, windows, cache=None):
             raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')
         if parts[target][2] < 3:
             raise ValueError(f'{path}: the Shadow has no body triangles')
+        if current:
+            return False
         vertices = np.fromfile(src, dtype=VERTEX_DTYPE, count=nv)
         indices = np.fromfile(src, dtype="<u4", count=ni)
         atlas = np.fromfile(src, dtype=np.uint8, count=atlas_w * atlas_h * 4).reshape(-1, 4)
         if len(atlas) != atlas_w * atlas_h:
             raise ValueError(f'{path}: truncated texture atlas')
-        original_atlas = atlas
-        atlas, bonnet_keys, _ = prepare_bonnet_atlas(parts, target, vertices, indices, atlas)
-        if current:
-            if not np.array_equal(atlas, original_atlas):
-                raise ValueError('Current-revision bonnet has stale source artwork; regenerate it')
-            if bonnet_keys:
-                # HD packs can be generated/copied after the geometry was repaired.
-                from shadow_bonnet_texture import repair_hd_sidecars
-                result = repair_hd_sidecars(path, path, bonnet_keys, allow_inplace=True)
-                return result['status'] == 'repaired'
-            return False
         if cache is None:
             more_v, more_i = close_shadow(parts, target, vertices, indices, atlas, windows=windows)
         else:
@@ -468,20 +432,10 @@ def repair(path, output=None, *, pivots, windows, cache=None):
                 dst.close()
                 scratch.unlink(missing_ok=True)
                 raise
-    staged = [(scratch, destination)]
     try:
-        if bonnet_keys:
-            from shadow_bonnet_texture import repair_hd_sidecars
-            repair_hd_sidecars(path, scratch, bonnet_keys)
-            for suffix in ('_hd.bin', '_hd.png'):
-                temporary = scratch.with_name(scratch.stem + suffix)
-                if temporary.exists():
-                    staged.append((temporary, destination.with_name(destination.stem + suffix)))
-        install_files(staged)
+        install_files([(scratch, destination)])
     finally:
         scratch.unlink(missing_ok=True)
-        for suffix in ('_hd.bin', '_hd.png'):
-            scratch.with_name(scratch.stem + suffix).unlink(missing_ok=True)
     return True
 
 
