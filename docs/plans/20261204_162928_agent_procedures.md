@@ -22,7 +22,7 @@ check them by rebuilding one part of a car with them.
 - No written cockpit procedure exists: the parameterised cockpit procedure was planned but never
   written. The cockpit part is reconstructed from the cockpit plans
   (`20261129_062830_cockpit.md`, `20261129_163910_cockpit_r2.md`), the Shadow interior plan
-  (`20261201_144807_shadow_diablo_interior.md`), the planned procedure's acceptance criteria, the
+  (`20261201_144807_shadow_3d_interior.md`), the planned procedure's acceptance criteria, the
   owner's recorded feedback on driver position and gauge visibility, and the tools themselves.
 
 ## Design
