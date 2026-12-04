@@ -79,8 +79,9 @@ all fit here.
   goal, the measured behaviour, the design, the tests and the evidence; keep it updated.
 - **Every change goes through a branch and a pull request.** Branch from `main`, one topic per pull
   request, never mix refactoring with behaviour changes. Nobody pushes to `main` directly.
-- **Tests decide.** The test pipeline runs on every pull request. A pull request is merged into `main`
-  only when the tests pass and a maintainer has reviewed it.
+- **Tests decide.** The test pipeline runs on every pull request that changes code. A pull request is merged
+  into `main` only when the tests pass and a maintainer has reviewed it. A pull request that changes only
+  documentation (Markdown files, `docs/`, the licence, the templates) skips the build and the tests.
 - **Maintainers.** The project's owner reviews and merges at first. Contributors who show steady, careful work
   can become co-maintainers, who review and merge too. This is a volunteer project: we answer as soon as we can.
 - **Releases are built on purpose.** Merging does not build a release. When the maintainers publish a
