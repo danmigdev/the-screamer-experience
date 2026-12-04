@@ -71,6 +71,8 @@ pass.
 - `docs/LOCAL_GENERATION.md`, `docs/INSTALLATION.md`: how content is generated and installed.
 - `docs/DISTRIBUTION_POLICY.md`: what may and may not be distributed.
 - `docs/plans/`: the design history.
+- `docs/agents/`: standard procedures for repeated tasks. Follow `car-rebuild.md` (bodywork, wheels,
+  cockpit) and `car-mirrors.md` (exterior and interior mirrors) when an issue asks to rebuild a car.
 
 ## Commits and pull requests
 
