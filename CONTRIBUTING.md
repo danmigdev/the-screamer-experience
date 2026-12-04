@@ -90,6 +90,11 @@ when everything is fine. See [docs/CONTRIBUTING_CONTENT.md](docs/CONTRIBUTING_CO
   Verification, Done), grouped by milestone; the frozen games carry the *frozen* label. It is the
   single place where work is planned: an idea or a bug becomes an issue there. Look for
   *good first issue*, *help wanted* and *agent-ready* (section 10).
+- **Tracking issues and takeable issues.** A large piece of work is split into sub-issues (GitHub's
+  sub-issues), and the parent becomes a tracking issue that lists them. *help wanted* and
+  *good first issue* go only on concrete issues you can take as they are, never on tracking issues or
+  on issues that wait for the maintainers (*needs decision*). Issues labelled *needs game copy* need
+  your own copy of Screamer (1995); all the others can be done without it.
 - **Claim before you start.** Comment on the issue, so that two people do not do the same work.
 - **Plan first for anything significant.** Add `docs/plans/YYYYMMDD_HHMMSS_short_name.md` with the
   goal, the measured behaviour, the design, the tests and the evidence; keep it updated.
@@ -98,6 +103,19 @@ when everything is fine. See [docs/CONTRIBUTING_CONTENT.md](docs/CONTRIBUTING_CO
 - **Tests decide.** The test pipeline runs on every pull request that changes code. A pull request is merged
   into `main` only when the tests pass and a maintainer has reviewed it. A pull request that changes only
   documentation (Markdown files, `docs/`, the licence, the templates) skips the build and the tests.
+- **Pull requests that change pinned tools.** The local generation pins the source of each of its
+  tools by hash in a versioned recipe (`tools/recipes/`), and historical recipe files are never
+  edited: a change to a pinned tool needs new recipe revisions (the Real-ESRGAN and the CPU recipe)
+  and a payload comparison, a generation with the new revisions compared file by file with one made
+  by the current ones. So that such pull requests do not collide:
+  - take the next free recipe number only when your pull request is otherwise ready to merge; the
+    maintainers merge recipe-changing pull requests one at a time and ask the next one to rebase onto
+    the new numbers;
+  - if you cannot run the payload comparison (another edition of the game, or no reference setup),
+    say so in the pull request: a maintainer runs it for you;
+  - an intermediate step may land as a separate stage that the generation does not call yet: it
+    changes no pinned tool and needs no recipe revision, and the step that adds it to the generation
+    brings the new revisions.
 - **Maintainers.** The project's owner reviews and merges at first. Contributors who show steady, careful work
   can become co-maintainers, who review and merge too. This is a volunteer project: we answer as soon as we can.
 - **Releases are built on purpose.** Merging does not build a release. When the maintainers publish a
