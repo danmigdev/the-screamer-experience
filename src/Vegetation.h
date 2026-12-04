@@ -1,0 +1,329 @@
+#pragma once
+
+#include "Common.h"
+
+#include <DirectXMath.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+// Realistic vegetation (feat/vegetation): procedural trees exported by tools/veg_export.py as a
+// VEG1 chunk after the paths of the .scrm, and grass grown on the GPU from the grass terrain
+// triangles. This file is the CPU side (no device): chunk parsing, grass tiles, per-frame
+// instance and tile selection. The GPU side is src/RendererVegetation.cpp.
+
+struct Vertex; // Scene.h
+
+// Wind driven by the weather (feat/lighting-weather sets Renderer::wind).
+struct WindParams
+{
+    DirectX::XMFLOAT2 dir = {0.8f, 0.6f}; // horizontal direction the wind blows towards (x, z)
+    float strength = 0.35f;              // 0 calm .. 1 storm
+    float gust = 0.5f;                   // 0 steady .. 1 gusty
+};
+
+struct VegetationPrototype
+{
+    uint32_t kind = 0; // 0 tree, 1 pine, 2 palm, 3 bush, 4 strip
+    uint32_t lod0Start = 0, lod0Count = 0; // index ranges in the scene's index array
+    uint32_t lod1Start = 0, lod1Count = 0;
+    DirectX::XMFLOAT3 centre = {}; // bounding sphere, prototype space (m)
+    float radius = 1.0f;
+    float height = 1.0f; // wind bend scale (m)
+};
+
+struct VegetationInstance // 32 bytes, also the GPU layout (t9)
+{
+    DirectX::XMFLOAT3 pos;
+    float cosYaw;
+    float sinYaw;
+    float scale;
+    uint32_t proto;
+    uint32_t tint; // RGB8 colour multiplier / 1.25, A8 wind phase
+};
+static_assert(sizeof(VegetationInstance) == 32, "VegetationInstance is read by Vegetation.hlsl");
+
+struct VegetationWindVertex // 8 bytes per vegetation vertex (t10)
+{
+    uint8_t mainBend, branch, branchPhase, flutter;
+    uint8_t flags, layer;
+    uint16_t pad;
+};
+static_assert(sizeof(VegetationWindVertex) == 8, "VegetationWindVertex is read by Vegetation.hlsl");
+
+// One grass triangle as the grass compute shader reads it (t12), 80 bytes.
+struct GrassTriangle
+{
+    DirectX::XMFLOAT3 p0;
+    uint32_t texBase;
+    DirectX::XMFLOAT3 p1;
+    uint32_t texSize;
+    DirectX::XMFLOAT3 p2;
+    uint32_t pad0; // terrain blend: grass wear per corner, 8 bits each (Vegetation.hlsl GrassWear)
+    DirectX::XMFLOAT2 uv0, uv1, uv2;
+    DirectX::XMFLOAT2 pad1;
+};
+static_assert(sizeof(GrassTriangle) == 80, "GrassTriangle is read by Vegetation.hlsl");
+
+// A square of 8 x 8 grass cells (kGrassCell metres each) over one grass triangle (t14), 32 bytes.
+// mask: cells covered by another ground surface just above the grass (the road, kerbs and
+// pavements often lie on a grass plane): no blades there. Bit = cell x + 8 * cell z.
+struct GrassTile
+{
+    uint32_t tri;
+    int32_t cellX, cellZ; // first cell
+    uint32_t maskLo, maskHi;
+    float yMin, yMax;
+    uint32_t pad;
+};
+static_assert(sizeof(GrassTile) == 32, "GrassTile is read by Vegetation.hlsl");
+
+// The jittered point of a grass cell (same as CSGrass): world x, z; and the cell's hash.
+uint32_t GrassHash(uint32_t x);
+void GrassCellPoint(int cx, int cz, float& x, float& z, uint32_t& hash);
+
+struct VegetationData
+{
+    uint32_t layerSize = 256;
+    std::vector<uint32_t> layerTexBase; // atlas linear address of each texture layer
+    uint32_t vertexStart = 0, vertexCount = 0;
+    std::vector<VegetationPrototype> prototypes;
+    std::vector<VegetationInstance> instances;
+    std::vector<VegetationWindVertex> wind; // vertexCount entries
+    uint32_t classicStart = 0, classicCount = 0;
+    std::vector<uint32_t> grassTris; // first index / 3
+    WindParams windDefault;
+
+    bool Empty() const { return prototypes.empty() || instances.empty(); }
+};
+
+// Parses a VEG1 chunk (tools/veg_export.py). Returns false if the bytes are not one. used (if
+// given) = the chunk's size, so the chunks after it (SURF) can be found.
+bool ParseVegetationChunk(const uint8_t* data, size_t size, VegetationData& out, size_t* used = nullptr);
+
+// Grass parameters (shared with Vegetation.hlsl through the vegetation constants). Distances are
+// "effective" metres: metres x GrassDistanceScale() (1 at the reference projection, 3840 x 1600
+// with the 62 deg camera), so the bands follow the grass's size on screen.
+constexpr float kGrassCell = 0.26f;     // metres between cluster centres at full density
+constexpr int kGrassTileCells = 8;      // tile = 8 x 8 cells (one compute group)
+constexpr float kGrassFullDistance = 22.0f; // full density up to here
+constexpr float kGrassFalloff = 1.2f;       // then (full / d)^falloff (1.5 thinned 20-40 m to tufts)
+constexpr float kGrassMaxDistance = 55.0f;  // no blades beyond (fading out over the last quarter)
+constexpr uint32_t kGrassBlades = 7;        // blades per cluster (near)
+constexpr uint32_t kGrassVertsPerBlade = 15; // 5 triangles
+constexpr uint32_t kGrassMaxClusters = 65536;
+constexpr uint32_t kGrassMaxTiles = 8192;   // compute groups per frame
+
+// Far grass band (feat/grass-far): one camera-facing card of procedural blades per far cell,
+// generated by a second compute dispatch over coarser tiles of the same grass triangles.
+constexpr int kFarCellCells = 3;                              // far cell = 3 x 3 near cells
+constexpr float kFarGrassCell = kGrassCell * kFarCellCells;   // 0.78 m
+constexpr int kFarTileCells = 8;                              // far tile = 8 x 8 far cells (6.24 m)
+constexpr float kFarGrassStart = 36.0f; // cards fade in from here (effective m, the blades fade out 41-55) ...
+constexpr float kFarGrassFull = 50.0f;  // ... fully in here (tools/grass_far.py: no coverage dip between)
+constexpr float kFarGrassEnd = 250.0f;  // ... and fade out over the last 50 m: the ground shading alone beyond
+constexpr float kFarGrassArea = 0.18f;  // vertical card area per m2 of ground at kFarGrassStart (falls as 1/sqrt)
+constexpr uint32_t kFarMaxCards = 49152;
+constexpr uint32_t kFarMaxTiles = 12288; // MAP2 with the ground fill: 3 800 mean in the band
+constexpr uint32_t kFarCardVerts = 6;   // one quad
+constexpr float kFarFillReach = 120.0f; // far cards on the ground fill up to this far from the track
+// Reference projection: 0.5 x 1600 render lines / tan(31 deg), pixels per metre at 1 m.
+constexpr float kGrassRefPixels = 1331.4f;
+// Effective-distance scale of a frame: reference / this frame's pixels per metre (clamped).
+float GrassDistanceScale(const DirectX::XMFLOAT4X4& viewProj, float renderHeight);
+// Far cards: width (uncapped) and height (m), and the probability that a far cell holds one, at
+// the effective distance e (same as Vegetation.hlsl FarCardSize / FarCardProbability).
+void FarCardSize(float e, float& width, float& height);
+float FarCardProbability(float e);
+// Road clearance of a far cell: class 0 = another ground surface (road, kerb) within the first
+// ring of samples (or at the point) -> no card; class c = rings 1..c clear -> the card's half-width
+// is capped at kFarClearanceHalfWidth[c] (Vegetation.hlsl CSGrassFar).
+constexpr float kFarClearanceRing[3] = {0.15f, 0.4f, 0.85f};
+constexpr float kFarClearanceHalfWidth[4] = {0.0f, 0.12f, 0.36f, 0.8f};
+
+// LOD0 -> LOD1 switch distance by bounding radius (metres); keep in sync with
+// tools/veg_export.py lod_distance(). feat/grass-far: the switch (and the one to impostors) is a
+// cross-fade over kVegFadeSeconds once the distance passes the threshold by the hysteresis, with
+// stochastic dither ranges (Vegetation.hlsl DitherKeep).
+float VegetationLodDistance(float radius);
+constexpr float kVegFadeBand = 12.0f;        // (before feat/grass-far: the distance band of the fade)
+constexpr float kVegFadeSeconds = 0.6f;      // LOD cross-fade duration
+constexpr float kVegLodHysteresis = 5.0f;    // +- m around the LOD0 / LOD1 distance
+constexpr float kVegImpostorHysteresis = 12.0f; // +- m around the impostor distance
+constexpr float kVegJumpDistance = 40.0f;    // camera moved more than this in a frame: no fades (cut)
+// LOD1 -> impostor distance by bounding radius (220 m, strips farther: about the distance where an
+// impostor texel is no larger than a pixel at the reference projection).
+float VegetationImpostorDistance(float radius);
+// Distance where the plants have faded out completely: where the fog leaves ~3 % of the colour,
+// at most the far plane; they fade in over the last fifth (they emerge from the haze).
+float VegetationDrawDistance(float fogDensity, float farZ);
+constexpr uint32_t kImpostorViews = 8;  // views around the vertical axis (Vegetation.hlsl)
+constexpr uint32_t kImpostorSize = 128; // texels per view side
+
+// Grass terrain: triangles copied from the scene and cut into tiles, bucketed on a grid.
+class GrassField
+{
+public:
+    // blockEnd: ground triangles [0, blockEnd) of the index array (the track part without the
+    // classic plants) that are not grass can cover grass cells.
+    void Build(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
+               const std::vector<uint32_t>& grassTris, uint32_t blockEnd);
+    size_t MaskedCells() const { return masked_; }
+    // Tiles near the camera and inside the frustum (viewProj rows, row-vector convention); scale:
+    // GrassDistanceScale (the near band ends at kGrassMaxDistance / scale metres).
+    void Select(const DirectX::XMFLOAT3& eye, const DirectX::XMFLOAT4X4& viewProj, std::vector<GrassTile>& out,
+                size_t maxTiles, float scale = 1.0f) const;
+    const std::vector<GrassTriangle>& Triangles() const { return tris_; }
+    size_t TileCount() const { return tiles_.size(); }
+    double Area() const { return area_; }
+    // The ground fill's share (vertex alpha 254): grass triangles it brought, those kept (near
+    // the track, not under other ground), their tiles and area.
+    struct FillStats
+    {
+        size_t triangles = 0, kept = 0, tiles = 0;
+        double area = 0.0;
+    };
+    const FillStats& Fill() const { return fill_; }
+    static constexpr float kFillReach = 40.0f; // m from the track's own ground faces
+    static constexpr uint32_t kGroundFillAlpha = 254u; // tools/export_track.py
+
+    // Far band (feat/grass-far): tiles of 8 x 8 far cells with 2 bits of road clearance per cell
+    // (Vegetation.hlsl GrassTileGpu), the same triangles. Selected between the effective
+    // distances near and far (metres = effective / scale), sorted front to back (early depth
+    // rejection of the cards behind).
+    void SelectFar(const DirectX::XMFLOAT3& eye, const DirectX::XMFLOAT4X4& viewProj, float nearM, float farM,
+                   std::vector<GrassTile>& out, size_t maxTiles) const;
+    size_t FarTileCount() const { return farTiles_.size(); }
+    const std::vector<GrassTile>& FarTiles() const { return farTiles_; }
+    // Far cells by clearance class (0 none .. 3 >= 0.9 m from the road).
+    const size_t* FarClearance() const { return farClear_; }
+    // The far tiles' trample summaries (feat/env-damage): flatten(cellX, cellZ) of a NEAR grass
+    // cell, 0..255; fills GrassTile::pad of the selected far tiles (4 quadrants x 8 bits).
+    template <class Flatten> static void SetFarTrample(std::vector<GrassTile>& farTiles, Flatten flatten);
+    // Grass-ground pass: every grass triangle of the track, fill included (main index / 3).
+    const std::vector<uint32_t>& GroundTriangles() const { return ground_; }
+
+private:
+    FillStats fill_;
+    std::vector<GrassTriangle> tris_;
+    std::vector<GrassTile> tiles_;
+    std::vector<GrassTile> farTiles_;
+    std::vector<DirectX::XMFLOAT2> farY_; // the far tiles' triangle height range (culling)
+    std::vector<uint32_t> ground_;
+    size_t masked_ = 0;
+    size_t farClear_[4] = {};
+    // Bucket grid of tiles (kBucket metres).
+    static constexpr float kBucket = 32.0f;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> buckets_;
+    static constexpr float kFarBucket = 64.0f;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> farBuckets_;
+    double area_ = 0.0;
+};
+
+template <class Flatten> void GrassField::SetFarTrample(std::vector<GrassTile>& farTiles, Flatten flatten)
+{
+    // A far tile spans 24 x 24 near cells; each quadrant takes the mean of its 12 x 12 cells
+    // sampled every 3rd cell (the far cells' own corners).
+    for (GrassTile& t : farTiles)
+    {
+        uint32_t packed = 0;
+        for (uint32_t q = 0; q < 4; ++q)
+        {
+            const int x0 = t.cellX * kFarCellCells + (q & 1u ? 12 : 0), z0 = t.cellZ * kFarCellCells + (q & 2u ? 12 : 0);
+            uint32_t sum = 0, n = 0;
+            for (int z = 0; z < 12; z += 3)
+                for (int x = 0; x < 12; x += 3, ++n) sum += std::min<uint32_t>(255u, flatten(x0 + x, z0 + z));
+            packed |= (n ? sum / n : 0u) << (q * 8u);
+        }
+        t.pad = packed;
+    }
+}
+
+// Per-frame draw lists: one entry per visible instance, grouped by prototype and LOD.
+struct VegetationDrawRecord // 8 bytes (t11 in the vegetation draw)
+{
+    uint32_t instance;
+    // Stochastic coverage range with one noise value n in [0, 1) per pixel (Vegetation.hlsl
+    // DitherKeep): the draw keeps the pixel where lo <= n < hi; lo | hi << 16 as unorm16,
+    // kDitherAll = always. A cross-fade gives the two LODs of an instance complementary ranges.
+    uint32_t dither;
+};
+constexpr uint32_t kDitherAll = 0xFFFF0000u;
+inline uint32_t PackDither(float lo, float hi)
+{
+    const auto q = [](float v) { return uint32_t(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f); };
+    return q(lo) | q(hi) << 16;
+}
+
+constexpr uint32_t kVegLods = 3; // LOD0, LOD1, impostor
+
+struct VegetationDrawList
+{
+    std::vector<VegetationDrawRecord> records;
+    // Per prototype and LOD: first record and count in `records`.
+    struct Range
+    {
+        uint32_t proto, lod, first, count;
+    };
+    std::vector<Range> ranges;
+    uint64_t triangles = 0;
+    uint32_t visible = 0, lod0 = 0, impostors = 0, fading = 0, faded = 0; // faded: inside the far fade
+};
+
+// Per-instance LOD state across frames: the current LOD, the one it fades from and the fade's
+// progress. Kept by the renderer (and by --check-veg's simulation).
+struct VegetationLodState
+{
+    std::vector<uint8_t> lod, from;
+    std::vector<float> t; // 0 .. 1 (1 = settled on lod)
+    DirectX::XMFLOAT3 lastEye = {};
+    bool valid = false;
+    uint64_t transitions = 0; // LOD changes started (statistics)
+};
+
+struct VegetationSelectParams
+{
+    float dt = 1.0f / 60.0f;      // seconds since the previous selection
+    bool impostors = true;        // LOD1 -> impostor beyond VegetationImpostorDistance
+    float drawDistance = 3000.0f; // VegetationDrawDistance: faded out here, fading in over the last fifth
+    // Without a state: feat/vegetation's LOD switch (LOD0 -> LOD1 over kVegFadeBand metres, no
+    // impostors, no far fade) for the A/B (--no-veg-fades); otherwise settled at the distance's LOD.
+    bool legacyBand = false;
+};
+
+// state may be null: no fades in time (settled at the distance's LOD, as a cut).
+void SelectVegetation(const VegetationData& veg, const DirectX::XMFLOAT3& eye, const DirectX::XMFLOAT4X4& viewProj,
+                      VegetationDrawList& out, VegetationLodState* state = nullptr,
+                      const VegetationSelectParams& params = VegetationSelectParams{});
+
+// Tree impostors baked on the CPU from the LOD1 meshes (feat/grass-far): per prototype
+// kImpostorViews orthographic views around the vertical axis, view k looking from azimuth
+// k * 2 pi / views (prototype space: from (cos, 0, sin) towards the bounding sphere's centre),
+// covering the bounding square (2 r) around the centre. Mip 0 only, RGBA8:
+//   colour: texel x vertex colour, a = coverage (2 x 2 supersampled alpha test);
+//   normal: xyz * 0.5 + 0.5 crown / bark normal (prototype space), a = 0 bark, 128 leaf, 255 snow.
+struct ImpostorAtlas
+{
+    uint32_t size = kImpostorSize, views = kImpostorViews, prototypes = 0;
+    std::vector<uint8_t> color, normal; // prototypes * views layers of size * size * 4
+    std::vector<float> coverage;        // per prototype: mean share of covered texels
+    double milliseconds = 0.0;
+};
+// layers: the vegetation texture layers with their mips (layer l, mip m at [l * mips + m], RGBA8,
+// layerSize >> m wide), the same texels the tree shaders sample.
+bool BakeImpostors(const VegetationData& veg, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
+                   const std::vector<std::vector<uint8_t>>& layers, uint32_t layerSize, uint32_t mips, ImpostorAtlas& out);
+// The vegetation layers out of the scene atlas (256 wide), full mip chains (coverage-preserving
+// alpha on leaf layers), as the renderer uploads them.
+void VegetationLayers(const VegetationData& veg, const std::vector<uint8_t>* atlas, uint32_t atlasW, uint32_t atlasH,
+                      std::vector<std::vector<uint8_t>>& levels, uint32_t& mips);
+// Box-filtered mip of an RGBA8 square; alpha: colours weighted by coverage and alpha scaled so the
+// share of texels above 0.5 matches coverage0 (no thinning crowns in the distance).
+void DownsampleRgba(const std::vector<uint8_t>& src, uint32_t size, std::vector<uint8_t>& dst, bool alpha, float coverage0);
+float CoverageOf(const std::vector<uint8_t>& rgba); // share of texels with alpha > 127
+
+// Frustum planes from a row-vector view-projection matrix (reversed-Z depth ignored: near and
+// far are not tested, the far plane is beyond every track).
+void FrustumPlanes(const DirectX::XMFLOAT4X4& viewProj, DirectX::XMFLOAT4 planes[4]);

@@ -1,0 +1,332 @@
+// --physics-trace FILE: a per-frame record of every car as drawn (body and tyre transforms) and
+// of its measured contact with the world, for the headless glitch analysis
+// (work/agent_physics/r2/py/trace.py):
+//  - tyres vs road: the tread ring of each tyre (both edges and the middle, +-45 deg around the
+//    bottom) against the road surface under each point (positive = below the asphalt);
+//  - car vs car: the convex outline of the rendered body (body + wheels, model x / z) of both
+//    cars, overlap depth (SAT) after the contact pass; the footprint boxes too;
+//  - car vs walls: the same outline against the wall faces in the body's height band; the box too.
+// Binary: "PTRC", u32 version, u32 cars, u32 fields, u32 nameBytes, names ('\0'-separated),
+// then per frame: f32 time, cars x fields f32.
+#include "ScreamerScene.h"
+
+#include <cmath>
+
+using namespace DirectX;
+
+namespace
+{
+const char* const kFields[] = {
+    "path", "s", "lateral", "v", "latVel", "yawOfs", "yawRate", "slip", "roll", "pitch", "steer", "bank",
+    // chassis frame (road plane under the wheels)
+    "px", "py", "pz", "fx", "fy", "fz", "rx", "ry", "rz", "ux", "uy", "uz",
+    // body world matrix as drawn (rows 0..3, xyz)
+    "b00", "b01", "b02", "b10", "b11", "b12", "b20", "b21", "b22", "b30", "b31", "b32",
+    // tyres FL, FR, RL, RR: centre (world), deepest tread point below the road (m, + = in the
+    // asphalt), road height under the centre, height step under the tread (m), face normal y,
+    // suspension travel (m, + = compressed), on the ground (1) or in the air (0)
+    "t0x", "t0y", "t0z", "t0pen", "t0ground", "t0step", "t0ny", "t0travel", "t0on",
+    "t1x", "t1y", "t1z", "t1pen", "t1ground", "t1step", "t1ny", "t1travel", "t1on",
+    "t2x", "t2y", "t2z", "t2pen", "t2ground", "t2step", "t2ny", "t2travel", "t2on",
+    "t3x", "t3y", "t3z", "t3pen", "t3ground", "t3step", "t3ny", "t3travel", "t3on",
+    // bodies: deepest outline overlap with another car (m) and which, footprint box overlap,
+    // outline / box into the walls (m)
+    "carPen", "carPenWith", "boxPen", "wallPen", "wallBox",
+    // contacts of this car during the frame (events), strongest closing speed, substeps
+    "contacts", "maxClosing", "substeps",
+    // the racing line's road height under the chassis origin (line height, banked by the lateral
+    // offset), and whether the car drives where the collision world is (course mode: CarInWorld)
+    "lineY", "inWorld",
+};
+constexpr uint32_t kFieldCount = sizeof(kFields) / sizeof(kFields[0]);
+
+struct V2
+{
+    float x, z;
+};
+
+// Convex hull in x / z (Andrew's monotone chain), counter-clockwise; y rides along.
+std::vector<XMFLOAT3> Hull(std::vector<XMFLOAT3> p)
+{
+    std::sort(p.begin(), p.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.x < b.x || (a.x == b.x && a.z < b.z); });
+    p.erase(std::unique(p.begin(), p.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.x == b.x && a.z == b.z; }),
+            p.end());
+    if (p.size() < 3) return p;
+    std::vector<XMFLOAT3> h(2 * p.size());
+    auto cross = [](const XMFLOAT3& o, const XMFLOAT3& a, const XMFLOAT3& b) {
+        return (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+    };
+    size_t k = 0;
+    for (size_t i = 0; i < p.size(); ++i)
+    {
+        while (k >= 2 && cross(h[k - 2], h[k - 1], p[i]) <= 0.0f) --k;
+        h[k++] = p[i];
+    }
+    for (size_t i = p.size() - 1, t = k + 1; i > 0; --i)
+    {
+        while (k >= t && cross(h[k - 2], h[k - 1], p[i - 1]) <= 0.0f) --k;
+        h[k++] = p[i - 1];
+    }
+    h.resize(k - 1);
+    return h;
+}
+
+// Overlap depth of two convex polygons (SAT, smallest overlap over all edge normals); <= 0: apart.
+float PolyOverlap(const std::vector<V2>& a, const std::vector<V2>& b)
+{
+    float depth = 1e30f;
+    for (const std::vector<V2>* q : {&a, &b})
+    {
+        const size_t n = q->size();
+        for (size_t e = 0; e < n; ++e)
+        {
+            const V2 p0 = (*q)[e], p1 = (*q)[(e + 1) % n];
+            float ax = p1.z - p0.z, az = -(p1.x - p0.x);
+            const float l = std::sqrt(ax * ax + az * az);
+            if (l < 1e-6f) continue;
+            ax /= l, az /= l;
+            float alo = 1e30f, ahi = -1e30f, blo = 1e30f, bhi = -1e30f;
+            for (const V2& v : a) alo = std::min(alo, v.x * ax + v.z * az), ahi = std::max(ahi, v.x * ax + v.z * az);
+            for (const V2& v : b) blo = std::min(blo, v.x * ax + v.z * az), bhi = std::max(bhi, v.x * ax + v.z * az);
+            const float o = std::min(ahi - blo, bhi - alo);
+            if (o <= 0.0f) return o;
+            depth = std::min(depth, o);
+        }
+    }
+    return depth;
+}
+} // namespace
+
+void ScreamerScene::OpenTrace(const std::wstring& path)
+{
+    if (trace_) std::fclose(trace_);
+    if (_wfopen_s(&trace_, path.c_str(), L"wb") != 0 || !trace_)
+    {
+        LogError("Cannot write the physics trace %s", WideToUtf8(path).c_str());
+        return;
+    }
+    std::string names;
+    for (const char* n : kFields) names += std::string(n) + '\0';
+    const uint32_t head[5] = {0x43525450u /* "PTRC" */, 1u, uint32_t(cars_.size()), kFieldCount, uint32_t(names.size())};
+    std::fwrite(head, sizeof(head), 1, trace_);
+    std::fwrite(names.data(), 1, names.size(), trace_);
+
+    // Keep wheels separate: steering, spin and suspension do not use the body's matrix.
+    // The full 3D shell positions are already retained by BuildCollision (no light beams).
+    traceModels_.assign(models_.size(), {});
+    for (size_t k = 0; k < models_.size(); ++k)
+    {
+        for (const Wheel& w : models_[k].wheels)
+        {
+            std::vector<XMFLOAT3> pts;
+            for (uint32_t i = w.mesh.indexStart; i + 2 < w.mesh.indexStart + w.mesh.indexCount && i + 2 < indices_.size(); i += 3)
+            {
+                const Vertex& a = vertices_[indices_[i]];
+                const Vertex& b = vertices_[indices_[i + 1]];
+                const Vertex& c = vertices_[indices_[i + 2]];
+                if ((a.pattern & 255u) != kPatternAtlasAlpha || atlasW_ != 256)
+                {
+                    pts.insert(pts.end(), {a.pos, b.pos, c.pos});
+                    continue;
+                }
+                // Legacy rims are masked rectangles. Their invisible, spinning corners
+                // must not become false collision points in the diagnostic outline.
+                const int width = int(a.texSize & 65535u) + 1, height = int(a.texSize >> 16) + 1;
+                auto covered = [&](int x, int y) {
+                    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+                    const size_t address = size_t(a.texBase) + size_t(y) * 256 + size_t(x);
+                    return address * 4 + 3 < atlas_.size() && atlas_[address * 4 + 3] >= 128;
+                };
+                for (const Vertex* v : {&a, &b, &c})
+                    if (covered(std::clamp(int(v->uv.x * float(width) / 256.0f), 0, width - 1),
+                                std::clamp(int(v->uv.y * float(height) / 256.0f), 0, height - 1))) pts.push_back(v->pos);
+                const float ux = b.uv.x - a.uv.x, uy = b.uv.y - a.uv.y;
+                const float vx = c.uv.x - a.uv.x, vy = c.uv.y - a.uv.y;
+                const float det = ux * vy - uy * vx;
+                if (std::fabs(det) < 1e-8f) continue;
+                for (int y = 0; y < height; ++y)
+                    for (int x = 0; x < width; ++x)
+                    {
+                        if (!covered(x, y) || (covered(x - 1, y) && covered(x + 1, y) && covered(x, y - 1) && covered(x, y + 1))) continue;
+                        for (const XMFLOAT2& corner : {XMFLOAT2(0, 0), XMFLOAT2(1, 0), XMFLOAT2(0, 1), XMFLOAT2(1, 1), XMFLOAT2(.5f, .5f)})
+                        {
+                            const float pu = (float(x) + corner.x) * 256.0f / float(width) - a.uv.x;
+                            const float pv = (float(y) + corner.y) * 256.0f / float(height) - a.uv.y;
+                            const float u = (pu * vy - pv * vx) / det, v = (ux * pv - uy * pu) / det;
+                            if (u < -1e-5f || v < -1e-5f || u + v > 1.00001f) continue;
+                            pts.push_back({a.pos.x + u * (b.pos.x - a.pos.x) + v * (c.pos.x - a.pos.x),
+                                           a.pos.y + u * (b.pos.y - a.pos.y) + v * (c.pos.y - a.pos.y),
+                                           a.pos.z + u * (b.pos.z - a.pos.z) + v * (c.pos.z - a.pos.z)});
+                        }
+                    }
+            }
+            std::sort(pts.begin(), pts.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) {
+                if (a.x != b.x) return a.x < b.x;
+                if (a.y != b.y) return a.y < b.y;
+                return a.z < b.z;
+            });
+            pts.erase(std::unique(pts.begin(), pts.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) {
+                return a.x == b.x && a.y == b.y && a.z == b.z;
+            }), pts.end());
+            traceModels_[k].wheels.push_back(std::move(pts));
+        }
+    }
+    LogInfo("Physics trace: %s, %u fields per car", WideToUtf8(path).c_str(), kFieldCount);
+}
+
+void ScreamerScene::TraceFrame()
+{
+    if (!trace_) return;
+    const size_t n = cars_.size();
+    std::vector<float> rec(1 + n * kFieldCount, 0.0f);
+    rec[0] = float(simTime_);
+
+    // Outlines as drawn (world) and the footprint boxes. Two cars are compared in the plane
+    // across their mean road normal (on a banked road their bodies lean over the road).
+    std::vector<std::vector<XMFLOAT3>> drawn(n);
+    std::vector<CollisionWorld::Box> boxes(n);
+    for (size_t k = 0; k < n; ++k)
+    {
+        const XMMATRIX B = XMLoadFloat4x4(&draws_[carDrawStart_[k]].world);
+        for (const XMFLOAT3& p : models_[k % models_.size()].collisionPoints)
+        {
+            XMFLOAT3 w;
+            XMStoreFloat3(&w, XMVector3TransformCoord(XMLoadFloat3(&p), B));
+            drawn[k].push_back(w);
+        }
+        const TraceModel& tm = traceModels_[k % traceModels_.size()];
+        for (size_t wheel = 0; wheel < tm.wheels.size(); ++wheel)
+        {
+            const XMMATRIX W = XMLoadFloat4x4(&draws_[carDrawStart_[k] + 1 + wheel].world);
+            for (const XMFLOAT3& p : tm.wheels[wheel])
+            {
+                XMFLOAT3 w;
+                XMStoreFloat3(&w, XMVector3TransformCoord(XMLoadFloat3(&p), W));
+                drawn[k].push_back(w);
+            }
+        }
+        boxes[k] = CarBox(k);
+    }
+    auto planar = [&](size_t k, XMVECTOR u, XMVECTOR v) {
+        std::vector<XMFLOAT3> projected;
+        for (const XMFLOAT3& p : drawn[k])
+            projected.push_back({XMVectorGetX(XMVector3Dot(XMLoadFloat3(&p), u)), 0.0f,
+                                 XMVectorGetX(XMVector3Dot(XMLoadFloat3(&p), v))});
+        std::vector<V2> out;
+        for (const XMFLOAT3& p : Hull(std::move(projected))) out.push_back({p.x, p.z});
+        return out;
+    };
+
+    std::vector<uint32_t> candidates;
+    for (size_t k = 0; k < n; ++k)
+    {
+        const CarState& c = cars_[k];
+        const CarModel& m = models_[k % models_.size()];
+        float* r = &rec[1 + k * kFieldCount];
+        const Path& p = paths_[c.path];
+        const float vals[] = {float(c.path), c.s, c.lateral, c.v, c.latVel, c.yawOfs, c.yawRate, c.slip, c.roll,
+                              c.pitch, c.steer, SamplePath(p, c.s).bank, c.pos.x, c.pos.y, c.pos.z, c.fwd.x,
+                              c.fwd.y, c.fwd.z, c.right.x, c.right.y, c.right.z, c.up.x, c.up.y, c.up.z};
+        size_t f = 0;
+        for (float v : vals) r[f++] = v;
+        const XMFLOAT4X4& B = draws_[carDrawStart_[k]].world;
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 3; ++j) r[f++] = B.m[i][j];
+
+        // Tyres (kind 2; corners FL, FR, RL, RR by their model offsets: front = -Z, left = +X).
+        for (size_t wi = 0; wi < m.wheels.size(); ++wi)
+        {
+            const Wheel& w = m.wheels[wi];
+            if (w.spins) continue;
+            const int corner = (w.front ? 0 : 2) + (w.offset.x > 0.0f ? 0 : 1);
+            float* t = r + f + corner * 9;
+            const XMMATRIX W = XMLoadFloat4x4(&draws_[carDrawStart_[k] + 1 + wi].world);
+            // Tyre shape from its mesh: radius in y / z, tread across x.
+            float rad = 0.0f, x0 = 1e9f, x1 = -1e9f;
+            for (uint32_t i = w.mesh.indexStart; i < w.mesh.indexStart + w.mesh.indexCount; ++i)
+            {
+                const XMFLOAT3& q = vertices_[indices_[i]].pos;
+                rad = std::max(rad, std::sqrt(q.y * q.y + q.z * q.z));
+                x0 = std::min(x0, q.x), x1 = std::max(x1, q.x);
+            }
+            const XMVECTOR centre = XMVector3TransformCoord(XMVectorZero(), W);
+            t[0] = XMVectorGetX(centre), t[1] = XMVectorGetY(centre), t[2] = XMVectorGetZ(centre);
+            float pen = -1e9f, hLo = 1e9f, hHi = -1e9f;
+            for (int a = -6; a <= 6; ++a)
+            {
+                const float ang = float(a) * (XM_PI / 24.0f); // +-45 deg around the bottom
+                for (float x : {x0, 0.5f * (x0 + x1), x1})
+                {
+                    const XMVECTOR q =
+                        XMVector3TransformCoord(XMVectorSet(x, -rad * std::cos(ang), rad * std::sin(ang), 1.0f), W);
+                    // The road the tyre stands on: the face nearest to the tyre's bottom (a point of
+                    // the tread up its arc must not pick a plane lying above the road there).
+                    float h;
+                    if (!world_.SurfaceHeight(XMVectorGetX(q), XMVectorGetZ(q), t[1] - rad, h)) continue;
+                    pen = std::max(pen, h - XMVectorGetY(q));
+                    if (std::abs(a) <= 3) hLo = std::min(hLo, h), hHi = std::max(hHi, h);
+                }
+            }
+            float ground = t[1] - rad;
+            XMFLOAT3 nrm = {0, 1, 0};
+            world_.SurfaceHeight(t[0], t[2], t[1] - rad, ground, &nrm);
+            t[3] = pen > -1e8f ? pen : 0.0f;
+            t[4] = ground;
+            t[5] = hHi > hLo ? hHi - hLo : 0.0f;
+            t[6] = nrm.y;
+            t[7] = TraceTravel(k, size_t(corner));
+            t[8] = TraceOnGround(k, size_t(corner)) ? 1.0f : 0.0f;
+        }
+        f += 4 * 9;
+
+        // Other cars.
+        float carPen = 0.0f, boxPen = 0.0f;
+        int with = -1;
+        for (size_t j = 0; j < n; ++j)
+        {
+            if (j == k || std::fabs(cars_[j].pos.y - c.pos.y) > 1.5f) continue;
+            const float dx = cars_[j].pos.x - c.pos.x, dz = cars_[j].pos.z - c.pos.z;
+            if (dx * dx + dz * dz > 100.0f) continue;
+            const XMVECTOR up = XMVector3Normalize(XMLoadFloat3(&c.up) + XMLoadFloat3(&cars_[j].up));
+            const XMVECTOR u = XMVector3Normalize(XMVector3Cross(up, XMLoadFloat3(&c.fwd)));
+            const XMVECTOR v = XMVector3Cross(u, up);
+            const float d = PolyOverlap(planar(k, u, v), planar(j, u, v)); // the outlines' projections
+            if (d > carPen) carPen = d, with = int(j);
+            boxPen = std::max(boxPen, -FootprintGap(boxes[k], boxes[j]));
+        }
+        r[f++] = carPen;
+        r[f++] = float(with);
+        r[f++] = boxPen;
+
+        // Walls: project the actual drawn body/wheel poses into the chassis frame.
+        CollisionWorld::Box chassis = boxes[k];
+        chassis.base = c.pos;
+        std::vector<XMFLOAT3> projected;
+        for (const XMFLOAT3& p : drawn[k])
+        {
+            const XMVECTOR d = XMLoadFloat3(&p) - XMLoadFloat3(&c.pos);
+            projected.push_back({XMVectorGetX(XMVector3Dot(d, XMLoadFloat3(&c.right))), 0.0f,
+                                 XMVectorGetX(XMVector3Dot(d, XMLoadFloat3(&c.fwd)))});
+        }
+        std::vector<XMFLOAT2> local;
+        for (const XMFLOAT3& q : Hull(std::move(projected))) local.push_back({q.x, q.z});
+        world_.GatherWalls(boxes[k], 0.5f, candidates);
+        r[f++] = world_.OutlineWallDepth(chassis, local, candidates);
+        CollisionWorld::WallContact wc;
+        r[f++] = world_.DeepestWallContact(boxes[k], candidates, wc) ? wc.depth : 0.0f;
+
+        uint32_t events = 0;
+        float closing = 0.0f;
+        for (const ContactEvent& e : contacts_)
+            if (e.carA == k) ++events, closing = std::max(closing, e.relSpeed);
+        r[f++] = float(events);
+        r[f++] = closing;
+        r[f++] = float(traceSubsteps_);
+        const PathFrame lf = SamplePath(p, c.s);
+        r[f++] = lf.pos.y - c.lateral * std::sin(lf.bank);
+        r[f++] = CarInWorld(k) ? 1.0f : 0.0f;
+    }
+    traceSubsteps_ = 0;
+    std::fwrite(rec.data(), sizeof(float), rec.size(), trace_);
+}
+

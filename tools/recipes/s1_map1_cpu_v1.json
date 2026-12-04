@@ -1,0 +1,75 @@
+{
+  "format": "tse-generation-recipe",
+  "hd_mode": "cpu-bicubic-x4",
+  "id": "s1-map1-shadow-cpu-v1",
+  "inputs": [
+    {
+      "path": "DATA/MAP1.DAT",
+      "sha256": "b4f6bcd0833f8782cce0e55702e7d233cc00f8a9ad6a3091253384d91864f2df",
+      "size": 17292
+    },
+    {
+      "path": "GFX/MAP1H.DAT",
+      "sha256": "2d4c9e308a9856b0e77b1d1c8a9487a72b1aba70bf3a2757bcb9ef5efe25e861",
+      "size": 1304512
+    },
+    {
+      "path": "GFX/GAME.DAT",
+      "sha256": "3868ed8ecf3ef0a9f063e4fb7574abe83cf939f46cc85e2e21e4779c116819c5",
+      "size": 637267
+    }
+  ],
+  "notes": [
+    "Supported local reference archive identities; not proof of purchase.",
+    "CPU bicubic x4 with existing procedural detail/reflection masks; not GPU/Real-ESRGAN equivalence.",
+    "Fresh export/repair before HD generation; no ambient packs/cache or exterior-pod stage."
+  ],
+  "schema": 1,
+  "toolchain": {
+    "implementation": "CPython",
+    "machine": "AMD64",
+    "packages": {
+      "Pillow": "13.0.0",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "python": "3.12.6",
+    "system": "Windows"
+  },
+  "tools": {
+    "cockpit3d.py": "5a25676a6ecaf4cf78ad0a2381d0fb7a8a855fdd7e07fa1a7eb229d29e07c941",
+    "crowd3d.py": "049f1be197bd29deee04b9974a94fd75bbceae19f4c074f1a72d23b7003ca7cf",
+    "dash3d.py": "a91c768d89b9357b0925fa0b42bd8bce0002a6bbb57f8d4c05b2cf03f9b7e7b1",
+    "export_track.py": "ef57b731cf67eeb2d758bfc5ea0b85cc8d2daa53a0b74754311779c9610d17e6",
+    "ground_fill.py": "7d34c0fb21a37eadff2bc9581e58c6585d9d3e35da8d3b7ec7a8b1a4a113c13c",
+    "hd_materials.py": "94764d0b568e142091d1309ea5cedf444bdaa31f7dff1e9e78fd0c48e2e02b54",
+    "hd_textures.py": "e58e8186459a84dc7fda2a919c7f9cdb6a3c98f61cdc11186d15f64924705ed3",
+    "lzw.py": "04dd5d28d91aaabd657c94e8e7da7bd3505876c6e0fdf1d1379f2832a280f72c",
+    "mirror_optics.py": "eee48a742466a43237bbb6c1324831a9d2e1a677f86a9386fd911ae088aaded5",
+    "props3d.py": "5b830f17306b1a63d3e2c2e760554ebc7791e09f3143940f05792fd5cd0c8db7",
+    "repair_shadow.py": "8c4841a392c574efe4daf00e648e5cf4703e67f220a63cd1f3ea9f6d307cd929",
+    "s1_generate.py": "ac8f1ae45a2d19befc99829e9c18a07a7e5689d2ba0e2e1e406d92db64ad5604",
+    "s1_generation_worker.py": "b775b226defaf50ec0010b49813556da4a920768bca1a0891df5e2727f25a333",
+    "safe_scrdat.py": "aae1c03da70f5ffd83b7807dce13ec3a186e28468df088087cec1652e5341c0d",
+    "scr3d.py": "e94ae86bfc22be1959f047e8e857547d879e67ac7f84c09f8e86f11c2ea436a6",
+    "scrdat.py": "2f7b4c097b142d0b6640a9bda4bcd32864d35e9a1cc251998168fc7206450108",
+    "scrm_io.py": "5f283f642a41dbffe23922106ece257885dca91fc242328e7a2ca05f4a7a3808",
+    "scrmap.py": "96b99104e1782e6ae6a74f0aa242504a4081d64961025c28c1fe3d61dfd7fff6",
+    "scrspl.py": "19a89e05c59654be5f47c052f63c3b26b835a496bb73d67c60c63f9bc21986e8",
+    "scrtrack.py": "4c1be2d42bc2d08b20ff20b8ec2eda0e75aa57cbd5f86cd5811cb248c24132f8",
+    "shadow_bonnet.py": "02684d1dd0ed0956b349cacd209bf477751996e1c4439981bfcdc2c5202ab151",
+    "shadow_bonnet_texture.py": "531dfa8585e82c6c1969356c1ddbdfc1a18cbd5a348112501cf226977232eb57",
+    "shadow_glazing.py": "8b14148399fef545470076ff0f258a9764225a58c7d505bca1f513684eb5698f",
+    "shadow_interior.py": "18668b0217da3e291331bb41381abe1a3f070bec13e5616586f79d4bf64a29cb",
+    "shadow_mesh.py": "8446d21329cb5979c7b6ab2e66d8159d6b1ca564c7f98825b656c462c50eb613",
+    "shadow_mirrors.py": "1d58cc23fbdd32221ef1b7d8b639982b3a66d8dd0e84a6d75fab20a19e6003d7",
+    "street_lamps.py": "3e42ae59910def97f2ba05bc3931dd368f46d14c1dcf8f133701b6ff5c6eeeb5",
+    "trees.py": "8a3ac66ff5811e6e1eb1d7641887792cf069a61a8917fa272c1717ff8f89fce7",
+    "veg_export.py": "bcf4162c91275b201b145b9dcda0c165176bcbd2707f1fa4535900c72c681953",
+    "veg_preview.py": "293272486141c78c530ea0de3cb9d308590bb4fce360d60f34c414d907358c0e",
+    "veg_textures.py": "2e6a24c7b0aa66a1bc2a88f5c2e2ef8adf5be5d8975cdd0a6d504bd653083c57",
+    "vegetation3d.py": "a2a3cbeea2dffb9c79bcda3c1122663b5c87e87c90c322e87aee044f8d6e2ebc"
+  },
+  "track": "MAP1",
+  "version": "1"
+}

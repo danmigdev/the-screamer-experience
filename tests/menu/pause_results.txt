@@ -1,0 +1,52 @@
+# Front-end test: the pause menu in a race started from the menu (resume, camera, restart, quit
+# to menu) and the results screen; back in the menu where the race was started.
+accept
+accept                          # Screamer quick race
+down 6
+accept                          # START RACE
+expect command launch
+race                            # main.cpp runs the race session
+expect active no
+pause                           # Esc / pad Start
+expect screen PAUSED
+expect focus RESUME
+down 2
+expect focus CAMERA
+right
+expect row CAMERA = INTERIOR
+expect command camera interior
+up 2
+accept
+expect command resume
+expect active no
+pause
+pause                           # Esc again resumes
+expect command resume
+expect active no
+pause
+down
+accept                          # RESTART
+expect command restart
+race                            # the same race again
+results                         # the race finished: positions, times
+expect screen RACE RESULTS
+expect focus CONTINUE
+down
+accept                          # RACE AGAIN
+expect command restart
+race
+pause
+down 4
+expect focus QUIT TO MENU
+accept
+expect command menu
+menu                            # main.cpp went back to the menu session
+expect screen QUICK RACE
+expect focus START RACE
+back
+back
+expect screen THE SCREAMER EXPERIENCE
+back                            # Esc on the start menu goes to QUIT
+expect focus QUIT
+accept
+expect command quit

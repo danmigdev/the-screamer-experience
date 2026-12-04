@@ -1,0 +1,60 @@
+# The release pipeline. It runs only when a new version is released: a pushed tag vX.Y.Z (or on demand with a
+# version). First the whole test pipeline runs again; only if it passes is the release built and attached to a
+# draft GitHub release, which the maintainers publish by hand. Merging into main never builds a release.
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to build, for example v0.1.0 (the tag must exist)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: release build
+    needs: tests
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.version || github.ref }}
+
+      - name: Build the engine
+        shell: cmd
+        run: build.bat release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist\the-screamer-experience-$env:VERSION"
+          New-Item -ItemType Directory -Force "$out\bin" | Out-Null
+          foreach ($f in 'tse.exe', 'sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'nvngx_dlss.dll', 'nvngx_dlss.license.txt') {
+            Copy-Item "build\release\bin\$f" "$out\bin\$f"
+          }
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, CONTRIBUTING.md $out
+          Compress-Archive -Path "$out\*" -DestinationPath "dist\the-screamer-experience-$env:VERSION-win64.zip"
+          Get-FileHash "dist\*.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content "dist\SHA256SUMS.txt"
+
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:VERSION dist\*.zip dist\SHA256SUMS.txt --draft --verify-tag `
+            --title "The Screamer Experience $env:VERSION" `
+            --notes "Engine build $env:VERSION. You need your own copy of Screamer (1995); the game content is generated locally from it. See README.md."

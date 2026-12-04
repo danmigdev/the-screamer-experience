@@ -1,0 +1,63 @@
+# Front-end test: Screamer 1's attract loop (S1-072 increment 2). SCREAMER starts the intro over the attract race of
+# the rotation's track, filmed by the track's original camera posts (--s1-cameras). Screamer 1's own profile keeps
+# the rotation: a fresh profile starts on track 1 and every attract moves it on (with MAP1 alone every attract runs on
+# MAP1). The main page, left untouched for 29.8 s after its 1.6 s fade-in, fades to black over 0.5 s and the next
+# attract race starts; any input starts the idle time again; the fade-out takes no input; other screens never time
+# out. Measured on the original (DOSBox). Needs a content index with the original front-end pack and MAP1's posts.
+expect key s1
+expect profile attract 1         # a fresh S1 profile: the first attract on track 1
+accept
+expect command launch
+expect kind s1intro
+expect arg --track MAP1
+expect arg --s1-intro
+expect arg --s1-cameras MAP1_cameras.json
+expect arg --camera static
+expect no-arg --follow
+expect profile attract 2         # the rotation moved on
+race                             # the intro session
+menu                             # its end (or a skip): the main page
+expect screen S1 MAIN PAGE
+expect s1-level 1
+tick 31.3                        # untouched: 1.6 s fade-in + 29.7 s
+expect command none
+expect s1-level 1
+down                             # an input: the idle time runs again from the end of the fade-in
+expect key championship
+tick 29.7
+expect command none
+tick 0.35                        # 29.8 s reached: the page fades out
+expect s1-level 0.5
+up                               # no input while it fades
+expect key championship
+expect command none
+tick 0.3
+expect s1-level 0
+expect command launch            # black: the next attract race
+expect kind s1intro
+expect arg --track MAP1          # MAP1 alone: the rotation comes back to it
+expect arg --s1-cameras MAP1_cameras.json
+expect profile attract 2
+relaunch                         # the profile is kept across starts
+expect profile attract 2
+expect screen THE SCREAMER EXPERIENCE
+expect key s1
+accept
+expect command launch
+expect arg --track MAP1
+race
+menu
+expect screen S1 MAIN PAGE
+select normal                    # another screen (the name ring): no idle return there
+accept
+tick 0.55                        # the original's pull-back and fade-out before the game screen
+expect screen S1 NAME RING
+tick 45
+expect command none
+back
+expect screen S1 MAIN PAGE
+tick 31.3
+expect command none
+tick 0.7
+expect command launch
+expect kind s1intro

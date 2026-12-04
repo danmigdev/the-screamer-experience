@@ -1,0 +1,153 @@
+# Front-end test: Screamer 1's records (S1-072 increment 5b), as measured on the original under DOSBox. VIEW RECORDS (OPTIONS)
+# opens the letter-cube page of the tracks (the original's six whatever the unlock level, of which the installed ones only:
+# owner decision 9, 2026-12-04; the others' tables stay in the profile; MENU1); ENTER on one leaves the pages
+# (MENU4, the 0.5 s fade-out) for that track's records screen, which fades in over 0.5 s on its first total; UP / DOWN move
+# the chosen total (MENU5, no wrap, silent at the ends), ENTER on a total without a kept replay does nothing, ESC goes back
+# to the list (MENU1) and ESC again to OPTIONS. A NORMAL GAME race starts its BEST LAP clock at the track's lap record
+# (--s1-best-lap; a fresh profile 180 s); when PLAY AGAIN? is answered a finished race enters the tables under the profile's
+# name (the best lap always, the total of a three-lap race only; a race left or out of time nothing) and YES starts the
+# same race with the BEST LAP clock at that race's best lap (after a race not finished: as it stood). The race results are
+# invented times (s1-result). Words are checked by their keys only. Needs a content index with the original front-end pack
+# whose only installed S1 track is the original's first with classic driving data (the installed index).
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+drain
+# ---- VIEW RECORDS on a fresh profile ----
+down 4
+expect key options
+accept
+expect screen S1 OPTIONS PAGE
+drain
+down 5
+expect key records
+drain
+accept
+expect screen S1 RECORDS LIST
+expect sound page
+expect key track1
+down                                   # MAP1 alone is installed: one line, nothing below it (silent)
+expect key track1
+expect sound none
+expect no-key track2                   # the tracks that are not installed are not listed
+expect no-key track6
+accept
+expect sound leave
+expect screen S1 RECORDS LIST          # the pages leave: the 0.5 s fade-out first
+tick 0.52
+expect screen S1 RECORDS
+expect s1-records-track 1
+expect s1-records-row 1
+expect s1-records-level 0
+tick 0.25
+expect s1-records-level 0.5
+tick 0.3
+expect s1-records-level 1
+expect s1-record 1 total 1 900 GRA
+expect s1-record 1 total 5 900 GRA
+expect s1-record 1 lap 1 180 GRA
+expect s1-record 6 lap 5 180 GRA     # every track's tables, fresh
+expect sound none
+up                                     # at the top: nothing, silent
+expect s1-records-row 1
+expect sound none
+down 4
+expect s1-records-row 5
+expect sound record-row record-row record-row record-row
+down                                   # at the end: nothing, silent
+expect s1-records-row 5
+expect sound none
+up
+expect s1-records-row 4
+expect sound record-row
+accept                                 # no kept replay: nothing
+expect screen S1 RECORDS
+expect command none
+expect sound none
+back
+expect screen S1 RECORDS LIST          # back on the track it opened
+expect key track1
+expect sound page
+back
+expect screen S1 OPTIONS PAGE
+expect key records
+expect sound page
+back
+expect screen S1 MAIN PAGE
+drain
+# ---- NORMAL GAME: the BEST LAP clock at the track's record; a finished race enters the tables at PLAY AGAIN?'s answer ----
+up 4
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect arg --s1-race-start 1
+expect arg --s1-best-lap 180.0
+loading
+race
+s1-result finished 3 120.5 38.25 38.25
+pause
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+expect s1-record 1 lap 1 180 GRA       # not yet: at the answer (measured)
+accept
+tick 0.51
+expect command launch
+expect arg --s1-race-again
+expect arg --s1-best-lap 38.25         # YES: this race's best lap
+expect s1-record 1 lap 1 38.25 GRA
+expect s1-record 1 lap 2 180 GRA
+expect s1-record 1 total 1 120.5 GRA
+expect s1-record 1 total 2 900 GRA
+race
+# A slower finished race: below the first rows; YES's next race starts at this race's best lap, slower than the record.
+s1-result finished 3 130 40 38.25
+play-again
+tick 0.35
+accept
+tick 0.51
+expect command launch
+expect arg --s1-best-lap 40.0
+expect s1-record 1 lap 1 38.25 GRA
+expect s1-record 1 lap 2 40 GRA
+expect s1-record 1 total 2 130 GRA
+race
+# A race left with ESC enters nothing; YES keeps the clock as it stood.
+s1-result left 3 0 37.5 37.5
+pause
+tick 0.35
+accept
+tick 0.51
+expect command launch
+expect arg --s1-best-lap 37.5
+expect s1-record 1 lap 1 38.25 GRA
+expect s1-record 1 lap 3 180 GRA
+race
+# Out of time: nothing either; NO: back to the main page.
+s1-result left 3 0 0 38.25
+play-again
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+expect s1-record 1 lap 3 180 GRA
+# The profile keeps the tables: the program starts again on the same files.
+relaunch
+expect s1-record 1 lap 1 38.25 GRA
+expect s1-record 1 lap 2 40 GRA
+expect s1-record 1 total 1 120.5 GRA
+expect s1-record 1 total 2 130 GRA
+expect s1-record 2 lap 1 180 GRA

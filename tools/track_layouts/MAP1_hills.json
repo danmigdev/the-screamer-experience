@@ -1,0 +1,27 @@
+{
+  "name": "MAP1_hills",
+  "library": "MAP1",
+  "title": "New circuit from the MAP1 pieces: the original descent and climb, S-bends both ways",
+  "segments": [
+    {"piece": "ax1sb"},
+    {"piece": "ax1st", "count": 5},
+    {"piece": "ax1sa", "count": 2, "stretch": true},
+    {"section": [11, 19]},
+    {"piece": "ax1sa", "count": 4},
+    {"piece": "ax1cca", "count": 9, "turn": "right"},
+    {"piece": "ax1sa", "count": 2},
+    {"piece": "ax1cca", "count": 9, "turn": "left"},
+    {"piece": "ax1sa", "count": 3, "stretch": true},
+    {"piece": "ax1ct", "count": 9, "turn": "left"},
+    {"section": [46, 63]},
+    {"piece": "ax1sa", "count": 2},
+    {"section": [68, 86]},
+    {"piece": "ax1sa", "count": 4},
+    {"piece": "ax1ct", "count": 6, "turn": "right"},
+    {"piece": "ax1sa", "count": 3},
+    {"piece": "ax1cca", "count": 12, "turn": "left"},
+    {"piece": "ax1cca", "count": 18, "turn": "left"},
+    {"piece": "ax1sa", "count": 3}
+  ],
+  "scenery": "original"
+}

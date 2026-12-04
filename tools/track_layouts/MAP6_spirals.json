@@ -1,0 +1,95 @@
+{
+  "name": "MAP6_spirals",
+  "library": "MAP6",
+  "title": "New circuit from the MAP6 pieces: up the original banked spiral, along the raised road, down the spiral the other way",
+  "segments": [
+    {
+      "section": [
+        0,
+        4
+      ]
+    },
+    {
+      "piece": "ax1sa",
+      "count": 3,
+      "stretch": true
+    },
+    {
+      "piece": "ax1cd",
+      "count": 6,
+      "turn": "right"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 3
+    },
+    {
+      "piece": "ax1cd",
+      "count": 6,
+      "turn": "left"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 2
+    },
+    {
+      "section": [
+        55,
+        72
+      ]
+    },
+    {
+      "piece": "ax1sa",
+      "count": 8
+    },
+    {
+      "section": [
+        55,
+        72
+      ],
+      "reverse": true
+    },
+    {
+      "piece": "ax1sa",
+      "count": 12
+    },
+    {
+      "piece": "ax1ca",
+      "count": 9,
+      "turn": "left"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 30,
+      "stretch": true
+    },
+    {
+      "piece": "ax1ca",
+      "count": 9,
+      "turn": "left"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 30
+    },
+    {
+      "piece": "ax1ca",
+      "count": 9,
+      "turn": "left"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 10
+    },
+    {
+      "piece": "ax1ca",
+      "count": 9,
+      "turn": "left"
+    },
+    {
+      "piece": "ax1sa",
+      "count": 4
+    }
+  ],
+  "scenery": "original"
+}

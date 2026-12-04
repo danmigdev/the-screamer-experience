@@ -1,0 +1,421 @@
+// Suspension of ScreamerScene's cars, for the drawn pose: every tyre stands on the road under its
+// own tread (the wheel centre one tyre radius above the highest point of the road under it), the
+// body rides on four spring-dampers over the chassis frame (heave, pitch and roll from the four
+// wheel heights, with inertia: crests, dips, kerbs and seams move the wheels at once and the
+// body after them), travel limited by bump stops (the body is lifted) and full droop (the wheel
+// leaves the road). The chassis frame (CarState pos / fwd / right / up, the road plane under the
+// wheels), the footprints and the contacts are those of the collision pass: unchanged.
+#include "ScreamerScene.h"
+
+#include <cmath>
+
+using namespace DirectX;
+
+namespace
+{
+constexpr float kBump = 0.08f;   // compression to the bump stop (m; the models are ~1.5x real size)
+constexpr float kDroop = 0.12f;  // extension to full droop (m)
+// A car whose driver places its chassis on its own ground (the classic S1 model): how far above
+// its bump stop a wheel still rests on the drawn road (a kerb over the original road faces; the
+// body is lifted over it). Higher faces are walls the driver keeps its drawn box off.
+constexpr float kKerbRise = 0.12f;
+constexpr float kDamping = 0.7f; // damping ratio of heave, pitch and roll
+constexpr float kBodyPivot = 0.55f; // the body pitches and rolls about this height (m, ScreamerScene's lean pivot)
+// Natural frequencies (Hz) and the fastest change of rate the body follows without lag (the road
+// under the chassis frame jumps when a wheel climbs a kerb or the contact pass moves the car:
+// the body follows those on its springs, not at once).
+constexpr float kHz[3] = {2.0f, 1.7f, 2.0f};         // heave, pitch, roll
+constexpr float kMaxTargetAccel[3] = {50.0f, 12.0f, 12.0f}; // m/s^2, 1/s^2 (slopes)
+// A chassis moving more than this up or down in one step was moved to another place (a leg's
+// placement), not driven: the fastest climb on a 1/120 s step is ~0.2 m, a kerb ~0.3 m.
+constexpr float kTeleport = 1.0f;
+constexpr float kTeleportSlope = 0.25f; // rise per metre in one step (14 deg; a kerb: < 0.1)
+
+float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+} // namespace
+
+// Tyre shape and position per corner of every model (FL, FR, RL, RR: front = -Z, left = +X in
+// model coordinates): the tyre's radius and tread from its mesh (vertices relative to the wheel
+// centre, axle along X), the centre height at zero travel from the model.
+void ScreamerScene::BuildSuspension()
+{
+    suspModels_.assign(models_.size(), SuspensionModel{});
+    for (size_t k = 0; k < models_.size(); ++k)
+    {
+        const CarModel& m = models_[k];
+        SuspensionModel& sm = suspModels_[k];
+        sm.wheelCorner.assign(m.wheels.size(), -1);
+        for (size_t w = 0; w < m.wheels.size(); ++w)
+        {
+            const Wheel& wh = m.wheels[w];
+            const int corner = (wh.front ? 0 : 2) + (wh.offset.x > 0.0f ? 0 : 1);
+            sm.wheelCorner[w] = corner;
+            SuspensionCorner& c = sm.corner[corner];
+            // The tyre (kind 2) gives the shape; a spinning whole wheel only if there is no tyre.
+            if (c.tyre >= 0 && !(m.wheels[size_t(c.tyre)].spins && !wh.spins)) continue;
+            float r = 0.0f, x0 = 1e9f, x1 = -1e9f;
+            for (uint32_t i = wh.mesh.indexStart; i < wh.mesh.indexStart + wh.mesh.indexCount && i < indices_.size(); ++i)
+            {
+                const XMFLOAT3& p = vertices_[indices_[i]].pos;
+                r = std::max(r, std::sqrt(p.y * p.y + p.z * p.z));
+                x0 = std::min(x0, p.x), x1 = std::max(x1, p.x);
+            }
+            if (r < 0.05f || x1 < x0) continue;
+            c.tyre = int(w);
+            c.x = wh.offset.x;
+            c.z = wh.offset.z;
+            c.rest = wh.offset.y;
+            c.radius = r;
+            c.x0 = x0;
+            c.x1 = x1;
+        }
+        // Where the body rests on a flat road: the plane through the four corners' (radius - centre
+        // height), least squares, at the chassis origin (models whose wheel centres are not one
+        // radius over their road ride that much higher or lower; the body check measures from it).
+        {
+            double mm[3][3] = {}, vv[3] = {};
+            int n = 0;
+            for (const SuspensionCorner& q : sm.corner)
+            {
+                if (q.tyre < 0) continue;
+                ++n;
+                const double row[3] = {1.0, q.z, q.x};
+                for (int a = 0; a < 3; ++a)
+                {
+                    vv[a] += row[a] * (q.radius - q.rest);
+                    for (int b = 0; b < 3; ++b) mm[a][b] += row[a] * row[b];
+                }
+            }
+            auto det3 = [](const double (&a)[3][3]) {
+                return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                       a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+            };
+            const double det = det3(mm);
+            if (n >= 3 && std::fabs(det) > 1e-9)
+            {
+                double m0[3][3];
+                for (int a = 0; a < 3; ++a)
+                    for (int b = 0; b < 3; ++b) m0[a][b] = b == 0 ? vv[a] : mm[a][b];
+                sm.restHeave = float(det3(m0) / det);
+            }
+            else if (n > 0)
+            {
+                sm.restHeave = float(vv[0] / double(n));
+            }
+        }
+        const SuspensionCorner& f = sm.corner[0];
+        const SuspensionCorner& r = sm.corner[2];
+        LogInfo("Car model %zu tyres: front radius %.3f m (centre %.3f m above the model's road), rear %.3f m (%.3f "
+                "m), tread %.2f / %.2f m, body at rest %+.3f m",
+                k, f.radius, f.rest, r.radius, r.rest, f.x1 - f.x0, r.x1 - r.x0, sm.restHeave);
+    }
+}
+
+// One fixed step for every car: the ground under each tyre, the body's springs, the wheels.
+void ScreamerScene::UpdateSuspension(float dt)
+{
+    if (suspModels_.empty() || physicsLegacy_) return; // legacy: wheels fixed to the chassis
+    const float sgn = carFacing_ < 0.0f ? -1.0f : 1.0f; // model -> chassis axes
+    susp_.resize(cars_.size());
+    static thread_local std::vector<uint32_t> faces;
+    std::vector<float> leanTarget(cars_.size(), 1.0f);
+    for (size_t k = 0; k < cars_.size(); ++k)
+    {
+        const CollisionWorld::Box bk = CarBox(k);
+        for (size_t j = k + 1; j < cars_.size(); ++j)
+        {
+            const float dx = cars_[j].pos.x - cars_[k].pos.x, dz = cars_[j].pos.z - cars_[k].pos.z;
+            if (dx * dx + dz * dz > 100.0f || std::fabs(cars_[j].pos.y - cars_[k].pos.y) > 1.5f) continue;
+            const float scale = std::max(0.25f, std::min(1.0f, FootprintGap(bk, CarBox(j)) / 0.3f));
+            leanTarget[k] = std::min(leanTarget[k], scale);
+            leanTarget[j] = std::min(leanTarget[j], scale);
+        }
+    }
+    if (leanScale_.size() != cars_.size() || dt <= 0.0f) leanScale_ = leanTarget;
+    for (size_t k = 0; k < cars_.size(); ++k) // fades out in ~30 ms, back in ~0.3 s
+        leanScale_[k] += (leanTarget[k] - leanScale_[k]) *
+                         (1.0f - std::exp(-dt / (leanTarget[k] < leanScale_[k] ? 0.03f : 0.3f)));
+    for (size_t k = 0; k < cars_.size(); ++k)
+    {
+        const CarState& c = cars_[k];
+        const SuspensionModel& sm = suspModels_[k % suspModels_.size()];
+        SuspensionState& s = susp_[k];
+        const XMFLOAT3 P = c.pos, R = c.right, U = c.up, F = c.fwd;
+
+        // Ground under each tyre: the wheel centre height over the chassis plane (along its up)
+        // at which the tread rests on the highest point of the road under it, sampled across
+        // the tread and along the lower arc of the tyre (+-0.75 r: a kerb or a step meets the
+        // tyre up its arc before it is under the axle).
+        float need[4], X[4], Z[4], rest[4];
+        bool has[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            const SuspensionCorner& q = sm.corner[i];
+            has[i] = q.tyre >= 0;
+            X[i] = sgn * q.x;
+            Z[i] = sgn * q.z;
+            rest[i] = q.rest;
+            need[i] = q.radius;
+            if (!has[i]) continue;
+            const float st = i < 2 ? c.steer : 0.0f; // front wheels steer (XMMatrixRotationY)
+            const float cs = std::cos(st), sn = std::sin(st);
+            const XMFLOAT3 origin(P.x + R.x * X[i] + F.x * Z[i], P.y + R.y * X[i] + F.y * Z[i],
+                                 P.z + R.z * X[i] + F.z * Z[i]);
+            const XMFLOAT3 axle(sgn * (R.x * cs - F.x * sn), sgn * (R.y * cs - F.y * sn), sgn * (R.z * cs - F.z * sn));
+            const XMFLOAT3 rolling(sgn * (R.x * sn + F.x * cs), sgn * (R.y * sn + F.y * cs), sgn * (R.z * sn + F.z * cs));
+            if (models_[k % models_.size()].reconstructed && CarInWorld(k) &&
+                world_.TyreSupport(origin, axle, U, rolling, q.x0, q.x1, q.radius, need[i])) continue;
+            // Legacy models keep their sampled support; also the fallback without a local road face.
+            constexpr int kSamples = 21;
+            float sx[kSamples], sy[kSamples], sz[kSamples], lift[kSamples];
+            float xa = 1e9f, xb = -1e9f, za = 1e9f, zb = -1e9f;
+            int n = 0;
+            for (float u : {q.x0, 0.5f * (q.x0 + q.x1), q.x1})
+                for (float a : {-0.75f, -0.5f, -0.25f, 0.0f, 0.25f, 0.5f, 0.75f})
+                {
+                    const float w = a * q.radius;
+                    const float cx = sgn * (q.x + u * cs + w * sn), cz = sgn * (q.z - u * sn + w * cs);
+                    sx[n] = P.x + R.x * cx + F.x * cz;
+                    sy[n] = P.y + R.y * cx + F.y * cz;
+                    sz[n] = P.z + R.z * cx + F.z * cz;
+                    lift[n] = std::sqrt(q.radius * q.radius - w * w);
+                    xa = std::min(xa, sx[n]), xb = std::max(xb, sx[n]);
+                    za = std::min(za, sz[n]), zb = std::max(zb, sz[n]);
+                    ++n;
+                }
+            if (CarInWorld(k)) world_.GatherSurface(xa - 0.01f, za - 0.01f, xb + 0.01f, zb + 0.01f, faces);
+            else faces.clear(); // course car outside the loaded legs: its line's plane
+            float best = -1e9f;
+            for (int j = 0; j < n; ++j)
+            {
+                // The top layer under the tread (from 0.5 m below the chassis plane to below the
+                // axle): a pavement or a kerb face over a road that runs on under it carries the
+                // tyre (the face nearest to the plane was the hidden road).
+                float h;
+                if (world_.SurfaceTopIn(faces, sx[j], sz[j], sy[j] - 0.5f, sy[j] + 0.8f * q.radius, 100.0f, h) ||
+                    world_.SurfaceHeightIn(faces, sx[j], sz[j], sy[j], h))
+                    best = std::max(best, (h - sy[j]) * U.y + lift[j]);
+            }
+            if (best > -1e8f) need[i] = best;
+        }
+        // A car whose driver sets its ground too (the classic S1 model: the chassis rests on the
+        // original's road blocks): a wheel rests on the drawn road up to a kerb's height over its
+        // bump stop (c7: clamped to the bump stop, a wheel crossing a remaster kerb more than 80 mm
+        // over the original faces at speed was drawn up to 18 mm into it; the springs now lift the
+        // body over it, as for every other car). Its drawn box stays off the walls (src/Race.cpp).
+        // While its driver throws it (the crash tumble) the wheels stay at rest in their arches.
+        if (c.ownContacts)
+            for (int i = 0; i < 4; ++i)
+                if (has[i])
+                    need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
+
+        // Where the body would rest: the plane through the four corners' heights (least
+        // squares; heave at the chassis origin, rise per metre forward and to the right).
+        double m[3][3] = {}, v[3] = {};
+        int corners = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (!has[i]) continue;
+            ++corners;
+            const double row[3] = {1.0, Z[i], X[i]};
+            const double d = need[i] - rest[i];
+            for (int a = 0; a < 3; ++a)
+            {
+                v[a] += row[a] * d;
+                for (int b = 0; b < 3; ++b) m[a][b] += row[a] * row[b];
+            }
+        }
+        float target[3] = {0.0f, 0.0f, 0.0f};
+        const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                           m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                           m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (corners >= 3 && std::fabs(det) > 1e-9)
+        {
+            for (int col = 0; col < 3; ++col)
+            {
+                double mc[3][3];
+                for (int a = 0; a < 3; ++a)
+                    for (int b = 0; b < 3; ++b) mc[a][b] = b == col ? v[a] : m[a][b];
+                const double dc = mc[0][0] * (mc[1][1] * mc[2][2] - mc[1][2] * mc[2][1]) -
+                                  mc[0][1] * (mc[1][0] * mc[2][2] - mc[1][2] * mc[2][0]) +
+                                  mc[0][2] * (mc[1][0] * mc[2][1] - mc[1][1] * mc[2][0]);
+                target[col] = float(dc / det);
+            }
+        }
+        else if (corners > 0)
+        {
+            target[0] = float(v[0] / double(corners));
+        }
+
+        if (models_[k % models_.size()].reconstructed)
+        {
+            // Apply acceleration lean before the bump stops, not as a second visual
+            // rotation afterwards that could push a solid fender through its tyre.
+            target[1] -= std::tan(c.pitch * LeanScale(k));
+            target[2] += std::tan(c.roll * LeanScale(k));
+        }
+
+        // The body on its springs, in world terms (height, slopes of the chassis frame plus the
+        // body's offset over it): it follows the target with the frame's rate of change as long
+        // as that rate changes smoothly (slopes, banking: no lag), and on its springs where it
+        // jumps (kerbs, seams, contact pushes).
+        const float fl = std::max(1e-3f, std::sqrt(F.x * F.x + F.z * F.z));
+        const float rl = std::max(1e-3f, std::sqrt(R.x * R.x + R.z * R.z));
+        const float frame[3] = {P.y, F.y / fl, R.y / rl};
+        if (!s.ready)
+        {
+            for (int j = 0; j < 3; ++j)
+            {
+                s.body[j] = s.target[j] = frame[j] + target[j];
+                s.bodyRate[j] = s.targetRate[j] = 0.0f;
+            }
+            s.ready = true;
+        }
+        else if (dt > 1e-4f)
+        {
+            // The chassis moved to another place in one step (course mode: a car's leg taken into
+            // the player's placement of the legs, which differs per route by metres to
+            // kilometres): the body goes with it, as it sits on its springs now. Followed on the
+            // springs, it was drawn metres off its car for ~20 frames (round 3: LLRL / LLRR).
+            // The same for the chassis' slopes: a car whose road changes from the collision world's
+            // faces to its racing line's plane (or back) on a banked section turns by up to 30 deg
+            // in one step (legs whose lines carry no bank there).
+            // Also whenever the car's road changed between the world's faces and its line's plane.
+            // And for a car whose driver places it on its own ground (the classic S1 model: the
+            // chassis follows the original's road faces, as the original draws its body; its crash
+            // tumble throws the whole car): the body goes with the chassis frame, the springs act on
+            // the wheels' offsets only (a dip of the original's verge at speed is not a lag of the
+            // body behind its car).
+            const bool moved = (k < roadChanged_.size() && roadChanged_[k]) || c.thrown || c.ownContacts;
+            for (int j = 0; j < 3; ++j)
+            {
+                const float jump = frame[j] - s.frame[j];
+                if (moved || std::fabs(jump) > (j == 0 ? kTeleport : kTeleportSlope))
+                {
+                    s.body[j] += jump;
+                    s.target[j] += jump;
+                }
+            }
+            for (int j = 0; j < 3; ++j)
+            {
+                const float t = frame[j] + target[j];
+                const float lim = kMaxTargetAccel[j] * dt;
+                const float tRate = Clamp((t - s.target[j]) / dt, s.targetRate[j] - lim, s.targetRate[j] + lim);
+                const float w = 2.0f * XM_PI * kHz[j];
+                s.bodyRate[j] += (-w * w * (s.body[j] - t) - 2.0f * kDamping * w * (s.bodyRate[j] - tRate)) * dt;
+                s.body[j] += s.bodyRate[j] * dt;
+                s.target[j] = t;
+                s.targetRate[j] = tRate;
+            }
+        }
+        for (int j = 0; j < 3; ++j) s.frame[j] = frame[j];
+        if (k < roadChanged_.size()) roadChanged_[k] = 0;
+        s.heave = s.body[0] - frame[0];
+        s.pitch = s.body[1] - frame[1];
+        s.roll = s.body[2] - frame[2];
+
+        // Travel: a tyre beyond its bump stop lifts the body; one beyond full droop pulls it down
+        // (the car is held on the road: the body does not fly off its wheels) as far as the
+        // others' bump stops allow; what remains (a road twisted more than the travel) leaves
+        // that tyre in the air.
+        float lift = -1e9f, sink = -1e9f, room = 1e9f;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (!has[i]) continue;
+            const float travel = need[i] - (rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i]);
+            lift = std::max(lift, travel - kBump);
+            sink = std::max(sink, -travel - kDroop);
+            room = std::min(room, kBump - travel);
+        }
+        float move = 0.0f;
+        if (lift > 0.0f) move = lift;
+        else if (sink > 0.0f) move = -std::min(sink, std::max(0.0f, room));
+        if (move != 0.0f)
+        {
+            s.heave += move;
+            s.body[0] += move;
+            s.bodyRate[0] = move > 0.0f ? std::max(s.bodyRate[0], s.targetRate[0]) : std::min(s.bodyRate[0], s.targetRate[0]);
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            const float attach = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];
+            const float y = has[i] ? std::max(need[i], attach - kDroop) : attach;
+            s.wheelY[i] = y;
+            s.travel[i] = y - attach;
+            s.onGround[i] = !has[i] || need[i] >= attach - kDroop;
+        }
+    }
+}
+
+// Cars touching side by side or nose to tail: their upper bodies, leaning by the acceleration
+// roll / pitch about 0.55 m, would reach into each other (up to 38 mm in round 1 while the
+// footprints touched): the lean drawn fades to a quarter as the footprints close in from 30 cm
+// (the contacts and the footprints do not change).
+float ScreamerScene::RestHeave(size_t car) const
+{
+    return suspModels_.empty() || physicsLegacy_ ? 0.0f : suspModels_[car % suspModels_.size()].restHeave;
+}
+
+float ScreamerScene::LeanScale(size_t car) const
+{
+    return car < leanScale_.size() ? leanScale_[car] : 1.0f;
+}
+
+// The body over the chassis frame: the plane of its springs (heave at the chassis origin,
+// slopes forward and to the right), in chassis coordinates.
+XMMATRIX ScreamerScene::SuspendedBody(size_t car) const
+{
+    if (car >= susp_.size() || !susp_[car].ready) return XMMatrixIdentity();
+    const SuspensionState& s = susp_[car];
+    XMVECTOR fwd = XMVector3Normalize(XMVectorSet(0.0f, s.pitch, 1.0f, 0.0f));
+    XMVECTOR right = XMVector3Normalize(XMVectorSet(1.0f, s.roll, 0.0f, 0.0f));
+    const XMVECTOR up = XMVector3Normalize(XMVector3Cross(fwd, right));
+    right = XMVector3Normalize(XMVector3Cross(up, fwd));
+    fwd = XMVector3Cross(right, up);
+    XMMATRIX m;
+    m.r[0] = XMVectorSetW(right, 0.0f);
+    m.r[1] = XMVectorSetW(up, 0.0f);
+    m.r[2] = XMVectorSetW(fwd, 0.0f);
+    m.r[3] = XMVectorSet(0.0f, s.heave + kBodyPivot, 0.0f, 1.0f);
+    return XMMatrixTranslation(0.0f, -kBodyPivot, 0.0f) * m;
+}
+
+XMMATRIX ScreamerScene::BodyLocal(size_t car) const
+{
+    const CarState& c = cars_[car];
+    const CarModel& m = models_[car % models_.size()];
+    const XMMATRIX face = carFacing_ < 0.0f ? XMMatrixRotationY(XM_PI) : XMMatrixIdentity();
+    const XMMATRIX lean = m.reconstructed && !physicsLegacy_ ? XMMatrixIdentity() :
+        XMMatrixTranslation(0, -kBodyPivot, 0) * XMMatrixRotationZ(c.roll * LeanScale(car)) *
+        XMMatrixRotationX(c.pitch * LeanScale(car)) * XMMatrixTranslation(0, kBodyPivot, 0);
+    return face * lean * SuspendedBody(car);
+}
+
+float ScreamerScene::WheelHeight(size_t car, size_t wheel) const
+{
+    const CarModel& m = models_[car % models_.size()];
+    const float rest = wheel < m.wheels.size() ? m.wheels[wheel].offset.y : 0.0f;
+    if (car >= susp_.size() || !susp_[car].ready || suspModels_.empty()) return rest;
+    const SuspensionModel& sm = suspModels_[car % suspModels_.size()];
+    const int corner = wheel < sm.wheelCorner.size() ? sm.wheelCorner[wheel] : -1;
+    return corner < 0 ? rest : susp_[car].wheelY[corner];
+}
+
+float ScreamerScene::TyreContactHeight(size_t car, size_t wheel) const
+{
+    if (suspModels_.empty() || models_.empty()) return 0.0f;
+    const SuspensionModel& sm = suspModels_[car % suspModels_.size()];
+    const int corner = wheel < sm.wheelCorner.size() ? sm.wheelCorner[wheel] : -1;
+    if (corner < 0 || sm.corner[corner].tyre < 0) return 0.0f;
+    return WheelHeight(car, wheel) - sm.corner[corner].radius;
+}
+
+float ScreamerScene::TraceTravel(size_t car, size_t corner) const
+{
+    return car < susp_.size() && corner < 4 ? susp_[car].travel[corner] : 0.0f;
+}
+
+bool ScreamerScene::TraceOnGround(size_t car, size_t corner) const
+{
+    return car >= susp_.size() || corner >= 4 || susp_[car].onGround[corner];
+}

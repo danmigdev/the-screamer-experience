@@ -1,0 +1,29 @@
+# A Rally track starts the modern renderer and passes time and weather settings. Screamer Rally is
+# frozen in the selector (Screamer 1995 first): its tracks race in Screamer World's quick race.
+select world
+accept                          # SCREAMER WORLD
+select quick
+accept
+expect screen QUICK RACE
+accept                          # TRACK: the list of the three games' tracks
+select-label WALES
+accept
+expect row TRACK = RALLY  WALES
+expect row OPPONENTS = 5
+down 4
+right 6
+expect row TIME OF DAY = NIGHT
+down
+right 4
+expect row WEATHER = RAIN
+down
+expect focus START RACE
+accept
+expect command launch
+expect arg --track RALLY1_WALES.scrm
+expect arg --player
+expect arg --time-of-day 23
+expect arg --weather rain
+expect no-arg --veg-classic
+expect no-arg --no-hd
+launch

@@ -1,0 +1,45 @@
+#pragma once
+
+// Menu input: keyboard (arrows, Enter, Esc, Backspace, Page Up / Down, typed characters), the
+// first XInput pad (d-pad or left stick with auto-repeat, A, B, Start, LB / RB) and the mouse
+// (point, click, right click = back, wheel) turned into MenuEvents for src/Frontend.*.
+
+#include "Common.h"
+#include "Frontend.h"
+
+class MenuView;
+
+// What the window procedure collected since the last frame (main.cpp fills it).
+struct MenuRawInput
+{
+    std::vector<UINT> keys;     // WM_KEYDOWN including auto-repeat
+    std::vector<uint8_t> repeats; // per key: 1 = the keyboard's auto-repeat of a held key
+    std::vector<wchar_t> chars; // WM_CHAR
+    bool moved = false;
+    float mouseX = 0.0f, mouseY = 0.0f;
+    int clicks = 0, rightClicks = 0, wheel = 0; // wheel in notches, + = up
+    void Clear()
+    {
+        keys.clear();
+        repeats.clear();
+        chars.clear();
+        moved = false;
+        clicks = rightClicks = wheel = 0;
+    }
+};
+
+class MenuInput
+{
+public:
+    // inRace: Esc / pad Start open the pause menu when no menu is shown; lobby: pad Start is the
+    // host's countdown key there (no pause).
+    std::vector<MenuEvent> Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
+                                bool lobby, double dt);
+
+private:
+    int pad_ = -1;
+    double padProbe_ = 0.0;
+    WORD lastButtons_ = 0;
+    int heldDir_ = 0;      // 1 up, 2 down, 3 left, 4 right
+    double heldTime_ = 0.0, repeatAt_ = 0.0;
+};

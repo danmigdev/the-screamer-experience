@@ -1,0 +1,284 @@
+# Front-end test: Screamer 1's SPECIAL MODES page and TIME ATTACK (S1-072 increment 7a), as measured on the original under
+# DOSBox. The main page's SPECIAL MODES opens its page (MENU1): TIME ATTACK alone (CONE CARNAGE and SLALOM, the original's
+# other two lines, are not shown until increment 7b brings them: owner decision 9, 2026-12-04); ESC goes back to the main page
+# on SPECIAL MODES (MENU1). TIME ATTACK opens its NEW / RESUME page (MENU1), whose lines move with MENU2 and stop at the ends,
+# and which keeps its chosen line; ESC there goes back to SPECIAL MODES on TIME ATTACK (MENU1). NEW and RESUME leave the pages
+# (MENU4, the 0.5 s pull-back) for the name ring; ESC on it goes back to NEW / RESUME (MENU1); then the track and car screens,
+# LOADING and the run: one lap, alone (--opponents 0) from the grid place the ghost leaves (--grid-line: 9th place without a
+# ghost, the other of the last two with one), the start lights, the BEST LAP clock at the ghost's time (0 without), its ghost
+# (RESUME: the track's kept one when it is whole and of this version and its track and car are installed as they were). ESC in
+# the run is PLAY AGAIN? (no pause menu); YES: the same run again (no LOADING), against the run just kept (s1-attack-kept: from
+# the other place, the clock at its time) or the same ghost as before; NO: the main page on SPECIAL MODES. Its runs enter no
+# record. The ghost files and the results are invented (s1-ghost-made, s1-result: no original data). Words are checked by
+# their keys only. Needs a content index with the original front-end pack whose only installed S1 track is the original's
+# first with the first model's HD race car and classic driving data (the installed index).
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+drain
+# ---- SPECIAL MODES: its page (TIME ATTACK alone), ESC back on it ----
+down 2
+expect key special
+expect sound line line
+accept
+expect screen S1 SPECIAL MODES PAGE
+expect sound page                  # MENU1: a page opens (no pull-back: s1-leaving no)
+expect s1-leaving no
+expect key attack
+expect no-key cones                # owner decision 9: not shown until increment 7b
+expect no-key slalom
+up                                 # one line: nothing moves, silent
+down
+expect key attack
+expect sound none
+back                               # ESC: the main page on SPECIAL MODES
+expect screen S1 MAIN PAGE
+expect key special
+expect sound page
+accept
+expect screen S1 SPECIAL MODES PAGE
+expect key attack
+drain
+# ---- TIME ATTACK: its NEW / RESUME page ----
+accept
+expect screen S1 TIME ATTACK PAGE
+expect sound page
+expect key new
+down
+expect key resume
+down
+expect key resume
+expect sound line
+back                               # ESC: SPECIAL MODES on TIME ATTACK
+expect screen S1 SPECIAL MODES PAGE
+expect key attack
+expect sound page
+accept
+expect screen S1 TIME ATTACK PAGE
+expect key resume                  # NEW / RESUME keeps its line (measured)
+up
+expect key new
+drain
+# ---- NEW: the pages left (MENU4), the name ring; ESC back to NEW / RESUME ----
+accept
+expect sound leave
+expect s1-leaving game
+tick 0.55
+expect screen S1 NAME RING
+back
+expect screen S1 TIME ATTACK PAGE
+expect key new
+expect sound page
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+drain
+accept                             # the run: LOADING, then the run alone from the 9th place, no ghost
+expect command launch
+expect kind s1attack
+expect arg --s1-attack
+expect arg --laps 1
+expect arg --opponents 0
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+expect arg --countdown 6
+expect arg --s1-race-start 1
+expect arg --s1-attack-out s1_ghost_t1.s1gh
+expect no-arg --s1-attack-ghost
+expect no-arg --player-slot
+expect no-arg --s1-replay-out
+expect sound none
+loading
+expect screen S1 LOADING
+race
+expect s1-race yes
+expect active no
+drain
+# ESC in the run: PLAY AGAIN?; YES with the run not kept: the same run again, no ghost, the same place.
+pause
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+accept
+tick 0.51
+expect command launch
+expect kind s1attack
+expect arg --s1-race-again
+expect arg --grid-line 8
+expect no-arg --s1-attack-ghost
+race
+# A finished run kept as the ghost (main.cpp: s1-attack-kept): YES against it, from the 10th place, the clock at its time.
+s1-result finished 1 41.75 41.75 0
+play-again
+tick 0.35
+expect s1-record 1 lap 1 180 GRA
+s1-attack-kept
+accept
+tick 0.51
+expect command launch
+expect arg --s1-race-again
+expect arg --s1-attack-ghost s1_ghost_t1.s1gh
+expect arg --grid-line 9
+expect arg --s1-best-lap 41.75
+expect s1-record 1 lap 1 180 GRA   # TIME ATTACK's runs enter no record (measured)
+race
+# Its PLAY AGAIN? NO: the main page on SPECIAL MODES.
+s1-result finished 1 43.5 43.5 41.75
+play-again
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+expect backdrop --s1-menu
+menu
+expect screen S1 MAIN PAGE
+expect key special
+expect s1-record 1 lap 1 180 GRA
+expect s1-record 1 total 1 900 GRA
+drain
+# ---- RESUME without a ghost file: the run alone from the 9th place ----
+expect s1-ghost 1 no
+accept
+expect screen S1 SPECIAL MODES PAGE
+accept
+expect screen S1 TIME ATTACK PAGE
+down
+expect key resume
+accept
+expect sound page page line leave
+tick 0.55
+expect screen S1 NAME RING
+accept
+accept
+accept
+expect command launch
+expect kind s1attack
+expect no-arg --s1-attack-ghost
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+expect key special
+# ---- RESUME with the track's kept ghost (invented, from the 9th place, 61.25 s): from the 10th place, the clock at its time ----
+s1-ghost-made 1 8 61.25
+expect s1-ghost 1 yes
+accept
+accept
+expect screen S1 TIME ATTACK PAGE
+expect key resume
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --s1-attack-ghost s1_ghost_t1.s1gh
+expect arg --grid-line 9
+expect arg --s1-best-lap 61.25
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+menu
+# A ghost kept from the 10th place: the run from the 9th.
+s1-ghost-made 1 9 58.5
+accept
+accept
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --s1-attack-ghost
+expect arg --grid-line 8
+expect arg --s1-best-lap 58.5
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
+# A damaged ghost, one of another version, one of another track's file or car, a missing one: the run without a ghost.
+s1-ghost-spoil 1 damaged
+expect s1-ghost 1 no
+s1-ghost-made 1 9 58.5
+s1-ghost-spoil 1 version
+expect s1-ghost 1 no
+s1-ghost-made 1 9 58.5 other-track
+expect s1-ghost 1 no
+s1-ghost-made 1 9 58.5 other-car
+expect s1-ghost 1 no
+s1-ghost-made 1 9 58.5
+expect s1-ghost 1 yes
+s1-ghost-spoil 1 missing
+expect s1-ghost 1 no
+accept
+accept
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect no-arg --s1-attack-ghost
+expect arg --grid-line 8
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
+expect screen S1 MAIN PAGE
+# NEW with a ghost kept: the run without it (from the 9th place).
+s1-ghost-made 1 9 58.5
+accept
+accept
+expect screen S1 TIME ATTACK PAGE
+up
+expect key new
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect no-arg --s1-attack-ghost
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
+# ---- back out: SPECIAL MODES' page, the main page, the selector ----
+accept
+expect screen S1 SPECIAL MODES PAGE
+back
+expect screen S1 MAIN PAGE
+back
+expect command menu
+menu
+expect screen THE SCREAMER EXPERIENCE

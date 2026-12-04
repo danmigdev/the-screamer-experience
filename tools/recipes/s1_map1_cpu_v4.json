@@ -1,0 +1,81 @@
+{
+  "format": "tse-generation-recipe",
+  "hd_mode": "cpu-bicubic-x4",
+  "id": "s1-map1-shadow-cpu-v4",
+  "inputs": [
+    {
+      "path": "DATA/MAP1.DAT",
+      "sha256": "b4f6bcd0833f8782cce0e55702e7d233cc00f8a9ad6a3091253384d91864f2df",
+      "size": 17292
+    },
+    {
+      "path": "GFX/MAP1H.DAT",
+      "sha256": "2d4c9e308a9856b0e77b1d1c8a9487a72b1aba70bf3a2757bcb9ef5efe25e861",
+      "size": 1304512
+    },
+    {
+      "path": "GFX/GAME.DAT",
+      "sha256": "3868ed8ecf3ef0a9f063e4fb7574abe83cf939f46cc85e2e21e4779c116819c5",
+      "size": 637267
+    }
+  ],
+  "notes": [
+    "Explicit opt-in CPU recipe only; never substituted for failed Real-ESRGAN generation.",
+    "Historical CPU v1 recipe/evidence remains unchanged.",
+    "Surface metadata is explicitly excluded from the three-archive S1 profile; no ambient physics tables or frozen-game decoding are permitted by this recipe.",
+    "Terrain blending remains explicit developer/acceptance tooling; the stable S1 profile passes --no-terrain-blend and preserves accepted geometry."
+  ],
+  "schema": 1,
+  "toolchain": {
+    "implementation": "CPython",
+    "machine": "AMD64",
+    "packages": {
+      "Pillow": "13.0.0",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "python": "3.12.6",
+    "system": "Windows"
+  },
+  "tools": {
+    "cockpit3d.py": "ca5bf7e2632001275688f622bfd95077407eb4346988e1dad114941cd2763c57",
+    "crowd3d.py": "490b6140165b913a1aa458c71dcfac05c6e71bdf6d3c94495fc5a2800a0c692c",
+    "dash3d.py": "3db1f319dd07825777c48b9cede6764c235127b2745d5e43acb73f9bf91e1608",
+    "export_track.py": "b13e897073c253abffd19366933a2681fd59a8781bdbb75410d91e45ce33bbdc",
+    "ground_fill.py": "c56919415eddb5bcaca71e9223d3b0d267011a3f3a9fd0d6454fb07643e75d53",
+    "hd_materials.py": "d6f15fafb3f5b40ec6c74f9d31087fe9d4a56d70fed7424501929aa69ae531ac",
+    "hd_textures.py": "668451e5ae41ccb91f2cd332a3d2eb04b093bf92ad994c3eb3169e77b4ea0454",
+    "lzw.py": "04dd5d28d91aaabd657c94e8e7da7bd3505876c6e0fdf1d1379f2832a280f72c",
+    "mirror_optics.py": "2eb35759e2a104dcf20d4cc6df4c592cc4e1e61ab8d28c1ebd7bc6838827ebe2",
+    "physics_data.py": "36a28e9454113d2ffe34f3a93707cdb9ae9ac2eae88c31e05b37769bdc546b07",
+    "physics_decode.py": "68cc0961257c3ff828d4d12d1ac7e82104ee80877fdb000b5d38e32709a0db6e",
+    "props3d.py": "9c9ca005f4f2c7bef8aa1860d3a9c9b48706607134a25d7731d1bf76b9e9e2d8",
+    "repair_shadow.py": "18a5716be7941607d0f77211d87b787b3d1540a24550d490a0a67e9a3e420ae8",
+    "s1_generate.py": "26bb14bbbf247fbcfd51a3346b1c6dda395a11a7cd2b73200f75603bb1e4fd61",
+    "s1_generation_worker.py": "2fa553be4a935b6b0cac26a00b1e6dff7646774e702b9bd4c555515bc6bc814c",
+    "s1_upscaler.py": "33629938d5fd57d27fc11e443ed88c7adcff1428a18acb8e41d81ca031ffe308",
+    "safe_scrdat.py": "aae1c03da70f5ffd83b7807dce13ec3a186e28468df088087cec1652e5341c0d",
+    "scr3d.py": "e94ae86bfc22be1959f047e8e857547d879e67ac7f84c09f8e86f11c2ea436a6",
+    "scrdat.py": "2f7b4c097b142d0b6640a9bda4bcd32864d35e9a1cc251998168fc7206450108",
+    "scrm_io.py": "fec733f003fbc50d316a30843a4b138cb5c3d6e9772c099f64161d6e5015ccc5",
+    "scrmap.py": "96b99104e1782e6ae6a74f0aa242504a4081d64961025c28c1fe3d61dfd7fff6",
+    "scrspl.py": "19a89e05c59654be5f47c052f63c3b26b835a496bb73d67c60c63f9bc21986e8",
+    "scrtrack.py": "4c1be2d42bc2d08b20ff20b8ec2eda0e75aa57cbd5f86cd5811cb248c24132f8",
+    "shadow_bonnet.py": "5597f59576c5a95383e404dd4a245ee059814d32e9e255875018659855e83523",
+    "shadow_bonnet_texture.py": "eb921898588fcec86978a5ca21ac0ce020347636cb698a8dc41c4db180e908ca",
+    "shadow_glazing.py": "71c914929a04612a46dade6da0a64caa6da062cb4447daea02acb0460d021d62",
+    "shadow_interior.py": "3ed361ceda971c29b99a6368fa9f78f5f3e05937d2a5133bfca7aca358d45421",
+    "shadow_mesh.py": "89516898137557c70a35f7ddbc4a299793403e54f14a3d7dba66134e7419b5dd",
+    "shadow_mirrors.py": "2bb7fd987500ebcdcd119eac4f35dd24fcbed21c829350466f93fdcd23d7451c",
+    "street_lamps.py": "7bfddbddad86f125ba85112f20010abe30752f9818eb6bfce5002753f4eb2240",
+    "surfaces.py": "fa3f3a746cb8fa4e2889c4ffeb5578b95e6a356b2325004b0a98433390da4853",
+    "terrain_blend.py": "f0a6b53f5114b840bc6fcff4da5f71b9d4b279c387806dc83e77346c79a8be6a",
+    "trees.py": "b53fdb2c4e4088b2958cd5bb5c0b9bd245ecfd98ddbb1e4f9ee590ba0191e671",
+    "veg_export.py": "3ad114a99d538e653765f63e61a101165f954960fe8d98876dcd63d37e916759",
+    "veg_preview.py": "602ff3f553a840abbce06c39131e809a3ee07bae374e4350eed7957f903bd29d",
+    "veg_textures.py": "f84df37c336b329fca3a83b175e3c5f32e9538f0d5e0e03ebf0ecb2a5e578204",
+    "vegetation3d.py": "e8782f280fc18901375eb47738f3f4fdd766a255dccb81b235566c9d0521b301"
+  },
+  "track": "MAP1",
+  "version": "4"
+}

@@ -1,0 +1,133 @@
+# Front-end test: Screamer 1's NORMAL GAME race end and PLAY AGAIN? (S1-072 increment 5a), as measured on the original
+# under DOSBox. The race started from CAR SELECTION runs the original's start lights (its clock 6 s before GO); ESC in it
+# is the original's PLAY AGAIN? (it has no pause menu): the race stops at once and the question is up 0.33 s later, YES
+# chosen; UP / DOWN choose (silent, no wrap), keys before the question do nothing; ENTER leaves with the choice through a
+# 0.5 s fade of picture and music, ESC with NO; YES launches the same race again without LOADING (--s1-race-again), NO the
+# S1 main page (MENU1). The end screen's 5.02 s end in the same question (main.cpp opens it: verb play-again). Words are
+# checked by their keys only. Needs a content index with the original front-end pack whose only installed S1 track is the
+# original's first with the first model's HD race car and classic driving data (the installed index).
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+drain
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+loading
+expect screen S1 LOADING
+expect arg --countdown 6           # the original's start lights: off, one red, two red at 2 s steps, green at GO
+expect arg --s1-race-start 1
+expect no-arg --s1-race-again
+race
+expect s1-race yes
+expect active no
+drain
+# ESC in the race: PLAY AGAIN? (no pause menu); the race stops at once, the question 0.33 s later.
+pause
+expect screen S1 PLAY AGAIN
+expect active yes
+expect s1-question waiting
+down                               # before the question: nothing
+expect s1-choice yes
+tick 0.30
+expect s1-question waiting
+tick 0.05
+expect s1-question asked
+expect key yes                     # YES chosen at first
+expect sound none
+up                                 # UP on YES: nothing (no wrap)
+expect s1-choice yes
+down
+expect s1-choice no
+expect key no
+expect sound none                  # silent
+down                               # DOWN on NO: nothing
+expect s1-choice no
+up
+expect s1-choice yes
+expect sound none
+expect command none
+# ENTER on YES: the 0.5 s fade of picture and music, then the same race again without LOADING.
+accept
+expect s1-question leaving
+expect s1-race-level 1
+tick 0.25
+expect s1-race-level 0.5
+expect command none
+down                               # once leaving: no key
+expect s1-choice yes
+tick 0.26
+expect s1-question left
+expect s1-race-level 0
+expect command launch
+expect kind quick
+expect arg --s1-race-again
+expect arg --s1-race-start 1
+expect arg --countdown 6
+expect arg --player-slot 9
+expect arg --laps 3
+expect sound none
+race
+expect s1-race yes
+expect active no
+# The end screen's 5.02 s are over: PLAY AGAIN?; DOWN, ENTER: NO, back to the S1 main page (MENU1).
+play-again
+expect screen S1 PLAY AGAIN
+expect s1-question waiting
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect screen S1 MAIN PAGE
+expect sound page
+# Again, ESC in the race, then ESC on the question: NO (measured), back to the S1 main page.
+expect key normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+race
+pause
+expect screen S1 PLAY AGAIN
+tick 0.35
+back
+expect s1-question leaving
+expect s1-choice no
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+expect sound page
+# The remaster's races keep their pause menu.
+back
+expect command menu
+menu
+expect screen THE SCREAMER EXPERIENCE
+select world
+accept
+expect screen SCREAMER WORLD
+select quick
+accept
+select start
+accept
+expect command launch
+race
+expect s1-race no
+pause
+expect screen PAUSED

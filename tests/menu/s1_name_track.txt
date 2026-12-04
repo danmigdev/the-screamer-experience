@@ -1,0 +1,149 @@
+# Front-end test: Screamer 1's ENTER YOUR NAME ring and TRACK SELECTION row (S1-072 increment 4a), as measured on the
+# original under DOSBox. NORMAL GAME leaves the pages for the ring (MENU4). The ring: a fresh profile's name, its first
+# letter position, the ring on its first letter; LEFT / RIGHT turn the ring one letter (round past A and Z) and put its
+# letter at the position (silent); a key while the camera walks to the letter is taken when it arrives (one is kept);
+# UP / DOWN move the position (MENU6), not past the ends (silent there), and the ring stays where it is (the three
+# positions share it); ENTER goes on to the track row (silent); ESC goes back to the main page (MENU1) and the name is
+# kept. The row: the unlocked tracks of the profile (three on a fresh one) that are installed (owner decision 9, 2026-12-04:
+# what cannot be raced is not shown), the first one current; LEFT / RIGHT slide to the next (MENU7), not past the ends
+# (silent there); ENTER opens CAR SELECTION (silent; increment 4b, tests/menu/s1_car_loading.txt); ESC goes back to the
+# ring (silent). The slide's gate: tests/s1_menu's model checks. Every name and word is checked by keys and letters only.
+# Needs a content index with the original front-end pack (s1_frontend) whose only installed S1 track is the original's
+# first (MAP1): the row holds that one track.
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+expect profile name GRA            # a fresh profile (owner decision 5): the original's fresh name
+expect profile tracks 3            # three tracks unlocked
+expect key normal
+drain
+accept
+expect s1-leaving game
+expect sound leave                 # MENU4
+tick 0.55
+expect screen S1 NAME RING
+expect s1-name GRA 0
+expect sound none
+# LEFT / RIGHT: the ring turns, its letter goes to the position (silent).
+right
+expect s1-name HRA 0
+expect sound name-letter
+tick 0.2
+left
+expect s1-name GRA 0
+tick 0.2
+left
+tick 0.2
+left
+tick 0.2
+left
+tick 0.2
+left
+tick 0.2
+left
+tick 0.2
+left
+expect s1-name ARA 0
+tick 0.2
+left                               # round past A
+expect s1-name ZRA 0
+tick 0.2
+right
+expect s1-name ARA 0
+drain
+# A second key while the camera walks: taken when it arrives (the measured double press and held key walk on).
+tick 0.2
+right
+right
+expect s1-name BRA 0
+tick 0.15
+expect s1-name CRA 0
+tick 0.2
+expect sound name-letter name-letter
+# UP / DOWN: the letter position, MENU6; no wrap; the ring stays on its letter for the next position.
+down
+expect s1-name CRA 1
+expect sound name-position
+right                              # the ring's next letter (D), not the position's (R)
+expect s1-name CDA 1
+tick 0.2
+down
+expect s1-name CDA 2
+down                               # not past the last position
+expect s1-name CDA 2
+expect sound name-letter name-position
+up
+up
+expect s1-name CDA 0
+up                                 # not past the first
+expect s1-name CDA 0
+expect sound name-position name-position
+# ESC: back to the main page (MENU1), the name kept.
+back
+expect screen S1 MAIN PAGE
+expect sound page
+expect profile name CDA
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+expect s1-name CDA 0
+drain
+# ENTER: the track row (silent), the profile's unlocked tracks that are installed (MAP1 alone), the first one current.
+accept
+expect screen S1 TRACK ROW
+expect sound none
+expect profile name CDA
+expect s1-row 1                    # owner decision 9: the two unlocked tracks that are not installed are not shown
+expect s1-track 1
+left                               # not past the first track
+expect s1-track 1
+expect sound none
+tick 0.45
+right                              # not past the last shown track
+expect s1-track 1
+expect sound none
+# ESC: back to the ring (silent), on the name's first letter.
+back
+expect screen S1 NAME RING
+expect sound none
+expect s1-name CDA 0
+accept
+expect screen S1 TRACK ROW
+expect s1-track 1
+# ENTER on the installed track: CAR SELECTION (increment 4b; silent), ESC back to the track row (silent).
+accept
+expect screen S1 CAR ROW
+expect sound none
+back                               # ESC: back to the track row (measured: silent)
+expect screen S1 TRACK ROW
+expect sound none
+expect s1-track 1
+accept
+expect screen S1 CAR ROW
+accept                             # the first car (a fresh profile's): the NORMAL GAME race, LOADING first
+expect command launch
+loading
+expect screen S1 LOADING
+expect kind quick
+expect arg --track MAP1
+expect arg --laps 3
+expect arg --difficulty normal
+expect arg --player
+race
+play-again                       # the end screen's end: PLAY AGAIN? (increment 5a; was the results' CONTINUE)
+tick 0.35
+down
+accept                           # NO
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect screen S1 MAIN PAGE
+# The name and the unlock level are kept in Screamer 1's profile across starts.
+relaunch
+expect profile name CDA
+expect profile tracks 3

@@ -1,0 +1,18 @@
+# Third-party notices
+
+The Screamer Experience's own code is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+The components below keep their own licences. None of them is stored in this repository: the build
+downloads or uses them on your machine.
+
+| Component | How it is used | Licence and terms |
+|---|---|---|
+| NVIDIA Streamline SDK (v2.14.16) | Downloaded from NVIDIA's GitHub release by `tools/fetch_streamline.ps1` on the first build; its runtime DLLs are copied next to `tse.exe`. | MIT-style licence in the SDK's `license.txt`; the SDK's bundled components carry their own notices (`3rd-party-licenses.md`). |
+| NVIDIA DLSS (`nvngx_dlss.dll`, delivered with Streamline) | Upscaling and anti-aliasing at run time. | NVIDIA RTX SDKs License (`nvngx_dlss.license.txt`). Applications that use DLSS must attribute it and show the NVIDIA marks on splash screens, in the about box (if present) and in the credits. |
+| Microsoft DirectX Shader Compiler (`dxc`) | Compiles the shaders at build time; part of the Windows SDK. | Microsoft Windows SDK licence terms. |
+| Python, NumPy, Pillow, SciPy | The tools and the local content generation, installed by the user (versions pinned in `tools/recipes/`). | PSF License; BSD-3-Clause; MIT-CMU (HPND); BSD-3-Clause. |
+| Real-ESRGAN and its models | Optional HD upscaling during the local generation, provisioned by the user (see [docs/REALESRGAN.md](docs/REALESRGAN.md)). | BSD-3-Clause (Real-ESRGAN); see the tool's and the models' own licence files. |
+
+Screamer and its data belong to their rights holders. They are not part of this project and never
+distributed by it; each user generates the game-derived content locally from their own copy.
+
+If you add a dependency, add it here with its licence, how it is obtained, and what it requires.

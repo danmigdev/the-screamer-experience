@@ -1,0 +1,129 @@
+# Native installation and updates
+
+## Scope of this increment
+
+The version manager is native code in `tse.exe`, not a batch/Python product launcher. An installed root executable validates the selected version and starts its runtime with explicit content-index and persistent-profile paths. Normal startup opens the existing menu. No game-derived files are fetched or distributed.
+
+This first increment implements local-directory staging, integrity/header checks, explicit activation, rollback and interrupted-transaction recovery. Maintenance commands are intended for developer/testing integration and a future graphical installer, not as the final end-user setup experience.
+
+**Still unfinished:** a graphical first-run installer, managed conversion-runtime provisioning/native setup orchestration, online delivery/signature verification, bootstrap self-updating, uninstall or a complete release-provenance audit. A separate [safe local-generation worker](LOCAL_GENERATION.md) now implements a pinned MAP1 original-input recipe; that is not yet a complete end-user setup interface. S1-039 remains partial; the runtime/assets currently used by the owner are not automatically migrated or activated.
+
+## Installed layout
+
+```text
+installation/
+  tse.exe                       stable native entry point
+  installation.json             root/initial bootstrap identity
+  current.json                  current + previous version references
+  staged/<release>.json         expected immutable version-manifest hash
+  versions/<release>/
+    version.json                exact inventory and generation receipt
+    .stage-receipt.json         interrupted-publication recovery record
+    runtime/bin/tse.exe         version-specific engine and runtime dependencies
+    content/                    locally generated track and matching sidecars
+                                (MAP1_drive.json: the classic S1 driving data, when generated)
+    content/_tse_index.json      installer-generated S1 menu index
+  profiles/default/             settings, records, ghosts; not replaced on update
+  .staging/                     incomplete operations, never selected for launch
+```
+
+The first generated index exposes one selected S1 circuit and owner-zero Shadow. It does not imply six-track deployment or enable World/S2/Rally/network feature development. The track's matching cockpit/HD filenames are enforced so menu-selected content uses the same sidecars as direct diagnostic runs.
+
+The root bootstrap and version engines are both native executables. The version engine is invoked directly using Windows process APIs, not a command shell. Paths with spaces are quoted; profiles are outside immutable version directories. Installed-root diagnostic arguments can be forwarded to the engine, but no arguments are taken from a package as executable commands.
+
+## Two separate inputs
+
+### Reviewed runtime/tool package
+
+A local directory contains `package.json`:
+
+- `format`: `tse-package`; integer `schema`: `1`.
+- `release`: a unique safe ID (maximum 64 ASCII characters, starting alphanumeric; letters, digits, dot, underscore and hyphen; no traversal or reserved device names).
+- `profile_schema`: `1`; incompatible save/profile formats are rejected rather than silently migrated.
+- `engine`: exactly `bin/tse.exe`.
+- `files`: a nonempty allowlist, at most 512 entries. Each has a relative forward-slash `path`, lowercase SHA256, positive byte `size`, `role` and nonempty `license` metadata.
+- Allowed declared roles: `runtime`, `tool`, `independent`. Original-game/derived/unknown roles and known original-game formats are rejected in this package inventory.
+
+Every needed runtime dependency and notice must be listed. Unlisted files are not copied. The installer does not discover missing VC runtimes, fix licensing incompatibilities or authenticate a package publisher. **Hash checks, extension filters and licence labels are not proof of legal provenance or trust. Only reviewed local packages are in scope.** Do not package a development directory wholesale merely because this installer copies only its allowlist.
+
+### Local generated-content receipt
+
+A separate local directory contains `content.json`:
+
+- `format`: `tse-local-content`; integer `schema`: `1`.
+- `track` and `cockpit`: inventoried paths, with the cockpit named `<track-stem>_cockpit.bin`.
+- `files`: relative path/SHA256/positive-size records for all selected generated content, including matching `<track-stem>_hd.bin` and `_hd.png`.
+- `originals`: nonempty relative path/SHA256/positive-size records, resolved only under the separately selected original-files directory.
+- `recipe`: an object with nonempty string `id` and `version`; additional diagnostic/provenance notes may explain the generation status.
+- `driving_data` (optional): the classic S1 driving data, named `<track-stem>_drive.json` and inventoried in `files`. When present, staging, activation, `--install-check` and every installed launch read it with the engine's own sidecar reader: format `tse-s1-drive-data`, a supported version (3, or 4 with the opponents of each difficulty file) and complete records, and its `track` must be the content's track (`MAP1` for `MAP1.scrm`). The version manifest records it as `driving_data` and the generated index lists it on the track's set (`sets[].driving_data`). Content without it (generated before it existed) stays valid; see the driving-model rule below.
+- `frontend` (optional): the original S1 front end's assets (S1-072; `tools/s1_frontend.py` through the local generation), named by their manifest `frontend/S1_frontend.json`, with every file of the pack inventoried in `files`. When present, staging, activation and `--install-check` read the pack with the engine's own reader (`src/FrontEndPack.*`: format `tse-s1-frontend` version 1, every file the manifest lists with its size, the PNG and menu-object headers, every atlas rectangle, glyph sequence, palette and menu-object count) and require every file it names to be inventoried with the same SHA256. The version manifest records it as `frontend`, the generated index lists it as `s1_frontend`, and `--install-check` prints a `frontend` summary next to the selection (printed only, not stored). Content without it stays valid. The developer-only diagnostic `tse.exe --s1-front-diag` draws the pack on the GPU (the manifest from the content index, or `--s1-front FILE`); no game screen uses it yet.
+
+The selected original files must match before staging; those originals are not copied or modified. Header checks support SCRM 4/5, SCKP 2, SCHD 1/2 and the PNG signature. These are bounded compatibility checks, not a complete mesh/image parser or visual acceptance test.
+
+A receipt identifies declared inputs and a generation recipe. It does **not** prove lawful purchase or that the generation ran correctly. When importing an already generated local candidate, label that fact explicitly. End-to-end original-input generation must still be established before release acceptance.
+
+## Driving model of S1 races
+
+The classic S1 driving model is the normal way Screamer 1 races are played; its per-car and per-track values come only from the content's driving data, generated locally from the user's own original files ([local generation](LOCAL_GENERATION.md)). The engine decides once per race (`src/DrivingChoice.*`) and logs the result:
+
+| Race | Model | Log |
+|---|---|---|
+| Original S1 track (`MAPn`, `MAPnI`) with the content's driving data | classic S1 | `[race] driving model: classic S1 (...), track MAP1, ..., data <path>\MAP1_drive.json` |
+| S1 content without driving data (older version) | arcade, unchanged | `[race] driving model: arcade (this content has no classic S1 driving data (generated before it existed): ...)` |
+| `--driving arcade` (development override) | arcade | `[race] driving model: arcade (explicit --driving arcade)` |
+| `--driving classic` | classic; refuses to start without `--driving-data` | |
+| Other tracks, network races (multiplayer is frozen) | arcade | the reason in the same line |
+
+- The menus pass the index set's driving data (`--driving-data`) to quick races and time trials. A race started without `--driving-data` but with a content index (the installed root always passes its version's `--content-index`) takes the driving data that index lists for the race's track file and logs `[race] classic driving data of the track from the content index: <path>`; so a direct race on the installed track uses it too, also when the root bootstrap is an older build than the activated version (the root `tse.exe` is not replaced by activation). Development runs without a content index keep the arcade model unless `--driving-data` is given. The bootstrap logs which applies: `Installation: version <id> plays S1 races with the classic driving model (data content/MAP1_drive.json)` or `Installation: version <id> has no classic S1 driving data (older content): its S1 races use the arcade model`.
+- No silent fallback: driving data that is listed but fails validation stops staging, activation, the installed check and the launch; a race whose chosen classic data does not load, belongs to another track or has no automatic-gearbox record for the car does not start. Content without driving data is not a failure: it keeps the arcade model, and the line above says so. To get the classic model, regenerate the content with the current recipe and stage a new version.
+- The arcade model itself is unchanged. Classic races keep their own lap records and ghosts (`|classic` record key).
+
+## Maintenance interface
+
+Examples use explicit local directories and a previously reviewed package/receipt. They do not execute extraction tools or download assets.
+
+```text
+tse.exe --install-stage PACKAGE --local-content LOCAL_CONTENT --originals ORIGINALS --install-root INSTALL_ROOT
+tse.exe --install-activate RELEASE_ID --install-root INSTALL_ROOT
+tse.exe --install-status --install-root INSTALL_ROOT
+tse.exe --install-check --install-root INSTALL_ROOT
+tse.exe --install-rollback --install-root INSTALL_ROOT
+```
+
+From the installed root, `tse.exe --install-check` and `tse.exe --install-rollback` infer their own root. Normal installed startup needs no maintenance arguments or scripts. `--install-check` does not start graphics or create a profile. `--install-status` reports selection metadata; use `--install-check` for actual inventory verification.
+
+A source/development runtime without an installation marker retains its existing launch behaviour. This does not bypass validation inside an installed root: pending initialization, active metadata or a versions directory make it an installation context, and incomplete/corrupt state fails closed.
+
+## Transactions and recovery
+
+1. Validate input manifests, relative paths, duplicate/case-aliased entries, file sizes/hashes, required sidecars, headers and original identities.
+2. Reject an installation location inside any input tree, or an input tree inside the installation. Existing ancestors are resolved through filesystem handles to account for Windows short-name aliases. Reparse points are rejected.
+3. Acquire an exclusive native mutation lock. Initialise only an empty root, an existing valid installation, or its validated pending-initialization state; reject unrelated files.
+4. Copy allowlisted files into a unique staging directory, regenerate the bounded content index and verify the copied inventory.
+5. Save the version manifest and an internal recovery receipt, then move the directory into its immutable release location. Publish the staged-manifest receipt separately. **No activation occurs during staging.**
+6. Activation verifies against that saved receipt and all file identities, then atomically replaces one `current.json` document containing both current and previous references. Pointer-write failure leaves the old selection intact.
+7. Rollback revalidates the previous version before changing selection. If it is damaged, rollback fails without selecting it. Saves remain in the persistent profile directory.
+
+Retrying the same stage inputs can finish interrupted receipt publication only when the finalized version, recovery receipt, input manifests, inventory and generated index match. It cannot overwrite an already receipted release. Valid pending initialization can also resume; unexpected unrelated files are not adopted. Failed staging remnants are retained for diagnosis, never automatically launched or broadly deleted.
+
+This protocol provides a bounded application-level transaction. It is not a security sandbox against another process with write access to the installation and is not a promise of recovery from every hardware/filesystem failure. Authenticity/signing and bootstrap servicing remain follow-up release work.
+
+## Original-input generation
+
+The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transactional S1 DAT extraction and source/dependency-locked MAP1 recipes. **[Real-ESRGAN is the default](REALESRGAN.md)**, with pinned approved backend/model resources and guarded GPU inference. CPU bicubic is explicit opt-in only, never automatic failure recovery. Two independent default Real-ESRGAN builds produced identical bytes for all 12 output files, including receipts; no prior repaired assets or HD cache were used. The result includes generated lights and other sidecars, not just the old four-file configuration.
+
+Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
+
+Remaining integration gates are managed dependency provisioning, the native graphical setup/progress flow, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See [distribution policy](DISTRIBUTION_POLICY.md) and [current-version operation](CURRENT_VERSION.md).
+
+## Tests
+
+`tools/test_installation.py` invokes the real native maintenance interface with synthetic manifests/files and isolated temporary installations. Set `TSE_INSTALL_TEST_EXE` to the freshly built candidate when running the developer tests. Without that explicit candidate, native tests are skipped rather than accidentally using the working executable.
+
+The 2026-12-02 candidate passes 42 native/launcher tests with zero failures/errors/skips, plus isolated native menu/race/update/rollback checks using existing local content. The owner's original files and working bundle are unchanged. Exact scope, initial failures/fixes and evidence are in the [execution plan](plans/20261202_012818_local_install_updates.md).
+
+`DrivingDataInstallationTests` (synthetic driving data with invented values) covers the version manifest and index entries, the menu launch carrying `--driving-data`, the bootstrap's log line, older content without it (no argument, the bootstrap's arcade line), update/rollback between the two, and rejection of another track, an older version, another format, missing cars, a wrong sidecar name, an uninventoried file and a changed installed file. The engine's decision rule and the index lookup (`ContentIndex::DrivingDataFor`) are unit-tested natively in `tools/test_classic_driving.cpp`.
+
+`FrontEndInstallationTests` stages a front-end pack generated by the real tool in explicit CPU mode from an invented synthetic extraction: the version manifest, index and `--install-check` entries, content without it, update and rollback between the two, and rejection of an uninventoried manifest or pack file, another manifest name or place, an unsupported pack version, menu objects that lost faces and a changed installed file. The reader itself (`src/FrontEndPack.*`) and the index's `s1_frontend` entry are unit-tested natively in `tools/test_frontend_pack.cpp` on a synthetic pack (`tools/test_frontend_pack.bat`).
+
+Coverage includes native installed-root menu dispatch, staging without activation, invalid copied-content identities, original-file mismatches, path escape/device/case/reparse handling, input/output overlap, immutable IDs, corrupted receipts/version data, concurrent mutation lock, activation-pointer failure, update/rollback and profile preservation. Recovery cases include interrupted initialization/publication and repairing an invalid same-ID active reference. Tests are CPU-only; Python is a test runner, not part of installed native startup.

@@ -1,0 +1,227 @@
+{
+ "name": "asia",
+ "title": "Silk and Snow",
+ "out": "agent_routes/asia",
+ "clock": {"model": "line", "factor": 1.1, "extra": 10.0},
+ "fork": {"widen": 90, "radius": 420, "angle": 30, "straight": 80, "decision": 350},
+ "drop_scenery": ["acheck", "a?check"],
+ "start": {"name": "Moscow Ring", "map": [37.6, 55.8]},
+ "map": {"outline": "asia", "heading": "south"},
+ "legs": [
+  {
+   "id": "1-1",
+   "name": "Winter Birch Road",
+   "region": "Central Russia",
+   "library": "S2:MAP5",
+   "kit": "russia_winter",
+   "map": [44.0, 56.3],
+   "grid": {"start": 130},
+   "auto": {"length": [1500, 2000], "lead": 10, "within": [[13, 150]]},
+   "segments": [
+    {"straight": 10},
+    {"section": [22, 136]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "2-1",
+   "name": "Ural Forest",
+   "region": "Urals",
+   "library": "SR:4",
+   "kit": "russia_taiga",
+   "map": [60.6, 56.8],
+   "auto": {"length": [1400, 2000]},
+   "segments": [
+    {"straight": 2},
+    {"section": [66, 163]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "2-2",
+   "name": "Volga Steppe",
+   "region": "Lower Volga",
+   "library": "SR:6",
+   "kit": "russia_steppe",
+   "map": [45.0, 48.5],
+   "auto": {"length": [1500, 2000], "within": [[13, 125]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [14, 96], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "3-1",
+   "name": "Baikal Ice Road",
+   "region": "Siberia",
+   "library": "S2:MAP5",
+   "kit": "russia_winter",
+   "map": [104.5, 52.3],
+   "auto": {"length": [1400, 2000], "within": [[151, 305]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [192, 286], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "3-2",
+   "name": "Charyn Canyon",
+   "region": "Kazakhstan",
+   "library": "MAP6",
+   "drop_scenery": ["a?cact"],
+   "map": [78.6, 44.2],
+   "auto": {"length": [1000, 1400], "within": [[88, 179]]},
+   "segments": [
+    {"straight": 4},
+    {"section": [96, 169], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "3-3",
+   "name": "Karakum Oasis",
+   "region": "Turkmenistan",
+   "library": "S2:MAP3",
+   "map": [58.5, 39.5],
+   "auto": {"length": [1300, 1800], "within": [[150, 274]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [170, 255]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-1",
+   "name": "Daurian Steppe",
+   "region": "Transbaikal",
+   "library": "SR:6",
+   "kit": "russia_steppe",
+   "map": [116.0, 50.5],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 2},
+    {"section": [96, 203]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-2",
+   "name": "Tian Shan Pass",
+   "region": "Eastern Tian Shan",
+   "library": "S2:MAP6",
+   "map": [87.5, 42.6],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 4},
+    {"section": [34, 131], "reverse": true},
+    {"straight": 6}
+   ],
+   "kit": "russia_steppe"
+  },
+  {
+   "id": "4-3",
+   "name": "Kashgar Road",
+   "region": "Xinjiang",
+   "library": "SR:3",
+   "kit": "china",
+   "map": [76.0, 39.0],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 4},
+    {"section": [72, 154], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-4",
+   "name": "Khyber Pass",
+   "region": "Hindu Kush",
+   "library": "MAP2",
+   "kit": "india_hills",
+   "map": [70.6, 34.2],
+   "auto": {"length": [1300, 1900], "within": [[13, 175]]},
+   "segments": [
+    {"straight": 7},
+    {"section": [22, 100]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "5-1",
+   "name": "Guilin Karst",
+   "region": "South China",
+   "library": "SR:3",
+   "kit": "china",
+   "map": [110.3, 25.3],
+   "finish": {"text": "Guilin", "before_end": 120},
+   "auto": {"length": [1300, 1900]},
+   "segments": [
+    {"straight": 2},
+    {"section": [60, 134]},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-2",
+   "name": "Tea Hill Road",
+   "region": "Himalayan foothills",
+   "library": "MAP2",
+   "kit": "india_hills",
+   "map": [88.3, 27.0],
+   "finish": {"text": "Darjeeling", "before_end": 120},
+   "auto": {"length": [1300, 1900], "within": [[13, 175]]},
+   "segments": [
+    {"straight": 4},
+    {"section": [84, 171]},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-3",
+   "name": "Ganges Plains",
+   "region": "North India",
+   "library": "MAP5",
+   "kit": "india_plains",
+   "map": [82.0, 25.3],
+   "finish": {"text": "Varanasi", "before_end": 120},
+   "auto": {"length": [1300, 1900], "within": [[13, 400]]},
+   "segments": [
+    {"straight": 4},
+    {"section": [140, 227], "reverse": true},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-4",
+   "name": "Malabar Jungle",
+   "region": "Kerala",
+   "library": "S2:MAP2",
+   "kit": "india_plains",
+   "map": [76.3, 10.0],
+   "finish": {"text": "Malabar", "before_end": 120},
+   "auto": {"length": [1000, 1400], "within": [[0, 192]], "avoid": [[181, 12], [100, 110], [140, 170]]},
+   "segments": [
+    {"straight": 4},
+    {"section": [26, 90], "reverse": true},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-5",
+   "name": "Thar Desert",
+   "region": "Rajasthan",
+   "library": "SR:6",
+   "kit": "rajasthan",
+   "map": [70.9, 26.9],
+   "finish": {"text": "Jaisalmer", "before_end": 120},
+   "auto": {"length": [1300, 1900], "within": [[126, 239]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [152, 225]},
+    {"straight": 10}
+   ]
+  }
+ ]
+}

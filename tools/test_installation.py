@@ -1,0 +1,784 @@
+"""Synthetic native installer integration tests. Set TSE_INSTALL_TEST_EXE to the candidate exe.
+
+No original game data or GPU is used. Tests invoke the native maintenance interface and
+one installed-root headless menu session, never a batch/Python product launcher.
+"""
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+EXE = Path(os.environ['TSE_INSTALL_TEST_EXE']).resolve() if os.environ.get('TSE_INSTALL_TEST_EXE') else None
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
+
+
+def record(root, name, **extra):
+    path = root/name
+    return dict(path=name, sha256=digest(path), size=path.stat().st_size, **extra)
+
+
+def synthetic_track(version=5):
+    header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, 1, 1, 1, 1, 0, *([0.0]*6))
+    part = b'auto00'.ljust(32,b'\0')+struct.pack('<4I4f',0,3,1,0,0,0,0,-5)
+    points = [(0.,0.,0.),(10.,0.,0.),(10.,0.,10.),(0.,0.,10.)]
+    path = struct.pack('<I',len(points))+b''.join(struct.pack('<4f',*p,0.) if version==5 else struct.pack('<3f',*p) for p in points)
+    return header+part+bytes(3*48)+struct.pack('<3I',0,1,2)+b'\0\0\0\xff'+path
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class InstallationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='tse-install-test-')
+        self.base = Path(self.temp.name)
+        self.package = self.base/'package'
+        self.content = self.base/'local-content'
+        self.originals = self.base/'originals'
+        self.root = self.base/'installation with spaces'
+        (self.package/'bin').mkdir(parents=True)
+        self.content.mkdir()
+        self.originals.mkdir()
+        shutil.copyfile(EXE, self.package/'bin/tse.exe')
+        (self.originals/'MAP1.DAT').write_bytes(b'Synthetic input identity, not original game data.\n')
+        (self.content/'MAP1.scrm').write_bytes(synthetic_track())
+        (self.content/'MAP1_cockpit.bin').write_bytes(b'SCKP'+struct.pack('<I', 2)+b'Synthetic cockpit fixture.\n')
+        (self.content/'MAP1_hd.bin').write_bytes(b'SCHD'+struct.pack('<I', 2)+b'Synthetic HD metadata fixture.\n')
+        (self.content/'MAP1_hd.png').write_bytes(b'\x89PNG\r\n\x1a\nSynthetic image fixture.\n')
+        self.pkg = dict(format='tse-package', schema=1, release='r1', profile_schema=1, engine='bin/tse.exe',
+                        files=[record(self.package, 'bin/tse.exe', role='runtime', license='synthetic-test-only')])
+        self.local = dict(format='tse-local-content', schema=1,
+                          recipe={'id': 'synthetic-fixture', 'version': '1'},
+                          track='MAP1.scrm', cockpit='MAP1_cockpit.bin',
+                          originals=[record(self.originals, 'MAP1.DAT')],
+                          files=[record(self.content, n) for n in ('MAP1.scrm', 'MAP1_cockpit.bin', 'MAP1_hd.bin', 'MAP1_hd.png')])
+        self.save()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def save(self):
+        write_json(self.package/'package.json', self.pkg)
+        write_json(self.content/'content.json', self.local)
+
+    def call(self, *args, success=True, exe=None):
+        result = subprocess.run([str(exe or EXE), *map(str, args)], cwd=self.base, capture_output=True,
+                                text=True, timeout=30, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
+        return result
+
+    def stage(self, release='r1', success=True, root=None):
+        self.pkg['release'] = release
+        self.save()
+        return self.call('--install-stage', self.package, '--local-content', self.content,
+                         '--originals', self.originals, '--install-root', root or self.root, success=success)
+
+    def activate(self, release='r1', success=True):
+        return self.call('--install-activate', release, '--install-root', self.root, success=success)
+
+    def state(self):
+        return json.loads((self.root/'current.json').read_text())
+
+    def test_stage_does_not_activate_or_create_profile(self):
+        result = json.loads(self.stage().stdout)
+        self.assertFalse(result['activated'])
+        self.assertTrue((self.root/'tse.exe').is_file())
+        self.assertFalse((self.root/'current.json').exists())
+        self.assertFalse((self.root/'profiles').exists())
+        self.call('--install-check', '--install-root', self.root, success=False)
+        status = json.loads(self.call('--install-status', '--install-root', self.root).stdout)
+        self.assertNotIn('current', status)
+
+    def test_activate_update_rollback_preserves_profiles_and_originals(self):
+        before = digest(self.originals/'MAP1.DAT')
+        self.stage(); self.activate()
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True)
+        save = profile/'save.bin'
+        save.write_bytes(b'Persistent player progress.\n')
+        saved = digest(save)
+        self.stage('r2')
+        self.assertEqual(self.state()['current']['id'], 'r1')
+        self.activate('r2')
+        self.assertEqual(self.state()['previous']['id'], 'r1')
+        self.call('--install-rollback', '--install-root', self.root)
+        self.assertEqual(self.state()['current']['id'], 'r1')
+        self.assertEqual(self.state()['previous']['id'], 'r2')
+        self.assertEqual(digest(save), saved)
+        self.assertEqual(digest(self.originals/'MAP1.DAT'), before)
+        self.call('--install-check', exe=self.root/'tse.exe')
+
+    def test_native_root_dispatches_menu_with_generated_index(self):
+        self.stage(); self.activate()
+        script = self.base/'menu.txt'
+        script.write_text('expect screen THE SCREAMER EXPERIENCE\naccept\nexpect screen SCREAMER (1995)\n'
+                          'accept\nexpect screen QUICK RACE\nexpect row TRACK = INSTALLED S1 CIRCUIT\n'
+                          'expect row CAR = SHADOW\nclick 6\nexpect command launch\nexpect arg --track MAP1.scrm\n', encoding='utf-8')
+        result = self.call('--menu-test', script, exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertTrue((self.root/'profiles/default').is_dir())
+        version = self.root/'versions/r1'
+        index = json.loads((version/'content/_tse_index.json').read_text())
+        self.assertEqual([g['id'] for g in index['games']], ['s1'])
+        self.assertEqual(index['tracks'][0]['sets'][0]['file'], 'MAP1.scrm')
+        self.assertEqual(index['tracks'][0]['grid'], 1)
+        self.assertEqual(index['tracks'][0]['lines'], 1)
+        self.assertAlmostEqual(index['tracks'][0]['length_m'], 40.0)
+
+    def test_invalid_racing_line_metadata_is_rejected(self):
+        for field in ('zero_paths','bad_extent','nan_point'):
+            with self.subTest(field=field):
+                data = bytearray(synthetic_track())
+                if field == 'zero_paths': struct.pack_into('<I',data,28,0)
+                elif field == 'bad_extent': struct.pack_into('<I',data,8,0xFFFFFFFF)
+                else: struct.pack_into('<f',data,len(data)-64,float('nan'))
+                (self.content/'MAP1.scrm').write_bytes(data)
+                self.local['files'][0] = record(self.content,'MAP1.scrm')
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_v4_racing_line_metadata_remains_supported(self):
+        (self.content/'MAP1.scrm').write_bytes(synthetic_track(4))
+        self.local['files'][0] = record(self.content,'MAP1.scrm')
+        self.stage(); self.activate()
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertEqual(index['tracks'][0]['grid'],1)
+        self.assertAlmostEqual(index['tracks'][0]['length_m'],40.)
+
+    def test_frontend_preserves_explicit_installed_profile_paths(self):
+        source = (Path(__file__).resolve().parents[1]/'src/main.cpp').read_text(encoding='utf-8')
+        keep = source[source.index('std::vector<std::wstring> FrontendBaseArgs'):source.index('bool ParseArgList')]
+        self.assertRegex(keep,r'\{L"--records",\s*1\}')
+        self.assertRegex(keep,r'\{L"--ghost-dir",\s*1\}')
+        self.assertIn('fe.recordsFile = cli.race.records',source)
+
+    def test_current_pointer_failure_preserves_previous_selection(self):
+        self.stage(); self.activate(); self.stage('r2')
+        pointer = self.root/'current.json'
+        before = pointer.read_bytes()
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p,
+                                 ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
+        k.CreateFileW.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = k.CreateFileW(str(pointer), 0x80000000, 1, None, 3, 0, None)
+        self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+        try:
+            self.activate('r2', success=False)
+        finally:
+            k.CloseHandle(handle)
+        self.assertEqual(pointer.read_bytes(), before)
+        self.activate('r2')
+        self.assertEqual(self.state()['current']['id'], 'r2')
+
+    def test_exclusive_mutation_lock(self):
+        self.stage(); self.activate()
+        pointer = (self.root/'current.json').read_bytes()
+        with (self.root/'.install.lock').open('wb') as lock:
+            lock.write(b'Concurrent operation fixture.\n'); lock.flush()
+            self.stage('r2', success=False)
+        self.assertEqual((self.root/'current.json').read_bytes(), pointer)
+
+    def test_changed_original_fails_before_install_creation(self):
+        (self.originals/'MAP1.DAT').write_bytes(b'Different unsupported original input.\n')
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_changed_package_and_content_rejected(self):
+        (self.package/'bin/tse.exe').write_bytes(b'Not the inventoried executable.\n')
+        self.stage(success=False)
+        shutil.copyfile(EXE, self.package/'bin/tse.exe')
+        (self.content/'MAP1_hd.png').write_bytes(b'Changed local generated content.\n')
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_unsupported_content_header_with_valid_hash_rejected(self):
+        (self.content/'MAP1_hd.bin').write_bytes(b'SCHD'+struct.pack('<I', 99)+b'Unsupported fixture.\n')
+        self.local['files'][2] = record(self.content, 'MAP1_hd.bin')
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_missing_hd_pair_rejected(self):
+        self.local['files'] = self.local['files'][:-1]
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_cockpit_sidecar_name_must_match_track(self):
+        (self.content/'different.bin').write_bytes((self.content/'MAP1_cockpit.bin').read_bytes())
+        self.local['cockpit'] = 'different.bin'
+        self.local['files'][1] = record(self.content, 'different.bin')
+        self.stage(success=False)
+
+    def test_path_escape_and_reserved_paths_rejected(self):
+        for path in ('../outside', '/absolute', 'C:/outside', 'bin\\tse.exe', 'bin/x:stream',
+                     'bin/CON.txt', 'bin/trailing.', 'bin/trailing ', 'bin//tse.exe'):
+            with self.subTest(path=path):
+                self.pkg['files'][0]['path'] = path
+                self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_case_alias_and_duplicate_inventory_rejected(self):
+        self.pkg['files'].append(dict(self.pkg['files'][0], path='BIN/TSE.EXE'))
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_nonredistributable_role_and_missing_license_rejected(self):
+        for role in ('game-derived', 'original-game', 'unknown'):
+            with self.subTest(role=role):
+                self.pkg['files'][0]['role'] = role
+                self.stage(success=False)
+        self.pkg['files'][0]['role'] = 'runtime'
+        self.pkg['files'][0]['license'] = ''
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_original_game_format_cannot_be_labelled_runtime(self):
+        (self.package/'GAME.DAT').write_bytes(b'Synthetic forbidden-format fixture.\n')
+        self.pkg['files'].append(record(self.package, 'GAME.DAT', role='runtime', license='synthetic-test-only'))
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_recipe_and_original_identity_are_required(self):
+        self.local['recipe']['version'] = ''
+        self.stage(success=False)
+        self.local['recipe']['version'] = '1'
+        self.local['originals'] = []
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_schema_and_profile_compatibility_rejected(self):
+        self.pkg['schema'] = True
+        self.stage(success=False)
+        self.pkg['schema'] = 1
+        self.pkg['profile_schema'] = 2
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_input_tree_cannot_be_install_target(self):
+        self.stage(success=False, root=self.package/'new-install')
+        self.assertFalse((self.package/'new-install').exists())
+        self.stage(success=False, root=self.base)
+        self.assertTrue((self.package/'bin/tse.exe').is_file())
+
+    def test_unrelated_nonempty_directory_is_not_adopted(self):
+        self.root.mkdir()
+        sentinel = self.root/'existing.txt'
+        sentinel.write_text('Do not replace unrelated files.\n')
+        before = sentinel.read_bytes()
+        self.stage(success=False)
+        self.assertEqual(sentinel.read_bytes(), before)
+        self.assertFalse((self.root/'tse.exe').exists())
+
+    def test_release_ids_are_immutable(self):
+        self.stage(); self.activate()
+        before = (self.root/'current.json').read_bytes()
+        version = digest(self.root/'versions/r1/version.json')
+        self.stage(success=False)
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+        self.assertEqual(digest(self.root/'versions/r1/version.json'), version)
+
+    def test_invalid_release_id_does_not_create_target(self):
+        for name in ('../escape', 'r/one', 'CON', '.hidden', 'r..2', 'trailing.'):
+            with self.subTest(name=name):
+                self.stage(name, success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_corrupted_installed_file_cannot_activate(self):
+        self.stage()
+        (self.root/'versions/r1/content/MAP1.scrm').write_bytes(b'Corrupted after staging.\n')
+        self.activate(success=False)
+        self.assertFalse((self.root/'current.json').exists())
+
+    def test_changed_staged_manifest_cannot_be_resealed_by_activation(self):
+        self.stage()
+        manifest = self.root/'versions/r1/version.json'
+        data = json.loads(manifest.read_text()); data['recipe']['version'] = 'changed'
+        write_json(manifest, data)
+        self.activate(success=False)
+        self.assertFalse((self.root/'current.json').exists())
+
+    def test_tampered_manifest_is_detected_on_check(self):
+        self.stage(); self.activate()
+        manifest = self.root/'versions/r1/version.json'
+        data = json.loads(manifest.read_text()); data['recipe']['version'] = 'changed'
+        write_json(manifest, data)
+        self.call('--install-check', '--install-root', self.root, success=False)
+
+    def test_failed_rollback_keeps_good_current_version(self):
+        self.stage(); self.activate(); self.stage('r2'); self.activate('r2')
+        before = (self.root/'current.json').read_bytes()
+        (self.root/'versions/r1/content/MAP1.scrm').write_bytes(b'Old version corrupted.\n')
+        self.call('--install-rollback', '--install-root', self.root, success=False)
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+        self.call('--install-check', '--install-root', self.root)
+
+    def test_same_version_activation_preserves_rollback_target(self):
+        self.stage(); self.activate(); self.stage('r2'); self.activate('r2')
+        before = (self.root/'current.json').read_bytes()
+        self.activate('r2')
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+
+    def test_no_previous_version_rollback_fails_safely(self):
+        self.stage(); self.activate()
+        before = (self.root/'current.json').read_bytes()
+        self.call('--install-rollback', '--install-root', self.root, success=False)
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+
+    def test_install_check_has_no_profile_side_effects(self):
+        self.stage(); self.activate()
+        self.call('--install-check', exe=self.root/'tse.exe')
+        self.assertFalse((self.root/'profiles').exists())
+
+    def test_unknown_and_conflicting_operations_fail(self):
+        self.call('--install-stage', self.package, '--install-rollback', success=False)
+        self.call('--install-unknown', success=False)
+        self.call('--install-root', self.root, success=False)
+
+    def test_same_id_activation_repairs_bad_reference_preserving_previous(self):
+        self.stage(); self.activate(); self.stage('r2'); self.activate('r2')
+        state = self.state()
+        previous = state['previous']
+        state['current']['sha256'] = '0'*64
+        write_json(self.root/'current.json', state)
+        self.call('--install-check', '--install-root', self.root, success=False)
+        self.activate('r2')
+        self.assertEqual(self.state()['previous'], previous)
+        self.assertNotEqual(self.state()['current']['sha256'], '0'*64)
+        self.call('--install-check', '--install-root', self.root)
+
+    def test_receipt_publication_failure_can_resume_same_version(self):
+        self.stage(); self.activate()
+        before = (self.root/'current.json').read_bytes()
+        receipts = self.root/'staged'
+        held = self.root/'held-receipts'
+        receipts.rename(held)
+        receipts.write_text('Temporary filesystem obstruction.\n')
+        self.stage('r2', success=False)
+        self.assertTrue((self.root/'versions/r2/.stage-receipt.json').is_file())
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+        receipts.unlink(); held.rename(receipts)
+        result = json.loads(self.stage('r2').stdout)
+        self.assertTrue(result['recovered'])
+        self.assertEqual((self.root/'current.json').read_bytes(), before)
+        self.activate('r2')
+        self.call('--install-check', '--install-root', self.root)
+
+    def test_pending_initialisation_can_resume_with_partial_bootstrap(self):
+        for partial in (False, True):
+            with self.subTest(partial_bootstrap=partial):
+                self.root = self.base/('partial-bootstrap' if partial else 'pending-only')
+                self.root.mkdir()
+                write_json(self.root/'.installation-pending.json',
+                           dict(format='tse-initialisation-pending', schema=1, bootstrap_sha256=digest(EXE)))
+                if partial:
+                    (self.root/'tse.exe').write_bytes(b'Interrupted bootstrap copy.\n')
+                self.stage(); self.activate()
+                self.assertEqual(digest(self.root/'tse.exe'), digest(EXE))
+                self.assertFalse((self.root/'.installation-pending.json').exists())
+                self.call('--install-check', '--install-root', self.root)
+
+    def test_pending_initialisation_does_not_adopt_unrelated_files(self):
+        self.root.mkdir()
+        write_json(self.root/'.installation-pending.json',
+                   dict(format='tse-initialisation-pending', schema=1, bootstrap_sha256=digest(EXE)))
+        sentinel = self.root/'user-document.txt'
+        sentinel.write_text('Preserve unrelated user data.\n')
+        before = sentinel.read_bytes()
+        self.stage(success=False)
+        self.assertEqual(sentinel.read_bytes(), before)
+        self.assertFalse((self.root/'installation.json').exists())
+
+    def test_short_name_alias_cannot_put_installation_in_originals(self):
+        long_path = self.base/'OriginalSourcesForAliasTest'
+        self.originals.rename(long_path)
+        self.originals = long_path
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.GetShortPathNameW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong]
+        buffer = ctypes.create_unicode_buffer(32768)
+        count = k.GetShortPathNameW(str(long_path), buffer, len(buffer))
+        if not count or buffer.value.lower() == str(long_path).lower():
+            self.skipTest('Host volume does not provide an 8.3 alias for this fixture')
+        self.stage(success=False, root=Path(buffer.value)/'new-install')
+        self.assertFalse((long_path/'new-install').exists())
+
+    def test_source_symlink_rejected(self):
+        target = self.base/'elsewhere.bin'
+        target.write_bytes((self.content/'MAP1_hd.bin').read_bytes())
+        link = self.content/'linked.bin'
+        try:
+            link.symlink_to(target)
+        except OSError as error:
+            self.skipTest('Host cannot create test symlink: '+str(error))
+        self.local['files'].append(record(self.content, 'linked.bin'))
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+
+def synthetic_drive_data(**changes):
+    """A classic driving data sidecar with invented values (no original record or track)."""
+    data = dict(format='tse-s1-drive-data', version=3, track='MAP1', units='synthetic',
+                cars=[dict(index=0, model=0, automatic=True, vmax_mps=70.0, redline_rpm=9000.0, grip=0.8, pull=1000.0,
+                           gears=1, ratios=[100.0], wheels=dict(front_m=1.2, rear_m=-1.3, half_track_m=0.8))],
+                zones=[dict(x=0.0, z=0.0, radius_m=5.0, k=0.5, tunnel=False, checkpoint=True)],
+                road=dict(polygons=[dict(rough=False, points=[0.0, 0.0, 10.0, 0.0, 10.0, 10.0], y=[0.0, 0.0, 0.0])]),
+                walls=[], checkpoint_bonus_s=[30.0, 25.0], directions=[0.0, 0.0, 0.0])
+    data.update(changes)
+    return data
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class DrivingDataInstallationTests(unittest.TestCase):
+    """The content's classic S1 driving data: validated, carried into the version and its index, used
+    by the menus and the installed root's direct launch; older content without it stays valid."""
+    # The synthetic fixture of the installer tests, without running their tests again.
+    setUp, tearDown, save, call = InstallationTests.setUp, InstallationTests.tearDown, InstallationTests.save, InstallationTests.call
+    stage, activate, state = InstallationTests.stage, InstallationTests.activate, InstallationTests.state
+
+    def add_drive_data(self, name='MAP1_drive.json', inventory=True, **changes):
+        write_json(self.content/name, synthetic_drive_data(**changes))
+        self.local['driving_data'] = name
+        if inventory:
+            self.local['files'].append(record(self.content, name))
+
+    def menu_script(self, *expectations):
+        script = self.base/'drive-menu.txt'
+        lines = ['expect screen THE SCREAMER EXPERIENCE', 'accept', 'expect screen SCREAMER (1995)', 'accept',
+                 'expect screen QUICK RACE', 'expect row TRACK = INSTALLED S1 CIRCUIT', 'click 6',
+                 'expect command launch', 'expect arg --track MAP1.scrm', *expectations]
+        script.write_text(''.join(line+'\n' for line in lines), encoding='utf-8')
+        return script
+
+    def test_driving_data_reaches_version_index_and_menu_launch(self):
+        self.add_drive_data()
+        self.stage(); self.activate()
+        version = json.loads((self.root/'versions/r1/version.json').read_text())
+        self.assertEqual(version['driving_data'], 'content/MAP1_drive.json')
+        self.assertIn('content/MAP1_drive.json', {row['path'] for row in version['files']})
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertEqual(index['tracks'][0]['sets'][0]['driving_data'], 'MAP1_drive.json')
+        self.call('--install-check', exe=self.root/'tse.exe')
+        result = self.call('--menu-test', self.menu_script('expect arg --driving-data MAP1_drive.json'), exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertIn('plays S1 races with the classic driving model (data content/MAP1_drive.json)', result.stdout+result.stderr)
+
+    def test_older_content_without_driving_data_keeps_arcade(self):
+        self.stage(); self.activate()
+        version = json.loads((self.root/'versions/r1/version.json').read_text())
+        self.assertNotIn('driving_data', version)
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertNotIn('driving_data', index['tracks'][0]['sets'][0])
+        result = self.call('--menu-test', self.menu_script('expect no-arg --driving-data'), exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertIn('has no classic S1 driving data (older content): its S1 races use the arcade model',
+                      result.stdout+result.stderr)
+
+    def test_update_from_older_content_and_rollback(self):
+        self.stage(); self.activate()
+        self.add_drive_data()
+        self.stage('r2'); self.activate('r2')
+        self.assertEqual(json.loads((self.root/'versions/r2/version.json').read_text())['driving_data'], 'content/MAP1_drive.json')
+        self.call('--install-rollback', '--install-root', self.root)
+        self.assertEqual(self.state()['current']['id'], 'r1')
+        self.call('--install-check', exe=self.root/'tse.exe')
+
+    def test_invalid_driving_data_is_rejected(self):
+        cases = (('other track', dict(changes=dict(track='MAP2'))),
+                 ('old version', dict(changes=dict(version=2))),
+                 ('other format', dict(changes=dict(format='other'))),
+                 ('no cars', dict(changes=dict(cars=[]))),
+                 ('wrong name', dict(name='drive.json')),
+                 ('other track sidecar name', dict(name='MAP2_drive.json')),
+                 ('not inventoried', dict(inventory=False)))
+        for label, case in cases:
+            with self.subTest(case=label):
+                self.local['files'] = [row for row in self.local['files'] if not row['path'].endswith('.json')]
+                for leftover in self.content.glob('*drive*.json'): leftover.unlink()
+                self.add_drive_data(case.get('name', 'MAP1_drive.json'), case.get('inventory', True), **case.get('changes', {}))
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_changed_driving_data_fails_the_installed_check(self):
+        self.add_drive_data()
+        self.stage(); self.activate()
+        target = self.root/'versions/r1/content/MAP1_drive.json'
+        target.write_text(target.read_text().replace('"MAP1"', '"MAP2"'))
+        self.call('--install-check', exe=self.root/'tse.exe', success=False)
+
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class FrontEndInstallationTests(unittest.TestCase):
+    """The original S1 front-end pack (tools/s1_frontend.py, S1-072): validated with the engine's own reader,
+    carried into the version, its index and the installed check; content without it stays valid. The pack
+    is generated here by the real tool in explicit CPU mode from an invented synthetic extraction."""
+    setUp, tearDown, save, call = InstallationTests.setUp, InstallationTests.tearDown, InstallationTests.save, InstallationTests.call
+    stage, activate, state = InstallationTests.stage, InstallationTests.activate, InstallationTests.state
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import s1_frontend
+        from test_s1_frontend import make_extraction
+        cls.pack_temp = tempfile.TemporaryDirectory(prefix='tse-install-frontend-')
+        base = Path(cls.pack_temp.name)
+        s1_frontend.generate(make_extraction(base/'extract'), base/'frontend', cpu=True)
+        cls.pack = base/'frontend'
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pack_temp.cleanup()
+
+    def add_frontend(self, inventory=True, name='frontend/S1_frontend.json', skip=()):
+        shutil.copytree(self.pack, self.content/'frontend')
+        self.local['frontend'] = name
+        if inventory:
+            for path in sorted((self.content/'frontend').rglob('*')):
+                relative = path.relative_to(self.content).as_posix()
+                if path.is_file() and relative not in skip:
+                    self.local['files'].append(record(self.content, relative))
+
+    def test_frontend_reaches_version_index_and_check(self):
+        self.add_frontend()
+        self.stage(); self.activate()
+        version = json.loads((self.root/'versions/r1/version.json').read_text())
+        self.assertEqual(version['frontend'], 'content/frontend/S1_frontend.json')
+        self.assertIn('content/frontend/S1FE_atlas.png', {row['path'] for row in version['files']})
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertEqual(index['s1_frontend'], 'frontend/S1_frontend.json')
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['frontend']['manifest'], 'content/frontend/S1_frontend.json')
+        self.assertIn('15 menu objects', check['frontend']['summary'])
+        self.assertNotIn('frontend', self.state())   # printed by the check, never stored
+        # The installed menus still start with it present.
+        script = self.base/'menu.txt'
+        script.write_text('expect screen THE SCREAMER EXPERIENCE\n', encoding='utf-8')
+        result = self.call('--menu-test', script, exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertIn('has the original S1 front-end assets (content/frontend/S1_frontend.json)', result.stdout+result.stderr)
+
+    def test_content_without_frontend_stays_valid_and_rollback(self):
+        self.stage(); self.activate()
+        self.assertNotIn('frontend', json.loads((self.root/'versions/r1/version.json').read_text()))
+        self.assertNotIn('s1_frontend', json.loads((self.root/'versions/r1/content/_tse_index.json').read_text()))
+        self.add_frontend()
+        self.stage('r2'); self.activate('r2')
+        self.call('--install-check', exe=self.root/'tse.exe')
+        self.call('--install-rollback', '--install-root', self.root)
+        self.assertEqual(self.state()['current']['id'], 'r1')
+        self.assertNotIn('frontend', json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout))
+
+    def test_invalid_frontend_is_rejected(self):
+        def corrupt_manifest():
+            manifest = self.content/'frontend/S1_frontend.json'
+            data = json.loads(manifest.read_text())
+            data['version'] = 2
+            manifest.write_text(json.dumps(data))
+            self.local['files'] = [row for row in self.local['files'] if row['path'] != 'frontend/S1_frontend.json']
+            self.local['files'].append(record(self.content, 'frontend/S1_frontend.json'))
+        def lost_faces():
+            menu = self.content/'frontend/S1FE_menu.smnu'
+            data = bytearray(menu.read_bytes())
+            struct.pack_into('<I', data, 32 + 52, 9999)   # the first object's triangle count
+            menu.write_bytes(bytes(data))
+            self.local['files'] = [row for row in self.local['files'] if row['path'] != 'frontend/S1FE_menu.smnu']
+            self.local['files'].append(record(self.content, 'frontend/S1FE_menu.smnu'))
+        cases = (('manifest not inventoried', dict(skip=('frontend/S1_frontend.json',)), None),
+                 ('pack file not inventoried', dict(skip=('frontend/sound/MENU3.RAW',)), None),
+                 ('other manifest name', dict(name='frontend/other.json'), None),
+                 ('manifest outside the frontend directory', dict(name='S1_frontend.json'), None),
+                 ('unsupported pack version', {}, corrupt_manifest),
+                 ('menu objects that lost faces', {}, lost_faces))
+        for label, options, mutate in cases:
+            with self.subTest(case=label):
+                self.local['files'] = [row for row in self.local['files'] if not row['path'].startswith('frontend/')]
+                shutil.rmtree(self.content/'frontend', ignore_errors=True)
+                self.add_frontend(**options)
+                if mutate: mutate()
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_changed_pack_file_fails_the_installed_check(self):
+        self.add_frontend()
+        self.stage(); self.activate()
+        target = self.root/'versions/r1/content/frontend/text/MENU.TXT'
+        target.write_bytes(target.read_bytes().replace(b'LINE', b'LIME'))
+        self.call('--install-check', exe=self.root/'tse.exe', success=False)
+
+
+def synthetic_cameras(**changes):
+    """A camera-post sidecar with invented posts (no original post or track)."""
+    data = dict(format='tse-s1-cameras', version=1, track='MAP1', units='synthetic', sources=[],
+                attract=[dict(id=0, x=1.0, y=2.0, z=3.0, close_in=0, next=1), dict(id=1, x=9.0, y=2.5, z=60.0, close_in=4, next=0)],
+                replay=[dict(id=0, x=1.0, y=6.0, z=3.0, close_in=0, next=0)])
+    data.update(changes)
+    return data
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class CameraPostsInstallationTests(unittest.TestCase):
+    """The track's original camera posts (tools/s1_cameras.py, S1-072 increment 2): validated with the engine's own
+    reader, carried into the version, its index and the installed check, passed by the menus to the S1 intro; content
+    without them stays valid."""
+    setUp, tearDown, save, call = InstallationTests.setUp, InstallationTests.tearDown, InstallationTests.save, InstallationTests.call
+    stage, activate, state = InstallationTests.stage, InstallationTests.activate, InstallationTests.state
+    add_frontend = FrontEndInstallationTests.add_frontend
+
+    @classmethod
+    def setUpClass(cls):
+        FrontEndInstallationTests.setUpClass.__func__(cls)   # the synthetic front-end pack, for the S1 intro launch
+
+    @classmethod
+    def tearDownClass(cls):
+        FrontEndInstallationTests.tearDownClass.__func__(cls)
+
+    def add_cameras(self, name='MAP1_cameras.json', inventory=True, **changes):
+        write_json(self.content/name, synthetic_cameras(**changes))
+        self.local['cameras'] = name
+        if inventory:
+            self.local['files'].append(record(self.content, name))
+
+    def test_cameras_reach_version_index_check_and_the_intro_launch(self):
+        self.add_cameras()
+        self.add_frontend()
+        self.stage(); self.activate()
+        version = json.loads((self.root/'versions/r1/version.json').read_text())
+        self.assertEqual(version['cameras'], 'content/MAP1_cameras.json')
+        self.assertIn('content/MAP1_cameras.json', {row['path'] for row in version['files']})
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertEqual(index['tracks'][0]['sets'][0]['cameras'], 'MAP1_cameras.json')
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['cameras']['file'], 'content/MAP1_cameras.json')
+        self.assertIn('MAP1: 2 attract posts', check['cameras']['summary'])
+        self.assertNotIn('cameras', self.state())   # printed by the check, never stored
+        script = self.base/'menu.txt'
+        script.write_text('expect key s1\naccept\nexpect command launch\nexpect kind s1intro\nexpect arg --track MAP1.scrm\n'
+                          'expect arg --s1-cameras MAP1_cameras.json\nexpect arg --camera static\n', encoding='utf-8')
+        result = self.call('--menu-test', script, exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertIn('has the original S1 camera posts (content/MAP1_cameras.json)', result.stdout+result.stderr)
+
+    def test_content_without_cameras_keeps_the_stand_in_view(self):
+        self.add_frontend()
+        self.stage(); self.activate()
+        self.assertNotIn('cameras', json.loads((self.root/'versions/r1/version.json').read_text()))
+        self.assertNotIn('cameras', json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())['tracks'][0]['sets'][0])
+        self.assertNotIn('cameras', json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout))
+        script = self.base/'menu.txt'
+        script.write_text('expect key s1\naccept\nexpect command launch\nexpect arg --camera chase\nexpect no-arg --s1-cameras\n',
+                          encoding='utf-8')
+        self.assertIn('0 failed', self.call('--menu-test', script, exe=self.root/'tse.exe').stdout)
+
+    def test_invalid_cameras_are_rejected(self):
+        cases = (('other track', dict(changes=dict(track='MAP2'))),
+                 ('other version', dict(changes=dict(version=2))),
+                 ('other format', dict(changes=dict(format='other'))),
+                 ('no attract posts', dict(changes=dict(attract=[]))),
+                 ('unknown close-in code', dict(changes=dict(attract=[dict(id=0, x=1.0, y=2.0, z=3.0, close_in=3)]))),
+                 ('wrong name', dict(name='cameras.json')),
+                 ('other track sidecar name', dict(name='MAP2_cameras.json')),
+                 ('not inventoried', dict(inventory=False)))
+        for label, case in cases:
+            with self.subTest(case=label):
+                self.local['files'] = [row for row in self.local['files'] if not row['path'].endswith('.json')]
+                for leftover in self.content.glob('*cameras*.json'): leftover.unlink()
+                self.add_cameras(case.get('name', 'MAP1_cameras.json'), case.get('inventory', True), **case.get('changes', {}))
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_changed_cameras_fail_the_installed_check(self):
+        self.add_cameras()
+        self.stage(); self.activate()
+        target = self.root/'versions/r1/content/MAP1_cameras.json'
+        target.write_text(target.read_text().replace('"MAP1"', '"MAP2"'))
+        self.call('--install-check', exe=self.root/'tse.exe', success=False)
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class HudArtInstallationTests(unittest.TestCase):
+    """The race screen's HUD art (tools/hud_assets.py, S1-072 increment 5b; invented members): read as the engine reads it
+    (no pixel decoded), carried into the version, its index and the installed check; content without it stays valid."""
+    setUp, tearDown, save, call = InstallationTests.setUp, InstallationTests.tearDown, InstallationTests.save, InstallationTests.call
+    stage, activate, state = InstallationTests.stage, InstallationTests.activate, InstallationTests.state
+
+    def add_hud(self, inventory=True, name='GAME_hud.bin', table=None):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_hud_assets import write_minimal_hud
+        write_minimal_hud(self.content)
+        if table is not None:
+            (self.content/'GAME_hud.bin').write_bytes(table((self.content/'GAME_hud.bin').read_bytes()))
+        self.local['hud'] = name
+        if inventory:
+            self.local['files'] += [record(self.content, n) for n in ('GAME_hud.bin', 'GAME_hud.png', 'GAME_hud.json')]
+
+    def test_hud_reaches_version_index_and_check(self):
+        self.add_hud()
+        self.stage(); self.activate()
+        version = json.loads((self.root/'versions/r1/version.json').read_text())
+        self.assertEqual(version['hud'], 'content/GAME_hud.bin')
+        self.assertTrue({'content/GAME_hud.bin', 'content/GAME_hud.png', 'content/GAME_hud.json'} <=
+                        {row['path'] for row in version['files']})
+        index = json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())
+        self.assertEqual(index['tracks'][0]['sets'][0]['hud'], 'GAME_hud.bin')
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['hud']['file'], 'content/GAME_hud.bin')
+        self.assertIn('2 radar walls for MAP1', check['hud']['summary'])
+        self.assertNotIn('hud', self.state())   # printed by the check, never stored
+
+    def test_content_without_hud_stays_valid(self):
+        self.stage(); self.activate()
+        self.assertNotIn('hud', json.loads((self.root/'versions/r1/version.json').read_text()))
+        self.assertNotIn('hud', json.loads((self.root/'versions/r1/content/_tse_index.json').read_text())['tracks'][0]['sets'][0])
+        self.assertNotIn('hud', json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout))
+
+    def test_invalid_hud_is_rejected(self):
+        def no_walls(data):
+            count = struct.unpack_from('<I', data, 20)[0]
+            return data[:24 + 56 * count] + struct.pack('<I', 0)
+        def other_track(data):
+            count = struct.unpack_from('<I', data, 20)[0]
+            o = 24 + 56 * count + 4
+            return data[:o] + b'MAP2'.ljust(8, b'\0') + data[o + 8:]
+        def lights(data):
+            return data.replace(b'spr_4\0', b'spr_0\0', 1)
+        def outside(data):
+            out = bytearray(data)
+            struct.pack_into('<i', out, 24 + 40, 1 << 20)
+            return bytes(out)
+        cases = (('not inventoried', dict(inventory=False)), ('wrong name', dict(name='HUD.bin')),
+                 ('no radar walls', dict(table=no_walls)), ('walls of another track', dict(table=other_track)),
+                 ('the start lights', dict(table=lights)), ('a rectangle outside the atlas', dict(table=outside)))
+        for label, case in cases:
+            with self.subTest(case=label):
+                self.local['files'] = [row for row in self.local['files'] if not row['path'].startswith('GAME_hud')]
+                for leftover in self.content.glob('GAME_hud*'): leftover.unlink()
+                self.add_hud(**case)
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_changed_hud_fails_the_installed_check(self):
+        self.add_hud()
+        self.stage(); self.activate()
+        target = self.root/'versions/r1/content/GAME_hud.bin'
+        target.write_bytes(target.read_bytes()[:-4] + b'\0\0\0\0')
+        self.call('--install-check', exe=self.root/'tse.exe', success=False)
+
+
+if __name__ == '__main__':
+    unittest.main()

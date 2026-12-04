@@ -1,0 +1,105 @@
+#pragma once
+
+// Screamer 1's own profile (S1-072): a fresh original-style profile kept in the remaster's profile folder, next to
+// settings.json (owner decision 5: the original's CONFIG/CHOICE.DAT is never read). Increment 2 keeps the attract
+// rotation in it, increment 3 the original options, increment 4a the player's name and the track unlock level, increment
+// 4b the last car and track; the records and the championship join it in later increments.
+//
+// The attract rotation (measured on the original: a fresh profile's first attract race runs on track 1, each new
+// attract on the next track, through all six): attractTrack is the original track number (1..6) of the next attract.
+// The remaster offers the installed S1 tracks of that order; a track not installed is passed over, so with MAP1 alone
+// every attract runs on MAP1 while the counter still moves on.
+
+#include "S1Records.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+class ContentIndex;
+struct ContentTrack;
+
+struct S1Profile
+{
+    static constexpr int kTracks = 6;
+    int attractTrack = 1; // 1..6
+    // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, DIFF. NORMAL, LAP NUMBER
+    // 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID, 2 HI;
+    // DIFFICULTY 0 ROOKIE, 1 NORMAL, 2 PRO; laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions
+    // started from the S1 pages: Frontend::S1SessionArgs and the namespaces below.
+    int detail = 2;
+    int difficulty = 1;
+    int laps = 3;
+    bool speech = true;
+    bool music = true;
+    static constexpr int kLaps[4] = {3, 5, 10, 25};
+    int LapIndex() const; // 0..3
+    void NextDetail() { detail = (detail + 1) % 3; }
+    void NextDifficulty() { difficulty = (difficulty + 1) % 3; }
+    void NextLaps() { laps = kLaps[(LapIndex() + 1) % 4]; }
+    // The player's name and the track unlock level (S1-072 increment 4a). The name: three letters A..Z, entered on the
+    // ENTER YOUR NAME ring; a fresh profile's is GRA (measured: a fresh copy of the original shows it; none of the
+    // user's extracted data files holds it, docs/plans/20261204_002509_s1_front_inc4a_name_track.md). The unlock level:
+    // how many of the six tracks TRACK SELECTION offers; a fresh profile three (owner decision 5, the original's fresh
+    // copy), the championship opens the others (increment 8). Older files (increments 2-3) have neither field: the
+    // fresh values.
+    static constexpr int kNameLength = 3;
+    static constexpr const char* kFreshName = "GRA";
+    static constexpr int kFreshTracks = 3;
+    std::string name = kFreshName;
+    int tracks = kFreshTracks; // 1..6
+    // The last NORMAL GAME race (S1-072 increment 4b; the original keeps the last car): the car (the user's CARDAT.TXT
+    // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..6; 0 = none
+    // yet: TRACK SELECTION opens on the settings' last S1 track, as before). Older files have neither: the fresh values.
+    static constexpr int kMaxCars = 64;
+    int car = 0;
+    int track = 0;
+    // The record tables (S1-072 increment 5b, src/S1Records.h): per original track 1..6, five best laps and five best
+    // totals with their names; a fresh profile's are the fresh tables (measured: 03.00.00 and 15.00.00 under GRA). Older
+    // files have none: the fresh tables. Only the tracks whose tables differ from the fresh ones are written, so a profile
+    // that never entered a record keeps its file as it was.
+    S1TrackRecords records[s1records::kTracks];
+    S1TrackRecords& Records(int track1to6) { return records[std::clamp(track1to6, 1, kTracks) - 1]; }
+    const S1TrackRecords& Records(int track1to6) const { return records[std::clamp(track1to6, 1, kTracks) - 1]; }
+    // A valid name: exactly three letters A..Z (anything else reads as the fresh name).
+    static bool ValidName(const std::string& n);
+
+    bool Load(const std::wstring& path);       // false: missing or unreadable (a fresh profile stays)
+    bool Save(const std::wstring& path) const; // whole file, temporary file + rename
+    std::string ToJson() const;
+    bool FromJson(const std::string& text);
+    // s1_profile.json in the folder of the settings file (empty settings path: none).
+    static std::wstring PathFor(const std::wstring& settingsPath);
+};
+
+// DETAIL: how far the game draws (owner decision 7). Measured on the original (S1-072 increment 3b, DOSBox session 2:
+// guest memory at the grid of a HI race on MAP1): the game's far depths per level, 27808 / 27808 / 43808 units for
+// LOW / MID / HI (256 units per metre: 108.6 / 108.6 / 171.1 m), 43808 in use at HI. They are behavioural constants
+// of the original's engine, the same for every track: its programs hold them, no data file does (the user's extracted
+// files searched as 16- and 32-bit integers, their negatives, floats and text; evidence in the increment's plan),
+// so they are not read through the local generation. The remaster's HI keeps the
+// engine's full drawing (the default race unchanged; the original's HI is its farthest level); LOW and MID draw to
+// the original's depth, as their meaning in the original. LOW also drops the moving scenery, which the remaster does
+// not have yet (MAPnDAT.DTR's ANIMATIONS are not exported): nothing more to drop until it arrives.
+namespace s1detail
+{
+constexpr float kUnitsPerMetre = 256.0f;
+constexpr float kDepthUnits[3] = {27808.0f, 27808.0f, 43808.0f}; // LOW, MID, HI
+// The engine's view distance for a DETAIL level (m along the view axis; 0 = the full drawing).
+inline float ViewDistance(int detail) { return detail >= 2 || detail < 0 ? 0.0f : kDepthUnits[detail] / kUnitsPerMetre; }
+} // namespace s1detail
+
+// DIFFICULTY: the track's data file, A / B / C for ROOKIE / NORMAL / PRO (AFTERBURNER, file E, stays locked).
+namespace s1difficulty
+{
+inline const char* Name(int d) { return d <= 0 ? "rookie" : d == 1 ? "normal" : "pro"; }
+inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : 'C'; }
+} // namespace s1difficulty
+
+// The original track number of an index track: 1..6 for Screamer 1's MAPn in its original direction, else 0.
+int S1TrackNumber(const ContentTrack& t);
+// The attract race's track for the rotation counter: the first installed S1 track at or after `counter` (1..6,
+// wrapping); its number in `number`. Null when the index has no S1 track of the original six.
+const ContentTrack* S1AttractTrack(const ContentIndex& index, int counter, int& number);
+// The counter after an attract on track `number`: the next of the six.
+inline int S1NextAttract(int number) { return number % S1Profile::kTracks + 1; }

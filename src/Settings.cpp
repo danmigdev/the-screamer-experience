@@ -1,0 +1,186 @@
+#include "Settings.h"
+
+#include "Common.h"
+#include "Json.h"
+
+namespace
+{
+bool OneOf(const std::string& v, std::initializer_list<const char*> allowed)
+{
+    for (const char* a : allowed)
+        if (v == a) return true;
+    return false;
+}
+
+void Pick(std::string& field, const Json& v, std::initializer_list<const char*> allowed)
+{
+    if (v.IsString() && OneOf(v.String(), allowed)) field = v.String();
+}
+
+void PickBool(bool& field, const Json& v)
+{
+    if (v.IsBool()) field = v.Bool();
+}
+
+void PickInt(int& field, const Json& v, int lo, int hi)
+{
+    if (v.IsNumber()) field = std::clamp(v.Int(), lo, hi);
+}
+
+void PickText(std::string& field, const Json& v, size_t maxLength = 256)
+{
+    if (v.IsString() && v.String().size() <= maxLength) field = v.String();
+}
+
+const char* const kSections[4] = {"s1", "s2", "rally", "world"};
+} // namespace
+
+int SettingsSection(const std::string& game)
+{
+    for (int k = 0; k < 4; ++k)
+        if (game == kSections[k]) return k;
+    return 3;
+}
+
+std::wstring FrontendSettings::Folder()
+{
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH)
+    {
+        std::wstring dir = std::wstring(buf, n) + L"\\OpenScreamerRTX\\";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        const DWORD a = GetFileAttributesW(dir.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return dir;
+    }
+    return GetExecutableDir() + L"\\";
+}
+
+std::string FrontendSettings::ToJson() const
+{
+    Json j = Json::MakeObject();
+    j.Set("format", "openscreamer-settings");
+    j.Set("version", 1);
+    Json g = Json::MakeObject();
+    g.Set("preset", preset);
+    g.Set("upscaling", upscaling);
+    g.Set("vsync", vsync);
+    g.Set("fullscreen", fullscreen);
+    j.Set("graphics", g);
+    Json game = Json::MakeObject();
+    game.Set("hud", hud);
+    game.Set("camera", camera);
+    j.Set("game", game);
+    Json env = Json::MakeObject();
+    env.Set("time_of_day", timeOfDay);
+    env.Set("weather", weather);
+    env.Set("day_cycle", dayCycle);
+    j.Set("weather_time", env);
+    Json as = Json::MakeObject();
+    as.Set("steering", steeringAssist);
+    as.Set("braking", brakingAssist);
+    as.Set("traction", tractionControl);
+    j.Set("assists", as);
+    Json ctl = Json::MakeObject();
+    ctl.Set("pad_deadzone", double(padDeadzone));
+    j.Set("controls", ctl);
+    Json au = Json::MakeObject();
+    au.Set("music", music);
+    au.Set("music_volume", musicVolume);
+    j.Set("audio", au);
+    Json menu = Json::MakeObject();
+    menu.Set("backdrop", backdrop);
+    menu.Set("backdrop_track", backdropTrack);
+    menu.Set("content_index", contentIndex);
+    j.Set("menu", menu);
+    Json last = Json::MakeObject();
+    last.Set("game", lastGame);
+    for (int k = 0; k < 4; ++k)
+    {
+        Json s = Json::MakeObject();
+        s.Set("track", lastTrack[k]);
+        s.Set("car", lastCar[k]);
+        last.Set(kSections[k], s);
+    }
+    last.Set("laps", laps);
+    last.Set("opponents", opponents);
+    last.Set("time_trial_laps", timeTrialLaps);
+    last.Set("ghost", ghost);
+    last.Set("route", lastRoute);
+    last.Set("host_port", hostPort);
+    last.Set("join_address", joinAddress);
+    j.Set("last", last);
+    return j.Dump(2);
+}
+
+bool FrontendSettings::FromJson(const std::string& text)
+{
+    Json j;
+    if (!Json::Parse(text, j) || !j.IsObject()) return false;
+    const Json& g = j["graphics"];
+    Pick(preset, g["preset"], {"low", "medium", "high", "ultra"});
+    Pick(upscaling, g["upscaling"], {"auto", "dlaa", "quality", "balanced", "performance", "ultraperf", "off"});
+    PickBool(vsync, g["vsync"]);
+    PickBool(fullscreen, g["fullscreen"]);
+    const Json& game = j["game"];
+    Pick(hud, game["hud"], {"original", "flat", "off"});
+    Pick(camera, game["camera"], {"chase", "interior", "trackside", "orbit"});
+    const Json& env = j["weather_time"];
+    Pick(timeOfDay, env["time_of_day"], {"track", "dawn", "morning", "noon", "afternoon", "sunset", "night"});
+    Pick(weather, env["weather"], {"track", "clear", "cloudy", "overcast", "rain", "fog", "dynamic"});
+    PickBool(dayCycle, env["day_cycle"]);
+    PickBool(steeringAssist, j["assists"]["steering"]);
+    PickBool(brakingAssist, j["assists"]["braking"]);
+    PickBool(tractionControl, j["assists"]["traction"]);
+    if (j["controls"]["pad_deadzone"].IsNumber())
+        padDeadzone = std::clamp(float(j["controls"]["pad_deadzone"].Number()), 0.05f, 0.6f);
+    Pick(music, j["audio"]["music"], {"original", "new", "off"});
+    PickInt(musicVolume, j["audio"]["music_volume"], 0, 100);
+    Pick(backdrop, j["menu"]["backdrop"], {"track", "static"});
+    PickText(backdropTrack, j["menu"]["backdrop_track"], 64);
+    PickText(contentIndex, j["menu"]["content_index"], 1024);
+    const Json& last = j["last"];
+    Pick(lastGame, last["game"], {"s1", "s2", "rally", "world"});
+    for (int k = 0; k < 4; ++k)
+    {
+        PickText(lastTrack[k], last[kSections[k]]["track"], 64);
+        PickText(lastCar[k], last[kSections[k]]["car"], 64);
+    }
+    PickInt(laps, last["laps"], 1, 50);
+    PickInt(opponents, last["opponents"], 0, 9);
+    PickInt(timeTrialLaps, last["time_trial_laps"], 1, 50);
+    PickBool(ghost, last["ghost"]);
+    PickText(lastRoute, last["route"], 64);
+    PickInt(hostPort, last["host_port"], 1024, 65535);
+    PickText(joinAddress, last["join_address"], 64);
+    return true;
+}
+
+bool FrontendSettings::Load(const std::wstring& path)
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    std::string text;
+    char buf[16384];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    if (!FromJson(text))
+    {
+        LogWarn("Settings %s: not valid JSON, the defaults are used", WideToUtf8(path).c_str());
+        return false;
+    }
+    return true;
+}
+
+bool FrontendSettings::Save(const std::wstring& path) const
+{
+    Json j;
+    if (!Json::Parse(ToJson(), j)) return false;
+    if (!j.WriteFile(path))
+    {
+        LogWarn("Cannot write the settings to %s", WideToUtf8(path).c_str());
+        return false;
+    }
+    return true;
+}

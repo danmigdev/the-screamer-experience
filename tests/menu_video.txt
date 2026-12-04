@@ -1,0 +1,15 @@
+# Timed menu script for the 15 s video of the menu flow into a race (--menu --menu-script FILE
+# --frames 900 --record FILE.mp4; times in seconds of the run = frame / 60 with --frames):
+# start menu over the 3D backdrop, Screamer, Quick Race, Track 5, sunset, start; the race that
+# follows drives itself ("autopilot"), from the loading screen through the countdown.
+0.0   autopilot
+1.6   accept          # SCREAMER
+2.6   accept          # QUICK RACE
+3.4   right           # TRACK 2
+3.8   right           # TRACK 3
+4.2   right           # TRACK 4
+4.6   right           # TRACK 5
+5.2   down 4          # TIME OF DAY
+5.8   right 5         # SUNSET
+6.6   down 2          # START RACE
+7.2   accept

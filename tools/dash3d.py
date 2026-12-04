@@ -1,0 +1,1973 @@
+r"""3D dashboards of the Screamer cars, modelled from the original cockpit pictures (cockpit round
+2; used by tools/cockpit3d.py).
+
+The original in-car view of each car (GAME\COCKnnAH.PKC) is the reference for layout, shapes and
+colours. Round 1 projected that picture onto a relief: right from the driver's eye only, and
+beyond the picture's sides (wide screens) a smoothed surface in the edge colours. Here every part
+is geometry:
+
+- the dash body: a loft across the whole cabin, door to door (stations every ~5 cm), its profile
+  from the windscreen base over the dash top, a rounded lip, the facia leaning towards the knees,
+  down to a knee roll and the underside; the lip line comes from the picture's dash top (seen from
+  the eye it is the picture's silhouette), the passenger half mirrors it; material bands (leather,
+  wood) as proud panels with a seam;
+- the instrument cluster: binnacle hood (rolled rim, inner walls, outer shell; pod, cowl or brow),
+  the recessed panel behind it with real holes, one recessed tube per dial with a bezel ring, a
+  flat dial face (the picture's dial, upscaled, as its texture) and a glass cover;
+- details placed where the picture has them: vents with slats, knobs, bolts, lamps (lens textures
+  from the picture), lamp strips and displays (inset, textured), switch panels; per car extras
+  (phone cable, hoses, canopy struts);
+- what the picture does not show, in the same style: the passenger side (mirrored vents, glovebox
+  line), the centre stack down to the console, door cards meeting the dash.
+
+Placement rule ("faithful from the eye"): a part seen in the picture at (X, Y) is placed on the
+eye's sight line through (X, Y), at its design depth; depth offsets (rims, tube walls, hood
+shells) run along sight lines. From the driver's eye the 3D dash lines up with the picture; from
+anywhere else it is a real volume (parallax, shadows, reflections).
+
+Night: the dial numbers and ticks (the face texture's alpha) are drawn again as a glow overlay in
+the car's instrument tint (kind 12), lamps and displays are switched overlays (kind 13), dial
+glass is kind 14 (drawn in the engine's glass pass), needles glow; the model record carries one
+instrument light (position, direction, colour, range) for the engine's local lights.
+
+Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are wide); the per-car
+tables below were measured with tools/dash_analyse.py (dial fits, grids, colour classes).
+"""
+
+import math
+import sys
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+PATTERN_FLAT, PATTERN_ATLAS, PATTERN_ALPHA = 0, 5, 6
+PATTERN_SHADE = 0x4000
+ASPECT_Y = 1.2
+
+
+def layer(n):
+    """Depth layer bits of the vertex pattern (Scene.hlsl: pulls coplanar overlays forward)."""
+    return (int(n) & 0x3F) << 8
+
+
+# Part kinds added by round 2 (engine: src/Cockpit.h).
+KIND_GLOW, KIND_LAMP, KIND_COVER = 12, 13, 14
+# Lamp functions (CockpitPart p[6]); p[7] = argument (gear), p[8] = emission.
+LAMP_INSTRUMENT, LAMP_HIGHBEAM, LAMP_GEAR, LAMP_ALWAYS, LAMP_SHIFT = 0, 1, 2, 3, 4
+
+
+def nrm(v):
+    v = np.asarray(v, float)
+    n = np.linalg.norm(v, axis=-1, keepdims=True)
+    return v / np.maximum(n, 1e-12)
+
+
+def smoothstep(e0, e1, x):
+    t = np.clip((np.asarray(x, float) - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+# ---- 2D helpers -------------------------------------------------------------------------------
+
+def resample(pts, n, closed=False, tension=0.5):
+    """Catmull-Rom curve through the points, n samples evenly spaced by arc length."""
+    P = np.asarray(pts, float)
+    if closed:
+        ext = np.concatenate([P[-1:], P, P[:2]])
+    else:
+        ext = np.concatenate([2 * P[:1] - P[1:2], P, 2 * P[-1:] - P[-2:-1]])
+    dense = []
+    segs = len(P) if closed else len(P) - 1
+    for i in range(segs):
+        p0, p1, p2, p3 = ext[i], ext[i + 1], ext[i + 2], ext[i + 3]
+        for t in np.linspace(0.0, 1.0, 24, endpoint=False):
+            t2, t3 = t * t, t * t * t
+            dense.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+                                (-p0 + 3 * p1 - 3 * p2 + p3) * t3))
+    dense.append(P[0] if closed else P[-1])
+    dense = np.array(dense)
+    seg = np.linalg.norm(np.diff(dense, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    target = np.linspace(0.0, s[-1], n, endpoint=not closed)
+    return np.stack([np.interp(target, s, dense[:, k]) for k in range(P.shape[1])], -1)
+
+
+def poly_area(p):
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def _cross2(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _seg_hit(p, q, a, b):
+    """Proper intersection of segments pq and ab (touching ends excluded)."""
+    d1, d2 = _cross2(a, b, p), _cross2(a, b, q)
+    d3, d4 = _cross2(p, q, a), _cross2(p, q, b)
+    return ((d1 > 1e-12 and d2 < -1e-12) or (d1 < -1e-12 and d2 > 1e-12)) and \
+           ((d3 > 1e-12 and d4 < -1e-12) or (d3 < -1e-12 and d4 > 1e-12))
+
+
+def earcut(outer, holes=()):
+    """Triangulates a simple polygon with holes (2D). Returns (points (K, 2), triangles (T, 3)),
+    counter-clockwise triangles. Holes are bridged into the outline, then ears are clipped."""
+    outer = np.asarray(outer, float)
+    if poly_area(outer) < 0:
+        outer = outer[::-1]
+    pts = [tuple(p) for p in outer]
+    poly = list(range(len(pts)))
+    hs = []
+    for h in holes:
+        h = np.asarray(h, float)
+        if poly_area(h) > 0:
+            h = h[::-1]
+        hs.append(h)
+    hs.sort(key=lambda h: -h[:, 0].max())
+    for h in hs:
+        base = len(pts)
+        pts += [tuple(p) for p in h]
+        hi = int(np.argmax(h[:, 0]))
+        hp = pts[base + hi]
+        # Bridge to the nearest outline vertex the hole point sees.
+        edges = [(poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))]
+        rest = []
+        for h2 in hs:
+            if h2 is h:
+                continue
+            rest += [(tuple(h2[i]), tuple(h2[(i + 1) % len(h2)])) for i in range(len(h2))]
+        hedges = [(tuple(h[i]), tuple(h[(i + 1) % len(h)])) for i in range(len(h))]
+        order = sorted(range(len(poly)), key=lambda i: (pts[poly[i]][0] - hp[0]) ** 2 + (pts[poly[i]][1] - hp[1]) ** 2)
+        k = order[0]
+        for i in order:
+            q = pts[poly[i]]
+            ok = True
+            for a, b in edges:
+                if _seg_hit(hp, q, pts[a], pts[b]):
+                    ok = False
+                    break
+            if ok:
+                for a, b in rest + hedges:
+                    if _seg_hit(hp, q, a, b):
+                        ok = False
+                        break
+            if ok:
+                k = i
+                break
+        ring = [base + (hi + j) % len(h) for j in range(len(h) + 1)]
+        poly = poly[:k + 1] + ring + [poly[k]] + poly[k + 1:]
+    P = np.array(pts)
+    tris = []
+    idx = list(poly)
+    guard = 0
+    while len(idx) > 3 and guard < 20000:
+        guard += 1
+        n = len(idx)
+        clipped = False
+        for i in range(n):
+            a, b, c = idx[(i - 1) % n], idx[i], idx[(i + 1) % n]
+            pa, pb, pc = P[a], P[b], P[c]
+            cr = _cross2(pa, pb, pc)
+            if cr <= 1e-14:
+                continue
+            inside = False
+            for j in idx:
+                if j in (a, b, c):
+                    continue
+                q = P[j]
+                if (abs(q[0] - pa[0]) < 1e-12 and abs(q[1] - pa[1]) < 1e-12) or \
+                   (abs(q[0] - pb[0]) < 1e-12 and abs(q[1] - pb[1]) < 1e-12) or \
+                   (abs(q[0] - pc[0]) < 1e-12 and abs(q[1] - pc[1]) < 1e-12):
+                    continue
+                if _cross2(pa, pb, q) >= -1e-14 and _cross2(pb, pc, q) >= -1e-14 and _cross2(pc, pa, q) >= -1e-14:
+                    inside = True
+                    break
+            if inside:
+                continue
+            tris.append((a, b, c))
+            del idx[i]
+            clipped = True
+            break
+        if not clipped:
+            # Degenerate remainder (collinear points): drop the flattest vertex.
+            areas = [abs(_cross2(P[idx[(i - 1) % n]], P[idx[i]], P[idx[(i + 1) % n]])) for i in range(n)]
+            del idx[int(np.argmin(areas))]
+    if len(idx) == 3 and _cross2(P[idx[0]], P[idx[1]], P[idx[2]]) > 0:
+        tris.append(tuple(idx))
+    return P, np.array(tris, int).reshape(-1, 3)
+
+
+def segments_cross(A, B, T, chunk=48):
+    """For segments A->B (N, 3): whether each crosses one of the triangles T (M, 3, 3) between its
+    end points."""
+    d = B - A
+    hit = np.zeros(len(A), bool)
+    for k0 in range(0, len(T), chunk):
+        Tk = T[k0:k0 + chunk]
+        e1, e2 = Tk[:, 1] - Tk[:, 0], Tk[:, 2] - Tk[:, 0]
+        pp = np.cross(d[:, None], e2[None])
+        det = (e1[None] * pp).sum(-1)
+        ok = np.abs(det) > 1e-14
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        sv = A[:, None] - Tk[None, :, 0]
+        u = (sv * pp).sum(-1) * inv
+        q = np.cross(sv, e1[None])
+        v = (d[:, None] * q).sum(-1) * inv
+        tt = (e2[None] * q).sum(-1) * inv
+        hit |= (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (tt > 1e-6) & (tt < 1 - 1e-6)).any(1)
+    return hit
+
+
+def pull_in(G, anchors, T, iters=30, step=0.88):
+    """Grid of points G (nu, nv, 3): while an edge of the grid (rows, columns, diagonals) crosses
+    the body, its end points move towards their anchors (concave corners of the low-poly bodies:
+    each point can be inside while an edge between two of them cuts a corner). Returns the number
+    of moves."""
+    nu, nv = G.shape[:2]
+    idx = np.arange(nu * nv).reshape(nu, nv)
+    pairs = [np.stack([idx[:-1, :].ravel(), idx[1:, :].ravel()], -1),
+             np.stack([idx[:, :-1].ravel(), idx[:, 1:].ravel()], -1),
+             np.stack([idx[:-1, :-1].ravel(), idx[1:, 1:].ravel()], -1),
+             np.stack([idx[1:, :-1].ravel(), idx[:-1, 1:].ravel()], -1)]
+    E = np.concatenate([p for p in pairs if len(p)])
+    flat = G.reshape(-1, 3)
+    anc = np.broadcast_to(anchors, G.shape).reshape(-1, 3)
+    moved = 0
+    for _ in range(iters):
+        bad = segments_cross(flat[E[:, 0]], flat[E[:, 1]], T)
+        if not bad.any():
+            break
+        pts = np.unique(E[bad].ravel())
+        flat[pts] = anc[pts] + (flat[pts] - anc[pts]) * step
+        moved += len(pts)
+    G[:] = flat.reshape(G.shape)
+    return moved
+
+
+# ---- textures ---------------------------------------------------------------------------------
+
+def bicubic(img, X, Y):
+    """img (H, W, C) float sampled at picture coordinates X, Y (arrays), cubic, edges clamped."""
+    out = np.stack([ndimage.map_coordinates(img[..., c], [Y - 0.5, X - 0.5], order=3, mode="nearest")
+                    for c in range(img.shape[2])], -1)
+    return out
+
+
+def clean_dial(rgb, mask, cx, cy, r, res=256, hd=None):
+    """The picture's dial face as a square texture: the ellipse (r, r / 1.2) around (cx, cy) maps
+    to the inscribed circle. Upscaled cleanly: the face colour behind, the markings (numbers,
+    ticks, red zones) as crisp antialiased shapes in their own colours; alpha = the markings (the
+    night glow overlay draws them again, tinted). hd: an optional upscaled crop (Upscayl x4 of
+    dial_input(), the GPU turn) used instead of the cubic upscale."""
+    src = rgb.astype(float)
+    u = (np.arange(res) + 0.5) / res * 2.0 - 1.0
+    U, V = np.meshgrid(u, u)
+    ext = 1.0
+    X = cx + U * r * ext
+    Y = cy + V * r * ext / ASPECT_Y
+    if hd is not None:
+        img, (hx0, hy0, scale) = hd
+        col = bicubic(np.asarray(img, float), (X - hx0) * scale, (Y - hy0) * scale)
+    else:
+        col = bicubic(src, X, Y)
+    col = np.clip(col, 0, 255)
+    # Face colour: the darker half of the face's texels; markings: whatever stands out from it
+    # (distance in colour: white numbers, red zones, the PRESSURE gauge's coloured arc).
+    yy, xx = np.mgrid[0:rgb.shape[0], 0:rgb.shape[1]]
+    inside = (((xx + 0.5 - cx) / r) ** 2 + ((yy + 0.5 - cy) * ASPECT_Y / r) ** 2 < 0.92) & mask
+    flum = (src @ np.array([0.3, 0.59, 0.11]))[inside]
+    face_c = np.median(src[inside][flum <= np.percentile(flum, 50)], 0)
+    fdist = np.linalg.norm(src[inside] - face_c[None], axis=1)
+    mark_d = float(np.percentile(fdist, 99))
+    dist = np.linalg.norm(col - face_c[None, None], axis=-1)
+    w = np.clip(dist / max(mark_d, 40.0), 0.0, 1.0)
+    # Sharpen the marking coverage: the cubic upscale blurs edges over ~2 texels.
+    k = smoothstep(0.22, 0.55, w)
+    # Marking colour: chroma of the texel, brought to full marking brightness.
+    sat = col - face_c[None, None]
+    mc = face_c[None, None] + sat / np.maximum(w[..., None], 0.15)
+    mc = np.clip(mc, 0, 255)
+    out = face_c[None, None] * (1 - k[..., None]) + mc * k[..., None]
+    rr = np.hypot(U, V)
+    out[rr > 1.0] = face_c
+    a = np.where((k > 0.5) & (rr < 0.995), 255, 0).astype(np.uint8)
+    rgba = np.dstack([np.clip(np.round(out), 0, 255).astype(np.uint8), a])
+    return rgba, face_c
+
+
+def dial_input(rgb, cx, cy, r, pad=1.12):
+    """Crop of a dial for an external x4 upscale (Upscayl, GPU turn): returns the image and
+    (x0, y0) of its top-left in picture pixels."""
+    x0 = int(math.floor(cx - r * pad))
+    x1 = int(math.ceil(cx + r * pad))
+    y0 = int(math.floor(cy - r * pad / ASPECT_Y))
+    y1 = int(math.ceil(cy + r * pad / ASPECT_Y))
+    return rgb[max(0, y0):y1, max(0, x0):x1], (max(0, x0), max(0, y0))
+
+
+def write_dial_inputs(c3, extract, track, out_dir):
+    """Dial crops (x1, nearest) for the external x4 upscale of the GPU turn, and index.json with
+    their placement; Upscayl's outputs (same file names, x4) go to another folder that
+    load_dial_hd() reads (cockpit3d.py --dial-hd DIR)."""
+    import json
+    import os
+    os.makedirs(out_dir, exist_ok=True)
+    pal = c3.load_palette(os.path.join(extract, track + "H", track + ".COL"))
+    index = {}
+    for model, spec in sorted(DASH.items()):
+        idx, mask = c3.read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
+        rgb = pal[idx].astype(np.uint8)
+        for d in spec.get("dials", []):
+            img, (x0, y0) = dial_input(rgb, d["c"][0], d["c"][1], d["r"])
+            name = "dial_%02d_%s.png" % (model, d["name"])
+            # rows doubled -> 1.2 aspect is restored later; keep the picture's own pixels here
+            Image.fromarray(img).save(os.path.join(out_dir, name))
+            index[name] = dict(model=model, dial=d["name"], x0=x0, y0=y0)
+    with open(os.path.join(out_dir, "index.json"), "w") as f:
+        json.dump(index, f, indent=1)
+    return index
+
+
+def load_dial_hd(hd_dir, inputs_dir=None):
+    """Upscaled dial crops: {(model, dial): (image, (x0, y0, scale))}. The index comes from the
+    inputs folder (default: hd_dir/../dial_inputs or hd_dir itself)."""
+    import json
+    import os
+    for d in ([inputs_dir] if inputs_dir else []) + [hd_dir, os.path.join(os.path.dirname(hd_dir.rstrip("\\/")), "dial_inputs")]:
+        if d and os.path.exists(os.path.join(d, "index.json")):
+            index = json.load(open(os.path.join(d, "index.json")))
+            src_dir = d
+            break
+    else:
+        print("dial HD: no index.json next to %s" % hd_dir)
+        return {}
+    out = {}
+    for name, e in index.items():
+        p = os.path.join(hd_dir, name)
+        if not os.path.exists(p):
+            continue
+        hd = np.array(Image.open(p).convert("RGB")).astype(float)
+        src = Image.open(os.path.join(src_dir, name))
+        scale = hd.shape[1] / src.size[0]
+        out[(e["model"], e["dial"])] = (hd, (e["x0"], e["y0"], scale))
+    print("dial HD: %d upscaled dials from %s" % (len(out), hd_dir))
+    return out
+
+
+def crop_texture(rgb, mask, box, w, h, fill=None):
+    """Picture rectangle (X0, Y0, X1, Y1) resampled to w x h texels (rows stretched by 1.2)."""
+    X0, Y0, X1, Y1 = box
+    xs = X0 + (np.arange(w) + 0.5) / w * (X1 - X0)
+    ys = Y0 + (np.arange(h) + 0.5) / h * (Y1 - Y0)
+    Xg, Yg = np.meshgrid(xs, ys)
+    src = rgb.astype(float)
+    if fill is not None:
+        src = src.copy()
+        src[~mask] = fill
+    col = bicubic(src, Xg, Yg)
+    return np.dstack([np.clip(np.round(col), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])
+
+
+def grain_texture(rgb, mask, boxes, size=128, seed=0):
+    """Detail texture for a material (leather grain, plastic speckle, wood): the picture's texels
+    in the given boxes with their slow shading removed (divided by a blur), mirrored into a
+    size x size tile; mean ~200 so that the vertex colour (baked light x material / 0.78) can
+    scale it (pattern bit 14)."""
+    patches = []
+    for X0, Y0, X1, Y1 in boxes:
+        p = rgb[Y0:Y1, X0:X1].astype(float)
+        m = mask[Y0:Y1, X0:X1]
+        if p.size == 0 or m.mean() < 0.9:
+            continue
+        lum = p @ np.array([0.3, 0.59, 0.11])
+        slow = ndimage.gaussian_filter(lum, 4.0)
+        patches.append((lum / np.maximum(slow, 1.0), p / np.maximum(p.mean((0, 1)), 1.0)))
+    if not patches:
+        t = np.full((size, size), 1.0)
+    else:
+        rng = np.random.default_rng(seed)
+        t = np.zeros((size, size))
+        n = np.zeros((size, size))
+        for k in range(12):
+            d, _ = patches[k % len(patches)]
+            ph, pw = d.shape
+            ry = int(rng.integers(0, size))
+            rx = int(rng.integers(0, size))
+            tile = np.tile(np.concatenate([d, d[:, ::-1]], 1), (size // ph + 2, size // (2 * pw) + 2))
+            tile = np.concatenate([tile, tile[::-1]], 0)
+            t += np.roll(np.roll(tile[:size, :size], ry, 0), rx, 1)
+            n += 1
+        t /= n
+    t = 1.0 + (t - t.mean()) * 1.4
+    g = np.clip(200.0 * t, 120, 255)
+    img = np.dstack([g, g, g, np.full_like(g, 255)]).astype(np.uint8)
+    return img
+
+
+def wood_texture(rgb, mask, boxes, size=256):
+    """Burl walnut from the picture's wood texels: the dial-free patches mirrored (book-matched)
+    into a size x size tile, slow shading removed; colour kept (pattern bit 14 with a grey vertex
+    colour carries the baked light)."""
+    patches = []
+    for X0, Y0, X1, Y1 in boxes:
+        p = rgb[Y0:Y1, X0:X1].astype(float)
+        if p.size:
+            lum = p @ np.array([0.3, 0.59, 0.11])
+            slow = ndimage.gaussian_filter(lum, 6.0)
+            p = p * (lum.mean() / np.maximum(slow, 1.0))[..., None]
+            p = np.repeat(p, 2, 0)  # rows are 1.2 x taller; stretch the veneer back towards round
+            patches.append(p)
+    tile = np.zeros((size, size, 3))
+    y = 0
+    k = 0
+    while y < size:
+        p = patches[k % len(patches)]
+        x = 0
+        row_h = min(p.shape[0], size - y)
+        flip = False
+        while x < size:
+            q = p[:row_h, ::-1] if flip else p[:row_h]
+            w = min(q.shape[1], size - x)
+            tile[y:y + row_h, x:x + w] = q[:, :w]
+            x += w
+            flip = not flip
+        y += row_h
+        k += 1
+    tile = ndimage.zoom(tile, (1, 1, 1), order=1)
+    img = np.dstack([np.clip(tile, 0, 255), np.full((size, size), 255)]).astype(np.uint8)
+    return img
+
+
+# ---- materials --------------------------------------------------------------------------------
+
+class Mat:
+    """A surface: flat colour (baked light, optional sheen) or a texture (pattern 5 / 6, with bit 14
+    the vertex colour carries the baked light)."""
+
+    def __init__(self, colour, gloss=0.0, tex=None, shade=True, alpha=False):
+        self.colour = np.asarray(colour, float)
+        self.gloss = gloss
+        self.tex = tex       # (tb, ts) or None
+        self.shade = shade   # textured: vertex colour multiplies the texel (pattern bit 14)
+        self.alpha = alpha
+
+    def pattern(self):
+        if self.tex is None:
+            return PATTERN_FLAT
+        return (PATTERN_ALPHA if self.alpha else PATTERN_ATLAS) | (PATTERN_SHADE if self.shade else 0)
+
+
+BAKE_GAIN = 1.0  # occlusion factor of dash vertices (cockpit3d.bake: dash curve, bake flag 2)
+
+
+def fit_colour(c, k=0.76):
+    """Material colour whose baked look (x k) matches a picture colour; hue kept below 255."""
+    c = np.asarray(c, float) / k
+    m = c.max()
+    return c * (255.0 / m) if m > 255.0 else c
+
+
+# ---- the kit ----------------------------------------------------------------------------------
+
+class DashKit:
+    def __init__(self, ck, spec):
+        self.c3 = sys.modules[type(ck).__module__]
+        c3 = self.c3
+        self.ck, self.spec = ck, spec
+        self.car, self.art = ck.car, ck.art
+        self.E = np.asarray(ck.E, float)
+        self.right, self.up, self.fwd = [np.asarray(v, float) for v in ck.basis()]
+        self.ty = math.tan(math.radians(c3.REF_VFOV) / 2)
+        self.tx = self.ty * 4.0 / 3.0
+        self.T = ck.car.T
+        self.mesh = c3.Mesh()
+        self.glow = c3.Mesh()
+        self.cover = c3.Mesh()
+        self.lamps = []         # (name, function, argument, emission, Mesh)
+        self.place_T = []       # (M, 3, 3) arrays: surfaces details are placed on
+        self.dials = {}         # name -> dict(centre, normal, up, right, radius)
+        self.info = {}
+        self.single = abs(self.E[0]) < 0.05
+        self.setup_materials()
+
+    # -- projection --------------------------------------------------------------------------------
+    def plane(self, X, Y, D):
+        """Picture position -> coordinates (metres) on the plane perpendicular to the view axis at
+        depth D: (right, up)."""
+        X = np.asarray(X, float)
+        Y = np.asarray(Y, float)
+        return np.stack([(X / 320.0 - 1.0) * self.tx * D, (1.0 - Y / 200.0) * self.ty * D], -1)
+
+    def sight(self, p2, D0, D):
+        """Point on the sight line through plane point p2 (coordinates at depth D0) at depth D."""
+        p2 = np.asarray(p2, float)
+        d = self.fwd + (p2[..., 0:1] * self.right + p2[..., 1:2] * self.up) / D0
+        return self.E + d * np.asarray(D, float)[..., None] if np.ndim(D) else self.E + d * D
+
+    def at(self, X, Y, D):
+        return self.sight(self.plane(X, Y, 1.0), 1.0, D)
+
+    def to_pic(self, P):
+        a = self.ck.to_art(P)
+        return a[..., 0], a[..., 1], a[..., 2]
+
+    def px(self, D):
+        """Metres per picture column at depth D."""
+        return D * self.tx / 320.0
+
+    # -- body clearance ---------------------------------------------------------------------------
+    def clip_towards(self, A, P, margin=0.03):
+        """Moves P (N, 3) towards anchors A (N, 3) until the segment stays margin clear of the body."""
+        A = np.atleast_2d(np.asarray(A, float))
+        P = np.atleast_2d(np.asarray(P, float)).copy()
+        A = np.broadcast_to(A, P.shape)
+        d = P - A
+        L = np.linalg.norm(d, axis=1)
+        ok = L > 1e-6
+        if not ok.any():
+            return P
+        t, _ = self.c3.ray_tris(A[ok], d[ok] / L[ok, None], self.T)
+        lim = np.maximum(t - margin, 0.0)
+        s = np.minimum(L[ok], lim) / L[ok]
+        P[ok] = A[ok] + d[ok] * s[:, None]
+        return P
+
+    # -- materials --------------------------------------------------------------------------------
+    def pick(self, boxes, default=(40, 40, 44)):
+        art = self.art
+        px = []
+        for X0, Y0, X1, Y1 in boxes:
+            blk = art.rgb[Y0:Y1, X0:X1][art.mask[Y0:Y1, X0:X1]]
+            if len(blk):
+                px.append(blk)
+        if not px:
+            return np.asarray(default, float)
+        return np.median(np.concatenate(px), 0).astype(float)
+
+    def tex(self, img):
+        return self.ck.atlas.add(img)
+
+    def setup_materials(self):
+        """Materials in picture terms: each has the colour it shows in the picture (sampled from
+        the given boxes or set in the layout's `colours`, picture colour and gloss), turned into a
+        vertex colour whose baked look matches it; grain textures (pattern bit 14) from the
+        picture's own texels where the layout names boxes for them."""
+        sp, art = self.spec, self.art
+        plastic = self.pick(sp.get("plastic_boxes", []), self.ck.trim) * sp.get("plastic_gain", 1.0)
+        pc = {  # picture colour, gloss
+            "plastic": (plastic, sp.get("plastic_gloss", 0.35)),
+            "dark": (plastic * 0.62, 0.25),
+            "black": (np.array([11.0, 11.0, 12.0]), 0.3),
+            "panel": (self.pick(sp.get("panel_boxes", []), (14, 14, 16)) * 0.9, 0.4),
+            "rim": (self.pick(sp.get("rim_boxes", []), plastic * 2.0), 0.9),
+            "chrome": (np.array([150.0, 152.0, 156.0]), 1.0),
+            "silver": (np.array([110.0, 111.0, 115.0]), 0.8),
+            "bolt": (np.array([86.0, 88.0, 90.0]), 0.6),
+            "rubber": (np.array([7.0, 7.0, 8.0]), 0.05),
+            "slat": (plastic * 0.75, 0.2),
+            "seam": (np.array([6.0, 6.0, 7.0]), 0.0),
+            "lightgrey": (np.array([93.0, 93.0, 95.0]), 0.5),
+        }
+        if sp.get("leather_boxes"):
+            pc["leather"] = (self.pick(sp["leather_boxes"]) * sp.get("leather_gain", 1.0), 0.18)
+        for name, c in sp.get("colours", {}).items():
+            pc[name] = (np.asarray(c[0], float), c[1] if len(c) > 1 else 0.2)
+        grains = dict(sp.get("grains", {}))
+        if sp.get("plastic_grain"):
+            grains["plastic"] = sp["plastic_grain"]
+        if sp.get("leather_boxes"):
+            grains.setdefault("leather", sp["leather_boxes"])
+        M = {}
+        for name, (c, g) in pc.items():
+            if name in grains:
+                img = grain_texture(art.rgb, art.mask, grains[name], 128, seed=len(M))
+                M[name] = Mat(fit_colour(c, 0.76 * 0.78), gloss=g, tex=self.tex(img))
+            else:
+                M[name] = Mat(fit_colour(c), gloss=g)
+        if "leather" not in M:
+            M["leather"] = M["plastic"]
+        if sp.get("wood_boxes"):
+            w = wood_texture(art.rgb, art.mask, sp["wood_boxes"], 256)
+            M["wood"] = Mat((255, 255, 255), gloss=0.55, tex=self.tex(w))
+        self.M = M
+
+    # -- vertices ---------------------------------------------------------------------------------
+    def V(self, m, p, n, mat, uv=(0.0, 0.0), ao=1.0, colour=None, lay=0):
+        mat = self.M[mat] if isinstance(mat, str) else mat
+        c = mat.colour if colour is None else colour
+        pat = mat.pattern() | layer(lay)
+        tb, ts = mat.tex if mat.tex is not None else (0, 0)
+        bake = 2 if (mat.tex is None or mat.shade) else False  # 2: the dash bake curve (cockpit3d.bake)
+        return m.vert(p, n, c, uv=uv, pat=pat, tb=tb, ts=ts, bake=bake, gloss=mat.gloss, ao=ao * BAKE_GAIN)
+
+    def grid(self, m, P, mat, out, uv=None, ao=None, closed=False, normals=None, colour=None, lay=0, both=False):
+        """Quads over a grid of points P (nu, nv, 3); smooth normals from the grid, oriented
+        towards `out` (a vector, an (nu, nv, 3) array or a callable of the point)."""
+        P = np.asarray(P, float)
+        nu, nv = P.shape[:2]
+        if normals is None:
+            if closed:
+                du = np.roll(P, -1, 0) - np.roll(P, 1, 0)
+            else:
+                du = np.zeros_like(P)
+                du[1:-1] = P[2:] - P[:-2]
+                du[0] = P[1] - P[0]
+                du[-1] = P[-1] - P[-2]
+            dv = np.zeros_like(P)
+            dv[:, 1:-1] = P[:, 2:] - P[:, :-2]
+            dv[:, 0] = P[:, 1] - P[:, 0]
+            dv[:, -1] = P[:, -1] - P[:, -2]
+            N = np.cross(du, dv)
+            bad = np.linalg.norm(N, axis=-1) < 1e-12
+            if bad.any():
+                N2 = np.cross(du + 1e-9, dv + np.array([0, 1e-9, 0]))
+                N[bad] = N2[bad]
+            N = nrm(N)
+        else:
+            N = nrm(np.broadcast_to(normals, P.shape))
+        if callable(out):
+            O = np.array([[out(P[i, j]) for j in range(nv)] for i in range(nu)])
+        else:
+            O = np.broadcast_to(np.asarray(out, float), P.shape)
+        flip = (N * O).sum(-1) < 0
+        N = np.where(flip[..., None], -N, N)
+        ids = np.zeros((nu, nv), int)
+        for i in range(nu):
+            for j in range(nv):
+                ids[i, j] = self.V(m, P[i, j], N[i, j], mat, uv=(0, 0) if uv is None else tuple(uv[i, j]),
+                                   ao=1.0 if ao is None else float(np.broadcast_to(ao, (nu, nv))[i, j]),
+                                   colour=None if colour is None else np.broadcast_to(colour, (nu, nv, 3))[i, j], lay=lay)
+        for i in range(nu if closed else nu - 1):
+            i2 = (i + 1) % nu
+            for j in range(nv - 1):
+                a, b, c, d = ids[i, j], ids[i2, j], ids[i2, j + 1], ids[i, j + 1]
+                o = N[i, j] + N[i2, j] + N[i2, j + 1] + N[i, j + 1]
+                if np.linalg.norm(P[i, j] - P[i2, j]) < 1e-9 and np.linalg.norm(P[i, j + 1] - P[i2, j + 1]) < 1e-9:
+                    continue
+                m.quad(a, b, c, d, o)
+                if both:
+                    m.quad(a, d, c, b, -o)
+        return ids, N
+
+    def fan(self, m, pts3, n, mat, uv=None, lay=0, colour=None):
+        """Planar polygon (K, 3) facing n, triangulated in its plane."""
+        n = nrm(n)
+        u = nrm(np.cross(n, [0.0, 1.0, 0.0]) if abs(n[1]) < 0.9 else np.cross(n, [1.0, 0.0, 0.0]))
+        v = np.cross(n, u)
+        q = np.stack([(pts3 - pts3[0]) @ u, (pts3 - pts3[0]) @ v], -1)
+        if poly_area(q) < 0:
+            q, pts3 = q[::-1], pts3[::-1]
+            uv = None if uv is None else list(uv)[::-1]
+        P2, tris = earcut(q)
+        ids = []
+        for k in range(len(P2)):
+            # no holes: earcut keeps the (counter-clockwise) input points in order
+            ids.append(self.V(m, pts3[k], n, mat, uv=(0, 0) if uv is None else uv[k], lay=lay, colour=colour))
+        for a, b, c in tris:
+            m.tri(ids[a], ids[b], ids[c], n)
+
+    def register(self, P_tris):
+        if len(P_tris):
+            self.place_T.append(np.asarray(P_tris, float).reshape(-1, 3, 3))
+
+    def mesh_tris(self, m, start_tri=0):
+        P = np.array(m.P)
+        T = np.array(m.T[start_tri:], int)
+        return P[T] if len(T) else np.zeros((0, 3, 3))
+
+    def place(self, X, Y):
+        """Point and normal (towards the driver) of the first registered surface on the sight line
+        through picture position (X, Y)."""
+        if not self.place_T:
+            return None, None
+        T = np.concatenate(self.place_T)
+        d = nrm(self.at(X, Y, 1.0) - self.E)
+        t, k = self.c3.ray_tris(self.E[None], d[None], T)
+        if not np.isfinite(t[0]):
+            return None, None
+        p = self.E + d * t[0]
+        tri = T[k[0]]
+        n = nrm(np.cross(tri[1] - tri[0], tri[2] - tri[0]))
+        if n @ (self.E - p) < 0:
+            n = -n
+        return p, n
+
+    def frame_at(self, p, n):
+        """Local frame on a surface: right (driver's right), up, normal (towards the driver)."""
+        up = nrm(self.up - n * (self.up @ n))
+        right = nrm(np.cross(up, n))
+        if right @ self.right < 0:
+            right = -right
+        return right, up, n
+
+    # -- dash body --------------------------------------------------------------------------------
+    def lip_observations(self):
+        sp, art = self.spec, self.art
+        D0 = sp.get("lip_depth", 0.72)
+        skip = sp.get("lip_skip", [])
+        obs = []
+        for X in range(0, 641, 4):
+            if any(a <= X <= b for a, b in skip):
+                continue
+            xc = min(max(X, 0), 639)
+            Y = float(art.top[max(0, xc - 2):xc + 3].min()) + 0.5 + sp.get("lip_row_offset", 0.0)
+            if Y >= 395:
+                continue
+            wrap = sp.get("wrap", 0.0) * max(0.0, (sp.get("wrap_from", 120) - X) / sp.get("wrap_from", 120)) ** 2
+            obs.append(self.at(X, Y, D0 - wrap))
+        return np.array(obs)
+
+    def build_dash_body(self):
+        sp, E, c3 = self.spec, self.E, self.c3
+        m = self.mesh
+        start_tris = len(m.T)
+        obs = self.lip_observations()
+        ax_o = np.abs(obs[:, 0])
+        sig = sp.get("lip_sigma", 0.035)
+
+        def lip(ax):
+            w = np.exp(-0.5 * ((ax_o - ax) / sig) ** 2) + 1e-12
+            # far from any observation: the nearest observations dominate (hold)
+            if w.sum() < 1e-6:
+                k = int(np.argmin(np.abs(ax_o - ax)))
+                return obs[k, 1], obs[k, 2]
+            return float((obs[:, 1] * w).sum() / w.sum()), float((obs[:, 2] * w).sum() / w.sum())
+
+        # Cabin width at the dash: the narrowest of several probes (the low-poly bodies have
+        # openings: a single ray can leave through a gap).
+        zp = float(np.median(obs[:, 2]))
+        yp = float(np.median(obs[:, 1]))
+        o, d = [], []
+        for dy in (-0.05, -0.12, -0.2, -0.3):
+            for dz in (-0.05, 0.05, 0.15):
+                o += [[0.0, yp + dy, zp + dz]] * 2
+                d += [[1.0, 0, 0], [-1.0, 0, 0]]
+        t, _ = c3.ray_tris(np.array(o), np.array(d), self.T)
+        t = np.minimum(t, 1.4).reshape(-1, 2)
+        WL, WR = float(np.percentile(t[:, 0], 25)) - 0.03, float(np.percentile(t[:, 1], 25)) - 0.03
+        if "half_width" in sp:  # the single seater's tub: narrower than the body around it
+            WL, WR = min(WL, sp["half_width"]), min(WR, sp["half_width"])
+        self.info["dash_width"] = [round(float(WL), 3), round(float(WR), 3)]
+        n_st = sp.get("stations", 44)
+        xs = np.linspace(WL, -WR, n_st)
+        drop = sp.get("drop", 0.52)
+        lean = sp.get("lean", 0.10)
+        bulge = sp.get("bulge", 0.015)
+        r_lip = sp.get("lip_radius", 0.022)
+        bands = sp.get("bands", [])
+        # Band boundaries as fractions of the facia (from the picture rows at the reference column).
+        band_t = []
+        for name, row, step in bands:
+            X = sp.get("band_ref_x", 40)
+            Pr = self.at(X, row, sp.get("lip_depth", 0.72))
+            yl, zl = lip(abs(Pr[0]))
+            # facia line from the lip down: find t where the sight line meets it
+            L = np.array([Pr[0], yl, zl])
+            B = np.array([Pr[0], E[1] - drop, zl + lean])
+            d = nrm(Pr - E)
+            # intersect the sight line with the line L-B in the vertical plane through x = Pr.x
+            best, bt = 1e9, 0.5
+            for tt in np.linspace(0, 1, 401):
+                q = L + (B - L) * tt
+                qq = E + d * ((q[0] - E[0]) / d[0] if abs(d[0]) > 1e-6 else np.linalg.norm(q - E))
+                pp = E + d * np.linalg.norm(q - E)
+                dist = np.linalg.norm(np.cross(q - E, d))
+                if dist < best:
+                    best, bt = dist, tt
+            band_t.append((name, bt, step))
+        self.info["band_t"] = [(n, round(t, 3)) for n, t, s in band_t]
+        self.band_t = band_t
+        n_f = sp.get("facia_rows", 12)
+        profiles = []   # per station: list of segments (material, (k, 3) points, step flags)
+        tops = []
+        for x in xs:
+            ax = abs(x)
+            yl, zl = lip(ax)
+            L = np.array([x, yl, zl])
+            B = np.array([x, E[1] - drop, zl + lean])
+            dvec = B - L
+            nf = nrm(np.array([0.0, dvec[2], -dvec[1]]))
+            if nf[2] < 0:
+                nf = -nf
+            fdir = nrm(dvec)
+            # Dash top: forward from the lip, kept on the lip's picture row (a little below): seen
+            # edge-on from the eye, so the picture's silhouette stays the lip; a surface from
+            # anywhere else.
+            upv, fv = self.up, self.fwd
+            rL = float((L - E) @ upv) / float((L - E) @ fv) - math.tan(math.radians(2.0))
+
+            def topq(u, x=x, zl=zl, rL=rL):
+                z = zl - u
+                dz = z - E[2]
+                yy = E[1] + dz * (rL * fv[2] - upv[2]) / (upv[1] - rL * fv[1])
+                return np.array([x, yy, z])
+            far = topq(0.9)
+            far = self.clip_towards(L + np.array([0, -0.005, -0.01]), far[None], 0.06)[0]
+            U = max(0.05, zl - far[2])
+            us = np.linspace(U, r_lip, 6)
+            top_pts = [topq(u) for u in us]
+            # curl down at the windscreen base (defroster lip)
+            curl = top_pts[0] + np.array([0.0, -0.035, 0.012])
+            top_pts = [curl] + top_pts
+            tdir = nrm(topq(0.0) - topq(r_lip))  # backwards along the top (towards the lip)
+            # Lip fillet: quadratic Bezier from the top to the facia.
+            a0 = L - tdir * r_lip
+            a1 = L + fdir * r_lip
+            fil = [(1 - t) ** 2 * a0 + 2 * (1 - t) * t * L + t * t * a1 for t in np.linspace(0, 1, 5)[1:-1]]
+            segs = []
+            pts = top_pts + fil
+            tvals = list(np.linspace(0.0, 1.0, n_f))
+            cuts = sorted(set([bt for _, bt, _ in band_t]))
+            for bt in cuts:
+                tvals += [bt]
+            tvals = sorted(set([round(v, 5) for v in tvals]))
+            r_f = r_lip / max(np.linalg.norm(dvec), 1e-6)
+
+            rec = self.recess_at(x)
+
+            def facia(t, rec=rec):
+                t = max(t, r_f)
+                # behind the instrument cluster the facia steps back (the cluster's tubes need room)
+                return L + dvec * t + nf * (bulge * math.sin(math.pi * t) - rec * smoothstep(0.02, 0.12, t))
+
+            cur_mat, cur_pts = "plastic", pts
+            band_i = -1
+            step_now = 0.0
+            for t in tvals:
+                # entering a band?
+                while band_i + 1 < len(band_t) and t >= band_t[band_i + 1][1] - 1e-9:
+                    band_i += 1
+                    name, bt, step = band_t[band_i]
+                    q = facia(bt) + nf * step_now
+                    cur_pts.append(q)
+                    segs.append((cur_mat, cur_pts))
+                    # seam: a dark groove between the materials, then the band proud by `step`
+                    segs.append(("seam", [q, facia(bt) + nf * (step * 0.3) + fdir * 0.002]))
+                    step_now = step
+                    cur_mat = name
+                    cur_pts = [facia(bt) + nf * step_now + fdir * 0.004]
+                    continue
+                cur_pts.append(facia(t) + nf * step_now)
+            # knee roll and underside
+            Bq = facia(1.0) + nf * step_now
+            cur_pts += [Bq + fdir * 0.02 - nf * 0.01, Bq + fdir * 0.03 - nf * 0.04]
+            segs.append((cur_mat, cur_pts))
+            under = [Bq + fdir * 0.03 - nf * 0.04, Bq + np.array([0.0, -0.04, -0.20]), Bq + np.array([0.0, -0.05, -0.40])]
+            segs.append(("dark", under))
+            profiles.append(segs)
+            tops.append(L)
+        # Keep everything inside the body: profile points pulled towards the station's lip.
+        for i, segs in enumerate(profiles):
+            L = tops[i]
+            anchor = L + np.array([0.0, -0.05, 0.08])
+            for k, (mat, pts) in enumerate(segs):
+                P = np.array(pts)
+                P = self.clip_towards(np.repeat(anchor[None], len(P), 0), P, 0.035)
+                segs[k] = (mat, list(P))
+        # And inside the side walls (doors, side glass): points past the wall at their height move
+        # in to 2.5 cm inside it.
+        for i, segs in enumerate(profiles):
+            for k, (mat, pts) in enumerate(segs):
+                P = np.array(pts)
+                sgn = 1.0 if xs[i] >= 0 else -1.0
+                o = P.copy()
+                o[:, 0] = 0.0
+                t, _ = c3.ray_tris(o, np.repeat(np.array([[sgn, 0.0, 0.0]]), len(P), 0), self.T)
+                lim = np.minimum(t, 1.4) - 0.025
+                P[:, 0] = sgn * np.minimum(np.abs(P[:, 0]), lim)
+                segs[k] = (mat, list(P))
+        # Edges between stations can still cut a concave corner of the body (windscreen base,
+        # A-pillar feet): pull such points towards their station's anchor.
+        counts = [len(pts) for mat, pts in profiles[0]]
+        G = np.array([np.concatenate([np.array(pts) for mat, pts in segs]) for segs in profiles])
+        anchors = np.array([tops[i] * np.array([0.0, 1.0, 1.0]) + np.array([np.sign(xs[i]) * max(abs(xs[i]) - 0.3, 0.0),
+                                                                               -0.05, 0.08]) for i in range(len(xs))])[:, None, :]
+        self.info["dash_points_pulled_in"] = pull_in(G, anchors, self.T)
+        for i, segs in enumerate(profiles):
+            o = 0
+            for k, (mat, pts) in enumerate(segs):
+                segs[k] = (mat, list(G[i, o:o + counts[k]]))
+                o += counts[k]
+        # Loft each segment across the stations (same segment structure everywhere).
+        nseg = len(profiles[0])
+        out_fn = lambda q: (self.E + np.array([0.0, -0.1, 0.0])) - q
+        for k in range(nseg):
+            mat = profiles[0][k][0]
+            P = np.array([profiles[i][k][1] for i in range(len(xs))])
+            # outward: towards the cabin (the eye) for the top / facia; down for the underside
+            if mat == "dark" and k == nseg - 1:
+                out = np.array([0.0, -1.0, 0.3])
+            else:
+                out = out_fn
+            uv = None
+            M = self.M[mat]
+            if M.tex is not None:
+                arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P[len(xs) // 2], axis=0), axis=1))])
+                uvs = np.zeros(P.shape[:2] + (2,))
+                uvs[..., 0] = np.clip(np.abs(P[..., 0]) / 1.25 * 255.0, 0, 255)
+                uvs[..., 1] = np.clip((arc[None, :] / 1.4) * 255.0 + 8, 0, 255)
+                uv = uvs
+            ao = None
+            self.grid(m, P, mat, out, uv=uv, ao=ao)
+        self.info["dash_body_loft_tris"] = len(m.T) - start_tris
+        # End caps at the doors.
+        for i, sgn in ((0, 1.0), (len(xs) - 1, -1.0)):
+            ring = []
+            for mat, pts in profiles[i]:
+                ring += list(pts)
+            # the facia's profile only (from the lip down): the long thin top would make chords
+            # that cut the body's corner at the A-pillar foot
+            ring = np.array(ring[7:])
+            # drop duplicates
+            keep = [0]
+            for j in range(1, len(ring)):
+                if np.linalg.norm(ring[j] - ring[keep[-1]]) > 1e-4:
+                    keep.append(j)
+            ring = ring[keep]
+            if len(ring) >= 3:
+                q = np.stack([ring[:, 2], ring[:, 1]], -1)
+                try:
+                    P2, tris = earcut(q)
+                except Exception:
+                    tris = []
+                n = np.array([sgn, 0.0, 0.0])
+                if len(tris):
+                    # chords of a concave profile can cut the body: those triangles are left out
+                    tr = ring[np.asarray(tris)]
+                    ok = ~segments_cross(np.concatenate([tr[:, 0], tr[:, 1], tr[:, 2]]),
+                                         np.concatenate([tr[:, 1], tr[:, 2], tr[:, 0]]), self.T).reshape(3, -1).any(0)
+                    tris = np.asarray(tris)[ok]
+                ids = [self.V(m, ring[j], n, "dark") for j in range(len(ring))]
+                for a, b, c in tris:
+                    m.tri(ids[a], ids[b], ids[c], n)
+        self.stations = xs
+        self.profiles = profiles
+        self.lip = lip
+        self.facia_frame = dict(drop=drop, lean=lean, bulge=bulge)
+        self.register(self.mesh_tris(m, start_tris))
+        self.info["dash_body_tris"] = len(m.T) - start_tris
+
+    def recess_at(self, x):
+        """How far the facia steps back behind the instrument cluster at model x (m)."""
+        cl = self.spec.get("cluster")
+        if not cl or cl.get("recess", 0.09) <= 0:
+            return 0.0
+        if not hasattr(self, "_cl_x"):
+            P = self.at(*np.array(cl["outline"], float).T, cl.get("depth", 0.62))
+            self._cl_x = (float(P[:, 0].min()), float(P[:, 0].max()))
+        x0, x1 = self._cl_x
+        m = cl.get("recess_margin", 0.03)
+        w = smoothstep(x0 + m * 0.3, x0 + m, x) * (1.0 - smoothstep(x1 - m, x1 - m * 0.3, x))
+        return float(w) * cl.get("recess", 0.09)
+
+    def facia_point(self, x, t):
+        """Point and normal on the (unbanded) facia at model x, fraction t from the lip."""
+        yl, zl = self.lip(abs(x))
+        E = self.E
+        L = np.array([x, yl, zl])
+        B = np.array([x, E[1] - self.facia_frame["drop"], zl + self.facia_frame["lean"]])
+        dvec = B - L
+        nf = nrm(np.array([0.0, dvec[2], -dvec[1]]))
+        if nf[2] < 0:
+            nf = -nf
+        p = L + dvec * t + nf * self.facia_frame["bulge"] * math.sin(math.pi * t)
+        return p, nf
+
+    # -- instrument cluster -----------------------------------------------------------------------
+    def build_cluster(self):
+        cl = self.spec.get("cluster")
+        if not cl:
+            return
+        m = self.mesh
+        start_tris = len(m.T)
+        D = cl.get("depth", 0.62)
+        rho = cl.get("rho", 0.012)
+        dp = cl.get("panel_depth", 0.06)
+        n = cl.get("samples", 64)
+        O = resample(self.plane(*np.array(cl["outline"], float).T, D), n)  # plane coords at D
+        # In-plane normals pointing away from the cluster's inside.
+        tang = np.gradient(O, axis=0)
+        nrm2 = nrm(np.stack([tang[:, 1], -tang[:, 0]], -1))
+        cen = self.plane(*np.array(cl.get("centre", (320, 330)), float), D)
+        if ((O - cen) * nrm2).sum(-1).mean() < 0:
+            nrm2 = -nrm2
+        # Hood profile (offset in the plane, depth behind the rim front), per outline point:
+        # inner wall back to the panel, rolled rim, outer shell back along the sight lines.
+        flare = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, len(cl.get("flare", [0.0]))), cl.get("flare", [0.0]))
+        back = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, len(cl.get("back", [0.12]))), cl.get("back", [0.12]))
+        prof = [(-rho, dp), (-rho, dp * 0.5), (-rho, rho * 1.2)]
+        for th in np.linspace(math.pi, 0.0, 9):
+            prof.append((rho * math.cos(th), rho * (1.0 - math.sin(th))))
+        rows = []
+        for i in range(n):
+            pr = list(prof)
+            pr.append((rho + flare[i] * 0.4, rho + back[i] * 0.35))
+            pr.append((rho + flare[i], back[i]))
+            rows.append([self.sight(O[i] + nrm2[i] * off, D, D + dep) for off, dep in pr])
+        P = np.array(rows)
+        # Clamp the outer shell inside the body (towards the rim).
+        for i in range(n):
+            P[i, -2:] = self.clip_towards(np.repeat(P[i, len(prof) - 1][None], 2, 0), P[i, -2:], 0.04)
+        nin = len(prof)
+        rim_mat = cl.get("rim", "rim")
+        shell_mat = cl.get("shell", "plastic")
+        # inner wall (panel material), rim, shell: three lofts sharing rows
+        out_in = lambda q: self.E - q
+        self.grid(m, P[:, 0:4], cl.get("wall", "panel"), self.cluster_inward(O, nrm2, D), ao=np.linspace(0.55, 0.9, 4)[None, :])
+        self.grid(m, P[:, 2:nin], rim_mat, self.cluster_outward(P[:, 2:nin], O, nrm2, D))
+        self.grid(m, P[:, nin - 1:], shell_mat, self.cluster_outward(P[:, nin - 1:], O, nrm2, D))
+        # End caps at the two feet.
+        for i, sgn in ((0, -1), (n - 1, 1)):
+            ring = P[i]
+            tng = nrm(P[min(i + 1, n - 1), 5] - P[max(i - 1, 0), 5]) * sgn
+            q = np.stack([(ring - ring[0]) @ nrm(np.cross(tng, self.up)), (ring - ring[0]) @ self.up], -1)
+            try:
+                P2, tris = earcut(q)
+                ids = [self.V(m, ring[j], tng, shell_mat) for j in range(len(ring))]
+                for a, b, c in tris:
+                    m.tri(ids[a], ids[b], ids[c], tng)
+            except Exception:
+                pass
+        # Panel: the inner wall's back edge, closed along the given closure, with dial holes.
+        Dp = D + dp
+        inner = O - nrm2 * rho
+        closure = cl.get("closure")
+        if closure:
+            cpts = self.plane(*np.array(closure, float).T, D)
+            poly = np.concatenate([inner, cpts])
+        else:
+            poly = inner
+        holes = []
+        dial_specs = self.spec.get("dials", [])
+        for dsp in dial_specs:
+            if dsp.get("in_panel", True):
+                c2 = self.plane(dsp["c"][0], dsp["c"][1], D)
+                R = (dsp["r"] + dsp.get("bezel", 3)) * self.tx / 320.0 * D
+                k = 40
+                holes.append(np.stack([c2[0] + R * np.cos(np.linspace(0, 2 * np.pi, k, endpoint=False)),
+                                       c2[1] + R * np.sin(np.linspace(0, 2 * np.pi, k, endpoint=False))], -1))
+        P2, tris = earcut(poly, holes)
+        pm = self.M[cl.get("panel", "panel")]
+        uvp = None
+        if cl.get("panel_tex"):
+            X0, Y0, X1, Y1 = cl["panel_tex"]
+            tw = 256
+            th = min(256, int(round(tw * (Y1 - Y0) * ASPECT_Y / (X1 - X0))))
+            img = crop_texture(self.art.rgb, self.art.mask, (X0, Y0, X1, Y1), tw, th)
+            pm = Mat((255, 255, 255), tex=self.tex(img), shade=False)
+            Xp = (P2[:, 0] / (self.tx * D) + 1.0) * 320.0
+            Yp = (1.0 - P2[:, 1] / (self.ty * D)) * 200.0
+            uvp = [(float(np.clip((x - X0) / (X1 - X0) * 255.0, 0, 255)), float(np.clip((y - Y0) / (Y1 - Y0) * 255.0, 0, 255)))
+                   for x, y in zip(Xp, Yp)]
+        elif pm.tex is not None:
+            lo, hi = P2.min(0), P2.max(0)
+            uvp = [(float((p[0] - lo[0]) / max(hi[0] - lo[0], 1e-6) * 255), float((hi[1] - p[1]) / max(hi[1] - lo[1], 1e-6) * 255))
+                   for p in P2]
+        ids = []
+        npanel = -self.fwd
+        for k, p in enumerate(P2):
+            w = self.sight(p, D, Dp)
+            ids.append(self.V(m, w, npanel, pm, uv=(0, 0) if uvp is None else uvp[k]))
+        pstart = len(m.T)
+        for a, b, c in tris:
+            m.tri(ids[a], ids[b], ids[c], npanel)
+        self.register(self.mesh_tris(m, pstart))
+        # Walls behind the closure (the panel's free edges run back into the dash).
+        if closure:
+            wd = cl.get("closure_wall", 0.10)
+            Cl = np.concatenate([inner[-1:], cpts, inner[:1]])
+            Wp = np.array([[self.sight(p, D, Dp), self.sight(p, D, Dp + wd)] for p in Cl])
+            self.grid(m, Wp, cl.get("wall", "panel"), lambda q: self.E - q)
+        self.cluster = dict(D=D, Dp=Dp, O=O, n=nrm2)
+        self.info["cluster_tris"] = len(m.T) - start_tris
+
+    def cluster_inward(self, O, n2, D):
+        cen = self.sight(O.mean(0), D, D)
+
+        def f(q):
+            return (cen - q) + (self.E - q) * 0.3
+        return f
+
+    def cluster_outward(self, P, O, n2, D):
+        cen = self.sight(O.mean(0), D, D + 0.05)
+
+        def f(q):
+            return (q - cen) + (self.E - q) * 0.6
+        return f
+
+    # -- dials ------------------------------------------------------------------------------------
+    def build_dials(self, dial_hd=None):
+        sp = self.spec
+        cl = getattr(self, "cluster", None)
+        art = self.art
+        for dsp in sp.get("dials", []):
+            name = dsp["name"]
+            gx, gy, r = dsp["c"][0], dsp["c"][1], dsp["r"]
+            if cl and dsp.get("in_panel", True):
+                D, Dp = cl["D"], cl["Dp"]
+                c2 = self.plane(gx, gy, D)
+                C = self.sight(c2, D, Dp)
+                scale = Dp / D
+                R = r * self.tx / 320.0 * D * scale
+                bw = dsp.get("bezel", 3) * self.tx / 320.0 * D * scale
+                n = -self.fwd
+                right, up = self.right, self.up
+            else:
+                p, nn = self.place(gx, gy)
+                if p is None:
+                    continue
+                right, up, n = self.frame_at(p, nn)
+                C = p + n * dsp.get("lift", 0.0)
+                Dz = (C - self.E) @ self.fwd
+                R = r * self.px(Dz)
+                bw = dsp.get("bezel", 3) * self.px(Dz)
+            fwd_in = -n
+            tube = dsp.get("tube", 0.03)
+            proud = dsp.get("proud", 0.006)
+            seg = dsp.get("segments", 48)
+            ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+            ca, sa = np.cos(ang), np.sin(ang)
+            radial = ca[:, None] * right[None] + sa[:, None] * up[None]
+            m = self.mesh
+            # Bezel ring (rounded): from the hole edge, proud, out to the panel.
+            bz = dsp.get("bezel_mat", "rim")
+            rp = [(R, 0.0015), (R + 0.15 * bw, -proud * 0.8), (R + 0.5 * bw, -proud), (R + 0.85 * bw, -proud * 0.7),
+                  (R + bw, 0.0005)]
+            Pz = np.array([[C + radial[i] * rr + fwd_in * dd for rr, dd in rp] for i in range(seg)])
+            # outward from the ring's core (a torus-like solid on the panel)
+            core = np.array([C + radial[i] * (R + bw * 0.5) + fwd_in * 0.002 for i in range(seg)])
+            self.grid(m, Pz, bz, Pz - core[:, None, :], closed=True)
+            # Tube wall: from the bezel back to the face.
+            tz = [0.0015, tube * 0.5, tube]
+            Pt = np.array([[C + radial[i] * R + fwd_in * dd for dd in tz] for i in range(seg)])
+            ao = np.array([[0.9, 0.7, 0.5]] * seg)
+            self.grid(m, Pt, dsp.get("tube_mat", "black"), lambda q, C=C: C - q + 0 * q, closed=True, ao=ao)
+            # Face: the picture's dial as texture.
+            res = dsp.get("res", 256)
+            hd = dial_hd.get((self.car.model, name)) if dial_hd else None
+            img, face_c = clean_dial(art.rgb, art.mask, gx, gy, r, res, hd)
+            tb, ts = self.tex(img)
+            face_mat = Mat((255, 255, 255), tex=(tb, ts), shade=False)
+            Fc = C + fwd_in * tube
+            ring = [Fc + radial[i] * R for i in range(seg)]
+            uv_r = [(128.0 + 127.5 * ca[i], 128.0 - 127.5 * sa[i]) for i in range(seg)]
+            # face, glow overlay (same texture's alpha, tinted vertex colour, pattern 6 | 14)
+            tint = np.asarray(sp.get("tint", (1.0, 0.8, 0.55)), float)
+            glow_mat = Mat(np.clip(tint * 255.0, 0, 255), tex=(tb, ts), shade=True, alpha=True)
+            for mesh, mat, lay in ((m, face_mat, 0), (self.glow, glow_mat, 2)):
+                c_id = self.V(mesh, Fc, n, mat, uv=(128.0, 128.0), lay=lay)
+                ids = [self.V(mesh, ring[i], n, mat, uv=uv_r[i], lay=lay) for i in range(seg)]
+                for i in range(seg):
+                    mesh.tri(c_id, ids[i], ids[(i + 1) % seg], n)
+            # Glass cover at the bezel's front.
+            gc = C - fwd_in * proud * 0.9
+            gr = R + bw * 0.45
+            c_id = self.cover.vert(gc, n, (255, 255, 255), bake=False)
+            ids = [self.cover.vert(gc + radial[i] * gr, n, (255, 255, 255), bake=False) for i in range(0, seg, 2)]
+            for i in range(len(ids)):
+                self.cover.tri(c_id, ids[i], ids[(i + 1) % len(ids)], n)
+            self.dials[name] = dict(centre=Fc, normal=n, up=up, right=right, radius=R, face=face_c)
+        self.info["dials"] = {k: dict(radius=round(float(v["radius"]), 4)) for k, v in self.dials.items()}
+
+    # -- details ----------------------------------------------------------------------------------
+    def local(self, X, Y, lift=0.0):
+        p, nn = self.place(X, Y)
+        if p is None:
+            return None
+        right, up, n = self.frame_at(p, nn)
+        Dz = (p - self.E) @ self.fwd
+        return dict(p=p + n * lift, right=right, up=up, n=n, s=self.px(Dz))
+
+    def box(self, m, c, ax, half, mat, ao=1.0, skip_back=True):
+        """Box with centre c, axes ax (3 rows: right, up, out), half extents."""
+        r, u, o = ax
+        hx, hy, hz = half
+        corners = {}
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                for sz in (-1, 1):
+                    corners[(sx, sy, sz)] = c + r * sx * hx + u * sy * hy + o * sz * hz
+        faces = [((1, 0, 0), [(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]),
+                 ((-1, 0, 0), [(-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)]),
+                 ((0, 1, 0), [(-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)]),
+                 ((0, -1, 0), [(-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)]),
+                 ((0, 0, 1), [(-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]),
+                 ((0, 0, -1), [(-1, -1, -1), (-1, 1, -1), (1, 1, -1), (1, -1, -1)])]
+        for (fx, fy, fz), cs in faces:
+            if skip_back and fz == -1:
+                continue
+            nn = r * fx + u * fy + o * fz
+            ids = [self.V(m, corners[k], nn, mat, ao=ao) for k in cs]
+            m.quad(ids[0], ids[1], ids[2], ids[3], nn)
+
+    def ring_frame(self, m, f, w, h, rad, fw, proud, mat, inner_mat, depth_in=0.004, seg=6, ellipse=False):
+        """A housing on a surface: rounded rectangle (or ellipse) w x h (m), frame width fw, front
+        `proud` off the surface, the inside floor `depth_in` off it. Returns the inner outline."""
+        def outline(ww, hh, rr):
+            if ellipse:
+                a = np.linspace(0, 2 * np.pi, 4 * seg, endpoint=False)
+                return np.stack([np.cos(a) * ww / 2, np.sin(a) * hh / 2], -1)
+            rr = min(rr, ww / 2 - 1e-4, hh / 2 - 1e-4)
+            pts = []
+            for cx, cy, a0 in ((ww / 2 - rr, hh / 2 - rr, 0), (-ww / 2 + rr, hh / 2 - rr, 90),
+                               (-ww / 2 + rr, -hh / 2 + rr, 180), (ww / 2 - rr, -hh / 2 + rr, 270)):
+                for a in np.linspace(a0, a0 + 90, seg):
+                    pts.append((cx + rr * math.cos(math.radians(a)), cy + rr * math.sin(math.radians(a))))
+            return np.array(pts)
+        o_out = outline(w, h, rad)
+        o_in = outline(w - 2 * fw, h - 2 * fw, max(rad - fw, 0.001))
+        r, u, n = f["right"], f["up"], f["n"]
+        p0 = f["p"]
+        W = lambda q, d: p0 + r * q[0] + u * q[1] + n * d
+        # outer side wall, front face (frame), inner wall, floor
+        rows = np.array([[W(q, -0.003), W(q, proud * 0.8), W(q * 0.995, proud)] for q in o_out])
+        self.grid(m, rows, mat, lambda q: (q - p0) + n * 0.01, closed=True)
+        fr = np.array([[W(o_out[i] * 0.995, proud), W(o_in[i], proud)] for i in range(len(o_out))])
+        self.grid(m, fr, mat, n, closed=True)
+        iw = np.array([[W(o_in[i], proud), W(o_in[i], depth_in)] for i in range(len(o_in))])
+        self.grid(m, iw, inner_mat, lambda q: p0 - q + n * 0.002, closed=True, ao=np.array([[0.8, 0.5]] * len(o_in)))
+        return o_in, W
+
+    def build_vent(self, v):
+        f = self.local(*v["c"])
+        if f is None:
+            return
+        s = f["s"]
+        m = self.mesh
+        w = v["w"] * s
+        h = v["h"] * s * ASPECT_Y
+        proud = v.get("proud", 0.012)
+        fw = v.get("frame", 3) * s
+        ell = v.get("kind") == "oval"
+        o_in, W = self.ring_frame(m, f, w, h, v.get("radius", 4) * s, fw, proud, v.get("mat", "dark"), "black",
+                                  depth_in=0.003, ellipse=ell)
+        # floor
+        self.fan(m, np.array([W(q, 0.003) for q in o_in]), f["n"], "black")
+        # slats
+        n_sl = v.get("slats", 6)
+        orient = v.get("orient", "h")
+        iw, ih = w - 2 * fw, h - 2 * fw
+        tilt = math.radians(v.get("tilt", 25))
+        for k in range(n_sl):
+            fr = (k + 0.5) / n_sl - 0.5
+            if orient == "h":
+                cpos = np.array([0.0, fr * ih])
+                length = iw * (math.sqrt(max(0.0, 1 - (2 * fr) ** 2)) if ell else 1.0) * 0.98
+                along = f["right"]
+                across = nrm(f["up"] * math.cos(tilt) + f["n"] * math.sin(tilt))
+                thick = ih / n_sl * 0.75
+            else:
+                cpos = np.array([fr * iw, 0.0])
+                length = ih * (math.sqrt(max(0.0, 1 - (2 * fr) ** 2)) if ell else 1.0) * 0.98
+                along = f["up"]
+                across = nrm(f["right"] * math.cos(tilt) + f["n"] * math.sin(tilt))
+                thick = iw / n_sl * 0.75
+            c = W(cpos, proud * 0.55)
+            ax = (along, nrm(np.cross(f["n"], along)) if orient == "h" else nrm(np.cross(along, f["n"])), f["n"])
+            # thin blade: two quads (front and back), both visible
+            a = c - along * length / 2 - across * thick / 2
+            b = c + along * length / 2 - across * thick / 2
+            cc = c + along * length / 2 + across * thick / 2
+            d = c - along * length / 2 + across * thick / 2
+            nn = nrm(np.cross(along, across))
+            if nn @ f["n"] < 0:
+                nn = -nn
+            ids = [self.V(m, q, nn, "slat") for q in (a, b, cc, d)]
+            m.quad(ids[0], ids[1], ids[2], ids[3], nn)
+            ids2 = [self.V(m, q, -nn, "slat", ao=0.6) for q in (a, b, cc, d)]
+            m.quad(ids2[0], ids2[3], ids2[2], ids2[1], -nn)
+
+    def build_knob(self, k):
+        f = self.local(*k["c"])
+        if f is None:
+            return
+        s = f["s"]
+        m = self.mesh
+        r = k["r"] * s
+        L = k.get("length", 0.018)
+        seg = 12
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+        rad = np.cos(ang)[:, None] * f["right"] + np.sin(ang)[:, None] * f["up"]
+        p0, n = f["p"], f["n"]
+        prof = [(r * 1.05, -0.002), (r, L * 0.3), (r * 0.97, L * 0.9), (r * 0.85, L), (r * 0.4, L * 1.04), (0.0, L * 1.05)]
+        P = np.array([[p0 + rad[i] * rr + n * dd for rr, dd in prof] for i in range(seg)])
+        self.grid(m, P, k.get("mat", "black"), lambda q: (q - p0) * 0.5 + n * 0.01, closed=True)
+        if k.get("marker", True):
+            a = p0 + n * (L * 1.06) + f["up"] * r * 0.15
+            b = p0 + n * (L * 1.06) + f["up"] * r * 0.8
+            w = f["right"] * r * 0.08
+            ids = [self.V(m, q, n, Mat((200, 200, 200))) for q in (a - w, b - w, b + w, a + w)]
+            m.quad(ids[0], ids[1], ids[2], ids[3], n)
+
+    def build_bolt(self, X, Y, r=2.6):
+        f = self.local(X, Y)
+        if f is None:
+            return
+        s = f["s"]
+        m = self.mesh
+        rr = r * s
+        seg = 6
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+        rad = np.cos(ang)[:, None] * f["right"] + np.sin(ang)[:, None] * f["up"]
+        p0, n = f["p"], f["n"]
+        prof = [(rr, -0.001), (rr * 0.8, rr * 0.45), (0.0, rr * 0.6)]
+        P = np.array([[p0 + rad[i] * a + n * b for a, b in prof] for i in range(seg)])
+        self.grid(m, P, "bolt", lambda q: (q - p0) + n * 0.002, closed=True)
+
+    def textured_disc(self, mesh, c, right, up, n, R, img_box, lay=0, mat_shade=False, emis=None, seg=20):
+        art = self.art
+        res = 32 if img_box[2] - img_box[0] < 40 else 64
+        img = crop_texture(art.rgb, art.mask, img_box, res, res)
+        tb, ts = self.tex(img)
+        mat = Mat((255, 255, 255), tex=(tb, ts), shade=False)
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+        c_id = self.V(mesh, c, n, mat, uv=(128, 128), lay=lay)
+        ids = [self.V(mesh, c + (math.cos(a) * right + math.sin(a) * up) * R, n, mat,
+                      uv=(128 + 127 * math.cos(a), 128 - 127 * math.sin(a)), lay=lay) for a in ang]
+        for i in range(seg):
+            mesh.tri(c_id, ids[i], ids[(i + 1) % seg], n)
+        return (tb, ts)
+
+    def build_lamp(self, L):
+        X, Y, r = L["c"][0], L["c"][1], L["r"]
+        f = self.local(X, Y)
+        if f is None:
+            return
+        s = f["s"]
+        R = r * s
+        m = self.mesh
+        p0, n = f["p"], f["n"]
+        proud = L.get("proud", 0.003)
+        # bezel ring
+        seg = 20
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+        rad = np.cos(ang)[:, None] * f["right"] + np.sin(ang)[:, None] * f["up"] * 1.0
+        prof = [(R * 1.25, -0.001), (R * 1.18, proud * 1.3), (R * 1.02, proud * 1.2), (R, proud)]
+        P = np.array([[p0 + rad[i] * a + n * b for a, b in prof] for i in range(seg)])
+        core = np.array([p0 + rad[i] * R * 1.12 - n * 0.002 for i in range(seg)])
+        self.grid(m, P, L.get("bezel_mat", "black"), P - core[:, None, :], closed=True)
+        box = (X - r, Y - r / ASPECT_Y, X + r, Y + r / ASPECT_Y)
+        c = p0 + n * proud
+        self.textured_disc(m, c, f["right"], f["up"], n, R, box, seg=seg)
+        func = L.get("func")
+        if func is not None:
+            lm = self.c3.Mesh()
+            self.textured_disc(lm, c, f["right"], f["up"], n, R, box, lay=2, seg=seg)
+            fn, arg = func if isinstance(func, tuple) else (func, 0)
+            self.lamps.append((L.get("name", "lamp%d" % len(self.lamps)), fn, arg, L.get("emission", 2.2), lm))
+
+    def build_inset(self, P):
+        """Inset textured panel (lamp strip, display, switch panel): a frame on the surface with
+        the picture's rectangle as the recessed face; optional glow / lamp overlay."""
+        X0, Y0, X1, Y1 = P["box"]
+        f = self.local((X0 + X1) / 2, (Y0 + Y1) / 2, lift=P.get("lift", 0.0))
+        if f is None:
+            return
+        s = f["s"]
+        m = self.mesh
+        w, h = (X1 - X0) * s, (Y1 - Y0) * s * ASPECT_Y
+        fw = P.get("frame", 1.5) * s
+        proud = P.get("proud", 0.005)
+        o_in, W = self.ring_frame(m, f, w + 2 * fw, h + 2 * fw, P.get("radius", 2) * s, fw, proud,
+                                  P.get("mat", "black"), "black", depth_in=proud * 0.3)
+        tw = P.get("tex_w", 128)
+        th = max(8, min(256, int(round(tw * (Y1 - Y0) * ASPECT_Y / max(X1 - X0, 1)))))
+        img = crop_texture(self.art.rgb, self.art.mask, P["box"], tw, th, fill=(10, 10, 10))
+        tb, ts = self.tex(img)
+        mat = Mat((255, 255, 255), tex=(tb, ts), shade=False)
+        lo, hi = o_in.min(0), o_in.max(0)
+        uv = [((q[0] - lo[0]) / (hi[0] - lo[0]) * 255.0, (hi[1] - q[1]) / (hi[1] - lo[1]) * 255.0) for q in o_in]
+        pts = np.array([W(q, proud * 0.3) for q in o_in])
+        self.fan(m, pts, f["n"], mat, uv=uv)
+        if P.get("glow") or P.get("func") is not None:
+            if P.get("glow_tex") == "alpha":
+                lum = img[..., :3].astype(float) @ np.array([0.3, 0.59, 0.11])
+                img2 = img.copy()
+                img2[..., 3] = np.where(lum > P.get("glow_cut", 90), 255, 0)
+                tb2, ts2 = self.tex(img2)
+                tint = np.asarray(self.spec.get("tint", (1, 0.8, 0.55)), float) * 255
+                gm = Mat(tint, tex=(tb2, ts2), shade=True, alpha=True)
+            else:
+                gm = mat
+            lm = self.glow if P.get("glow") else self.c3.Mesh()
+            self.fan(lm, pts, f["n"], gm, uv=uv, lay=2)
+            if P.get("func") is not None:
+                fn, arg = P["func"] if isinstance(P["func"], tuple) else (P["func"], 0)
+                self.lamps.append((P.get("name", "panel%d" % len(self.lamps)), fn, arg, P.get("emission", 1.5), lm))
+
+    # -- extras from the picture -------------------------------------------------------------------
+    def tube_path(self, m, pts, radius, colours, sides=8, period=1):
+        """Tube through 3D points with alternating ring colours (braided hoses, coiled cables)."""
+        pts = [np.asarray(p, float) for p in pts]
+        rings = []
+        for k, p in enumerate(pts):
+            d = nrm(pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)])
+            s = np.cross(d, [0.0, 1.0, 0.0])
+            if np.linalg.norm(s) < 1e-6:
+                s = np.cross(d, [1.0, 0.0, 0.0])
+            s = nrm(s)
+            w = np.cross(s, d)
+            col = colours[(k // period) % len(colours)]
+            row = []
+            for i in range(sides):
+                a = 2 * math.pi * i / sides
+                nn = s * math.cos(a) + w * math.sin(a)
+                row.append(self.V(m, p + nn * radius, nn, Mat(col, gloss=0.5)))
+            rings.append(row)
+        for k in range(len(rings) - 1):
+            for i in range(sides):
+                i2 = (i + 1) % sides
+                o = m.N[rings[k][i]] + m.N[rings[k][i2]]
+                m.quad(rings[k][i], rings[k][i2], rings[k + 1][i2], rings[k + 1][i], o)
+
+    def build_hose(self, h):
+        pts = []
+        for X, Y in resample(h["pts"], h.get("samples", 24)):
+            f = self.local(X, Y, lift=h.get("lift", 0.02))
+            if f is not None:
+                pts.append(f["p"])
+        if len(pts) < 2:
+            return
+        s = self.px(float((pts[0] - self.E) @ self.fwd))
+        r = h["r"] * s
+        if h.get("coil"):
+            # Coiled cable: a helix around the path.
+            path = resample(np.array(pts), h.get("turns", 14) * 8)
+            out = []
+            for k, p in enumerate(path):
+                d = nrm(path[min(k + 1, len(path) - 1)] - path[max(k - 1, 0)])
+                a1 = nrm(np.cross(d, [0.0, 1.0, 0.0]) if abs(d[1]) < 0.9 else np.cross(d, [1.0, 0.0, 0.0]))
+                a2 = np.cross(d, a1)
+                ang = 2 * math.pi * k / 8
+                out.append(p + (a1 * math.cos(ang) + a2 * math.sin(ang)) * r)
+            self.tube_path(self.mesh, out, h.get("wire", 0.0035), [np.asarray(c, float) for c in h["colours"]], sides=5)
+        else:
+            dense = resample(np.array(pts), h.get("rings", 40))
+            self.tube_path(self.mesh, dense, r, [np.asarray(c, float) for c in h["colours"]], sides=8,
+                           period=h.get("period", 1))
+
+    def build_block(self, b):
+        """A proud block on the dash (console tower, switch-panel housing): its front on the sight
+        lines through the picture rectangle, `proud` in front of the surface, the sides back into
+        the dash; registered so details can sit on it."""
+        X0, Y0, X1, Y1 = b["box"]
+        lift = b.get("proud", 0.04)
+        corners = [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)]
+        front, back = [], []
+        for X, Y in corners:
+            p, nn = self.place(X, Y)
+            if p is None:
+                p = self.at(X, Y, self.spec.get("lip_depth", 0.72))
+            d = nrm(p - self.E)
+            front.append(p - d * lift)
+            back.append(p + d * 0.06)
+        front, back = np.array(front), np.array(back)
+        m = self.mesh
+        t0 = len(m.T)
+        mat = b.get("mat", "plastic")
+        nf = nrm(np.cross(front[1] - front[0], front[3] - front[0]))
+        if nf @ (self.E - front.mean(0)) < 0:
+            nf = -nf
+        ids = [self.V(m, q, nf, mat) for q in front]
+        m.quad(ids[0], ids[1], ids[2], ids[3], nf)
+        self.register(self.mesh_tris(m, t0))
+        cen = (front.mean(0) + back.mean(0)) / 2
+        for i in range(4):
+            j = (i + 1) % 4
+            quad = np.array([front[i], front[j], back[j], back[i]])
+            n = nrm(np.cross(quad[1] - quad[0], quad[3] - quad[0]))
+            if n @ (quad.mean(0) - cen) < 0:
+                n = -n
+            ids = [self.V(m, q, n, mat, ao=0.85) for q in quad]
+            m.quad(ids[0], ids[1], ids[2], ids[3], n)
+
+    def build_pod(self, pd):
+        """Round housing on the dash (car 03's display pods): an oval ring with a dark floor."""
+        f = self.local(*pd["c"])
+        if f is None:
+            return
+        s = f["s"]
+        w, h = pd["w"] * s, pd["h"] * s * ASPECT_Y
+        o_in, W = self.ring_frame(self.mesh, f, w, h, 0, pd.get("frame", 5) * s, pd.get("proud", 0.02),
+                                  pd.get("mat", "plastic"), "black", depth_in=0.004, ellipse=True)
+        t0 = len(self.mesh.T)
+        self.fan(self.mesh, np.array([W(q, 0.004) for q in o_in]), f["n"], "black")
+        self.register(self.mesh_tris(self.mesh, t0))
+
+    # -- generic parts the picture does not show ---------------------------------------------------
+    def band_offset(self, t):
+        off = 0.0
+        for name, bt, step in self.band_t:
+            if t >= bt:
+                off = step
+        return off
+
+    def facia_at(self, x, t, lift=0.0):
+        p, n = self.facia_point(x, t)
+        return p + n * (self.band_offset(t) + lift), n
+
+    def build_glovebox(self):
+        """Passenger side: the glovebox lid's outline (a groove) and its handle."""
+        if self.single or self.spec.get("glovebox") is False:
+            return
+        m = self.mesh
+        xc = -self.E[0] * self.spec.get("glovebox_x", 1.0)
+        t0, t1 = self.spec.get("glovebox_t", (0.30, 0.62))
+        w = self.spec.get("glovebox_w", 0.40)
+        n_u, n_v = 10, 6
+        pts = []
+        for k in range(2 * (n_u + n_v)):
+            # rectangle walk in (u, t)
+            if k < n_u:
+                u, t = -w / 2 + w * k / n_u, t0
+            elif k < n_u + n_v:
+                u, t = w / 2, t0 + (t1 - t0) * (k - n_u) / n_v
+            elif k < 2 * n_u + n_v:
+                u, t = w / 2 - w * (k - n_u - n_v) / n_u, t1
+            else:
+                u, t = -w / 2, t1 - (t1 - t0) * (k - 2 * n_u - n_v) / n_v
+            pts.append((xc - u, t))
+        ring = [self.facia_at(x, t, 0.0015) for x, t in pts]
+        cx = np.mean([q for q, _ in ring], 0)
+        G = np.array([[p, p + nrm(cx - p) * 0.004] for p, nn in ring])
+        self.grid(m, G, "seam", lambda q: self.E - q, closed=True)
+        # handle: a small pull at the top middle
+        p, nn = self.facia_at(xc, t0 + 0.08, 0.004)
+        right, up, n = self.frame_at(p, nn)
+        self.box(m, p, (right, up, n), (0.055, 0.008, 0.008), self.spec.get("handle_mat", "silver"))
+
+    def build_console(self):
+        """Centre stack from the facia down to the console between the seats (two-seaters): a
+        tapered housing with a radio and three climate knobs."""
+        if self.single or self.spec.get("stack") is False:
+            return
+        E = self.E
+        m = self.mesh
+        H = E + np.array([0.0, -0.72, -0.095])
+        zc0 = H[2] - 0.75
+        top_y = H[1] + 0.12
+        p_top, n_top = self.facia_at(0.0, self.spec.get("stack_t", 0.32))
+        p_bot = np.array([0.0, top_y, zc0 + 0.02])
+        secs = []
+        for a in np.linspace(0.0, 1.0, 5):
+            c = p_top * (1 - a) + p_bot * a
+            front = nrm(np.array([0.0, 0.35 + 0.4 * a, 1.0]))
+            w = 0.27 - 0.04 * a
+            d = 0.22
+            right = np.array([-1.0, 0.0, 0.0])
+            secs.append([c + right * (w / 2) + front * 0.01, c - right * (w / 2) + front * 0.01,
+                         c - right * (w / 2) - front * d, c + right * (w / 2) - front * d])
+        S = np.array(secs)  # (5, 4, 3)
+        mat = self.spec.get("stack_mat", "plastic")
+        t0 = len(m.T)
+        self.grid(m, S[:, 0:2], mat, np.array([0.0, 0.3, 1.0]))
+        self.register(self.mesh_tris(m, t0))
+        self.grid(m, np.stack([S[:, 1], S[:, 2]], 1), mat, np.array([1.0, 0.0, 0.0]))
+        self.grid(m, np.stack([S[:, 3], S[:, 0]], 1), mat, np.array([-1.0, 0.0, 0.0]))
+        # radio (upper) and climate knobs (lower) on the front
+        right = np.array([-1.0, 0.0, 0.0])
+        for a, kind in ((0.28, "radio"), (0.6, "climate")):
+            k = a * 4
+            i0 = int(math.floor(k))
+            fr_ = k - i0
+            c = (S[i0, 0] + S[i0, 1]) / 2 * (1 - fr_) + (S[i0 + 1, 0] + S[i0 + 1, 1]) / 2 * fr_
+            f0 = nrm(np.cross(S[i0 + 1, 0] - S[i0, 0], S[i0, 1] - S[i0, 0]))
+            if f0 @ np.array([0.0, 0.3, 1.0]) < 0:
+                f0 = -f0
+            up = nrm(np.cross(f0, right))
+            if up[1] < 0:
+                up = -up
+            fr = dict(p=c + f0 * 0.001, right=right, up=up, n=f0, s=0.0015)
+            if kind == "radio":
+                o_in, W = self.ring_frame(m, fr, 0.19, 0.055, 0.004, 0.006, 0.006, "black", "black", depth_in=0.002)
+                self.fan(m, np.array([W(q, 0.0025) for q in o_in]), f0, Mat((26, 28, 30), gloss=0.5))
+                self.box(m, W((0.0, 0.0), 0.0045), (right, up, f0), (0.06, 0.003, 0.001), "seam")
+            else:
+                for dx in (-0.065, 0.0, 0.065):
+                    self.knob_at(c + right * dx + f0 * 0.001, right, up, f0, 0.016, 0.014, "black")
+
+    def knob_at(self, p0, right, up, n, r, L, mat):
+        m = self.mesh
+        seg = 12
+        ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
+        rad = np.cos(ang)[:, None] * right + np.sin(ang)[:, None] * up
+        prof = [(r * 1.05, -0.002), (r, L * 0.3), (r * 0.97, L * 0.9), (r * 0.85, L), (r * 0.4, L * 1.04), (0.0, L * 1.05)]
+        P = np.array([[p0 + rad[i] * rr + n * dd for rr, dd in prof] for i in range(seg)])
+        self.grid(m, P, mat, lambda q: (q - p0) * 0.5 + n * 0.01, closed=True)
+        a = p0 + n * (L * 1.06) + up * r * 0.15
+        b = p0 + n * (L * 1.06) + up * r * 0.8
+        w = right * r * 0.08
+        ids = [self.V(m, q, n, Mat((200, 200, 200))) for q in (a - w, b - w, b + w, a + w)]
+        m.quad(ids[0], ids[1], ids[2], ids[3], n)
+
+    def build_door_cards(self):
+        """Door trim on both sides, from the dash's ends back past the seats: a panel 3.5 cm inside
+        the body's wall up to the window line, an armrest and a door pull."""
+        if self.single or self.spec.get("doors") is False:
+            return
+        c3, car, E = self.c3, self.car, self.E
+        m = self.mesh
+        floor = self.ck.floor_y
+        for sgn in (1.0, -1.0):
+            x_end = self.stations[0] if sgn > 0 else self.stations[-1]
+            yl, zl = self.lip(abs(x_end))
+            zs = np.linspace(zl + 0.03, E[2] + 0.38, 8)
+            tops = []
+            for z in zs:
+                belt = E[1] - 0.27
+                ys = np.arange(E[1] - 0.6, E[1] + 0.05, 0.02)
+                o = np.stack([np.zeros_like(ys), ys, np.full_like(ys, z)], -1)
+                t, k = c3.ray_tris(o, np.repeat(np.array([[sgn, 0.0, 0.0]]), len(ys), 0), car.T)
+                for j in range(len(ys)):
+                    if np.isfinite(t[j]) and (car.glass[k[j]] or car.decal[k[j]]):
+                        belt = ys[j] - 0.04
+                        break
+                tops.append(min(belt, E[1] - 0.22))
+            ny = 6
+            G = np.zeros((len(zs), ny, 3))
+            for i, z in enumerate(zs):
+                ys = np.linspace(tops[i], floor + 0.07, ny)
+                o = np.stack([np.zeros(ny), ys, np.full(ny, z)], -1)
+                t, _ = c3.ray_tris(o, np.repeat(np.array([[sgn, 0.0, 0.0]]), ny, 0), car.T)
+                t = np.where(np.isfinite(t), t, 1.1)
+                G[i] = np.stack([sgn * (np.minimum(t, 1.4) - 0.035), ys, np.full(ny, z)], -1)
+            # smooth the wall offsets along z (low-poly bodies), then keep every edge inside
+            G[..., 0] = ndimage.median_filter(G[..., 0], size=(3, 1), mode="nearest")
+            anc = G.copy()
+            anc[..., 0] = sgn * 0.3
+            self.info.setdefault("door_points_pulled_in", 0)
+            self.info["door_points_pulled_in"] += pull_in(G, anc, car.T)
+            upper = self.spec.get("door_upper", "plastic")
+            lower = self.spec.get("door_lower", "leather" if self.spec.get("leather_boxes") else "dark")
+            self.grid(m, G[:, :3], upper, np.array([-sgn, 0.0, 0.0]))
+            self.grid(m, G[:, 2:], lower, np.array([-sgn, 0.0, 0.0]))
+            # armrest
+            ya = (G[:, 2, 1].mean() + G[:, 3, 1].mean()) / 2 + 0.02
+            for i in range(1, len(zs) - 2):
+                z0, z1 = zs[i], zs[i + 1]
+                xw = (G[i, 2, 0] + G[i + 1, 2, 0]) / 2
+                c = np.array([xw - sgn * 0.03, ya, (z0 + z1) / 2])
+                self.box(m, c, (np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0]), np.array([-sgn, 0.0, 0.0])),
+                         ((z1 - z0) / 2 + 0.001, 0.022, 0.03), upper)
+            # door pull
+            c = np.array([G[1, 1, 0] - sgn * 0.012, (G[1, 1, 1] + G[1, 2, 1]) / 2, zs[1] + 0.06])
+            self.box(m, c, (np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0]), np.array([-sgn, 0.0, 0.0])),
+                     (0.05, 0.012, 0.01), "silver")
+
+    # -- all --------------------------------------------------------------------------------------
+    def mirror_into(self, src_start_v, src_start_t, m):
+        """Appends a mirrored copy (x -> -x) of the vertices / triangles added since the marks."""
+        nv = len(m.P)
+        base = nv
+        for k in range(src_start_v, nv):
+            p = m.P[k].copy()
+            p[0] = -p[0]
+            q = m.N[k].copy()
+            q[0] = -q[0]
+            m.vert(p, q, m.C[k], m.UV[k], m.PAT[k], m.TB[k], m.TS[k], m.bake[k], m.G[k], m.A[k])
+        for a, b, c in list(m.T[src_start_t:]):
+            m.T.append((a - src_start_v + base, c - src_start_v + base, b - src_start_v + base))
+
+    def mark(self, name):
+        """Triangle ranges of the static mesh per element (checks attribute shell crossings)."""
+        self.ranges.append((name, len(self.mesh.T)))
+
+    def build(self, dial_hd=None):
+        sp = self.spec
+        self.ranges = []
+        self.mark("dash_body")
+        self.build_dash_body()
+        self.mark("cluster")
+        self.build_cluster()
+        self.mark("dials")
+        self.build_dials(dial_hd)
+        self.mark("details")
+        for b in sp.get("blocks", []):
+            self.build_block(b)
+        for pd in sp.get("pods", []):
+            self.build_pod(pd)
+        for d in sp.get("bolts", []):
+            self.build_bolt(*d)
+        for L in sp.get("lamps", []):
+            self.build_lamp(L)
+        for P in sp.get("insets", []):
+            self.build_inset(P)
+        for k in sp.get("knobs", []):
+            self.build_knob(k)
+        for h in sp.get("hoses", []):
+            self.build_hose(h)
+        for v in sp.get("vents", []):
+            v0, t0 = len(self.mesh.P), len(self.mesh.T)
+            self.build_vent(v)
+            if v.get("mirror") and not self.single:
+                self.mirror_into(v0, t0, self.mesh)
+        self.mark("glovebox")
+        self.build_glovebox()
+        self.mark("console")
+        self.build_console()
+        self.mark("doors")
+        self.build_door_cards()
+        self.mark("end")
+        self.info["ranges"] = {self.ranges[i][0]: [self.ranges[i][1], self.ranges[i + 1][1]] for i in range(len(self.ranges) - 1)}
+        self.info["tris"] = len(self.mesh.T)
+        self.info["glow_tris"] = len(self.glow.T)
+        self.info["cover_tris"] = len(self.cover.T)
+        self.info["lamp_parts"] = len(self.lamps)
+        return self
+
+
+# ---- per-car layouts (picture pixels; depths in metres) -----------------------------------------
+
+DASH = {
+    # 00: red "1" (Testarossa-like): rounded black pod with a dark grey rim, two dials and a clock,
+    # a lamp strip, seven gear lamps N-6; tan leather lower dash, eyeball vents at both ends.
+    0: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.05, wrap_from=110,
+        lip_skip=[(100, 540)],
+        plastic_boxes=[(540, 250, 630, 270), (60, 290, 100, 305)],
+        panel_boxes=[(300, 300, 340, 330)],
+        colours={"rim": ((112, 112, 118), 1.0)},
+        leather_boxes=[(10, 330, 70, 380), (560, 340, 630, 385)],
+        bands=[("leather", 312, 0.008)], band_ref_x=40,
+        tint=(1.0, 0.72, 0.42), needle=(255, 110, 30),
+        cluster=dict(
+            outline=[(98, 425), (102, 400), (112, 350), (125, 300), (138, 266), (160, 240), (200, 230), (320, 228),
+                     (440, 230), (480, 238), (500, 262), (512, 300), (525, 350), (535, 400), (538, 425)],
+            closure=[(538, 440), (98, 440)],
+            centre=(318, 330), depth=0.615, rho=0.011, panel_depth=0.06,
+            flare=[0.004, 0.004, 0.0, 0.0, 0.004, 0.004], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
+            rim="rim", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(233, 298), r=57, bezel=3, bezel_mat="dark", tube=0.03),
+               dict(name="rpm", c=(402, 298), r=57, bezel=3, bezel_mat="dark", tube=0.03),
+               dict(name="clock", c=(320, 264), r=19, bezel=3, bezel_mat="dark", tube=0.02)],
+        bolts=[(179, 246), (286, 245), (349, 246), (452, 247), (161, 342), (474, 342)],
+        insets=[dict(box=(281, 336, 359, 349), radius=6, frame=2, glow=True, glow_tex="alpha", glow_cut=40)],
+        lamps=[dict(name="gear%d" % g, c=(181 + 46 * g - (1 if g > 3 else 0), 381), r=15, func=(LAMP_GEAR, g),
+                    emission=2.4) for g in range(7)],
+        vents=[dict(kind="oval", c=(570, 290), w=104, h=40, frame=6, slats=5, orient="h", proud=0.014),
+               dict(kind="oval", c=(4, 276), w=60, h=48, frame=7, slats=4, orient="v", proud=0.014, mirror=True)],
+        door_upper="plastic", door_lower="leather",
+    ),
+    # 01: orange "27": a wide hooded binnacle in a light grey glossy dash, two silver-ringed dials,
+    # two amber lamps above, seven red lamps below, slatted vents, tan leather.
+    1: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=100,
+        lip_skip=[(140, 505)],
+        plastic_boxes=[(0, 255, 120, 290), (520, 245, 640, 290)], plastic_gloss=0.7, plastic_gain=0.8,
+        plastic_grain=[(10, 260, 110, 290), (530, 250, 630, 285)],
+        panel_boxes=[(300, 290, 330, 320)],
+        colours={"rim": ((48, 48, 51), 1.0), "dark": ((32, 32, 34), 0.35)},
+        leather_boxes=[(5, 368, 120, 395), (520, 368, 545, 395)],
+        bands=[("dark", 300, 0.004), ("leather", 362, 0.008)], band_ref_x=40,
+        tint=(1.0, 0.66, 0.30), needle=(255, 120, 30),
+        cluster=dict(
+            outline=[(140, 425), (143, 380), (145, 330), (150, 292), (162, 262), (185, 240), (240, 223), (320, 215),
+                     (400, 222), (455, 240), (480, 262), (493, 292), (498, 330), (500, 380), (502, 425)],
+            closure=[(502, 440), (140, 440)],
+            centre=(320, 330), depth=0.62, rho=0.014, panel_depth=0.065,
+            flare=[0.012, 0.01, 0.0, 0.0, 0.01, 0.012], back=[0.10, 0.12, 0.22, 0.22, 0.12, 0.10],
+            rim="rim", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(247, 323), r=57, bezel=3, bezel_mat="silver", tube=0.03),
+               dict(name="rpm", c=(392, 322), r=56, bezel=3, bezel_mat="silver", tube=0.03)],
+        bolts=[(193, 280), (193, 366), (446, 279), (447, 365)],
+        lamps=[dict(name="headlamp_ind", c=(275, 257), r=8, func=(LAMP_HIGHBEAM, 0), emission=2.0),
+               dict(name="shift", c=(360, 256), r=8, func=(LAMP_SHIFT, 0), emission=2.4)] +
+              [dict(name="gear%d" % g, c=(224 + 32 * g, 387), r=12, func=(LAMP_GEAR, g), emission=2.4)
+               for g in range(7)],
+        insets=[dict(box=(0, 350, 122, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120),
+                dict(box=(553, 350, 640, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120)],
+        vents=[dict(kind="rect", c=(74, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
+               dict(kind="rect", c=(10, 328), w=36, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
+               dict(kind="rect", c=(596, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012),
+               dict(kind="oval", c=(565, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014),
+               dict(kind="oval", c=(632, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014)],
+        door_upper="plastic", door_lower="leather",
+    ),
+    # 02: black / red "6": a burr walnut panel under a glossy brow, two chrome-ringed dials with
+    # thick black bezels, a column of lamps; a console tower with red displays, two knobs, the
+    # orange hazard switch and a coiled phone cable.
+    2: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=90, lip_radius=0.035,
+        lip_skip=[(505, 640)],
+        plastic_boxes=[(0, 240, 100, 280), (200, 215, 300, 240)], plastic_gloss=0.6,
+        panel_boxes=[(140, 330, 160, 360)],
+        colours={"rim": ((52, 52, 56), 1.0)},
+        wood_boxes=[(140, 300, 168, 370), (186, 366, 280, 379), (336, 366, 440, 379), (426, 252, 456, 300),
+                    (300, 365, 330, 379)],
+        tint=(1.0, 0.86, 0.62), needle=(255, 120, 40),
+        cluster=dict(
+            outline=[(118, 395), (123, 360), (133, 322), (150, 287), (172, 262), (205, 248), (320, 246), (440, 246),
+                     (461, 248), (464, 280), (464, 330), (463, 395)],
+            closure=[(463, 397), (118, 397)],
+            centre=(300, 320), depth=0.64, rho=0.008, panel_depth=0.03, closure_wall=0.08,
+            flare=[0.004, 0.006, 0.0, 0.0, 0.004], back=[0.08, 0.12, 0.2, 0.2, 0.08],
+            rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=(118, 244, 466, 399)),
+        dials=[dict(name="speed", c=(229, 309), r=57, bezel=6, bezel_mat="black", tube=0.028),
+               dict(name="rpm", c=(391, 307), r=57, bezel=6, bezel_mat="black", tube=0.028)],
+        bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
+        insets=[dict(box=(300, 250, 320, 362), radius=1, frame=1.5, glow=True, glow_tex="alpha", glow_cut=30),
+                dict(box=(533, 243, 588, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
+                     name="display0"),
+                dict(box=(593, 243, 640, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
+                     name="display1"),
+                dict(box=(533, 261, 588, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
+                     name="display2"),
+                dict(box=(593, 261, 640, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
+                     name="display3"),
+                dict(box=(513, 337, 552, 362), radius=2, frame=2, proud=0.008, glow=True),
+                dict(box=(485, 380, 625, 400), radius=1, frame=2, func=(LAMP_ALWAYS, 0), emission=1.2,
+                     name="radio")],
+        blocks=[dict(box=(505, 207, 648, 398), proud=0.03, mat="plastic")],
+        knobs=[dict(c=(560, 232), r=10, length=0.016), dict(c=(610, 232), r=10, length=0.016)],
+        hoses=[dict(pts=[(566, 286), (585, 312), (605, 335), (625, 352), (648, 362)], r=7, coil=True, turns=16,
+                    wire=0.0035, colours=[(30, 30, 32), (80, 80, 84)], lift=0.012)],
+        vents=[dict(kind="oval", c=(8, 312), w=80, h=50, frame=8, slats=4, orient="h", proud=0.016, mirror=True)],
+        stack=False, glovebox_t=(0.25, 0.6),
+    ),
+    # 03: red "3": a sweeping hood over the dials (printed on the black panel), a lamp column, two
+    # knobs at each end of the hood, a round pod with an orange display, light grey lower dash.
+    3: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80,
+        lip_skip=[(40, 566)],
+        plastic_boxes=[(0, 240, 80, 300)], plastic_gloss=0.55, plastic_gain=1.3,
+        panel_boxes=[(300, 330, 330, 360)],
+        colours={"rim": ((60, 60, 63), 1.0), "lightgrey": ((96, 96, 98), 0.45)},
+        grains={"lightgrey": [(0, 340, 50, 390), (600, 375, 640, 400)]},
+        bands=[("lightgrey", 300, 0.006)], band_ref_x=30,
+        tint=(0.55, 1.0, 0.62), needle=(255, 110, 30),
+        cluster=dict(
+            outline=[(40, 425), (55, 392), (80, 360), (115, 318), (150, 285), (200, 252), (250, 239), (300, 234),
+                     (340, 232), (380, 236), (412, 248), (442, 265), (472, 285), (502, 300), (538, 310), (558, 330),
+                     (564, 380), (566, 425)],
+            closure=[(566, 440), (40, 440)],
+            centre=(320, 340), depth=0.62, rho=0.016, panel_depth=0.06,
+            flare=[0.02, 0.01, 0.0, 0.0, 0.01, 0.02], back=[0.10, 0.14, 0.22, 0.22, 0.14, 0.10],
+            rim="rim", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(210, 337), r=58, bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
+               dict(name="rpm", c=(385, 335), r=57, bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
+        bolts=[(152, 378), (267, 293), (267, 378), (327, 293), (327, 378), (450, 378)],
+        insets=[dict(box=(283, 283, 312, 387), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=45),
+                dict(box=(558, 333, 592, 348), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.4,
+                     name="display")],
+        knobs=[dict(c=(108, 345), r=8, length=0.014), dict(c=(113, 367), r=8, length=0.014),
+               dict(c=(488, 347), r=8, length=0.014), dict(c=(483, 368), r=8, length=0.014)],
+        pods=[dict(c=(575, 337), w=85, h=60, frame=8, proud=0.02)],
+        vents=[dict(kind="rect", c=(586, 392), w=108, h=22, frame=4, slats=3, orient="h", proud=0.012)],
+    ),
+    # 04: black "67": a big rounded brow over a flat black instrument area, two dials with thick dark
+    # bezels and white ticks, the grey GEAR window, a slatted vent on the right.
+    4: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.05,
+        plastic_boxes=[(0, 245, 60, 290), (480, 230, 640, 260)], plastic_gloss=0.9,
+        colours={"plastic": ((30, 30, 32), 0.9), "dark": ((22, 22, 24), 0.5)},
+        panel_boxes=[(300, 360, 340, 390)],
+        tint=(1.0, 0.42, 0.20), needle=(255, 120, 40),
+        cluster=dict(
+            outline=[(55, 425), (62, 360), (75, 318), (100, 288), (150, 265), (220, 252), (320, 248), (420, 251),
+                     (500, 263), (550, 284), (575, 318), (588, 360), (592, 425)],
+            closure=[(592, 440), (55, 440)],
+            centre=(320, 340), depth=0.63, rho=0.03, panel_depth=0.06,
+            flare=[0.01, 0.02, 0.03, 0.03, 0.02, 0.01], back=[0.10, 0.16, 0.22, 0.22, 0.16, 0.10],
+            rim="plastic", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(218, 325), r=52, bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
+               dict(name="rpm", c=(421, 323), r=52, bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
+        bolts=[(177, 278), (258, 278), (149, 325), (289, 325), (177, 371), (258, 371),
+               (380, 278), (462, 278), (352, 325), (491, 325), (380, 371), (463, 371)],
+        insets=[dict(box=(302, 297, 337, 352), radius=3, frame=2, proud=0.006, glow=True, glow_tex="alpha",
+                     glow_cut=20)],
+        vents=[dict(kind="rect", c=(625, 335), w=60, h=50, frame=4, slats=4, orient="h", proud=0.012)],
+    ),
+    # 05: silver "34": long vertically slatted vents across the top, a hood over two dials and a grey
+    # bar, round knobs on a lower left panel, a switch panel and a green display on the right.
+    5: dict(
+        lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.03,
+        plastic_boxes=[(0, 240, 150, 262), (420, 225, 640, 250)], plastic_gloss=0.55,
+        plastic_grain=[(0, 330, 120, 340), (580, 330, 640, 360)],
+        panel_boxes=[(300, 390, 340, 400)],
+        colours={"rim": ((52, 52, 55), 1.0), "plastic": ((30, 30, 32), 0.75), "slat": ((78, 78, 82), 0.35),
+                 "dark": ((40, 40, 42), 0.35)},
+        tint=(0.5, 1.0, 0.56), needle=(255, 110, 30),
+        cluster=dict(
+            outline=[(130, 425), (140, 370), (155, 322), (175, 292), (215, 272), (260, 263), (320, 259), (400, 263),
+                     (455, 279), (490, 302), (512, 340), (525, 390), (530, 425)],
+            closure=[(530, 440), (130, 440)],
+            centre=(320, 350), depth=0.63, rho=0.016, panel_depth=0.06,
+            flare=[0.01, 0.008, 0.0, 0.0, 0.008, 0.01], back=[0.10, 0.14, 0.2, 0.2, 0.14, 0.10],
+            rim="rim", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(237, 348), r=57, bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
+               dict(name="rpm", c=(400, 347), r=55, bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
+        bolts=[(295, 295), (178, 388), (295, 388), (343, 295), (343, 388), (460, 388)],
+        insets=[dict(box=(310, 293, 330, 385), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=60),
+                dict(box=(492, 314, 575, 368), radius=2, frame=2, glow=True, glow_tex="alpha", glow_cut=150),
+                dict(box=(606, 372, 640, 392), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.5,
+                     name="display")],
+        blocks=[dict(box=(0, 308, 142, 400), proud=0.02, mat="plastic"),
+                dict(box=(580, 308, 648, 400), proud=0.02, mat="plastic")],
+        knobs=[dict(c=(25, 348), r=12, length=0.016), dict(c=(52, 348), r=12, length=0.016),
+               dict(c=(78, 348), r=12, length=0.016)],
+        vents=[dict(kind="rect", c=(90, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012, mirror=True),
+               dict(kind="rect", c=(550, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012)],
+    ),
+    # 06: silver / blue "BULLET 00", single seater: a cowl over the chrome-ringed speedometer and the
+    # PRESSURE gauge, a red display, three lamps, braided hoses (blue, orange), switch panels in both
+    # lower corners; the canopy struts are the car's body.
+    6: dict(
+        lip_depth=0.72, lean=0.03, drop=0.50, bulge=0.012, wrap=0.0, half_width=0.62,
+        lip_skip=[(122, 500)],
+        plastic_boxes=[(140, 360, 190, 385), (460, 360, 520, 385)], plastic_gloss=0.4,
+        panel_boxes=[(330, 380, 360, 395)],
+        colours={"rim": ((50, 50, 54), 1.0), "chrome": ((150, 152, 156), 1.0)},
+        tint=(0.55, 0.85, 1.0), needle=(255, 110, 30),
+        cluster=dict(
+            outline=[(122, 425), (125, 380), (132, 330), (145, 296), (165, 268), (200, 247), (260, 238), (320, 236),
+                     (400, 240), (440, 251), (465, 270), (482, 300), (492, 340), (498, 390), (500, 425)],
+            closure=[(500, 440), (122, 440)],
+            centre=(320, 340), depth=0.60, rho=0.014, panel_depth=0.06,
+            flare=[0.008, 0.006, 0.0, 0.0, 0.006, 0.008], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
+            rim="rim", shell="plastic", panel="panel", wall="panel"),
+        dials=[dict(name="speed", c=(258, 327), r=58, bezel=4, bezel_mat="chrome", tube=0.03),
+               dict(name="aux", c=(398, 305), r=42, bezel=4, bezel_mat="chrome", tube=0.025)],
+        bolts=[(202, 283), (313, 282), (202, 367), (313, 367), (360, 276), (436, 276), (360, 332), (436, 332)],
+        insets=[dict(box=(370, 362, 477, 383), radius=2, frame=2, func=(LAMP_ALWAYS, 0), emission=1.4,
+                     name="display"),
+                dict(box=(0, 338, 108, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha", glow_cut=80),
+                dict(box=(530, 338, 640, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha",
+                     glow_cut=80)],
+        blocks=[dict(box=(135, 386, 232, 412), proud=0.015, mat="dark")],
+        lamps=[dict(name="lamp_g0", c=(152, 397), r=10, func=(LAMP_HIGHBEAM, 0), emission=2.2),
+               dict(name="lamp_g1", c=(182, 397), r=10, func=(LAMP_INSTRUMENT, 0), emission=2.2),
+               dict(name="lamp_r", c=(213, 397), r=10, func=(LAMP_SHIFT, 0), emission=2.4)],
+        hoses=[dict(pts=[(152, 282), (112, 288), (82, 306), (76, 332), (95, 352), (110, 372)], r=5, lift=0.012,
+                    colours=[(40, 60, 190), (25, 35, 120)]),
+               dict(pts=[(152, 296), (126, 302), (102, 322), (106, 346), (117, 366)], r=5, lift=0.012,
+                    colours=[(50, 75, 200), (28, 40, 130)]),
+               dict(pts=[(488, 282), (528, 292), (558, 312), (574, 334)], r=5, lift=0.012,
+                    colours=[(40, 60, 190), (25, 35, 120)]),
+               dict(pts=[(518, 352), (528, 322), (553, 300), (584, 294), (602, 306)], r=5, lift=0.016,
+                    colours=[(170, 105, 45), (110, 60, 25)]),
+               dict(pts=[(538, 362), (553, 332), (574, 316), (600, 310), (616, 322)], r=5, lift=0.016,
+                    colours=[(170, 105, 45), (110, 60, 25)])],
+        glovebox=False, stack=False, doors=False,
+    ),
+}
+
+
+def main():
+    r"""python tools\dash3d.py dial-inputs EXTRACT_DIR MAPn OUT_DIR
+    Writes the dial crops for the GPU turn's x4 upscale (Upscayl) and their index.json; then
+    tools\cockpit3d.py ... --dial-hd UPSCALED_DIR uses the upscaled dials for the faces."""
+    import os
+    args = sys.argv[1:]
+    if len(args) == 4 and args[0] == "dial-inputs":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import cockpit3d as c3
+        index = write_dial_inputs(c3, args[1], args[2], args[3])
+        print("%d dial crops in %s" % (len(index), args[3]))
+        return 0
+    print(main.__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

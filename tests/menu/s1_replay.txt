@@ -1,0 +1,318 @@
+# Front-end test: Screamer 1's replays (S1-072 increment 6), as measured on the original under DOSBox. The NORMAL GAME race
+# writes its replay next to the S1 profile (--s1-replay-out); after a finished race main.cpp shows the whole race again: ENTER
+# in it does nothing, ESC opens PLAY AGAIN? (the race stopped, the question 0.33 s later), and so does its end (play-again).
+# When PLAY AGAIN? is answered the race's total enters the records and keeps its replay as a numbered file linked to the row
+# (its "R"); a row that leaves the table takes its file with it. On the records screen ENTER on a total with an R plays it:
+# the track's LOADING, a replay session (kind s1replay: --s1-replay FILE, the race's grid); ESC in it asks main.cpp to leave
+# it (the fade), and the records screen opens again on that row, fading in. A replay of another version or a damaged one is
+# refused and its row loses the R; one whose track or car is not installed is refused with a short line. The races' results
+# and their replays are invented (s1-result, s1-replay-made: no original data). Words are checked by their keys only. Needs
+# a content index with the original front-end pack whose only installed S1 track is the original's first with classic
+# driving data (the installed index).
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+drain
+# ---- a finished race and its replay: ENTER nothing, ESC PLAY AGAIN?; NO keeps the replay with the total ----
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect arg --s1-race-start 1
+expect arg --s1-replay-out s1_replay_last.s1rp   # the race writes its replay next to the profile
+loading
+race
+expect s1-race yes
+s1-result finished 3 120.5 38.25 38.25
+s1-replay-made 1                                # main.cpp: the end screen is over, the replay written and running
+accept                                          # ENTER in the replay: nothing
+expect active no
+expect command none
+pause                                           # ESC in the replay: PLAY AGAIN?
+expect screen S1 PLAY AGAIN
+expect s1-question waiting
+tick 0.35
+expect s1-question asked
+expect s1-record 1 total 1 900 GRA              # not yet: at the answer
+down
+accept
+tick 0.51
+expect command menu
+expect s1-record 1 total 1 120.5 GRA R          # the total keeps its replay
+expect s1-record 1 lap 1 38.25 GRA
+expect s1-replay-file 1 1 yes
+menu
+expect screen S1 MAIN PAGE
+drain
+# ---- a second finished race: the replay's end opens PLAY AGAIN?; YES; its total in row 2 with replay 2 ----
+up 4
+expect key normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+loading
+race
+s1-result finished 3 130 40 38.25
+s1-replay-made 1
+play-again                                      # main.cpp: the replay's last frame
+tick 0.35
+expect s1-question asked
+accept                                          # YES
+tick 0.51
+expect command launch
+expect arg --s1-race-again
+expect s1-record 1 total 2 130 GRA R
+expect s1-replay-file 1 2 yes
+race
+# ---- a race out of time: no replay kept, nothing entered ----
+s1-result left 3 0 0 38.25
+play-again
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+expect s1-record 1 total 3 900 GRA
+menu
+drain
+# ---- VIEW RECORDS: ENTER on an R row plays its replay; ESC leaves it, back on the records screen ----
+down 4
+expect key options
+accept
+drain
+down 5
+expect key records
+accept
+expect screen S1 RECORDS LIST
+expect key track1
+accept
+tick 0.52
+expect screen S1 RECORDS
+expect s1-records-row 1
+drain
+down
+down
+expect s1-records-row 3
+accept                                          # no replay on row 3: nothing
+expect command none
+expect s1-records-line none
+up
+expect s1-records-row 2
+drain
+accept                                          # row 2's replay
+expect command launch
+expect kind s1replay
+expect arg --s1-replay s1_replay_t1_2.s1rp
+expect arg --s1-race-start 1
+expect arg --opponents 1
+expect arg --player-slot 1
+expect no-arg --player
+expect no-arg --s1-replay-out
+expect sound none
+loading
+expect screen S1 LOADING                        # measured: the track's LOADING picture at once
+expect s1-loading 1
+race
+expect s1-race no                               # a replay, not a race: no PLAY AGAIN?
+expect active no
+accept                                          # ENTER: nothing
+expect s1-replay-leave no
+expect active no
+pause                                           # ESC: main.cpp stops it, then the fade out
+expect s1-replay-leave yes
+expect active no
+expect backdrop --s1-menu                       # the next menu session: the letter-cube scene (the records' picture)
+menu                                            # its end: the records screen again, on the row played, fading in
+expect screen S1 RECORDS
+expect s1-records-track 1
+expect s1-records-row 2
+expect s1-records-level 0
+tick 0.25
+expect s1-records-level 0.5
+tick 0.3
+expect s1-records-level 1
+expect sound none
+expect s1-record 1 total 2 130 GRA R
+back
+expect screen S1 RECORDS LIST
+expect key track1
+back
+expect screen S1 OPTIONS PAGE
+expect key records
+back
+expect screen S1 MAIN PAGE
+drain
+# ---- a replay of another version: refused when the records screen opens, its row loses the R ----
+s1-replay-spoil 1 2 version
+down 4
+accept
+down 5
+accept
+accept
+tick 0.52
+expect screen S1 RECORDS
+expect s1-record 1 total 1 120.5 GRA R
+expect s1-record 1 total 2 130 GRA
+back
+back
+back
+expect screen S1 MAIN PAGE
+drain
+# ---- a damaged replay: its header is whole, the full check at ENTER refuses it with a short line, the row loses the R ----
+up 4
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+loading
+race
+s1-result finished 3 110 37 38.25
+s1-replay-made 1
+pause
+tick 0.35
+down
+accept
+tick 0.51
+expect command menu
+expect s1-record 1 total 1 110 GRA R
+expect s1-record 1 total 2 120.5 GRA R
+menu
+drain
+s1-replay-spoil 1 2 damaged                     # row 1's replay (the file of number 2: the number freed above)
+down 4
+accept
+down 5
+accept
+accept
+tick 0.52
+expect screen S1 RECORDS
+expect s1-record 1 total 1 110 GRA R            # the header still reads: the R stays until ENTER
+drain
+accept
+expect command none
+expect s1-records-line REPLAY NOT READABLE
+expect s1-record 1 total 1 110 GRA
+down                                            # the line goes with the next key
+expect s1-records-line none
+back
+back
+back
+drain
+# ---- a replay of a track and of a car the installed content does not have: refused with a short line, the R kept ----
+up 4
+accept
+tick 0.55
+accept
+accept
+accept
+loading
+race
+s1-result finished 3 100 36 38.25
+s1-replay-made 1 other-track
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
+drain
+up 4
+accept
+tick 0.55
+accept
+accept
+accept
+loading
+race
+s1-result finished 3 105 36 36
+s1-replay-made 1 other-car
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
+drain
+down 4
+accept
+down 5
+accept
+accept
+tick 0.52
+expect screen S1 RECORDS
+expect s1-record 1 total 1 100 GRA R
+expect s1-record 1 total 2 105 GRA R
+drain
+accept
+expect command none
+expect s1-records-line TRACK NOT INSTALLED
+expect s1-record 1 total 1 100 GRA R
+down
+expect s1-records-line none
+accept
+expect command none
+expect s1-records-line CAR NOT INSTALLED
+expect s1-record 1 total 2 105 GRA R
+back
+back
+back
+drain
+# ---- the rows that leave the table take their files: three faster totals push 130, 120.5 and 110 out ----
+expect s1-replay-file 1 1 yes
+expect s1-record 1 total 5 130 GRA
+up 4
+accept
+tick 0.55
+accept
+accept
+accept
+loading
+race
+s1-result finished 3 90 30 30
+s1-replay-made 1
+pause
+tick 0.35
+accept
+tick 0.51
+race
+s1-result finished 3 91 30 30
+s1-replay-made 1
+pause
+tick 0.35
+accept
+tick 0.51
+expect s1-replay-file 1 1 no                    # 120.5's replay (number 1) left the table with its row
+expect s1-record 1 total 5 110 GRA
+race
+s1-result finished 3 92 30 30
+s1-replay-made 1
+pause
+tick 0.35
+down
+accept
+tick 0.51
+expect s1-record 1 total 1 90 GRA R
+expect s1-record 1 total 2 91 GRA R
+expect s1-record 1 total 3 92 GRA R
+expect s1-record 1 total 4 100 GRA R
+expect s1-record 1 total 5 105 GRA R
+expect s1-replay-file 1 1 yes                   # its number free again: 92's replay
+menu
+# The profile keeps the links: the program starts again on the same files.
+relaunch
+expect s1-record 1 total 1 90 GRA R
+expect s1-record 1 total 5 105 GRA R

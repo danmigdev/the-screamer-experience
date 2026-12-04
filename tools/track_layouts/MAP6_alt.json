@@ -1,0 +1,16 @@
+{
+  "name": "MAP6_alt",
+  "library": "MAP6",
+  "title": "Alternative route of MAP6: the serpentine of hairpins is bypassed by two right-handers",
+  "route": true,
+  "segments": [
+    {"section": [0, 145]},
+    {"piece": "ax1sa", "count": 3},
+    {"piece": "ax1cd", "count": 3, "turn": "right"},
+    {"piece": "ax1sa", "count": 9, "stretch": true},
+    {"piece": "ax1cd", "count": 6, "turn": "right"},
+    {"piece": "ax1sa", "count": 2, "stretch": true},
+    {"section": [179, 249]}
+  ],
+  "scenery": "original"
+}

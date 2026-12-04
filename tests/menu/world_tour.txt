@@ -1,0 +1,33 @@
+# Front-end test: Screamer World, World Tour on the third route (Europe), and a World quick race
+# on a Screamer 2 track (any track of the three games).
+select world
+accept                          # SCREAMER WORLD
+expect screen SCREAMER WORLD
+expect focus WORLD TOUR
+accept
+expect screen WORLD TOUR
+right 2
+expect row ROUTE = EUROPA GRAND TOUR
+down 3                          # time, weather, (driver note) start
+expect focus START WORLD TOUR
+accept
+expect command launch
+expect kind worldtour
+expect arg --course europe
+expect arg --course-player
+expect no-arg --player
+expect no-arg --track
+launch
+back
+down
+accept                          # QUICK RACE (World)
+expect screen QUICK RACE
+right 31                        # past the 31 Screamer tracks
+expect row TRACK = S2  TRACK 1 DAY
+down 6                          # car laps opponents time weather start
+expect focus START RACE
+accept
+expect command launch
+expect arg --track S2MAP1D.scrm
+expect no-arg --no-hd
+launch

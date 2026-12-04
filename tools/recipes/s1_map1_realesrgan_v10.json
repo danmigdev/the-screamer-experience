@@ -1,0 +1,168 @@
+{
+  "format": "tse-generation-recipe",
+  "frontend_methods": {
+    "menu_letter_marks": "scale4x",
+    "race_screen": "gameh"
+  },
+  "hd_mode": "realesrgan-x4",
+  "id": "s1-map1-shadow-realesrgan-v10",
+  "inputs": [
+    {
+      "path": "DATA/MAP1.DAT",
+      "sha256": "b4f6bcd0833f8782cce0e55702e7d233cc00f8a9ad6a3091253384d91864f2df",
+      "size": 17292
+    },
+    {
+      "path": "GFX/MAP1H.DAT",
+      "sha256": "2d4c9e308a9856b0e77b1d1c8a9487a72b1aba70bf3a2757bcb9ef5efe25e861",
+      "size": 1304512
+    },
+    {
+      "path": "GFX/GAME.DAT",
+      "sha256": "3868ed8ecf3ef0a9f063e4fb7574abe83cf939f46cc85e2e21e4779c116819c5",
+      "size": 637267
+    },
+    {
+      "path": "DATA/GEN.DAT",
+      "sha256": "60d26d7f7ec1e11885a7f8025113bf82e0934372120cc383e1be806573c75ceb",
+      "size": 4101
+    },
+    {
+      "path": "GFX/GRAF.DAT",
+      "sha256": "a2808c4da16cb86a734fcbbb242bb3b52d6aefad79b9d0a66f92b71d991a9431",
+      "size": 3711155
+    },
+    {
+      "path": "GFX/MENU.DAT",
+      "sha256": "dd3d413cfdd633efafafc564e3096ba503e8f7025479d355c0701ea79952f985",
+      "size": 2230684
+    },
+    {
+      "path": "DATA/LOCAL.DAT",
+      "sha256": "48b6434bd2b83da374561fda1581fed272218bfa78cba01af38b66cfd3ec2ec7",
+      "size": 2490
+    },
+    {
+      "path": "DATA/SOUND.DAT",
+      "sha256": "0caeb5a520c1b0d03d69a615a963de8572a782e0d49c51923d13f56cd27d7d86",
+      "size": 1912400
+    },
+    {
+      "path": "DATA/MUSIC.DAT",
+      "sha256": "3cb0be65a5c83ef650e36e9a94ea313ed53cf3968f6db466ef49ca432c0c0ccc",
+      "size": 199545
+    }
+  ],
+  "notes": [
+    "Default local Real-ESRGAN generation using the approved pinned Upscayl NCNN/Vulkan backend and standard x4 model.",
+    "No downloads, ambient caches, pre-generated packs or silent CPU fallback.",
+    "Code/model/dependency redistribution and native runtime provisioning remain separate release gates.",
+    "Surface metadata is explicitly excluded from the nine-archive S1 profile; no ambient physics tables or frozen-game decoding are permitted by this recipe.",
+    "Terrain blending remains explicit developer/acceptance tooling; the stable S1 profile passes --no-terrain-blend and preserves accepted geometry.",
+    "Stable S1 content passes --no-waterfalls and --no-anim; optional animated content needs separate acceptance. No multiplayer development or activation.",
+    "Classic S1 driving data: DATA/GEN.DAT adds the car records (GEN/CARS.DTR); the stage tools/s1_drive_data.py writes MAP1_drive.json from the extracted MAP1, MAP1H and GEN members, checked against their extracted hashes. Derived data stays local.",
+    "Original front end (S1-072 increment 0): GFX/GRAF.DAT, GFX/MENU.DAT, DATA/LOCAL.DAT, DATA/SOUND.DAT and DATA/MUSIC.DAT; the stage tools/s1_frontend.py writes the frontend/ pack (HD 2D atlas, shade fonts, HD pictures with side extensions, menu 3D objects with their HD pack, texts, sounds, music) after the four MAP1 stages, whose payload is unchanged. Derived data stays local.",
+    "Original camera posts (S1-072 increment 2): the stage tools/s1_cameras.py writes MAP1_cameras.json (the attract posts of MAP1/MAP1CAM.SPL and the replay posts of MAP1/MAP1RPL.SPL, members of DATA/MAP1.DAT) after the other stages, whose payload is unchanged. Derived data stays local.",
+    "Letter-cube marks (S1-072 increment 3b): an explicit per-asset method. The isolated small marks of the letter cube's character frames (the full stop, the dots of the colon, semicolon, ! and ?, quote ticks: 8-connected glyph parts of at most 28 texels in a box of at most 7 x 5, away from the cube's rim) are enlarged by scale4x on their own texels over the selected method's enlargement of the blank cube; the network drew the dim face's dots as rings and the bright ones as discs, where the original shows square dots. The rest of every frame and every other output keep the selected method and are unchanged. Recorded as methods.menu_letter_marks.",
+    "Race-screen art (S1-072 increment 5a): an explicit front-end method. The race screen's big font (GAMEH.FNT face 0: the end screen's texts and PLAY AGAIN?, as shades by the fonts' scale4x like every font) and its start lights (GAMEH.SPR 0-3, in the race palette MAP1.COL, through the selected sprite method) of GFX/GAME.DAT join the front-end pack, so the installed S1 races can draw them. Every other output keeps its method and is unchanged. Recorded as methods.race_screen.",
+    "Race-screen HUD art (S1-072 increment 5b): the stage tools/hud_assets.py writes GAME_hud.png, GAME_hud.bin and GAME_hud.json next to the track after the other stages, whose outputs are unchanged: the labels (IMPLET_H.PKC) and the outside-view rev counter (IMPRES_H.PKC) and the radar's arrow and dot (GAMEH.SPR 4-5) of GFX/GAME.DAT in the race palette MAP1.COL through the selected network, the HUD's glyphs (GAMEH.FNT faces 1-4 and 6 in their race ramps) by scale4x like every font, and the radar walls of MAP1H/MAP1.MMP. The big font and the start lights stay the front-end pack's (one source per element). Recorded in the HUD manifest's methods."
+  ],
+  "schema": 1,
+  "toolchain": {
+    "implementation": "CPython",
+    "machine": "AMD64",
+    "packages": {
+      "Pillow": "13.0.0",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "python": "3.12.6",
+    "system": "Windows"
+  },
+  "tools": {
+    "cockpit3d.py": "ca5bf7e2632001275688f622bfd95077407eb4346988e1dad114941cd2763c57",
+    "crowd3d.py": "490b6140165b913a1aa458c71dcfac05c6e71bdf6d3c94495fc5a2800a0c692c",
+    "dash3d.py": "3db1f319dd07825777c48b9cede6764c235127b2745d5e43acb73f9bf91e1608",
+    "export_track.py": "45b780ed3cdcecb14626649cb89303f08a939c979be11f1e2195ca5a6e35e3ba",
+    "flipbook.py": "947df3534f918507d3b26efa09760ae4c31a26798fe2e628a57f13ac27a97877",
+    "ground_fill.py": "c56919415eddb5bcaca71e9223d3b0d267011a3f3a9fd0d6454fb07643e75d53",
+    "hd_materials.py": "d6f15fafb3f5b40ec6c74f9d31087fe9d4a56d70fed7424501929aa69ae531ac",
+    "hd_textures.py": "a2dc7206d1a0a786bcb00f9a785bea58178afc0793a5574bf0e35fd5ca912c39",
+    "hud_assets.py": "010f84301a814242a1f6e71304672cfde0f64f0f888b4ea5705182f767487084",
+    "lzw.py": "04dd5d28d91aaabd657c94e8e7da7bd3505876c6e0fdf1d1379f2832a280f72c",
+    "mirror_optics.py": "2eb35759e2a104dcf20d4cc6df4c592cc4e1e61ab8d28c1ebd7bc6838827ebe2",
+    "physics_data.py": "36a28e9454113d2ffe34f3a93707cdb9ae9ac2eae88c31e05b37769bdc546b07",
+    "physics_decode.py": "68cc0961257c3ff828d4d12d1ac7e82104ee80877fdb000b5d38e32709a0db6e",
+    "props3d.py": "9c9ca005f4f2c7bef8aa1860d3a9c9b48706607134a25d7731d1bf76b9e9e2d8",
+    "repair_shadow.py": "18a5716be7941607d0f77211d87b787b3d1540a24550d490a0a67e9a3e420ae8",
+    "s1_cameras.py": "24de6b4a0f43ec1dd9cd9a7db950a465cb795607a43d9b1addd4ba124aef2e39",
+    "s1_drive_data.py": "cdee371284c7c2bb3702d7c5d722d07ce71a333e75077babd0b195d0b62e56bc",
+    "s1_frontend.py": "f644bd4369973e79db716817ac51084a7eddeef8b494753f077b4e43b0c17407",
+    "s1_generate.py": "1bb5bcdc6c1dfb184e06c185aac1c4701cebcf843ecfbfa8e01b687cce83dc99",
+    "s1_generation_worker.py": "3da6cd62efd849472f8227732f41f302377f734140abc9c88e6fe3589ba547bc",
+    "s1_upscaler.py": "ffd1564268f118d9af27a15c011bca4442098dbb9b0dc37cba75459d6ac98db4",
+    "safe_scrdat.py": "aae1c03da70f5ffd83b7807dce13ec3a186e28468df088087cec1652e5341c0d",
+    "scr3d.py": "e94ae86bfc22be1959f047e8e857547d879e67ac7f84c09f8e86f11c2ea436a6",
+    "scrdat.py": "2f7b4c097b142d0b6640a9bda4bcd32864d35e9a1cc251998168fc7206450108",
+    "scrm_io.py": "fec733f003fbc50d316a30843a4b138cb5c3d6e9772c099f64161d6e5015ccc5",
+    "scrmap.py": "96b99104e1782e6ae6a74f0aa242504a4081d64961025c28c1fe3d61dfd7fff6",
+    "scrspl.py": "19a89e05c59654be5f47c052f63c3b26b835a496bb73d67c60c63f9bc21986e8",
+    "scrspr.py": "f3b5c095a70d29f9fee6d57ecb8dd170196355a484bba6eb4c872aaa57109bd4",
+    "scrtrack.py": "4c1be2d42bc2d08b20ff20b8ec2eda0e75aa57cbd5f86cd5811cb248c24132f8",
+    "shadow_bonnet.py": "5597f59576c5a95383e404dd4a245ee059814d32e9e255875018659855e83523",
+    "shadow_bonnet_texture.py": "eb921898588fcec86978a5ca21ac0ce020347636cb698a8dc41c4db180e908ca",
+    "shadow_glazing.py": "71c914929a04612a46dade6da0a64caa6da062cb4447daea02acb0460d021d62",
+    "shadow_interior.py": "3ed361ceda971c29b99a6368fa9f78f5f3e05937d2a5133bfca7aca358d45421",
+    "shadow_mesh.py": "89516898137557c70a35f7ddbc4a299793403e54f14a3d7dba66134e7419b5dd",
+    "shadow_mirrors.py": "2bb7fd987500ebcdcd119eac4f35dd24fcbed21c829350466f93fdcd23d7451c",
+    "street_lamps.py": "7bfddbddad86f125ba85112f20010abe30752f9818eb6bfce5002753f4eb2240",
+    "surfaces.py": "bb3a5a6b27a6de3ad965d60e79e1d1fadb911be9cdefeff40c5336577e4dac95",
+    "terrain_blend.py": "c29e7b053f65f939d7f908446dea0b56c05de82bd7ff34e0686993fba9ce5bc4",
+    "trees.py": "b53fdb2c4e4088b2958cd5bb5c0b9bd245ecfd98ddbb1e4f9ee590ba0191e671",
+    "veg_export.py": "3ad114a99d538e653765f63e61a101165f954960fe8d98876dcd63d37e916759",
+    "veg_preview.py": "602ff3f553a840abbce06c39131e809a3ee07bae374e4350eed7957f903bd29d",
+    "veg_textures.py": "f84df37c336b329fca3a83b175e3c5f32e9538f0d5e0e03ebf0ecb2a5e578204",
+    "vegetation3d.py": "e8782f280fc18901375eb47738f3f4fdd766a255dccb81b235566c9d0521b301",
+    "waterfalls.py": "b409017e9b78c00771b8c944ac2e38a054e4f53434fbebfe7343fa8ef77b0808"
+  },
+  "track": "MAP1",
+  "upscaler": {
+    "backend": "upscayl-ncnn-vulkan",
+    "distribution": "Upscayl 2.15.0 portable",
+    "files": [
+      {
+        "path": "bin/upscayl-bin.exe",
+        "sha256": "704fd622984220c8c646a8dff4c7eba1cc62fbb8c47383996f38571f76b73fbf",
+        "size": 6467072
+      },
+      {
+        "path": "bin/vcomp140.dll",
+        "sha256": "d49b394de1154176b39611c37c669ebff50aa5a818dbd5ff3d2214a299368ddd",
+        "size": 196688
+      },
+      {
+        "path": "models/upscayl-standard-4x.param",
+        "sha256": "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86",
+        "size": 116029
+      },
+      {
+        "path": "models/upscayl-standard-4x.bin",
+        "sha256": "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf",
+        "size": 33424520
+      }
+    ],
+    "model": "upscayl-standard-4x",
+    "redistribution": "Review required; exact local package explicitly approved for testing, not publisher-authenticated or cleared for redistribution.",
+    "settings": {
+      "compression": 0,
+      "format": "png",
+      "gpu": 0,
+      "model_scale": 4,
+      "output_scale": 4,
+      "threads": "1:1:1",
+      "tile": 128,
+      "tta": false
+    }
+  },
+  "version": "10"
+}

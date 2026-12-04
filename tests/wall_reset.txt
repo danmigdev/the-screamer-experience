@@ -1,0 +1,14 @@
+# Wall / reset test (--input-script, race time in seconds): drive into the left road edge,
+# scrape along it, reset; then into the right edge at speed, reset; drive on.
+# time  throttle  brake  steer  [reset] [handbrake]
+0.0     1         0      0
+2.5     1         0      -0.5
+5.0     1         0      0
+7.0     0         1      0
+9.0     0         0      0       reset
+9.5     1         0      0
+13.0    1         0      0.8
+17.0    0         0      0       reset
+17.5    1         0      0
+22.0    0         1      0       # stops, then reverses while held
+24.5    0         0      0

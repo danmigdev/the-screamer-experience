@@ -1,0 +1,227 @@
+{
+ "name": "samerica",
+ "title": "Andes to Amazon",
+ "out": "agent_routes/samerica",
+ "clock": {"model": "line", "factor": 1.1, "extra": 10.0},
+ "fork": {"widen": 90, "radius": 420, "angle": 30, "straight": 80, "decision": 350},
+ "drop_scenery": ["acheck", "a?check"],
+ "start": {"name": "Cartagena", "map": [-75.5, 10.4]},
+ "map": {"outline": "samerica", "heading": "south"},
+ "legs": [
+  {
+   "id": "1-1",
+   "name": "Caribbean City",
+   "region": "Colombian Caribbean coast",
+   "library": "MAP1",
+   "map": [-74.6, 6.0],
+   "grid": {"start": 130},
+   "auto": {"length": [1100, 1500], "lead": 10, "within": [[13, 106]]},
+   "segments": [
+    {"straight": 10},
+    {"section": [32, 101], "reverse": true},
+    {"straight": 6}
+   ],
+   "kit": "equatorial"
+  },
+  {
+   "id": "2-1",
+   "name": "Amazon Gateway",
+   "region": "Amazonas",
+   "library": "SR:3",
+   "kit": "amazon_edge",
+   "map": [-60.0, -3.1],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 2},
+    {"section": [116, 200]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "2-2",
+   "name": "Avenue of Volcanoes",
+   "region": "Ecuadorian Andes",
+   "library": "MAP2",
+   "kit": "andes",
+   "map": [-78.5, -1.0],
+   "auto": {"length": [1100, 1600], "within": [[13, 90]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [26, 90]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "3-1",
+   "name": "Rio Negro",
+   "region": "Amazon basin",
+   "library": "S2:MAP2",
+   "map": [-62.0, -4.5],
+   "auto": {"length": [1000, 1400], "within": [[0, 192]], "avoid": [[181, 12], [100, 110], [140, 170]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [20, 98], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "3-2",
+   "name": "Cordillera Tunnels",
+   "region": "Peruvian Andes",
+   "library": "S2:MAP6",
+   "map": [-73.5, -8.5],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 4},
+    {"section": [64, 165]},
+    {"straight": 6}
+   ],
+   "kit": "atacama"
+  },
+  {
+   "id": "3-3",
+   "name": "Nazca Desert",
+   "region": "Peruvian coast",
+   "library": "MAP6",
+   "map": [-75.6, -14.6],
+   "auto": {"length": [1000, 1250], "within": [[13, 87]]},
+   "segments": [
+    {"straight": 2},
+    {"section": [24, 86]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-1",
+   "name": "Pantanal",
+   "region": "Mato Grosso",
+   "library": "SR:4",
+   "kit": "amazon_edge",
+   "drop_scenery": ["a[0-9]tree", "a[0-9]pine", "a[0-9]afor", "a[0-9]picpin", "a)0[0-9][0-9]p"],
+   "map": [-56.5, -16.5],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 2},
+    {"section": [148, 231], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-2",
+   "name": "Yungas Road",
+   "region": "Bolivian Yungas",
+   "library": "SR:4",
+   "kit": "andes",
+   "drop_scenery": ["a[0-9]tree", "a[0-9]pine", "a[0-9]afor", "a[0-9]picpin", "a)0[0-9][0-9]p"],
+   "map": [-65.0, -15.0],
+   "auto": {"length": [1400, 2000]},
+   "segments": [
+    {"straight": 4},
+    {"section": [172, 248]},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-3",
+   "name": "Altiplano",
+   "region": "Bolivian Altiplano",
+   "library": "SR:6",
+   "kit": "andes",
+   "map": [-67.2, -20.8],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 4},
+    {"section": [62, 170], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "4-4",
+   "name": "Salt Flat Road",
+   "region": "Atacama",
+   "library": "SR:6",
+   "kit": "atacama",
+   "map": [-69.6, -25.8],
+   "auto": {"length": [1500, 2100]},
+   "segments": [
+    {"straight": 2},
+    {"section": [108, 213], "reverse": true},
+    {"straight": 6}
+   ]
+  },
+  {
+   "id": "5-1",
+   "name": "Copacabana Coast",
+   "region": "Rio de Janeiro",
+   "library": "MAP5",
+   "map": [-43.2, -22.9],
+   "finish": {"text": "Rio", "before_end": 120},
+   "auto": {"length": [1300, 1900], "within": [[228, 400]]},
+   "segments": [
+    {"straight": 7},
+    {"section": [240, 338], "reverse": true},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-2",
+   "name": "Pampas Estancias",
+   "region": "Pampas",
+   "library": "SR:5",
+   "kit": "patagonia",
+   "map": [-60.0, -35.0],
+   "finish": {"text": "Pampas", "before_end": 120},
+   "auto": {"length": [1300, 1900]},
+   "segments": [
+    {"straight": 4},
+    {"section": [140, 211], "reverse": true},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-3",
+   "name": "Mendoza Vineyards",
+   "region": "Cuyo",
+   "library": "SR:5",
+   "map": [-68.8, -32.9],
+   "finish": {"text": "Mendoza", "before_end": 120},
+   "auto": {"length": [1300, 1900], "within": [[13, 139]]},
+   "segments": [
+    {"straight": 4},
+    {"section": [64, 133]},
+    {"straight": 10}
+   ],
+   "kit": "atacama"
+  },
+  {
+   "id": "5-4",
+   "name": "Chilean Lakes",
+   "region": "Lake District",
+   "library": "SR:4",
+   "kit": "patagonia",
+   "map": [-72.0, -41.0],
+   "finish": {"text": "Puerto Varas", "before_end": 120},
+   "auto": {"length": [1300, 1900]},
+   "segments": [
+    {"straight": 4},
+    {"section": [172, 242]},
+    {"straight": 10}
+   ]
+  },
+  {
+   "id": "5-5",
+   "name": "Torres del Paine",
+   "region": "Patagonia",
+   "library": "SR:1",
+   "kit": "patagonia",
+   "map": [-73.0, -51.0],
+   "finish": {"text": "Torres del Paine", "before_end": 120},
+   "auto": {"length": [1300, 1900]},
+   "segments": [
+    {"straight": 7},
+    {"section": [128, 204]},
+    {"straight": 10}
+   ]
+  }
+ ]
+}

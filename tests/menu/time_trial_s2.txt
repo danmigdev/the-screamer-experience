@@ -1,0 +1,47 @@
+# Front-end test: a Screamer 2 time trial with a bonus car (S2MAP1D_cars2.scrm carries it as model
+# 0), ghost off; the list pickers for the track and the car. Screamer 2 is frozen in the selector
+# (Screamer 1995 first): its tracks race in Screamer World.
+select world
+accept                          # SCREAMER WORLD
+select timetrial
+accept                          # TIME TRIAL
+expect screen TIME TRIAL
+accept                          # TRACK: the list of the three games' tracks
+expect screen CHOOSE A TRACK
+select-label TRACK 1 DAY
+accept
+expect row TRACK = S2  TRACK 1 DAY
+expect row LAPS = 5
+expect row GHOST = ON
+down
+accept                          # CAR: the list
+expect screen CHOOSE A CAR
+down 10                         # past the 10 cars of S2MAP1D.scrm: CAR 2-3 of the second set
+expect focus CAR 2-3
+accept
+expect screen TIME TRIAL
+expect row CAR = CAR 2-3
+down 2
+left
+expect row GHOST = OFF
+down 3
+expect focus START TIME TRIAL
+accept
+expect command launch
+expect kind timetrial
+expect arg --track S2MAP1D_cars2.scrm
+expect no-arg --player-car
+expect arg --time-trial
+expect arg --ghost off
+expect arg --opponents 0
+expect arg --laps 5
+launch
+# The night track has one car set: the bonus car is not offered there.
+up 6
+accept                          # TRACK: the list
+expect screen CHOOSE A TRACK
+down
+expect focus TRACK 1 NIGHT
+accept
+expect row TRACK = S2  TRACK 1 NIGHT
+expect row CAR = CAR 1-1

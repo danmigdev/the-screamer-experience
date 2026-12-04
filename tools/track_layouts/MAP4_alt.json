@@ -1,0 +1,12 @@
+{
+  "name": "MAP4_alt",
+  "library": "MAP4",
+  "title": "Alternative route of MAP4: the north infield loop is bypassed by a straight",
+  "route": true,
+  "segments": [
+    {"section": [0, 25]},
+    {"piece": "ax1sa", "fill": true},
+    {"section": [62, 192]}
+  ],
+  "scenery": "original"
+}

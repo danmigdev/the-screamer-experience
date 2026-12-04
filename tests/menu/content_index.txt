@@ -1,0 +1,7 @@
+# Front-end test: the content index (tools/content_index.py) loads, every listed .scrm and course
+# exists, every car of a track is in the car list; at least 40 tracks.
+check-index 40
+expect row SCREAMER = 1995
+expect row SCREAMER 2 = 1996
+expect row SCREAMER RALLY = 1997
+expect row SCREAMER WORLD = 2027

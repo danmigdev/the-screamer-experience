@@ -1,0 +1,19 @@
+# Game data and everything derived from it are never committed (see README): the engine runs
+# on the user's own copy of the game.
+/game/
+/work/
+*.zip
+/docs/screenshots/
+/docs/videos/
+
+# Build outputs and fetched dependencies (build.bat / tools/fetch_streamline.ps1 recreate them)
+/build/
+/third_party/
+/tools/.venv/
+__pycache__/
+*.pyc
+*.log
+
+
+# Local Claude Code configuration and skills (private, never committed)
+.claude/

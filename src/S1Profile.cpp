@@ -1,0 +1,205 @@
+#include "S1Profile.h"
+
+#include "Common.h"
+#include "ContentIndex.h"
+#include "Json.h"
+
+#include <algorithm>
+#include <cstdio>
+
+namespace
+{
+constexpr const char* kFormat = "tse-s1-profile";
+constexpr int kVersion = 1; // fields added since (the options) are optional: older files keep the defaults
+const char* const kDetail[3] = {"low", "mid", "hi"};
+const char* const kDifficulty[3] = {"rookie", "normal", "pro"};
+
+int Pick(const std::string& v, const char* const* names, int count, int fallback)
+{
+    for (int i = 0; i < count; ++i)
+        if (v == names[i]) return i;
+    return fallback;
+}
+} // namespace
+
+int S1Profile::LapIndex() const
+{
+    for (int i = 0; i < 4; ++i)
+        if (laps == kLaps[i]) return i;
+    return 0;
+}
+
+std::string S1Profile::ToJson() const
+{
+    Json j = Json::MakeObject();
+    j.Set("format", kFormat);
+    j.Set("version", kVersion);
+    j.Set("attract_track", attractTrack);
+    j.Set("detail", kDetail[std::clamp(detail, 0, 2)]);
+    j.Set("difficulty", kDifficulty[std::clamp(difficulty, 0, 2)]);
+    j.Set("laps", kLaps[LapIndex()]);
+    j.Set("speech", speech);
+    j.Set("music", music);
+    j.Set("name", ValidName(name) ? name : std::string(kFreshName));
+    j.Set("tracks", std::clamp(tracks, 1, kTracks));
+    j.Set("car", std::clamp(car, 0, kMaxCars - 1));
+    j.Set("track", std::clamp(track, 0, kTracks));
+    // Increment 5b: the record tables of the tracks that differ from the fresh ones (none: no member, the file as before).
+    Json tables = Json::MakeArray();
+    for (int t = 1; t <= kTracks; ++t)
+    {
+        const S1TrackRecords& r = Records(t);
+        if (r.IsFresh()) continue;
+        Json table = Json::MakeObject();
+        table.Set("track", t);
+        for (const char* kind : {"laps", "totals"})
+        {
+            const bool lapRows = kind[0] == 'l';
+            Json rows = Json::MakeArray();
+            for (int i = 0; i < s1records::kRows; ++i)
+            {
+                const S1RecordRow& row = lapRows ? r.laps[i] : r.totals[i];
+                Json item = Json::MakeObject();
+                item.Set("time", row.time);
+                item.Set("name", ValidName(row.name) ? row.name : std::string(kFreshName));
+                if (!lapRows) item.Set("replay", std::max(0, row.replay));
+                rows.Push(item);
+            }
+            table.Set(kind, rows);
+        }
+        tables.Push(table);
+    }
+    if (tables.Size() > 0) j.Set("records", tables);
+    return j.Dump(2);
+}
+
+bool S1Profile::ValidName(const std::string& n)
+{
+    if (n.size() != size_t(kNameLength)) return false;
+    for (char c : n)
+        if (c < 'A' || c > 'Z') return false;
+    return true;
+}
+
+bool S1Profile::FromJson(const std::string& text)
+{
+    Json j;
+    if (!Json::Parse(text, j) || !j.IsObject() || j["format"].String() != kFormat) return false;
+    *this = S1Profile();
+    const int n = j["attract_track"].Int(1);
+    attractTrack = n >= 1 && n <= kTracks ? n : 1;
+    const S1Profile defaults;
+    detail = Pick(j["detail"].String(), kDetail, 3, defaults.detail);
+    difficulty = Pick(j["difficulty"].String(), kDifficulty, 3, defaults.difficulty);
+    laps = j["laps"].Int(defaults.laps);
+    laps = kLaps[LapIndex()];
+    speech = j["speech"].IsBool() ? j["speech"].Bool() : defaults.speech;
+    music = j["music"].IsBool() ? j["music"].Bool() : defaults.music;
+    // Increment 4a's fields (optional: an older file keeps the fresh name and three tracks).
+    const std::string nm = j["name"].String();
+    name = ValidName(nm) ? nm : defaults.name;
+    const int t = j["tracks"].Int(defaults.tracks);
+    tracks = t >= 1 && t <= kTracks ? t : defaults.tracks;
+    // Increment 4b's fields (optional: an older file keeps the first car and no last track).
+    const int c = j["car"].Int(defaults.car);
+    car = c >= 0 && c < kMaxCars ? c : defaults.car;
+    const int r = j["track"].Int(defaults.track);
+    track = r >= 0 && r <= kTracks ? r : defaults.track;
+    // Increment 5b's record tables (optional: an older file keeps the fresh tables). A table with a bad row (no positive
+    // time, rows out of order, not five rows) stays fresh; a bad name reads as the fresh name.
+    const Json& tables = j["records"];
+    for (size_t k = 0; k < tables.Size(); ++k)
+    {
+        const Json& table = tables[k];
+        const int tr = table["track"].Int(0);
+        if (tr < 1 || tr > kTracks) continue;
+        S1TrackRecords read;
+        bool ok = true;
+        for (const char* kind : {"laps", "totals"})
+        {
+            const bool lapRows = kind[0] == 'l';
+            const Json& rows = table[kind];
+            if (rows.Size() != size_t(s1records::kRows))
+            {
+                ok = false;
+                break;
+            }
+            S1RecordRow* out = lapRows ? read.laps : read.totals;
+            for (int i = 0; i < s1records::kRows; ++i)
+            {
+                S1RecordRow& row = out[i];
+                row.time = rows[i]["time"].Number(-1.0);
+                const std::string rn = rows[i]["name"].String();
+                row.name = ValidName(rn) ? rn : std::string(kFreshName);
+                row.replay = lapRows ? 0 : std::max(0, rows[i]["replay"].Int(0));
+                if (!(row.time > 0.0) || row.time > 5999.99 || (i > 0 && row.time < out[i - 1].time)) ok = false;
+            }
+        }
+        if (ok) Records(tr) = read;
+    }
+    return true;
+}
+
+bool S1Profile::Load(const std::wstring& path)
+{
+    if (path.empty()) return false;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+    std::fclose(f);
+    if (!FromJson(text))
+    {
+        LogWarn("S1 profile %s: not a Screamer 1 profile, a fresh one is used", WideToUtf8(path).c_str());
+        *this = S1Profile();
+        return false;
+    }
+    return true;
+}
+
+bool S1Profile::Save(const std::wstring& path) const
+{
+    if (path.empty()) return false;
+    Json j;
+    if (!Json::Parse(ToJson(), j) || !j.WriteFile(path))
+    {
+        LogWarn("Cannot write the S1 profile to %s", WideToUtf8(path).c_str());
+        return false;
+    }
+    return true;
+}
+
+std::wstring S1Profile::PathFor(const std::wstring& settingsPath)
+{
+    if (settingsPath.empty()) return std::wstring();
+    const size_t slash = settingsPath.find_last_of(L"/\\");
+    return (slash == std::wstring::npos ? std::wstring() : settingsPath.substr(0, slash + 1)) + L"s1_profile.json";
+}
+
+int S1TrackNumber(const ContentTrack& t)
+{
+    if (t.game != "s1" || t.variant != "original" || t.sets.empty()) return 0;
+    std::string b = t.base;
+    for (char& c : b) c = char(std::toupper(static_cast<unsigned char>(c)));
+    if (b.size() != 4 || b.compare(0, 3, "MAP") != 0 || b[3] < '1' || b[3] > '6') return 0;
+    return b[3] - '0';
+}
+
+const ContentTrack* S1AttractTrack(const ContentIndex& index, int counter, int& number)
+{
+    number = 0;
+    const int start = counter >= 1 && counter <= S1Profile::kTracks ? counter : 1;
+    for (int i = 0; i < S1Profile::kTracks; ++i)
+    {
+        const int want = (start - 1 + i) % S1Profile::kTracks + 1;
+        for (const ContentTrack& t : index.tracks)
+            if (S1TrackNumber(t) == want)
+            {
+                number = want;
+                return &t;
+            }
+    }
+    return nullptr;
+}

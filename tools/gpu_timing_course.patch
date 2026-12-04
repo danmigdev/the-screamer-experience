@@ -1,0 +1,173 @@
+GPU timing for the coast-to-coast course (measurement only, not part of the engine), after
+feat/rt-reflections' tools/gpu_timing.patch: per frame GPU time of the stage uploads
+(StageGpu::Update: texture copies + BLAS builds), the scene pass (TLAS + draws + sky) and the
+whole frame (start of Renderer::Render to the end of the overlay), and the process's GPU memory
+(DXGI QueryVideoMemoryInfo every 30 frames). Apply with 'git apply tools/gpu_timing_course.patch',
+build with 'set CL=/DOSR_GPU_TIMING' and 'set BUILD_NAME=perf' before build.bat; at exit the log
+prints 'GPU frame / scene pass / stage uploads: n, min, p10, median, p90, p99, max' (first 60
+frames skipped) and 'GPU memory (this process)'; set OSR_GPU_TIMING_CSV=file.csv for every frame.
+diff --git a/src/Renderer.cpp b/src/Renderer.cpp
+index a78b785..acbf3ae 100644
+--- a/src/Renderer.cpp
++++ b/src/Renderer.cpp
+@@ -23,6 +23,42 @@
+ 
+ using namespace DirectX;
+ 
++#ifdef OSR_GPU_TIMING
++// Measurement only (tools/gpu_timing_course.patch): per frame GPU time of the stage uploads
++// (StageGpu::Update), the scene pass (TLAS + draws + sky) and the whole frame; process GPU
++// memory every 30 frames. Summary at shutdown, per-frame CSV to %OSR_GPU_TIMING_CSV%.
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <dxgi1_4.h>
++#include <vector>
++namespace gputiming
++{
++constexpr UINT kQ = 4; // per frame: start, after uploads, after scene pass, end
++Microsoft::WRL::ComPtr<ID3D12QueryHeap> heap;
++Microsoft::WRL::ComPtr<ID3D12Resource> readback;
++Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
++uint64_t freq = 0;
++bool pending[8] = {};
++uint64_t frameOf[8] = {};
++struct Row
++{
++    uint64_t frame;
++    float upload, scene, total;
++};
++std::vector<Row> rows;
++uint64_t memPeak = 0, memNow = 0, sysPeak = 0, budget = 0;
++
++void Summary(const char* what, std::vector<float> v)
++{
++    if (v.size() < 20) return;
++    std::sort(v.begin(), v.end());
++    LogInfo("GPU %s: n %zu, min %.3f ms, p10 %.3f, median %.3f, p90 %.3f, p99 %.3f, max %.3f", what, v.size(), v[0],
++            v[v.size() / 10], v[v.size() / 2], v[v.size() * 9 / 10], v[v.size() * 99 / 100], v.back());
++}
++} // namespace gputiming
++#endif
++
+ namespace
+ {
+ constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+@@ -202,6 +238,41 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
+ 
+ void Renderer::Shutdown()
+ {
++#ifdef OSR_GPU_TIMING
++    {
++        std::vector<float> up, sc, tot;
++        const size_t skip = std::min<size_t>(60, gputiming::rows.size()); // warm-up
++        for (size_t i = skip; i < gputiming::rows.size(); ++i)
++        {
++            up.push_back(gputiming::rows[i].upload);
++            sc.push_back(gputiming::rows[i].scene);
++            tot.push_back(gputiming::rows[i].total);
++        }
++        gputiming::Summary("frame", tot);
++        gputiming::Summary("scene pass (TLAS + draws + sky)", sc);
++        gputiming::Summary("stage uploads", up);
++        LogInfo("GPU memory (this process): local now %.0f MB, peak %.0f MB, budget %.0f MB; non-local peak %.0f MB",
++                gputiming::memNow / 1048576.0, gputiming::memPeak / 1048576.0, gputiming::budget / 1048576.0,
++                gputiming::sysPeak / 1048576.0);
++        char path[1024] = {};
++        size_t len = 0;
++        if (getenv_s(&len, path, sizeof(path), "OSR_GPU_TIMING_CSV") == 0 && len > 1)
++        {
++            FILE* f = nullptr;
++            if (fopen_s(&f, path, "w") == 0 && f)
++            {
++                std::fprintf(f, "frame,upload_ms,scene_ms,total_ms\n");
++                for (const auto& r : gputiming::rows)
++                    std::fprintf(f, "%llu,%.4f,%.4f,%.4f\n", static_cast<unsigned long long>(r.frame), r.upload, r.scene,
++                                 r.total);
++                std::fclose(f);
++            }
++        }
++        gputiming::heap.Reset();
++        gputiming::readback.Reset();
++        gputiming::adapter.Reset();
++    }
++#endif
+     stages_.reset();
+     ReleaseTargets();
+     readback_.Reset();
+@@ -908,7 +979,52 @@ void Renderer::Render(const IScene& scene, float time)
+     ID3D12GraphicsCommandList* cmd = dev_->Cmd();
+     const UINT slot = dev_->FrameSlot();
+     const UINT W = dev_->Width(), H = dev_->Height();
++#ifdef OSR_GPU_TIMING
++    if (!gputiming::heap)
++    {
++        D3D12_QUERY_HEAP_DESC qd = {};
++        qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
++        qd.Count = gputiming::kQ * Device::kFramesInFlight;
++        CHECK_HR(dev_->Get()->CreateQueryHeap(&qd, IID_PPV_ARGS(&gputiming::heap)));
++        const D3D12_HEAP_PROPERTIES hp = HeapProps(D3D12_HEAP_TYPE_READBACK);
++        const D3D12_RESOURCE_DESC rd = BufferDesc(8 * gputiming::kQ * Device::kFramesInFlight);
++        CHECK_HR(dev_->Get()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
++                                                      nullptr, IID_PPV_ARGS(&gputiming::readback)));
++        CHECK_HR(dev_->Queue()->GetTimestampFrequency(&gputiming::freq));
++        Microsoft::WRL::ComPtr<IDXGIFactory4> f;
++        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f))))
++            f->EnumAdapterByLuid(dev_->Get()->GetAdapterLuid(), IID_PPV_ARGS(&gputiming::adapter));
++    }
++    else if (gputiming::pending[slot]) // this slot's previous frame has completed (Device::BeginFrame)
++    {
++        D3D12_RANGE r = {slot * 8 * gputiming::kQ, (slot + 1) * 8 * gputiming::kQ};
++        uint64_t* ts = nullptr;
++        CHECK_HR(gputiming::readback->Map(0, &r, reinterpret_cast<void**>(&ts)));
++        const uint64_t* q = ts + slot * gputiming::kQ;
++        const double k = 1000.0 / double(gputiming::freq);
++        if (q[3] > q[0])
++            gputiming::rows.push_back({gputiming::frameOf[slot], float((q[1] - q[0]) * k), float((q[2] - q[1]) * k),
++                                       float((q[3] - q[0]) * k)});
++        D3D12_RANGE none = {0, 0};
++        gputiming::readback->Unmap(0, &none);
++    }
++    if (gputiming::adapter && dev_->FrameNumber() % 30 == 0)
++    {
++        DXGI_QUERY_VIDEO_MEMORY_INFO local = {}, sys = {};
++        gputiming::adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local);
++        gputiming::adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &sys);
++        gputiming::memNow = local.CurrentUsage;
++        gputiming::memPeak = std::max<uint64_t>(gputiming::memPeak, local.CurrentUsage);
++        gputiming::sysPeak = std::max<uint64_t>(gputiming::sysPeak, sys.CurrentUsage);
++        gputiming::budget = local.Budget;
++    }
++    gputiming::frameOf[slot] = dev_->FrameNumber();
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * gputiming::kQ);
++#endif
+     if (stages_) stages_->Update(cmd, cmd4_.Get(), dev_->FrameNumber()); // streamed slots, BLAS (Staged.h)
++#ifdef OSR_GPU_TIMING
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * gputiming::kQ + 1);
++#endif
+ 
+     // ---- Camera ------------------------------------------------------------------------
+     const CameraState& cam = scene.Camera();
+@@ -1012,6 +1128,9 @@ void Renderer::Render(const IScene& scene, float time)
+     }
+     cmd->SetPipelineState(skyPso_.Get());
+     cmd->DrawInstanced(3, 1, 0, 0);
++#ifdef OSR_GPU_TIMING
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * gputiming::kQ + 2);
++#endif
+ 
+     {
+         D3D12_RESOURCE_BARRIER b[3] = {
+@@ -1161,6 +1280,12 @@ void Renderer::Render(const IScene& scene, float time)
+                                static_cast<UINT>(overlay_->particles.size()), 0);
+         }
+     }
++#ifdef OSR_GPU_TIMING
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * gputiming::kQ + 3);
++    cmd->ResolveQueryData(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * gputiming::kQ, gputiming::kQ,
++                          gputiming::readback.Get(), slot * 8 * gputiming::kQ);
++    gputiming::pending[slot] = true;
++#endif
+ 
+     if (screenshotRequested_)
+     {

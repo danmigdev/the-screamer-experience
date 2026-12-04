@@ -1,0 +1,540 @@
+"""Synthetic tests for the pinned local recipe and explicit CPU HD mode."""
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import numpy as np
+from PIL import Image
+import hd_textures as hd
+import s1_drive_data
+import s1_frontend
+import s1_generate as generation
+from test_hud_assets import write_minimal_hud
+from test_s1_frontend import write_minimal_pack
+from test_safe_scrdat import archive
+
+
+def fake_track():
+    header = b'SCRM'+struct.pack('<I6II6f', 5, 3, 3, 1, 256, 1, 1, 0, *([0.0]*6))
+    part = b'auto00'.ljust(32, b'\0')+struct.pack('<4I4f', 0, 3, 1, 0, 0, 0, 0, -5)
+    return header+part+bytes(3*48)+struct.pack('<3I', 0, 1, 2)+bytes([255])*1024+struct.pack('<I', 4)+bytes(4*16)
+
+
+class GenerationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='tse-generation-test-')
+        self.root = Path(self.temp.name)
+        self.originals = self.root/'originals'
+        self.originals.mkdir()
+        groups = {name: [] for name in generation.INPUT_LAYOUT.values()}
+        for required in generation.REQUIRED_MEMBERS:
+            folder, name = required.split('/')
+            value = ('Synthetic '+name+' fixture.\n').encode()
+            groups[folder].append((name, value, len(value), 0))
+        self.recipe = generation.load_recipe(generation.CPU_RECIPE_PATH)
+        self.recipe['inputs'] = []
+        for relative, group in generation.INPUT_LAYOUT.items():
+            path = self.originals/relative
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(archive(groups[group]))
+            self.recipe['inputs'].append(dict(path=relative, sha256=generation.digest(path), size=path.stat().st_size))
+        self.recipe_file = self.root/'recipe.json'
+        self.write_recipe()
+        self.output = self.root/'generated'
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_recipe(self):
+        self.recipe_file.write_text(json.dumps(self.recipe, sort_keys=True)+'\n')
+
+    def stage(self, stage, extraction, content, work, **unused):
+        if stage == 'export':
+            (content/'MAP1.scrm').write_bytes(fake_track())
+            (content/'MAP1_lights.bin').write_bytes(b'Synthetic light sidecar.\n')
+        elif stage == 'hd':
+            (content/'MAP1_hd.bin').write_bytes(b'SCHD'+struct.pack('<I', 2)+b'Synthetic metadata.\n')
+            Image.new('RGBA', (4, 4), (50, 90, 110, 255)).save(content/'MAP1_hd.png')
+            (content/'MAP1_hd_materials.json').write_text(json.dumps({'base':'cpu-bicubic'})+'\n')
+        elif stage == 'cockpit':
+            (content/'MAP1_cockpit.bin').write_bytes(b'SCKP'+struct.pack('<I', 2)+b'Synthetic cockpit.\n')
+        elif stage == 'drive':
+            (content/generation.DRIVING_DATA).write_text(json.dumps(self.driving_data(extraction))+'\n')
+        elif stage == 'frontend':
+            write_minimal_pack(content/generation.FRONTEND_DIR)
+        elif stage == 'cameras':
+            (content/generation.CAMERAS).write_text(json.dumps(self.cameras(extraction))+'\n')
+        elif stage == 'hud':
+            write_minimal_hud(content)
+        return {'stage': stage, 'modules': {}}
+
+    def cameras(self, extraction, **changes):
+        # A synthetic camera sidecar naming members of the synthetic extraction (invented posts only).
+        data = {'format': generation.CAMERAS_FORMAT, 'version': generation.CAMERAS_VERSION, 'track': 'MAP1',
+                'sources': [{'file': name, 'sha256': generation.digest(extraction/name)}
+                            for name in ('MAP1/MAP1CAM.SPL', 'MAP1/MAP1RPL.SPL')],
+                'attract': [{'id': 0, 'x': 1.0, 'y': 2.0, 'z': 3.0, 'close_in': 1}], 'replay': []}
+        data.update(changes)
+        return data
+
+    # Synthetic difficulty files A..C (invented OPPONENTS rows, max_spd and accel in units/s and units/s2): their means
+    # are A 8960, 640; B 11520, 896; C 14080, 1280.
+    TRACK_FILES = {'A': ((8192, 512), (9728, 768)), 'B': ((11520, 896),), 'C': ((13568, 1152), (14080, 1280), (14592, 1408))}
+
+    def driving_data(self, extraction, **changes):
+        # A synthetic sidecar naming members of the synthetic extraction (invented values only); its opponents are the
+        # drive stage's reading of the synthetic difficulty files.
+        opponents = [s1_drive_data.opponents_pace(
+            'OPPONENTS\n*\tmax_spd\taccel\tbrakes\tskill\tsband\n'
+            + ''.join(f'\tf{speed}\tf{accel}\tf2500\tf120\tf0.5\n' for speed, accel in rows) + 'END_LIST\n', f'MAP1{letter}.DTR')
+            for letter, rows in self.TRACK_FILES.items()]
+        data = {'format': generation.DRIVING_DATA_FORMAT, 'version': generation.DRIVING_DATA_VERSION, 'track': 'MAP1',
+                'sources': [{'file': name, 'sha256': generation.digest(extraction/name)}
+                            for name in ('GEN/CARS.DTR', 'MAP1/MAP1.MRK', 'MAP1H/MAP1.UNR')],
+                'cars': [{'model': 0}], 'zones': [{'k': 0.5}], 'checks': {'racing_lines_inside': True},
+                'checkpoint_bonus_s': [44.0, 36.0, 29.0], 'opponents': opponents}
+        data.update(changes)
+        return data
+
+    def generate(self, output=None):
+        return generation.generate(self.originals, output or self.output, recipe_path=self.recipe_file)
+
+    def test_publishes_native_receipt_and_complete_sidecar_inventory(self):
+        before = {item['path']: generation.digest(self.originals/item['path']) for item in self.recipe['inputs']}
+        with mock.patch.object(generation, 'run_stage', side_effect=self.stage) as stages:
+            result = self.generate()
+        self.assertEqual([call.args[0] for call in stages.call_args_list],
+                         ['export','hd','cockpit','drive','frontend','cameras','hud'])
+        self.assertFalse(result['activated'])
+        self.assertFalse(result['gpu_used'])
+        receipt = json.loads((self.output/'content.json').read_text())
+        self.assertEqual(receipt['format'], 'tse-local-content')
+        self.assertTrue(receipt['recipe']['generation_executed'])
+        names = {row['path'] for row in receipt['files']}
+        self.assertIn('MAP1_lights.bin', names)
+        self.assertIn('generation.json', names)
+        for row in receipt['files']:
+            self.assertEqual(generation.digest(self.output/row['path']), row['sha256'])
+        self.assertEqual(before, {name:generation.digest(self.originals/name) for name in before})
+        # The classic driving data: named by the native receipt, identified in the generation receipt.
+        self.assertEqual(receipt['driving_data'], 'MAP1_drive.json')
+        self.assertIn('MAP1_drive.json', names)
+        evidence = json.loads((self.output/'generation.json').read_text())
+        record = evidence['driving_data']
+        self.assertEqual(record['sha256'], generation.digest(self.output/'MAP1_drive.json'))
+        self.assertEqual((record['format'], record['version'], record['track']), ('tse-s1-drive-data', 4, 'MAP1'))
+        drive = json.loads((self.output/'MAP1_drive.json').read_text())
+        self.assertEqual([(o['rows'], o['max_speed_mps'], o['accel_mps2']) for o in drive['opponents']],
+                         [(2, 35.0, 2.5), (1, 45.0, 3.5), (3, 55.0, 5.0)])
+        self.assertEqual({row['file']: row['archive'] for row in record['sources']},
+                         {'GEN/CARS.DTR': 'DATA/GEN.DAT', 'MAP1/MAP1.MRK': 'DATA/MAP1.DAT', 'MAP1H/MAP1.UNR': 'GFX/MAP1H.DAT'})
+        self.assertIn('DATA/GEN.DAT', {row['path'] for row in receipt['originals']})
+        # The original front end: a directory named by the native receipt, inventoried file by file.
+        self.assertEqual(receipt['frontend'], 'frontend/S1_frontend.json')
+        self.assertIn('frontend/S1_frontend.json', names)
+        self.assertIn('frontend/S1FE_atlas.png', names)
+        front = evidence['frontend']
+        self.assertEqual(front['sha256'], generation.digest(self.output/'frontend/S1_frontend.json'))
+        self.assertEqual((front['format'], front['version']), ('tse-s1-frontend', 1))
+        archives_used = {row['archive'] for row in front['sources']}
+        # S1-072 increment 5a: the race screen's font and start lights come from GFX/GAME.DAT.
+        self.assertEqual(archives_used, set(generation.FRONTEND_ARCHIVES) | {'DATA/GEN.DAT', 'GFX/MAP1H.DAT', 'GFX/GAME.DAT'})
+        self.assertEqual({row['file'] for row in front['sources'] if row['archive'] == 'GFX/GAME.DAT'},
+                         set(s1_frontend.RACE_REQUIRED))
+        import hashlib
+        self.assertIn({'file': 'GEN/MENU.DTR', 'archive': 'DATA/GEN.DAT',
+                       'sha256': hashlib.sha256(b'Synthetic MENU.DTR fixture.' + bytes([10])).hexdigest()},
+                      front['sources'])
+        for archive in generation.FRONTEND_ARCHIVES:
+            self.assertIn(archive, {row['path'] for row in receipt['originals']})
+        # The camera posts (S1-072 increment 2): named by the native receipt, identified in the generation receipt.
+        self.assertEqual(receipt['cameras'], 'MAP1_cameras.json')
+        self.assertIn('MAP1_cameras.json', names)
+        cams = evidence['cameras']
+        self.assertEqual(cams['sha256'], generation.digest(self.output/'MAP1_cameras.json'))
+        self.assertEqual((cams['format'], cams['version'], cams['track'], cams['counts']),
+                         ('tse-s1-cameras', 1, 'MAP1', {'attract': 1, 'replay': 0}))
+        self.assertEqual({row['file']: row['archive'] for row in cams['sources']},
+                         {'MAP1/MAP1CAM.SPL': 'DATA/MAP1.DAT', 'MAP1/MAP1RPL.SPL': 'DATA/MAP1.DAT'})
+        # The race screen's HUD art (S1-072 increment 5b): its table named by the native receipt, next to the track; the
+        # three files inventoried; the generation receipt records its methods and its sources' identities.
+        self.assertEqual(receipt['hud'], 'GAME_hud.bin')
+        self.assertTrue({'GAME_hud.png', 'GAME_hud.bin', 'GAME_hud.json'} <= names)
+        hud = evidence['hud']
+        self.assertEqual(hud['sha256'], generation.digest(self.output/'GAME_hud.json'))
+        self.assertEqual((hud['format'], hud['version'], hud['table'], hud['atlas']), ('tse-s1-hud', 1, 'GAME_hud.bin', 'GAME_hud.png'))
+        self.assertEqual((hud['methods']['pictures'], hud['methods']['fonts']), ('cpu-bicubic-x4', 'scale4x'))
+        self.assertEqual({row['file']: row['archive'] for row in hud['sources']},
+                         {'GAME/IMPLET_H.PKC': 'GFX/GAME.DAT', 'GAME/IMPRES_H.PKC': 'GFX/GAME.DAT', 'GAME/GAMEH.FNT': 'GFX/GAME.DAT',
+                          'GAME/GAMEH.SPR': 'GFX/GAME.DAT', 'MAP1H/MAP1.COL': 'GFX/MAP1H.DAT', 'MAP1H/MAP1.MMP': 'GFX/MAP1H.DAT'})
+
+    def test_invalid_or_missing_cameras_prevent_publication(self):
+        for name, changes in (('version', {'version': 2}), ('track', {'track': 'MAP2'}), ('no posts', {'attract': []}),
+                              ('unknown source', {'sources': [{'file': 'MAP1/MAP1CAM.SPL', 'sha256': '0'*64}]}),
+                              ('missing', None)):
+            def stage(stage, extraction, content, work, changes=changes, **unused):
+                if stage == 'cameras':
+                    if changes is not None:
+                        (content/generation.CAMERAS).write_text(json.dumps(self.cameras(extraction, **changes)))
+                    return {'stage': stage, 'modules': {}}
+                return self.stage(stage, extraction, content, work)
+            output = self.root/('invalid-cameras-'+name.replace(' ', '-'))
+            with self.subTest(case=name), mock.patch.object(generation, 'run_stage', side_effect=stage), \
+                 self.assertRaises(ValueError):
+                self.generate(output)
+            self.assertFalse(output.exists())
+
+    def test_invalid_frontend_pack_prevents_publication(self):
+        def network_claim(directory):
+            write_minimal_pack(directory, network='realesrgan-x4', upscaler={'backend': 'claimed'})
+        def changed(directory):
+            write_minimal_pack(directory)
+            (directory/'S1FE_atlas.png').write_bytes(b'changed after the manifest')
+        def unlisted(directory):
+            write_minimal_pack(directory)
+            (directory/'unlisted.txt').write_text('not in the manifest')
+        def missing(directory):
+            pass
+        def wrong_format(directory):
+            write_minimal_pack(directory)
+            data = json.loads((directory/'S1_frontend.json').read_text())
+            data['format'] = 'other'
+            (directory/'S1_frontend.json').write_text(json.dumps(data))
+        def no_letter_marks(directory):
+            write_minimal_pack(directory, letter_marks=None)
+        def no_race_screen(directory):
+            write_minimal_pack(directory, race_screen=None)
+        for name, make in (('network claim in a CPU recipe', network_claim), ('changed file', changed),
+                           ('unlisted file', unlisted), ('missing pack', missing), ('format', wrong_format),
+                           ('without the recipe\'s letter-mark method', no_letter_marks),
+                           ('without the recipe\'s race-screen method', no_race_screen)):
+            def stage(stage, extraction, content, work, **unused):
+                if stage == 'frontend':
+                    make(content/generation.FRONTEND_DIR)
+                    return {'stage': stage, 'modules': {}}
+                return self.stage(stage, extraction, content, work)
+            output = self.root/('invalid-front-'+name.replace(' ', '-'))
+            with self.subTest(case=name), mock.patch.object(generation, 'run_stage', side_effect=stage), \
+                 self.assertRaises(ValueError):
+                self.generate(output)
+            self.assertFalse(output.exists())
+
+    def test_invalid_hud_art_prevents_publication(self):
+        import hud_assets
+        def network_claim(content):
+            write_minimal_hud(content)
+            data = json.loads((content/'GAME_hud.json').read_text())
+            data['methods']['pictures'] = data['methods']['sprites'] = 'realesrgan-x4'
+            (content/'GAME_hud.json').write_text(json.dumps(data))
+        def changed(content):
+            write_minimal_hud(content)
+            (content/'GAME_hud.bin').write_bytes((content/'GAME_hud.bin').read_bytes() + b'changed')
+        def other_sources(content):
+            write_minimal_hud(content)
+            data = json.loads((content/'GAME_hud.json').read_text())
+            data['sources'] = data['sources'][:-1]
+            (content/'GAME_hud.json').write_text(json.dumps(data))
+        def bitmap_fonts(content):
+            write_minimal_hud(content)
+            data = json.loads((content/'GAME_hud.json').read_text())
+            data['methods']['fonts'] = 'cpu-bicubic-x4'
+            (content/'GAME_hud.json').write_text(json.dumps(data))
+        def missing(content):
+            pass
+        for name, make in (('network claim in a CPU recipe', network_claim), ('changed table', changed),
+                           ('other sources', other_sources), ('fonts by another method', bitmap_fonts), ('missing', missing)):
+            def stage(stage, extraction, content, work, **unused):
+                if stage == 'hud':
+                    make(content)
+                    return {'stage': stage, 'modules': {}}
+                return self.stage(stage, extraction, content, work)
+            output = self.root/('invalid-hud-'+name.replace(' ', '-'))
+            with self.subTest(case=name), mock.patch.object(generation, 'run_stage', side_effect=stage), \
+                 self.assertRaises((ValueError, hud_assets.FormatError)):
+                self.generate(output)
+            self.assertFalse(output.exists())
+
+    def test_hud_stage_arguments(self):
+        cpu = generation.stage_arguments('hud', Path('extract'), Path('content'), Path('empty'), self.recipe)
+        self.assertEqual(cpu, ['--extract', 'extract', '--track', 'MAP1', '--out', 'content', '--cpu-upscale'])
+        real = generation.load_recipe()
+        with self.assertRaises(ValueError):
+            generation.stage_arguments('hud', Path('extract'), Path('content'), Path('empty'), real)
+        args = generation.stage_arguments('hud', Path('extract'), Path('content'), Path('empty'), real, Path('res'))
+        self.assertEqual(args[-4:], ['--upscayl', 'res', '--model', real['upscaler']['model']])
+        import hud_assets
+        import s1_generation_worker as worker
+        self.assertEqual(worker.STAGES['hud'], 'hud_assets.py')
+        self.assertTrue(set(hud_assets.REQUIRED) <= set(generation.REQUIRED_MEMBERS))
+        self.assertEqual(set(generation.HUD), {'GAME_hud.png', 'GAME_hud.bin', 'GAME_hud.json'})
+        self.assertTrue(set(generation.HUD) <= generation.REQUIRED_OUTPUTS)
+
+    def test_frontend_stage_arguments(self):
+        cpu = generation.stage_arguments('frontend', Path('extract'), Path('content'), Path('empty'), self.recipe)
+        self.assertEqual(cpu, ['--extract', 'extract', '--out', str(Path('content')/'frontend'), '--letter-marks', 'scale4x',
+                               '--race-screen', 'gameh', '--cpu-upscale'])
+        bare = dict(self.recipe)
+        bare.pop('frontend_methods')
+        args = generation.stage_arguments('frontend', Path('extract'), Path('content'), Path('empty'), bare)
+        self.assertNotIn('--letter-marks', args)
+        self.assertNotIn('--race-screen', args)
+        for wrong in ({'menu_letter_marks': 'bicubic'}, {'menu_letter_marks': 'scale4x', 'race_screen': 'gamel'}):
+            self.recipe['frontend_methods'] = wrong
+            self.write_recipe()
+            with self.assertRaisesRegex(ValueError, 'front-end method'):
+                generation.load_recipe(self.recipe_file)
+        self.recipe['frontend_methods'] = {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'}
+        real = generation.load_recipe()
+        with self.assertRaises(ValueError):
+            generation.stage_arguments('frontend', Path('extract'), Path('content'), Path('empty'), real)
+        args = generation.stage_arguments('frontend', Path('extract'), Path('content'), Path('empty'), real, Path('res'))
+        self.assertEqual(args[-4:], ['--upscayl', 'res', '--model', real['upscaler']['model']])
+        import s1_generation_worker as worker
+        self.assertEqual(worker.STAGES['frontend'], 's1_frontend.py')
+        self.assertEqual(worker.INFERENCE_STAGES, {'hd': 'hd_textures', 'frontend': 's1_frontend', 'hud': 'hud_assets'})
+        self.assertTrue(set(s1_frontend.REQUIRED) <= set(generation.REQUIRED_MEMBERS))
+        self.assertTrue(set(s1_frontend.RACE_REQUIRED) <= set(generation.REQUIRED_MEMBERS))
+
+    def test_invalid_driving_data_prevents_publication(self):
+        for name, changes in (('version', {'version': 2}), ('version 3', {'version': 3}), ('track', {'track': 'MAP2'}),
+                              ('format', {'format': 'other'}), ('no opponents', {'opponents': None}),
+                              ('opponents of fewer files', {'opponents': [{'max_speed_mps': 40.0, 'accel_mps2': 3.0}]}),
+                              ('opponents without accel', {'opponents': [{'max_speed_mps': 40.0, 'accel_mps2': 0}] * 3}),
+                              ('off-road line', {'checks': {'racing_lines_inside': False}}),
+                              ('unknown source', {'sources': [{'file': 'GEN/CARS.DTR', 'sha256': '0'*64}]}),
+                              ('source outside the inputs', {'sources': [{'file': 'MAP2/MAP2.MRK', 'sha256': '0'*64}]}),
+                              ('no car source', {'sources': []})):
+            def stage(stage, extraction, content, work, **unused):
+                result = self.stage(stage, extraction, content, work)
+                if stage == 'drive':
+                    (content/generation.DRIVING_DATA).write_text(json.dumps(self.driving_data(extraction, **changes)))
+                return result
+            output = self.root/('invalid-'+name.replace(' ', '-'))
+            with self.subTest(case=name), mock.patch.object(generation, 'run_stage', side_effect=stage), \
+                 self.assertRaises(ValueError):
+                self.generate(output)
+            self.assertFalse(output.exists())
+
+    def test_missing_driving_data_prevents_publication(self):
+        def stage(stage, extraction, content, work, **unused):
+            return {'stage': stage, 'modules': {}} if stage == 'drive' else self.stage(stage, extraction, content, work)
+        with mock.patch.object(generation, 'run_stage', side_effect=stage), self.assertRaises(ValueError):
+            self.generate()
+        self.assertFalse(self.output.exists())
+
+    def test_drive_stage_arguments_and_sidecar_contract(self):
+        arguments = generation.stage_arguments('drive', Path('extract'), Path('content'), Path('empty'), self.recipe)
+        self.assertEqual(arguments, ['--extract', 'extract', '--track', 'MAP1', '--out', str(Path('content')/'MAP1_drive.json')])
+        self.assertEqual((generation.DRIVING_DATA_FORMAT, generation.DRIVING_DATA_VERSION),
+                         (s1_drive_data.FORMAT, s1_drive_data.VERSION))
+        import s1_generation_worker as worker
+        self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
+
+    def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
+        for path, version in ((generation.RECIPE_PATH, '10'), (generation.CPU_RECIPE_PATH, '11')):
+            with self.subTest(recipe=path.name):
+                recipe = generation.load_recipe(path)
+                self.assertEqual(recipe['version'], version)
+                self.assertEqual({row['path'] for row in recipe['inputs']}, set(generation.INPUT_LAYOUT))
+                self.assertEqual(len(generation.INPUT_LAYOUT), 9)
+                for archive in ('DATA/GEN.DAT',) + generation.FRONTEND_ARCHIVES:
+                    self.assertIn(archive, generation.INPUT_LAYOUT)
+                for name in ('s1_drive_data.py', 'scr3d.py', 'scrmap.py', 'scrspl.py', 'scrtrack.py',
+                             's1_generate.py', 's1_generation_worker.py', 's1_frontend.py', 'scrspr.py', 's1_cameras.py',
+                             'hud_assets.py'):
+                    self.assertIn(name, recipe['tools'])
+                # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
+                # screen's font and start lights.
+                self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
+        # The race-screen revisions of increment 5a (no HUD stage) are kept unchanged, no longer selectable.
+        for name in ('s1_map1_realesrgan_v9.json', 's1_map1_cpu_v10.json'):
+            with self.subTest(race_screen_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertEqual(old['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
+                self.assertNotIn('hud_assets.py', old['tools'])
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The letter-mark revisions of increment 3b (no race screen) are kept unchanged, no longer selectable.
+        for name in ('s1_map1_realesrgan_v8.json', 's1_map1_cpu_v9.json'):
+            with self.subTest(letter_mark_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertEqual(old['frontend_methods'], {'menu_letter_marks': 'scale4x'})
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The camera revisions of increment 2 (no letter-mark method) are kept unchanged, no longer selectable.
+        for name in ('s1_map1_realesrgan_v7.json', 's1_map1_cpu_v8.json'):
+            with self.subTest(camera_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertIn('s1_cameras.py', old['tools'])
+                self.assertNotIn('frontend_methods', old)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The front-end revisions of increment 0 (nine archives, no camera stage) are kept unchanged, no longer selectable.
+        for name in ('s1_map1_realesrgan_v6.json', 's1_map1_cpu_v7.json'):
+            with self.subTest(front_end_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertIn('GFX/GRAF.DAT', {row['path'] for row in old['inputs']})
+                self.assertNotIn('s1_cameras.py', old['tools'])
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The previous revisions (four archives, no front end) are kept unchanged and no longer selectable.
+        for name in ('s1_map1_realesrgan_v5.json', 's1_map1_cpu_v6.json'):
+            with self.subTest(previous=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertIn('DATA/GEN.DAT', {row['path'] for row in old['inputs']})
+                self.assertNotIn('GFX/GRAF.DAT', {row['path'] for row in old['inputs']})
+                self.assertNotIn('s1_frontend.py', old['tools'])
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # Historical revisions stay as they were: three archives, no driving data, no longer selectable.
+        for name in ('s1_map1_realesrgan_v4.json', 's1_map1_cpu_v5.json'):
+            with self.subTest(historical=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                self.assertNotIn('DATA/GEN.DAT', {row['path'] for row in old['inputs']})
+                self.assertNotIn('s1_drive_data.py', old['tools'])
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+
+    def test_three_archive_layout_is_rejected(self):
+        self.recipe['inputs'] = [row for row in self.recipe['inputs'] if row['path'] != 'DATA/GEN.DAT']
+        self.write_recipe()
+        with self.assertRaises(ValueError): generation.load_recipe(self.recipe_file)
+
+    def test_layout_without_the_front_end_archives_is_rejected(self):
+        self.recipe['inputs'] = [row for row in self.recipe['inputs'] if row['path'] not in generation.FRONTEND_ARCHIVES]
+        self.write_recipe()
+        with self.assertRaises(ValueError): generation.load_recipe(self.recipe_file)
+
+    def test_independent_outputs_have_identical_receipts_and_bytes(self):
+        with mock.patch.object(generation, 'run_stage', side_effect=self.stage):
+            self.generate(self.root/'one'); self.generate(self.root/'two')
+        one = {p.relative_to(self.root/'one').as_posix():generation.digest(p) for p in (self.root/'one').rglob('*') if p.is_file()}
+        two = {p.relative_to(self.root/'two').as_posix():generation.digest(p) for p in (self.root/'two').rglob('*') if p.is_file()}
+        self.assertEqual(one, two)
+        self.assertIn('frontend/S1_frontend.json', one)
+
+    def test_existing_output_and_input_tree_are_not_adopted(self):
+        self.output.mkdir()
+        with mock.patch.object(generation, 'run_stage') as stage:
+            with self.assertRaises(FileExistsError): self.generate()
+            with self.assertRaises(ValueError): self.generate(self.originals/'new-output')
+            stage.assert_not_called()
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_unsupported_original_fails_before_output_creation(self):
+        (self.originals/self.recipe['inputs'][0]['path']).write_bytes(b'Wrong edition or altered input.\n')
+        with mock.patch.object(generation, 'run_stage') as stage, self.assertRaises(ValueError):
+            self.generate()
+        stage.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_pinned_dependency_mismatch_fails_before_extraction(self):
+        self.recipe['toolchain']['packages']['numpy'] = 'unsupported'
+        self.write_recipe()
+        with mock.patch.object(generation.archives, 'extract') as extract, self.assertRaises(ValueError):
+            self.generate()
+        extract.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_source_lock_mismatch_fails_before_extraction(self):
+        self.recipe['tools']['s1_generate.py'] = '0'*64
+        self.write_recipe()
+        with mock.patch.object(generation.archives, 'extract') as extract, self.assertRaises(ValueError):
+            self.generate()
+        extract.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_failed_stage_never_publishes_success_receipt(self):
+        def fail(stage, extraction, content, work, **unused):
+            if stage == 'hd': raise ValueError('Injected conversion failure')
+            return self.stage(stage, extraction, content, work)
+        with mock.patch.object(generation, 'run_stage', side_effect=fail), self.assertRaises(ValueError):
+            self.generate()
+        self.assertFalse(self.output.exists())
+        staging = list(self.root.glob('.generated.generate-*'))
+        self.assertEqual(len(staging), 1)
+        self.assertTrue((staging[0]/'.failure.json').exists())
+        self.assertFalse((staging[0]/'content/content.json').exists())
+
+    def test_changed_original_during_conversion_prevents_publication(self):
+        def mutate(stage, extraction, content, work, **unused):
+            result = self.stage(stage, extraction, content, work)
+            if stage == 'cockpit':
+                (self.originals/self.recipe['inputs'][0]['path']).write_bytes(b'External change during conversion.\n')
+            return result
+        with mock.patch.object(generation, 'run_stage', side_effect=mutate), self.assertRaises(ValueError):
+            self.generate()
+        self.assertFalse(self.output.exists())
+
+    def test_changed_recipe_during_conversion_prevents_publication(self):
+        def mutate(stage, extraction, content, work, **unused):
+            result = self.stage(stage, extraction, content, work)
+            if stage == 'cockpit': self.recipe_file.write_text(self.recipe_file.read_text()+' ')
+            return result
+        with mock.patch.object(generation, 'run_stage', side_effect=mutate), self.assertRaises(ValueError):
+            self.generate()
+        self.assertFalse(self.output.exists())
+
+    def test_missing_and_unexpected_outputs_prevent_publication(self):
+        def unexpected(stage, extraction, content, work, **unused):
+            result = self.stage(stage, extraction, content, work)
+            if stage == 'cockpit': (content/'untracked.py').write_text('raise RuntimeError("never execute")\n')
+            return result
+        with mock.patch.object(generation, 'run_stage', side_effect=unexpected), self.assertRaises(ValueError):
+            self.generate()
+        self.assertFalse(self.output.exists())
+
+    def test_worker_command_is_isolated_and_ambient_overrides_removed(self):
+        work = self.root/'work'; work.mkdir(); (work/'logs').mkdir(); (work/'empty-fullres').mkdir()
+        content = self.root/'content'; content.mkdir()
+        generation.write_json(work/'logs/hd_imports.json', {'stage':'hd', 'modules':{}})
+        def subprocess_stub(command, **kwargs):
+            self.assertEqual(command[1:3], ['-I', '-B'])
+            self.assertEqual(kwargs['cwd'], generation.TOOLS.parent)
+            self.assertFalse(kwargs.get('shell', False))
+            for variable in ('GROUND_FILL_DUMP', 'GROUND_FILL_DEBUG', 'PYTHONPATH', 'PYTHONHOME'):
+                self.assertNotIn(variable, kwargs['env'])
+            self.assertIn('--cpu-upscale', command)
+            self.assertIn('--no-upscayl', command)
+            kwargs['stdout'].write('Synthetic worker invocation.\n')
+            return mock.Mock(returncode=0)
+        with mock.patch.dict(os.environ, {'GROUND_FILL_DUMP':'outside.npz', 'PYTHONPATH':'untrusted'}), \
+             mock.patch.object(generation.subprocess, 'run', side_effect=subprocess_stub):
+            generation.run_stage('hd', self.originals, content, work, recipe_path=self.recipe_file)
+
+    def test_recipe_rejects_unknown_scope_and_tool_path_escape(self):
+        self.recipe['track'] = 'S2MAP1'
+        self.write_recipe()
+        with self.assertRaises(ValueError): generation.load_recipe(self.recipe_file)
+        for name in ('../outside.py', '/outside.py', 'C:/outside.py', '..\\outside.py'):
+            with self.subTest(name=name), self.assertRaises(ValueError): generation.source_file(name)
+
+
+class CpuHdTests(unittest.TestCase):
+    def test_cpu_mode_is_deterministic_and_never_calls_upscaler(self):
+        with tempfile.TemporaryDirectory(prefix='tse-cpu-hd-') as tmp:
+            root = Path(tmp)
+            atlas = np.full((8, 256, 4), (70, 90, 120, 255), dtype=np.uint8)
+            source = ({(0, 7 | (7 << 16)): False}, atlas, {}, {})
+            outputs = []
+            for name in ('one', 'two'):
+                output = root/name
+                arguments = ['hd_textures.py', str(root/'MAP1.scrm'), '--out', str(output),
+                             '--cpu-upscale', '--no-upscayl', '--jobs', '1', '--detail', '0', '--reflect', '0']
+                with mock.patch.object(sys, 'argv', arguments), mock.patch.object(hd, 'load_scrm', return_value=source), \
+                     mock.patch.object(hd, 'run_upscayl', side_effect=AssertionError('GPU must not run')):
+                    self.assertIn(hd.main(), (0, None))
+                outputs.append({p.name:generation.digest(p) for p in output.iterdir()})
+                metadata = json.loads((output/'MAP1_hd_materials.json').read_text())
+                self.assertEqual(metadata['base'], 'cpu-bicubic')
+            self.assertEqual(outputs[0], outputs[1])
+
+    def test_cpu_mode_rejects_ambiguous_pack_cache_or_model(self):
+        for option in ('--base-pack', '--cache', '--upscayl', '--model'):
+            with self.subTest(option=option), mock.patch.object(sys, 'argv', ['hd_textures.py','MAP1.scrm','--cpu-upscale',option,'unused']), \
+                 mock.patch.object(hd, 'load_scrm') as load, self.assertRaises(SystemExit):
+                hd.main()
+            load.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

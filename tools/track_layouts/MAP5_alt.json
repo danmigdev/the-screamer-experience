@@ -1,0 +1,16 @@
+{
+  "name": "MAP5_alt",
+  "library": "MAP5",
+  "title": "Alternative route of MAP5: the two banked hairpins are bypassed by an S through the infield",
+  "route": true,
+  "segments": [
+    {"section": [0, 43]},
+    {"piece": "ax1cb", "count": 9, "turn": "left"},
+    {"piece": "ax1sa", "count": 14, "stretch": true},
+    {"piece": "ax1cb", "count": 9, "turn": "left"},
+    {"piece": "ax1sa", "count": 6, "stretch": true},
+    {"piece": "ax1cb", "count": 9, "turn": "right"},
+    {"section": [105, 404]}
+  ],
+  "scenery": "original"
+}

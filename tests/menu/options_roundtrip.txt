@@ -1,0 +1,56 @@
+# Front-end test: options pages change the settings, the settings file round trip, and the
+# next race's command line follows them (preset, vsync, time of day, day cycle, music).
+select settings
+accept                          # SETTINGS (the selector's shared options)
+expect screen SETTINGS
+accept                          # GRAPHICS
+expect row QUALITY = HIGH
+right
+expect row QUALITY = ULTRA
+down 2
+left
+expect row VSYNC = OFF
+back
+expect screen SETTINGS
+down 2
+accept                          # WEATHER AND TIME
+right 6
+expect row TIME OF DAY = NIGHT
+down 2
+right
+expect row DAY CYCLE = RUNNING
+back
+down 3
+accept                          # AUDIO
+expect screen AUDIO
+right
+expect row MUSIC = NEW SONGS
+down
+left 3
+expect row MUSIC VOLUME = 50
+back
+roundtrip
+expect setting graphics.preset ultra
+expect setting graphics.vsync false
+expect setting weather_time.time_of_day night
+expect setting weather_time.day_cycle true
+expect setting audio.music new
+expect setting audio.music_volume 50
+drain
+back
+expect screen THE SCREAMER EXPERIENCE
+select s1                       # from SETTINGS to SCREAMER
+accept
+accept                          # Screamer quick race
+expect row TIME OF DAY = NIGHT
+down 6
+accept
+expect command launch
+expect arg --mode dlaa
+expect arg --motion-blur-samples 16
+expect arg --no-vsync
+expect arg --time-of-day 23
+expect arg --day-cycle 72
+expect arg --music new
+expect arg --music-volume 50
+launch

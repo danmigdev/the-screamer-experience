@@ -1,0 +1,62 @@
+# Front-end test: SCREAMER boots Screamer 1 like the original (S1-072 increments 1-2). Its intro session:
+# an attract race of the rotation's S1 track (a fresh profile: track 1) with no player, the track's own sky, no
+# HUD, the title song, the intro's logos, credits and fades (--s1-intro), filmed by the attract cameras (the
+# track's camera posts, or the stand-in chase view for content without them: tests/menu/s1_attract.txt). Then
+# its main page with the five items of the user's MENU.TXT (checked by their keys: no original word is written
+# here), as the original letter-cube scene (--s1-menu, increment 3a) under the menu song. The first item opens the
+# original's ENTER YOUR NAME ring (increment 4a, after the original's 0.5 s pull-back and fade-out; the ring and the
+# track row: tests/menu/s1_name_track.txt); the third opens the original's SPECIAL MODES page (increment 7a:
+# tests/menu/s1_special.txt). ESC on the S1 page returns to the selector, on SCREAMER. The menu pages themselves:
+# tests/menu/s1_menu.txt. Needs a content index with the original front-end pack (s1_frontend).
+expect key s1
+accept
+expect command launch
+expect kind s1intro
+expect arg --s1-intro
+expect arg --track
+expect arg --camera
+expect arg --no-hud
+expect arg --music-slot title
+expect no-arg --player
+expect no-arg --time-of-day
+expect no-arg --weather
+expect no-arg --opponents
+race                            # main.cpp runs the intro session
+expect active no
+expect backdrop --s1-menu       # the intro is over (or skipped): the S1 pages' letter-cube scene
+expect backdrop --music-slot menu
+menu
+expect screen S1 MAIN PAGE
+expect key normal
+expect enabled normal yes
+expect enabled championship yes # increment 3a: every item reacts as the original's (tests/menu/s1_menu.txt)
+expect enabled special yes
+expect enabled network yes
+expect enabled options yes
+down
+expect key championship         # no item is skipped any more
+down
+expect key special
+up
+up
+expect key normal
+accept                          # NORMAL GAME: the original's ENTER YOUR NAME ring (increment 4a)
+expect s1-leaving game          # the original's pull-back and 0.5 s fade-out first
+tick 0.55
+expect screen S1 NAME RING
+back                            # ESC: back to the main page
+expect screen S1 MAIN PAGE
+expect key normal
+select special
+accept                          # increment 7a: SPECIAL MODES' own page (TIME ATTACK: tests/menu/s1_special.txt)
+expect screen S1 SPECIAL MODES PAGE
+expect key attack
+back
+expect screen S1 MAIN PAGE
+expect key special
+back                            # ESC on the S1 main page: back to the game selector
+expect command menu
+expect no-backdrop --music-slot
+menu
+expect screen THE SCREAMER EXPERIENCE
+expect key s1

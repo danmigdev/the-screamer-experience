@@ -1,0 +1,113 @@
+# Front-end test: Screamer 1's CAR SELECTION, LOADING and the classic NORMAL GAME race (S1-072 increment 4b), as
+# measured on the original under DOSBox. ENTER on the track row opens the car row (silent). The row: the user's CARDAT
+# entries before the Bullet (twelve on a fresh profile) that can be driven today (owner decision 9, 2026-12-04: what
+# cannot be raced is not shown): its HD race model in the track's installed content, classic driving data, an automatic;
+# on the profile's last car (a fresh one: the first; one no longer shown: the first shown). LEFT / RIGHT slide to the next
+# car (MENU7), not past the ends (silent there; the slide's gate and a held key's repeats: tests/s1_menu's model checks).
+# ENTER starts the race: LOADING at once (the track's picture), the classic race with the S1 OPTIONS' laps and difficulty,
+# nine opponents, the player behind them (the last grid slot), the profile keeping the car and the track. ESC goes back to
+# the track row (silent). After the race (PLAY AGAIN?'s NO, increment 5a: tests/menu/s1_race_end.txt) the S1 main page
+# opens (MENU1). Cars are checked by their entry numbers only, never by name. Needs a content index with the original
+# front-end pack whose only installed S1 track is the original's first with the first model's HD race car and classic
+# driving data (the installed index): the row holds the first car alone.
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+expect profile car 1               # a fresh profile: the first car, no race yet
+expect profile track 0
+expect key normal
+drain
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-track 1
+drain
+# ENTER on the installed track: CAR SELECTION (silent) on the first car, the only drivable one.
+accept
+expect screen S1 CAR ROW
+expect sound none
+expect s1-cars 1                   # owner decision 9: the eleven others (manuals, models not installed) are not shown
+expect s1-car 1
+expect s1-drivable 1 yes           # the installed HD model with classic driving data, an automatic
+expect s1-drivable 2 no            # the same model's manual: no manual gearbox in the classic model yet
+expect s1-drivable 3 no            # another model: its HD race car is not in the installed content
+expect s1-drivable 12 no
+left                               # not past the first car
+expect s1-car 1
+expect sound none
+tick 0.45
+right                              # not past the last shown car
+expect s1-car 1
+expect sound none
+# ESC: back to the track row (silent), and in again.
+back
+expect screen S1 TRACK ROW
+expect sound none
+expect s1-track 1
+accept
+expect screen S1 CAR ROW
+expect s1-car 1                    # the profile's car (no race started yet)
+# ENTER on the first car: LOADING (silent) and the NORMAL GAME race.
+accept
+expect command launch
+loading                            # main.cpp draws the launch's loading screen: the original's LOADING picture
+expect screen S1 LOADING
+expect s1-loading 1
+expect sound none
+expect kind quick
+expect arg --track MAP1
+expect arg --player
+expect no-arg --player-car         # the first model
+expect arg --laps 3
+expect arg --difficulty normal
+expect arg --driving-data MAP1_drive
+expect arg --opponents 9
+expect arg --player-slot 9         # behind the opponents (measured: place 10, the last racing line)
+expect arg --s1-race-start 1
+expect no-arg --weather            # the track's own sky and weather
+expect no-arg --time-of-day
+expect player-name GRA
+expect profile car 1
+expect profile track 1
+race
+play-again                         # the end screen's end: PLAY AGAIN? (increment 5a; was the results' CONTINUE)
+tick 0.35
+down
+accept                             # NO
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect screen S1 MAIN PAGE         # after the race: the S1 main page (MENU1), not the remaster's menus
+expect sound page
+# NORMAL GAME again: the track row and the car row open on the last race's track and car.
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 1
+accept
+expect screen S1 CAR ROW
+expect s1-car 1
+# ESC in the race (the original's PLAY AGAIN?, increment 5a; was the pause menu's QUIT TO MENU) lands on the S1 pages too.
+accept
+expect command launch
+race
+pause
+expect screen S1 PLAY AGAIN
+tick 0.35
+back                               # ESC on the question: NO
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+# Kept across starts: the car and the track in Screamer 1's profile.
+relaunch
+expect profile car 1
+expect profile track 1

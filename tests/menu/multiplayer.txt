@@ -1,0 +1,40 @@
+# Front-end test: host on a typed port, join a typed address (the existing --host / --join). Multiplayer
+# lives in Screamer World's menu (owner decision 8: the selector has no multiplayer entry).
+select world
+accept                          # SCREAMER WORLD
+select multi
+accept                          # MULTIPLAYER
+expect screen MULTIPLAYER
+accept                          # HOST A RACE
+expect screen HOST A RACE
+expect row PORT = 27600
+down 3
+expect focus PORT
+erase 5
+type 27700
+expect row PORT = 27700
+down 3                          # time, weather, start
+expect focus HOST THE RACE
+accept
+expect command launch
+expect kind host
+expect arg --host 27700
+expect arg --track MAP1.scrm
+expect no-arg --opponents
+launch
+back
+down
+accept                          # JOIN A RACE
+expect screen JOIN A RACE
+down 2
+expect focus HOST ADDRESS
+erase 30
+type 10.0.0.5:27600
+expect row HOST ADDRESS = 10.0.0.5:27600
+down 3
+expect focus JOIN THE RACE
+accept
+expect command launch
+expect kind join
+expect arg --join 10.0.0.5:27600
+launch

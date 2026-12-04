@@ -1,0 +1,220 @@
+"""Headless tests of the game selector, the Screamer 1 boot, its attract loop, its menu pages, their sounds, the
+effects of their OPTIONS, NORMAL GAME's ENTER YOUR NAME ring, TRACK SELECTION row, CAR SELECTION row, LOADING, its race
+and the race's PLAY AGAIN? (S1-072 increments 1-5a) on the native runtime.
+
+A synthetic front-end pack (tools/test_s1_frontend.make_extraction, generated with the CPU method) and a
+synthetic content index stand in for the user's content: no original game data, word, logo or glyph is
+used. The runtime runs the menu scripts tests/menu/selector.txt, s1_boot.txt and s1_attract.txt with --menu-test (the
+selector, SCREAMER's intro session and S1 main page, ESC from S1 back to the selector, the main page's idle return to
+the attract race and the attract rotation kept in the S1 profile), checks the rotation over several installed tracks,
+that content without the pack keeps the remaster's S1 page and that content without camera posts keeps the intro's
+stand-in view, and renders the intro's CPU previews (--s1-intro-preview). Set TSE_INSTALL_TEST_EXE to the candidate
+tse.exe.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import s1_frontend as fe  # noqa: E402
+import test_s1_frontend as synthetic  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+EXE = Path(os.environ['TSE_INSTALL_TEST_EXE']).resolve() if os.environ.get('TSE_INSTALL_TEST_EXE') else None
+
+# Invented credits and menu items (the synthetic fonts hold the codes 32..51 only).
+ATTR = '* synthetic credits\r\n\r\n\r\n01\r\n#\r\n0\r\n\r\n123\r\n#\r\n\r\n2 3\r\n#\r\n\r\n\r\n3\r\n#\r\n'
+MENU = '* synthetic items\r\nITEM ONE\r\nITEM TWO\r\nITEM THREE\r\nITEM FOUR\r\nITEM FIVE\r\nITEM SIX\r\n'
+# Invented cars (S1-072 increment 4b): fourteen groups of six lines (name, gearbox, speed, grip, acceleration, flag),
+# automatics and manuals in turn, the last two flagged as the original's special car.
+CARDAT = ''.join('CAR %d\r\n%d\r\n%d\r\n%d\r\n%d\r\n%d\r\n' % (k + 1, k % 2, 300 + k, k % 5, (k + 2) % 5, 1 if k >= 12 else 0)
+                 for k in range(14))
+
+
+def run(*args, timeout=300):
+    return subprocess.run([str(EXE), *map(str, args)], cwd=REPO, capture_output=True, text=True, timeout=timeout,
+                          creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
+
+
+# Invented camera posts (S1-072 increment 2): the menus only pass the file on.
+CAMERAS = {'format': 'tse-s1-cameras', 'version': 1, 'track': 'MAP1', 'sources': [], 'replay': [],
+           'attract': [{'id': 0, 'x': 1.0, 'y': 2.0, 'z': 3.0, 'close_in': 0}, {'id': 1, 'x': 9.0, 'y': 2.5, 'z': 80.0, 'close_in': 1}]}
+
+
+def write_index(path, frontend, s1_bases=('MAP1',), cameras=True):
+    """A content index with S1 tracks of the given bases and one track per other classic game (empty track files: the
+    menus only need them listed); the S1 sets name their camera posts unless cameras is false."""
+    games, tracks, cars = [], [], []
+    rows = [('s1', 'SCREAMER (1995)', 1995, base) for base in s1_bases]
+    rows += [('s2', 'SCREAMER 2 (1996)', 1996, 'S2MAP1D'), ('rally', 'SCREAMER RALLY (1997)', 1997, 'RALLY1_TEST')]
+    for gid, title, year, base in rows:
+        tid, cid = gid + '_' + base.lower(), gid + '_c1'
+        (path.parent/(base + '.scrm')).touch()
+        game = next((g for g in games if g['id'] == gid), None)
+        if game is None:
+            game = dict(id=gid, title=title, short=gid.upper(), year=year, tracks=[], cars=[cid], modes=[])
+            games.append(game)
+            cars.append(dict(id=cid, game=gid, title='CAR 1', part='auto00'))
+        game['tracks'].append(tid)
+        carset = dict(file=base + '.scrm', cars=[cid], hd=False)
+        if gid == 's1' and cameras:
+            (path.parent/(base + '_cameras.json')).write_text(json.dumps(dict(CAMERAS, track=base)), encoding='utf-8')
+            carset['cameras'] = base + '_cameras.json'
+        if gid == 's1':  # the classic driving data's path (the menus only pass it on)
+            (path.parent/(base + '_drive.json')).touch()
+            carset['driving_data'] = base + '_drive.json'
+        tracks.append(dict(id=tid, game=gid, title='TRACK ' + base, base=base, variant='original', sky='day',
+                           sets=[carset], lines=10, grid=10, length_m=2000.0))
+    index = {'format': 'openscreamer-content-index', 'version': 1, 'games': games, 'tracks': tracks, 'cars': cars,
+             'routes': [], 'world_map': None}
+    if frontend:
+        index['s1_frontend'] = frontend
+    path.write_text(json.dumps(index, indent=1) + '\n', encoding='utf-8')
+    return path
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class S1FrontFlowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix='tse-s1-flow-test-')
+        cls.root = Path(cls.temp.name)
+        extract = synthetic.make_extraction(cls.root/'extract')
+        (extract/'LOCAL/ATTR.TXT').write_bytes(ATTR.encode('ascii'))
+        (extract/'LOCAL/MENU.TXT').write_bytes(MENU.encode('ascii'))
+        (extract/'LOCAL/CARDAT.TXT').write_bytes(CARDAT.encode('ascii'))
+        content = cls.root/'content'
+        content.mkdir()
+        cls.manifest = fe.generate(extract, content/'frontend', cpu=True)
+        cls.index = write_index(content/'_tse_index.json', 'frontend/' + fe.MANIFEST)
+        cls.bare = write_index(content/'_tse_index_no_frontend.json', None)
+        rotation = cls.root/'rotation'
+        rotation.mkdir()
+        cls.rotation = write_index(rotation/'_tse_index.json', str(content/'frontend'/fe.MANIFEST), ('MAP1', 'MAP2', 'MAP3'))
+        older = cls.root/'older'
+        older.mkdir()
+        cls.older = write_index(older/'_tse_index.json', str(content/'frontend'/fe.MANIFEST), cameras=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def menu_test(self, script, index):
+        r = run('--menu-test', script, '--content-index', index, '--settings', self.root/'settings.json')
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+        self.assertRegex(r.stdout + r.stderr, r'Menu test .* \d+ checks, 0 failed')
+        return r
+
+    def test_selector(self):
+        self.menu_test(REPO/'tests/menu/selector.txt', self.index)
+
+    def test_s1_boot_intro_page_and_back_to_the_selector(self):
+        self.menu_test(REPO/'tests/menu/s1_boot.txt', self.index)
+
+    def test_s1_attract_loop_idle_return_and_profile(self):
+        self.menu_test(REPO/'tests/menu/s1_attract.txt', self.index)
+
+    def test_s1_menu_pages_options_and_profile(self):
+        # The original letter-cube menu's pages (S1-072 increment 3a): every line, no wrap, ESC paths, the options'
+        # cycling and their persistence in the S1 profile (tests/menu/s1_menu.txt).
+        self.menu_test(REPO/'tests/menu/s1_menu.txt', self.index)
+
+    def test_s1_menu_sounds_and_option_effects(self):
+        # S1-072 increment 3b: the original menu's sounds of every action of the pages, and LAP NUMBER, DIFF., DETAIL and
+        # MUSIC on the S1 sessions started from the pages (tests/menu/s1_options.txt).
+        self.menu_test(REPO/'tests/menu/s1_options.txt', self.index)
+
+    def test_s1_name_ring_and_track_row(self):
+        # S1-072 increment 4a: NORMAL GAME's ENTER YOUR NAME ring and TRACK SELECTION row: the input rules, the sounds,
+        # the row of the unlocked tracks that are installed (owner decision 9), the car row and the race after it (increment
+        # 4b), the name and the unlock level in the S1 profile (tests/menu/s1_name_track.txt; only MAP1 is installed here).
+        self.menu_test(REPO/'tests/menu/s1_name_track.txt', self.index)
+
+    def test_s1_car_row_loading_and_race(self):
+        # S1-072 increment 4b: CAR SELECTION's row (of the invented CARDAT's first twelve cars the drivable ones only, owner
+        # decision 9: not a manual, not a model missing from the content), its input rules, LOADING, the NORMAL GAME race's
+        # arguments, the return to the S1 pages, the last car and track in the S1 profile (tests/menu/s1_car_loading.txt;
+        # MAP1 with the first model and its driving data is installed here).
+        self.menu_test(REPO/'tests/menu/s1_car_loading.txt', self.index)
+
+    def test_s1_race_end_and_play_again(self):
+        # S1-072 increment 5a: the NORMAL GAME race's start lights (its clock 6 s before GO), ESC as the original's PLAY
+        # AGAIN? (the race stops, the question 0.33 s later, YES chosen, UP / DOWN without wrap, silent), the 0.5 s way out,
+        # YES launching the same race without LOADING, NO and ESC leading to the S1 main page, the end screen's PLAY
+        # AGAIN?; the remaster's races keep their pause menu (tests/menu/s1_race_end.txt).
+        self.menu_test(REPO/'tests/menu/s1_race_end.txt', self.index)
+
+    def test_s1_special_modes_and_time_attack(self):
+        # S1-072 increment 7a: SPECIAL MODES' page (TIME ATTACK alone until 7b: owner decision 9), TIME ATTACK's NEW / RESUME
+        # page, its sounds, kept line and ESC paths, the run's arguments (one lap, alone, the grid place, the ghost, the BEST
+        # LAP clock), PLAY AGAIN?'s YES and NO, the kept ghost's checks with invented ghost files
+        # (tests/menu/s1_special.txt; MAP1 with the first model and its driving data is installed here).
+        self.menu_test(REPO/'tests/menu/s1_special.txt', self.index)
+
+    def test_menu_sounds_over_the_menu_song(self):
+        # The music player's offline mix of the pack's nine (invented) samples over a synthetic full-scale song (no CD
+        # image: a missing cue sheet): every action heard, the silent one silent, nothing clips, the song goes on.
+        out = self.root/'sounds.wav'
+        r = run('--s1-sound-test', out, '--s1-front', self.root/'content/frontend'/fe.MANIFEST, '--music-cue',
+                self.root/'missing.cue')
+        text = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 0, text[-4000:])
+        self.assertIn('a synthetic full-scale stand-in song', text)
+        self.assertRegex(text, r'S1 sound test .* \d+ checks, 0 failed')
+        for name in ('page', 'line', 'value', 'leave', 'record-row', 'name-position', 'name-letter', 'pick', 'cheat'):
+            self.assertRegex(text, r'S1 sound test: %s +MENU\d' % name)
+        data = out.read_bytes()
+        self.assertEqual(data[:4], b'RIFF')
+        self.assertGreater(len(data), 48000 * 4 * 5)
+
+    def test_attract_rotation_over_the_installed_tracks(self):
+        # A fresh profile: MAP1, then each idle return the next installed track, wrapping over the six numbers.
+        lines = ['expect profile attract 1', 'accept', 'expect command launch', 'expect arg --track MAP1',
+                 'expect arg --s1-cameras MAP1_cameras.json', 'expect profile attract 2']
+        for base, after in (('MAP2', 3), ('MAP3', 4), ('MAP1', 2), ('MAP2', 3)):
+            lines += ['race', 'menu', 'expect screen S1 MAIN PAGE', 'tick 32', 'expect command launch', 'expect kind s1intro',
+                      'expect arg --track ' + base, 'expect arg --s1-cameras ' + base + '_cameras.json',
+                      'expect profile attract %d' % after]
+        lines += ['relaunch', 'expect profile attract 3', 'accept', 'expect arg --track MAP3', 'expect profile attract 4']
+        script = self.root/'rotation.txt'
+        script.write_text(''.join(line + '\n' for line in lines), encoding='ascii')
+        self.menu_test(script, self.rotation)
+
+    def test_content_without_camera_posts_keeps_the_stand_in_view(self):
+        script = self.root/'older.txt'
+        script.write_text('expect key s1\naccept\nexpect command launch\nexpect kind s1intro\nexpect arg --camera chase\n'
+                          'expect arg --follow 9\nexpect no-arg --s1-cameras\n', encoding='ascii')
+        self.menu_test(script, self.older)
+
+    def test_without_the_front_end_pack_screamer_keeps_the_remaster_page(self):
+        script = self.root/'bare.txt'
+        script.write_text('expect key s1\naccept\nexpect screen SCREAMER (1995)\nexpect command none\n'
+                          'expect key quick\nback\nexpect screen THE SCREAMER EXPERIENCE\n', encoding='ascii')
+        self.menu_test(script, self.bare)
+
+    def test_intro_and_page_previews(self):
+        out = self.root/'preview'
+        r = run('--s1-intro-preview', out, '--s1-front', self.root/'content/frontend'/fe.MANIFEST, '--height', 180)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+        pngs = sorted(p.name for p in out.glob('*.png'))
+        # per aspect: 14 intro moments, the flat page, the menu's 2D layer x 3, the name ring's and the track row's 2D
+        # layer (increment 4a), the car row's and LOADING's (increment 4b)
+        self.assertEqual(len(pngs), 4 * 22, pngs)
+        self.assertIn('page_21x9.png', pngs)
+        self.assertIn('menu2d_21x9_t1.063.png', pngs)
+        self.assertIn('menu2d_4x3_t0.250.png', pngs)
+        self.assertIn('select2d_name_21x9.png', pngs)
+        self.assertIn('select2d_track_4x3.png', pngs)
+        self.assertIn('select2d_car_16x9.png', pngs)
+        self.assertIn('select2d_loading_21x9.png', pngs)
+        layout = (out/'layout.txt').read_text(encoding='utf-8')
+        self.assertIn('4 credit blocks', layout)
+        self.assertIn('21x9', layout)
+
+
+if __name__ == '__main__':
+    unittest.main()

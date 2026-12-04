@@ -1,0 +1,968 @@
+// Headless test of the original S1 letter-cube menu's model (src/S1Menu.*): the page layout, the ripple, the line and
+// value changes, the two fly-in styles and their alternation, the page fade-in and the logos, leaving the pages (the
+// camera's pull-back and roll), NETWORK NOT FOUND's blink; and Screamer 1's profile with the original's options (their
+// defaults, the measured value order, the file's round trip, older files); the OPTIONS' effects (increment 3b): DETAIL's
+// view distance per level and DIFFICULTY's data file; ENTER YOUR NAME's ring and TRACK SELECTION's row (increment 4a,
+// src/S1Select.*): the ring's layout, drop-in and camera walk, the name's input rules, the row's layout, slide and input
+// gate, the track names; the profile's name and unlock level (fresh values, round trip, an increment 3b file); CAR
+// SELECTION (increment 4b): CARDAT's cars, the row's input rules, slide, layout, spin and camera, the LOADING start's
+// hold and fades, the profile's last car and track (an increment 4a file); the race's start lights, end screen and PLAY
+// AGAIN? (increment 5a, src/S1RaceEnd.*): the lights on the race's clock, the centring, the clock text, the end lines
+// from invented GAME.TXT lines, the 5 s hold, the question's delay, keys, blink, darkening and way out, the start again
+// without LOADING; the race clocks, the record tables and BEST LAP (increment 5b, src/S1Records.*): TOTAL and LAP TIME from
+// the first crossing of the line, the laps at the line, the HUD stopped at the race's end, the lap to beat, the fresh
+// tables, the entry rules, the rows' text, the profile's tables (round trip, an increment 5a file unchanged, bad tables
+// left fresh). The expected values are the measurements of the original under DOSBox (plans docs/plans/
+// 20261203_203025_s1_front_inc3a_menu_scene.md, 20261203_215011_s1_front_inc3b_sounds_options.md,
+// 20261204_002509_s1_front_inc4a_name_track.md, 20261204_013717_s1_front_inc4b_car_loading_race.md,
+// 20261204_030633_s1_front_inc5a_lights_end_playagain.md, 20261204_043930_s1_front_inc5b_hud_records.md). Synthetic words and
+// invented times only.
+// Built and run by tools/test_s1_menu.bat.
+
+#include "S1Menu.h"
+#include "S1Profile.h"
+#include "S1RaceEnd.h"
+#include "S1Records.h"
+#include "S1Select.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace
+{
+int g_checks = 0, g_failed = 0;
+constexpr float kPi = 3.14159265f;
+
+void Check(bool ok, const char* what, double got = 0.0, double want = 0.0)
+{
+    ++g_checks;
+    if (!ok)
+    {
+        ++g_failed;
+        std::printf("FAILED: %s (got %.4f, want %.4f)\n", what, got, want);
+    }
+}
+
+void Near(double got, double want, double tol, const char* what) { Check(std::fabs(got - want) <= tol, what, got, want); }
+
+// Five invented lines of the main page's lengths (11, 12, 13, 12, 7 letters, spaces included).
+const std::vector<std::string> kMain = {"ABCDEF GHIJ", "KLMNOPQRSTUV", "WXYZABC DEFGH", "IJKLMNO PQRS", "TUVWXYZ"};
+// Six invented lines of the options page.
+const std::vector<std::string> kOptions = {"AB CDEFGH", "IJKLM NOPQRS", "TUV WXYZAB: 3", "CDEFGH IJ", "KLMNO PQ", "RSTU VWXYZAB"};
+
+const S1MenuCube* Cube(const S1MenuFrame& f, int line, int letter)
+{
+    for (const S1MenuCube& c : f.cubes)
+        if (c.slot == line * s1scene::kMaxLetters + letter) return &c;
+    return nullptr;
+}
+
+S1MenuModel Settled(const std::vector<std::string>& lines, int chosen, bool outside = true, int entry = 0)
+{
+    S1MenuModel m;
+    m.Open(lines, chosen, outside, entry);
+    for (int i = 0; i < 300; ++i) m.Advance(0.01); // 3 s: fly-in over, fade-in over
+    return m;
+}
+
+void Layout()
+{
+    // Rows 768 apart around y = -608: the main page's measured 928 .. -2144, the options page's 1312 .. -2528.
+    const float main[5] = {928, 160, -608, -1376, -2144};
+    for (int i = 0; i < 5; ++i) Near(S1MenuModel::RowY(i, 5), main[i], 1e-3, "main page row y (measured)");
+    const float opts[6] = {1312, 544, -224, -992, -1760, -2528};
+    for (int i = 0; i < 6; ++i) Near(S1MenuModel::RowY(i, 6), opts[i], 1e-3, "options page row y (measured)");
+    // Letters 640 apart, centred, the first at +x (on the left of the picture): 11 letters from 3200 to -3200.
+    Near(S1MenuModel::LetterX(0, 11), 3200, 1e-3, "first letter of an 11-letter line at x 3200");
+    Near(S1MenuModel::LetterX(1, 11), 2560, 1e-3, "second at 2560 (measured record)");
+    Near(S1MenuModel::LetterX(10, 11), -3200, 1e-3, "last at -3200");
+    Near(S1MenuModel::LetterX(0, 12), 3520, 1e-3, "a 12-letter line from 3520 (measured)");
+    Near(S1MenuModel::LetterX(0, 13), 3840, 1e-3, "a 13-letter line from 3840 (measured)");
+
+    S1MenuModel m = Settled(kMain, 0);
+    const S1MenuFrame f = m.At();
+    size_t letters = 0;
+    for (const std::string& s : kMain) letters += s.size();
+    Check(f.cubes.size() == letters, "one cube per letter, the spaces too", double(f.cubes.size()), double(letters));
+    const S1MenuCube* c = Cube(f, 1, 0);
+    Check(c && c->ch == 'K' && std::fabs(c->x - 3520) < 1e-3 && std::fabs(c->y - 160) < 1e-3, "line 1's first cube at (3520, 160)");
+    Check(c && std::fabs(c->rx - kPi) < 1e-4, "the other lines show their dim face (180 degrees)", c ? c->rx : 0, kPi);
+    c = Cube(f, 0, 6);
+    Check(c && c->ch == ' ' && std::fabs(c->rx) < 1e-6, "the chosen line shows its bright face, the space is a cube");
+    Check(f.eyeZ == s1scene::kEyeZ && f.roll == 0.0f, "camera at z 4100, no roll");
+    Near(2.0 * std::atan(1.0 / s1scene::kFocalRows) * 180.0 / kPi, 76.0, 0.01, "lens: focal 256 of the 400 lines (76.0 degrees high)");
+    Check(f.picture == 1.0f && f.logoTime > 2.0, "faded in, logos at rest");
+}
+
+void Ripple()
+{
+    // Other lines: amplitude 150, period 0.670 s, the phase shifting over the page; the chosen line: 2.675 s, in phase.
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 670; ++i)
+    {
+        const float z = S1MenuModel::RippleOther(i * 0.001, 960.0f, 160.0f);
+        lo = std::min(lo, z), hi = std::max(hi, z);
+    }
+    Near(hi, 150.0, 0.5, "ripple amplitude 150 (measured)");
+    Near(lo, -150.0, 0.5, "ripple amplitude 150 (measured)");
+    Near(S1MenuModel::RippleOther(0.3, 960.0f, 160.0f), S1MenuModel::RippleOther(0.97, 960.0f, 160.0f), 1e-2, "period 0.670 s (measured)");
+    Near(S1MenuModel::RippleChosen(0.3, 160.0f), S1MenuModel::RippleChosen(2.975, 160.0f), 1e-2, "chosen period 2.675 s (measured)");
+    // The measured phase step from one letter to the next: 0.0695 of a turn.
+    const double a = std::asin(S1MenuModel::RippleOther(0.0, 0.0f, 0.0f) / 150.0);
+    Near(a, 0.0, 1e-6, "phase 0 at the origin, time 0");
+    Near(S1MenuModel::RippleOther(0.0, 640.0f, 0.0f), 150.0 * std::sin(2.0 * kPi * 0.0695), 0.3, "phase + 0.0695 turn per letter");
+    Near(S1MenuModel::RippleOther(0.0, 0.0f, 768.0f), 150.0 * std::sin(2.0 * kPi * 0.092), 0.3, "phase + 0.092 turn per line");
+    S1MenuModel m = Settled(kMain, 0);
+    const S1MenuFrame f = m.At();
+    const S1MenuCube *a0 = Cube(f, 0, 0), *a5 = Cube(f, 0, 5);
+    Check(a0 && a5 && std::fabs(a0->z - a5->z) < 1e-3, "the chosen line's cubes move together");
+    const S1MenuCube *b0 = Cube(f, 1, 0), *b5 = Cube(f, 1, 5);
+    Check(b0 && b5 && std::fabs(b0->z - b5->z) > 1.0f, "the other lines ripple along the line");
+}
+
+void LineAndValueChanges()
+{
+    S1MenuModel m = Settled(kMain, 0);
+    m.Choose(1);
+    m.Advance(0.125);
+    Near(m.Turn(0), 0.5 * kPi, 3e-3, "the old line half way at 0.125 s");
+    Near(m.Turn(1), 0.5 * kPi, 3e-3, "the new line half way at 0.125 s");
+    m.Advance(0.125);
+    Near(m.Turn(0), kPi, 2e-3, "the old line shows its dim face after 0.25 s (measured)");
+    Near(m.Turn(1), 0.0, 2e-3, "the new line its bright face after 0.25 s (measured)");
+    m.Choose(4);
+    m.Choose(4);
+    for (int i = 0; i < 30; ++i) m.Advance(0.01);
+    Near(m.Turn(4), 0.0, 1e-3, "the bottom line chosen");
+
+    // A value change: the line turns a quarter round (0.125 s), takes the new word there, and comes back (0.125 s).
+    S1MenuModel o = Settled(kOptions, 0);
+    o.Change(0, "XY ZABCDEF");
+    o.Advance(0.0625);
+    Check(o.Text(0) == kOptions[0], "the old word while turning away");
+    Near(o.Turn(0), 0.25 * kPi, 1e-3, "turning away at the measured rate");
+    o.Advance(0.0625);
+    Check(o.Text(0) == "XY ZABCDEF", "the new word at the quarter turn (measured: at 512 of 2048)");
+    Near(o.Turn(0), 0.5 * kPi, 1e-3, "the new word at the quarter turn");
+    const S1MenuFrame f = o.At();
+    Check(Cube(f, 0, 9) && Cube(f, 0, 9)->ch == 'F', "one cube per letter of the new word");
+    o.Advance(0.125);
+    Near(o.Turn(0), 0.0, 1e-3, "back round 0.125 s later");
+    o.Change(0, "XY ZABCDEF");
+    o.Advance(0.05);
+    Near(o.Turn(0), 0.0, 1e-6, "the same word: no turn");
+}
+
+void FlyIns()
+{
+    // The two styles alternate from one page entry to the next, the first from behind (measured over five entries).
+    for (int e = 0; e < 5; ++e)
+    {
+        S1MenuModel m;
+        m.Open(kMain, 0, false, e);
+        Check(m.FromBehind() == (e % 2 == 0), "fly-in styles alternate: behind, front, behind, front, behind");
+    }
+    // Behind: the page as a block, far behind (z -4450), tiny, growing and coming in; at rest after 0.935 s.
+    S1MenuModel b;
+    b.Open(kMain, 0, false, 0);
+    S1MenuFrame f = b.At();
+    Check(f.cut, "a new page is a cut (history restarts)");
+    Check(b.Frame().cut, "Frame() hands the cut on");
+    Check(!b.At().cut, "only once");
+    const S1MenuCube *first = Cube(f, 1, 0), *last = Cube(f, 1, 11);
+    Check(first && last && std::fabs(first->x - last->x) < 1.0f, "behind: the block starts as a point");
+    Check(first && first->z < -4000.0f, "behind: far behind the page", first ? first->z : 0, -4450);
+    Near(S1MenuModel::BehindScale(0.191), 0.222, 0.05, "behind: block scale at u 0.19 (measured 0.222)");
+    Near(S1MenuModel::BehindScale(0.489), 0.621, 0.05, "behind: block scale at u 0.49 (measured 0.621)");
+    Near(S1MenuModel::BehindScale(0.749), 0.872, 0.05, "behind: block scale at u 0.75 (measured 0.872)");
+    Near(S1MenuModel::BehindDepth(0.341), -2405, 250, "behind: block depth at u 0.34 (measured -2405)");
+    Near(S1MenuModel::BehindDepth(0.639), -1000, 250, "behind: block depth at u 0.64 (measured -1000)");
+    for (int i = 0; i < 93; ++i) b.Advance(0.01);
+    f = b.At();
+    Check(Cube(f, 1, 0) && std::fabs(Cube(f, 1, 0)->x - 3520) > 1.0f, "behind: still flying at 0.93 s");
+    b.Advance(0.006);
+    f = b.At();
+    Check(Cube(f, 1, 0) && std::fabs(Cube(f, 1, 0)->x - 3520) < 1e-3, "behind: at rest after 0.935 s (measured)");
+    // Front: each line from an arc in front of the page, straight in; at rest after 0.93 s.
+    S1MenuModel fr;
+    fr.Open(kOptions, 0, false, 1);
+    f = fr.At();
+    const S1MenuCube *c0 = Cube(f, 1, 0), *c1 = Cube(f, 1, 1), *c2 = Cube(f, 1, 2);
+    Check(c0 && c0->z > 1200.0f, "front: the lines start in front of the page", c0 ? c0->z : 0, 1300);
+    if (c0 && c1 && c2)
+    {
+        Near(std::hypot(c1->x - c0->x, c1->y - c0->y), 381.0, 1.0, "front: 381 between the letters at the start (measured)");
+        const double a1 = std::atan2(c1->y - c0->y, c1->x - c0->x), a2 = std::atan2(c2->y - c1->y, c2->x - c1->x);
+        double d = std::fabs(a2 - a1);
+        if (d > kPi) d = 2.0 * kPi - d;
+        Near(d * 180.0 / kPi, 5.3, 0.1, "front: the line bent 5.3 degrees per letter (measured)");
+        const double cx = 0.0, cy = S1MenuModel::RowY(1, 6);
+        const double dist = std::hypot(0.5 * (c0->x + c2->x) - cx, 0.5 * (c0->y + c2->y) - cy);
+        Check(dist > 2500.0 && dist < 5500.0, "front: 3100-4700 aside (measured)", dist, 3900);
+    }
+    Near(S1MenuModel::FrontRemaining(0.25), 0.67, 0.06, "front: way left at u 0.25 (measured 0.67)");
+    Near(S1MenuModel::FrontRemaining(0.5), 0.33, 0.05, "front: way left at u 0.5 (measured 0.33)");
+    Near(S1MenuModel::FrontRemaining(0.82), 0.045, 0.03, "front: way left at u 0.82 (measured 0.045)");
+    for (int i = 0; i < 94; ++i) fr.Advance(0.01);
+    f = fr.At();
+    Check(Cube(f, 1, 0) && std::fabs(Cube(f, 1, 0)->x - 3520) < 1e-3 && std::fabs(Cube(f, 1, 0)->y - 544) < 1e-3,
+          "front: at rest after 0.93 s");
+    // The turns run during the fly-in: the chosen line stays bright, the others dim.
+    Check(Cube(f, 0, 0) && Cube(f, 0, 0)->rx == 0.0f && Cube(f, 2, 0) && std::fabs(Cube(f, 2, 0)->rx - kPi) < 1e-5,
+          "faces during the fly-in");
+}
+
+void OutsideAndLogos()
+{
+    // From outside the pages: the 1.6 s linear fade-in and the logos; between the pages neither.
+    S1MenuModel m;
+    m.Open(kMain, 0, true, 0);
+    m.Advance(0.8);
+    Near(m.At().picture, 0.5, 1e-6, "fade-in linear over 1.6 s (measured)");
+    m.Advance(0.8);
+    Near(m.At().picture, 1.0, 1e-6, "faded in at 1.6 s");
+    S1MenuModel in;
+    in.Open(kOptions, 0, false, 1);
+    Check(in.At().picture == 1.0f && in.At().logoTime > 100.0, "between the pages: no fade, the logos at rest");
+    // Logos (4:3, left edge 0): MENUH.SPR/15 at 700 units/s, the band at 1400, both at rest after 1.063 s.
+    Near(S1MenuModel::LogoX(0, 1.063, 0.0f, 485.0f), 86.0, 1e-3, "logo at (86, 0) at 1.063 s (measured)");
+    Near(S1MenuModel::LogoX(1, 1.063, 0.0f, 640.0f), 0.0, 1e-3, "band at (0, 32) at 1.063 s (measured)");
+    Near(S1MenuModel::LogoX(0, 0.0, 0.0f, 485.0f), 86.0 - 700.0 * 1.063, 1e-3, "logo starts 744 units left (constant 700/s)");
+    Near(S1MenuModel::LogoX(1, 0.0, 0.0f, 640.0f), -1488.2, 0.5, "band starts at -1488 (measured)");
+    Near(S1MenuModel::LogoX(1, 0.5, 0.0f, 640.0f) - S1MenuModel::LogoX(1, 0.4, 0.0f, 640.0f), 140.0, 1e-3, "band 1400 units/s");
+    Near(S1MenuModel::LogoX(0, 0.5, 0.0f, 485.0f) - S1MenuModel::LogoX(0, 0.4, 0.0f, 485.0f), 70.0, 1e-3, "logo 700 units/s");
+    // A very wide screen (left edge at -500): the logo still starts past it, at the same speed, arriving later.
+    const float x0 = S1MenuModel::LogoX(0, 0.0, -500.0f, 485.0f);
+    Check(x0 + 485.0f <= -500.0f + 1e-3f, "super-wide: the logo starts past the real left edge", x0 + 485.0, -500.0);
+    Near(S1MenuModel::LogoX(0, 1.0, -500.0f, 485.0f) - S1MenuModel::LogoX(0, 0.9, -500.0f, 485.0f), 70.0, 1e-3, "super-wide: 700/s");
+}
+
+void Leaving()
+{
+    // Leaving the pages for a game screen: pull-back z = 4100 + 19590 (1 - e^(-t/0.523)) and a roll of 180.2 degrees/s.
+    Near(S1MenuModel::LeaveEyeZ(0.0), 4100.0, 1e-3, "pull-back from z 4100");
+    Near(S1MenuModel::LeaveEyeZ(0.02), 4849.0, 30.0, "first step 749 (measured)");
+    Near(S1MenuModel::LeaveEyeZ(0.12), 8207.0, 250.0, "z 8207 after 0.12 s (measured)");
+    Near(S1MenuModel::LeaveEyeZ(0.24), 11463.0, 250.0, "z 11463 after 0.24 s (measured)");
+    Near(S1MenuModel::LeaveEyeZ(0.5), 16182.0, 400.0, "z 16182 after 0.5 s (measured)");
+    Near(S1MenuModel::LeaveRoll(0.5) * 180.0 / kPi, 90.1, 0.2, "roll 90 degrees in 0.5 s (measured 513 of 2048)");
+    S1MenuModel m = Settled(kMain, 0);
+    m.Leave();
+    m.Advance(0.25);
+    const S1MenuFrame f = m.At();
+    Check(f.leaving && f.eyeZ > 9000.0f && f.roll > 0.7f, "the model pulls back and rolls", f.eyeZ, 10000);
+}
+
+void Blink()
+{
+    // NETWORK NOT FOUND: 0.79 s lit, 0.50 s dark, on a free-running clock.
+    Check(S1MenuModel::BlinkOn(0.0) && S1MenuModel::BlinkOn(0.78) && !S1MenuModel::BlinkOn(0.80) && !S1MenuModel::BlinkOn(1.28) &&
+              S1MenuModel::BlinkOn(1.29),
+          "blink 0.79 s on, 0.50 s off (measured)");
+    S1MenuModel m = Settled(kMain, 3);
+    Check(!m.At().notFound, "no message before NETWORK GAME");
+    m.SetNotFound(true);
+    int on = 0;
+    for (int i = 0; i < 1288; ++i)
+    {
+        m.Advance(0.001);
+        on += m.At().notFound ? 1 : 0;
+    }
+    Near(on / 1000.0, 0.79, 0.01, "lit 0.79 s of every 1.288 s");
+    m.Open(kOptions, 0, false, 1);
+    Check(!m.At().notFound, "another page clears it");
+}
+
+void Profile()
+{
+    // The original's defaults (measured on a fresh copy): HI DETAIL, DIFF. NORMAL, LAP NUMBER 3, SPEECH ON, MUSIC ON.
+    S1Profile p;
+    Check(p.detail == 2 && p.difficulty == 1 && p.laps == 3 && p.speech && p.music, "the original's option defaults");
+    // ENTER steps each value on, round (measured): HI -> LOW -> MID -> HI, NORMAL -> PRO -> ROOKIE, 3 -> 5 -> 10 -> 25 -> 3.
+    p.NextDetail();
+    Check(p.detail == 0, "HI -> LOW");
+    p.NextDetail();
+    Check(p.detail == 1, "LOW -> MID");
+    p.NextDetail();
+    Check(p.detail == 2, "MID -> HI");
+    p.NextDifficulty();
+    Check(p.difficulty == 2, "NORMAL -> PRO");
+    p.NextDifficulty();
+    Check(p.difficulty == 0, "PRO -> ROOKIE (AFTERBURNER locked)");
+    const int laps[] = {5, 10, 25, 3};
+    for (int want : laps)
+    {
+        p.NextLaps();
+        Check(p.laps == want, "laps 3 -> 5 -> 10 -> 25 -> 3", p.laps, want);
+    }
+    // The file's round trip, and older files (increment 2: the attract counter only) keep the defaults.
+    p.detail = 1, p.difficulty = 0, p.laps = 25, p.speech = false, p.music = false, p.attractTrack = 5;
+    S1Profile q;
+    Check(q.FromJson(p.ToJson()), "the profile reads back");
+    Check(q.detail == 1 && q.difficulty == 0 && q.laps == 25 && !q.speech && !q.music && q.attractTrack == 5, "every option kept");
+    S1Profile old;
+    old.detail = 0, old.music = false;
+    Check(old.FromJson("{\"format\": \"tse-s1-profile\", \"version\": 1, \"attract_track\": 4}"), "an increment 2 file reads");
+    Check(old.attractTrack == 4 && old.detail == 2 && old.difficulty == 1 && old.laps == 3 && old.speech && old.music,
+          "an increment 2 file: the options at the original's defaults");
+    S1Profile bad;
+    Check(bad.FromJson("{\"format\": \"tse-s1-profile\", \"laps\": 7, \"detail\": \"ultra\", \"speech\": 1}") && bad.laps == 3 &&
+              bad.detail == 2 && bad.speech,
+          "values the original does not have fall back to the defaults");
+}
+// DETAIL and DIFFICULTY on the S1 races (increment 3b): the original's far depths per level (measured in guest memory at
+// a HI race on MAP1: 27808 / 27808 / 43808 units) as the engine's view distance (HI: the engine's full drawing, the
+// default race unchanged), the difficulty files A / B / C.
+void OptionEffects()
+{
+    Near(s1detail::ViewDistance(0), 27808.0 / 256.0, 1e-4, "LOW draws to the original's 27808 units (108.6 m)");
+    Near(s1detail::ViewDistance(1), 27808.0 / 256.0, 1e-4, "MID draws to the original's 27808 units too (measured)");
+    Near(s1detail::ViewDistance(2), 0.0, 0.0, "HI: the engine's full drawing (the default race as before)");
+    Check(s1detail::kDepthUnits[2] == 43808.0f, "the original's HI depth (measured, in use at HI)");
+    Check(s1detail::ViewDistance(0) < s1detail::kDepthUnits[2] / s1detail::kUnitsPerMetre, "LOW / MID draw less far than the original's HI");
+    Check(s1difficulty::File(0) == 'A' && s1difficulty::File(1) == 'B' && s1difficulty::File(2) == 'C', "ROOKIE A, NORMAL B, PRO C");
+    Check(std::string(s1difficulty::Name(0)) == "rookie" && std::string(s1difficulty::Name(1)) == "normal" &&
+              std::string(s1difficulty::Name(2)) == "pro",
+          "the difficulty names of the race's --difficulty");
+    S1Profile p;
+    Check(s1detail::ViewDistance(p.detail) == 0.0f && p.difficulty == 1 && p.laps == 3, "the defaults change nothing (HI, NORMAL, 3 laps)");
+}
+
+// ---- Increment 4a: ENTER YOUR NAME, TRACK SELECTION ------------------------------------------------------------
+
+constexpr float kUnit = 6.28318531f / 2048.0f;
+
+const S1MenuCube* Letter(const S1MenuFrame& f, int n)
+{
+    for (const S1MenuCube& c : f.cubes)
+        if (c.slot == n) return &c;
+    return nullptr;
+}
+
+void RingLayout()
+{
+    S1NameRing r;
+    r.Open(6.0, 6); // the ring on G
+    for (int i = 0; i < 600; ++i) r.Advance(0.01); // 6 s: every cube at rest, the chosen one turned
+    const S1MenuFrame f = r.Frame();
+    Check(f.cubes.size() == 26, "26 letter cubes", double(f.cubes.size()), 26);
+    Check(f.screen == 2, "the name ring's picture (MENU2H)");
+    // Measured (guest memory): letter n at angle n/26 of a turn, radius 3500, at rest 160 up; B at (-837, 3398), N at
+    // (0, -3500), Z at (837, 3398).
+    const S1MenuCube* b = Letter(f, 1);
+    const S1MenuCube* n = Letter(f, 13);
+    const S1MenuCube* z = Letter(f, 25);
+    Check(b && std::fabs(b->x + 837.0f) < 1.0f && std::fabs(b->z - 3398.0f) < 1.0f && b->ch == 'B', "B at (-837, 3398)");
+    Check(n && std::fabs(n->x) < 1.0f && std::fabs(n->z + 3500.0f) < 1.0f, "N across the ring at (0, -3500)");
+    Check(z && std::fabs(z->x - 837.0f) < 1.0f && std::fabs(z->z - 3398.0f) < 1.0f, "Z at (837, 3398)");
+    Check(b && std::fabs(b->y - 160.0f) < 1e-3f, "at rest 160 up", b ? b->y : 0, 160);
+    Near(b ? b->ry : 0, 78.77 * kUnit, 1e-3, "B turned 1/26 of a turn");
+    // The ring's cubes: 716 of 2048 (dim face up and out); the chosen G: the camera's angles (bright face to it).
+    Near(b ? b->rx : 0, 716 * kUnit, 1e-4, "the ring's cubes at 716 of 2048");
+    Near(Letter(f, 6) ? Letter(f, 6)->rx : 0, -204 * kUnit, 1e-4, "the chosen letter turned to the camera (-204 of 2048)");
+    // The camera on G: measured at (-4467, 1800, 542), yaw 472 of 2048, pitch -204.
+    Check(f.freeCamera && std::fabs(f.eyeX + 4467.0f) < 2.0f && f.eyeY == 1800.0f && std::fabs(f.eyeZ - 542.0f) < 2.0f,
+          "the camera on G's side (-4467, 1800, 542)", f.eyeX, -4467);
+    Near(f.yaw, 6.0 / 26.0 * 6.28318531, 1e-4, "its yaw on G's angle");
+    Near(f.pitch, -204 * kUnit, 1e-5, "looking down 204 of 2048");
+    Check(f.picture == 1.0f, "faded in");
+    // Between G and H the camera goes in a straight line (measured: x stays at -4467 while z runs 542 -> -542).
+    float x = 0, zc = 0, yaw = 0;
+    S1NameRing::CameraAt(6.5, x, zc, yaw);
+    Check(std::fabs(x + 4467.0f) < 3.0f && std::fabs(zc) < 1.0f, "half way G -> H: on the chord", x, -4467);
+    Near(yaw, 6.5 / 26.0 * 6.28318531, 1e-4, "the yaw half way");
+}
+
+void RingDrop()
+{
+    // Odd letters (B, D ...) fall from 2900 above their rest, even ones (A, C ...) from 2400; half an arc of 0.9 s down,
+    // then arcs each 0.4 of the one before less 96 (measured: 1064, 329, 35; 864, 249, 3).
+    Near(S1NameRing::DropHeight(1, 0.0), 2900, 1e-3, "B starts 2900 up");
+    Near(S1NameRing::DropHeight(2, 0.0), 2400, 1e-3, "C starts 2400 up");
+    Near(S1NameRing::DropHeight(1, 0.45), 0, 1.0, "lands after half an arc (0.45 s)");
+    Near(S1NameRing::DropHeight(1, 0.90), 1064, 1.0, "first bounce 1064 (measured)");
+    Near(S1NameRing::DropHeight(2, 0.90), 864, 1.0, "even letters: 864 (measured)");
+    Near(S1NameRing::DropHeight(1, 1.80), 329.6, 1.0, "second bounce 329 (measured)");
+    Near(S1NameRing::DropHeight(2, 1.80), 249.6, 1.0, "even letters: 249 (measured)");
+    Near(S1NameRing::DropHeight(1, 2.70), 35.8, 1.0, "third bounce 35 (measured)");
+    Near(S1NameRing::DropHeight(1, 3.60), 0, 1e-3, "then at rest");
+    // Every cube 0.0408 s after the one before, A first; the screen shows its first frame 0.15 s into its clock, faded in
+    // linearly over 0.67 s.
+    S1NameRing r;
+    r.Open(0.0, 0);
+    S1MenuFrame f = r.Frame();
+    Check(f.cut, "the ring appears at once (the history restarts)");
+    Check(Letter(f, 0) && Letter(f, 3) && !Letter(f, 4), "at its first frame A to D have started, E not yet",
+          double(f.cubes.size()), 4);
+    Near(f.picture, 0.15 / 0.67, 1e-3, "the first frame 0.22 of the way in");
+    for (int i = 0; i < 120; ++i) r.Advance(0.01);
+    f = r.Frame();
+    Check(f.cubes.size() == 26 && !f.cut, "after 1.35 s every cube is on the ring");
+    Check(f.picture == 1.0f, "faded in after 0.67 s");
+    Check(Letter(f, 25) && Letter(f, 25)->y > 1000.0f, "Z still falling at 1.35 s", Letter(f, 25) ? Letter(f, 25)->y : 0, 2000);
+}
+
+void NameRules()
+{
+    S1NameEntry n;
+    n.Open("KLM");
+    Check(n.name == "KLM" && n.position == 0 && n.Ring() == 10 && n.walk == 10.0, "opens on the first letter, the ring there");
+    Check(!n.Up() && n.position == 0, "UP at the first position: no move (no wrap)");
+    n.Turn(1);
+    Check(n.name == "LLM" && n.Ring() == 11, "RIGHT: the next letter at the position");
+    n.Advance(0.0625);
+    Near(n.walk, 10.5, 1e-9, "the camera walks 8 letters a second");
+    n.Turn(1); // while walking: kept until the camera arrives
+    Check(n.name == "LLM" && n.pending == 1, "a key while the camera walks is kept");
+    n.Advance(0.0625);
+    Check(n.name == "MLM" && n.Ring() == 12 && n.pending == 0, "and taken when it arrives");
+    n.Advance(0.2);
+    Check(n.Down() && n.position == 1, "DOWN: the next position");
+    n.Turn(1);
+    Check(n.name == "MNM" && n.Ring() == 13, "the position takes the ring's next letter (shared), not its own");
+    n.Advance(0.2);
+    Check(n.Down() && n.position == 2 && !n.Down() && n.position == 2, "no wrap past the last position");
+    // Round the ring: past A to Z and on.
+    n.Open("BXY");
+    n.Turn(-1);
+    n.Advance(0.2);
+    n.Turn(-1);
+    Check(n.name == "ZXY" && n.Ring() == 25, "LEFT past A: Z");
+    n.Advance(0.2);
+    n.Turn(1);
+    Check(n.name == "AXY", "RIGHT past Z: A");
+    Near(double(n.target), 0.0, 1e-9, "the camera's walk runs on round the ring (unwrapped)");
+    // A held key (a press every frame): the camera walks on without stopping, 8 letters a second (measured: 13 letters
+    // for a 1.5 s hold).
+    n.Open("DAA");
+    for (int i = 0; i < 76; ++i)
+    {
+        n.Turn(-1);
+        n.Advance(0.02);
+    }
+    Check(n.Ring() == s1ring::Wrap(3 - 13), "1.5 s held: 13 letters (D -> Q)", n.Ring(), s1ring::Wrap(3 - 13));
+    S1NameEntry bad;
+    bad.Open("a1");
+    Check(bad.name == "AAA", "a malformed name opens as AAA");
+}
+
+void TrackRow()
+{
+    // The names: the user's TRACKDAT.TXT without its number lines (invented text here).
+    const std::vector<std::string> names = S1TrackNames({"QUIET BAY", "0", "0", " ", "STONE HILL\r", "12", "-1"});
+    Check(names.size() == 2 && names[0] == "QUIET BAY" && names[1] == "STONE HILL", "the names without the number lines");
+    // The input: no wrap, a press taken once the arrow's 0.4 s light is over (the slide 85 % done).
+    S1TrackChoice c;
+    c.Open({1, 2, 3}, 0);
+    Check(c.Track() == 1 && !c.Left() && c.index == 0, "LEFT at the first track: no move");
+    Check(c.Right() && c.Track() == 2 && c.Lit() == 1, "RIGHT: the next track, the right arrow lit");
+    Check(!c.Right() && c.Track() == 2, "too soon: not taken");
+    c.Advance(0.39);
+    Check(!c.Right() && c.Lit() == 1, "still lit at 0.39 s");
+    c.Advance(0.02);
+    Check(c.Lit() == 0 && c.Right() && c.Track() == 3, "taken after 0.4 s");
+    c.Advance(0.5);
+    Check(!c.Right() && c.Track() == 3, "no wrap past the last track");
+    c.Advance(2.0);
+    Check(c.Left() && c.Lit() == -1, "LEFT lights the left arrow");
+    // The slide: a quartic ease-out over 1.053 s (measured to 1e-5 of the way).
+    Near(s1row::SlideShare(0.0), 0.0, 1e-12, "the slide starts at once");
+    Near(s1row::SlideShare(1.053 / 2.0), 1.0 - 1.0 / 16.0, 1e-9, "half the time: 15/16 of the way");
+    Near(s1row::SlideShare(1.053), 1.0, 1e-12, "done after 1.053 s");
+    Near(c.CameraIndex(), 2.0, 1e-9, "the camera at the old track when the slide starts");
+    c.Advance(1.2);
+    Near(c.CameraIndex(), 1.0, 1e-9, "and at the new one when it ends");
+    // The scene: the maquettes 40000 apart along -x, 2900 deep, turning together 256 of 2048 a second from 512; the
+    // camera 4800 up at depth 13000, looking down 204.
+    S1TrackRow row;
+    row.Open({1, 2, 3}, 1.0);
+    S1MenuFrame f = row.Frame();
+    Check(f.models.size() == 3 && f.screen == 3 && f.cut, "three maquettes, the track row's picture (MENU3H)");
+    Check(f.models[2].track == 3 && f.models[2].x == -80000.0f && f.models[2].z == 2900.0f && f.models[2].y == 0.0f,
+          "the third at (-80000, 0, 2900) (measured)");
+    Check(f.eyeX == -40000.0f && f.eyeY == 4800.0f && f.eyeZ == 13000.0f && f.yaw == 0.0f, "the camera at the second");
+    Near(f.models[0].ry, (512.0 + 256.0 * 0.15) * kUnit, 1e-4, "turning 256 a second from 512");
+    row.Advance(1.0);
+    Near(row.Frame().models[1].ry, (512.0 + 256.0 * 1.15) * kUnit, 1e-4, "together");
+}
+
+void ProfileSelect()
+{
+    S1Profile p;
+    Check(p.name == "GRA" && p.tracks == 3, "a fresh profile: GRA, three tracks (measured on a fresh copy)");
+    p.name = "XYZ";
+    p.tracks = 5;
+    S1Profile q;
+    Check(q.FromJson(p.ToJson()) && q.name == "XYZ" && q.tracks == 5, "the name and the unlock level read back");
+    // A file written by increment 3b (no name, no unlock level) loads unchanged, with the fresh name and three tracks.
+    S1Profile old;
+    Check(old.FromJson("{\n  \"format\": \"tse-s1-profile\",\n  \"version\": 1,\n  \"attract_track\": 4,\n  \"detail\": \"mid\",\n"
+                       "  \"difficulty\": \"pro\",\n  \"laps\": 10,\n  \"speech\": false,\n  \"music\": false\n}"),
+          "an increment 3b file reads");
+    Check(old.attractTrack == 4 && old.detail == 1 && old.difficulty == 2 && old.laps == 10 && !old.speech && !old.music,
+          "its values unchanged");
+    Check(old.name == "GRA" && old.tracks == 3, "the fresh name and unlock level");
+    S1Profile again;
+    Check(again.FromJson(old.ToJson()) && again.ToJson() == old.ToJson(), "written back and read again: the same file");
+    S1Profile bad;
+    Check(bad.FromJson("{\"format\": \"tse-s1-profile\", \"name\": \"ab\", \"tracks\": 9}") && bad.name == "GRA" && bad.tracks == 3,
+          "a malformed name or unlock level: the fresh values");
+    S1Profile bad2;
+    Check(bad2.FromJson("{\"format\": \"tse-s1-profile\", \"name\": \"ABCD\", \"tracks\": 0}") && bad2.name == "GRA" && bad2.tracks == 3,
+          "four letters, no track: the fresh values");
+    Check(S1Profile::ValidName("QBA") && !S1Profile::ValidName("Qba") && !S1Profile::ValidName("Q-A"), "names: three letters A..Z");
+}
+void CarData()
+{
+    // CARDAT.TXT: six lines per car (name, gearbox, MAX SPEED, GRIP, ACCELERATION, the special flag); invented data.
+    const std::vector<std::string> lines = {"ALPHA CAR", "0", "301", "2", "1", "0", "ALPHA CAR\r", " 1", "305 ", "2", "1", "0",
+                                            "BETA", "0", "288", "4", "0", "0", "OMEGA", "0", "399", "4", "4", "1",
+                                            "BROKEN", "0", "300", "7", "1", "0"};
+    const std::vector<S1CarStats> cars = S1CarStatsFrom(lines);
+    Check(cars.size() == 4, "four well-formed cars, the malformed fifth ends the list", double(cars.size()), 4);
+    Check(cars.size() > 1 && cars[0].name == "ALPHA CAR" && !cars[0].manual && cars[0].maxSpeed == 301 && cars[0].grip == 2 &&
+              cars[0].accel == 1 && !cars[0].special,
+          "the first car's name and stats");
+    Check(cars.size() > 1 && cars[1].name == "ALPHA CAR" && cars[1].manual && cars[1].maxSpeed == 305, "the manual (spaces, CR trimmed)");
+    Check(cars.size() > 3 && cars[3].special && cars[3].grip == 4 && cars[3].accel == 4, "the special flag (the Bullet's)");
+    Check(S1CarStatsFrom({"ONLY", "0", "300"}).empty(), "a group cut short: no car");
+    Check(S1CarStatsFrom({"12", "0", "300", "1", "1", "0"}).empty(), "a number where the name is: no car");
+    // Entry k of the row: model k / 2, the automatic (first paint) then the manual (second paint) (measured records).
+    Check(s1car::Model(0) == 0 && s1car::Model(1) == 0 && s1car::Model(2) == 1 && s1car::Model(11) == 5 && s1car::Model(12) == 6,
+          "entries to models: 0 0 1 ... 5 6");
+    Check(s1car::Paint(0) == 0 && s1car::Paint(1) == 1 && s1car::Paint(10) == 0, "automatic: first paint, manual: second");
+}
+
+void CarRow()
+{
+    // The input: no wrap, a press taken once the arrow's 0.4 s light is over, a held key's repeats ignored (the front end).
+    S1CarChoice c;
+    std::vector<int> all;
+    for (int k = 0; k < s1car::kFreshCars; ++k) all.push_back(k);
+    c.Open(all, 0);
+    Check(c.Car() == 0 && !c.Left(), "LEFT at the first car: no move");
+    Check(c.Right() && c.Car() == 1 && c.Lit() == 1, "RIGHT: the next car, the right arrow lit");
+    Check(!c.Right() && c.Car() == 1, "too soon: not taken (measured: a second press 0.12 s after)");
+    c.Advance(0.12);
+    Check(!c.Right(), "still not at 0.12 s");
+    c.Advance(0.29);
+    Check(c.Lit() == 0 && c.Right() && c.Car() == 2, "taken after 0.4 s");
+    S1CarChoice end;
+    end.Open(all, 11);
+    Check(!end.Right() && end.Car() == 11, "no wrap past the last car");
+    Check(end.Left() && end.Lit() == -1, "LEFT lights the left arrow");
+    S1CarChoice back;
+    back.Open(all, 40);
+    Check(back.Car() == 11, "a profile's car past the row: the last one");
+    // The slide: the track row's quartic ease-out over 1.053 s (measured again: 295 of 4000 units after one frame).
+    Near(s1car::SlideShare(0.02) * 4000.0, 295.0, 3.0, "one frame into the slide: 295 of 4000 units (measured)");
+    Near(s1car::SlideShare(10 * 0.02) * 4000.0, 2278.0, 6.0, "ten frames: 2278 (measured)");
+    Near(s1car::SlideShare(1.053), 1.0, 1e-12, "done after 1.053 s");
+    Near(c.CameraIndex(), 1.0, 1e-9, "the camera at the old car when the slide starts");
+    c.Advance(1.2);
+    Near(c.CameraIndex(), 2.0, 1e-9, "and at the new one when it ends");
+    // The scene: the cars 4000 apart along -x, 2900 deep, at height 0, turning together 512 of 2048 a second from 512
+    // (the screen's first frame); the camera 500 up at depth 4100 in front of the current one, looking down 128.
+    S1CarRow row;
+    row.Open({0, 1, 2, 3}, 2.0);
+    S1MenuFrame f = row.Frame();
+    Check(f.cars.size() == 4 && f.screen == 4 && f.cut && f.models.empty() && f.cubes.empty(), "four cars, the car row's picture");
+    Check(f.cars[3].entry == 3 && f.cars[3].model == 1 && f.cars[3].paint == 1, "entry 3: the second model's manual");
+    Check(f.cars[3].x == -12000.0f && f.cars[3].y == 0.0f && f.cars[3].z == 2900.0f, "the fourth at (-12000, 0, 2900) (measured)");
+    // The camera block measured at (-4000 k, 500, 4100); the eye 128 units behind it along the view axis (the original's
+    // projection, as its race camera's).
+    Check(f.freeCamera && f.eyeX == -8000.0f && f.yaw == 0.0f, "the camera at the third");
+    Near(f.eyeY, 500.0 + 128.0 * std::sin(128 * kUnit), 1e-3, "the eye above the camera block's 500 (back along the view)");
+    Near(f.eyeZ, 4100.0 + 128.0 * std::cos(128 * kUnit), 1e-3, "and behind its 4100");
+    Near(f.pitch, -128 * kUnit, 1e-6, "looking down 128 of 2048 (measured)");
+    Near(f.cars[0].ry, 512 * kUnit, 1e-5, "the spin starts at 512 on the first frame (measured)");
+    Near(f.picture, 0.15 / 0.67, 1e-3, "the first frame 0.15 s into the 0.67 s fade-in (measured again)");
+    row.Advance(1.0);
+    f = row.Frame();
+    Near(f.cars[2].ry, 1024 * kUnit, 1e-4, "a quarter turn a second (measured 511-512 of 2048)");
+    Check(!f.cut && f.picture == 1.0f, "faded in, no cut");
+    row.Advance(3.0);
+    Near(row.Frame().cars[1].ry, 512 * kUnit, 1e-4, "a whole turn in 4 s");
+}
+
+void RaceStart()
+{
+    // Real time: the picture held until a frame is faster than 50 ms (at least two frames), its 0.5 s fade-out, the
+    // race's 0.5 s fade-in (measured: LOADING fades out over 0.5 s, the race in over 0.5 s, its clock with it).
+    S1RaceStart r;
+    Check(!r.Active() && r.RaceLevel() == 1.0f, "idle: the race at full level");
+    r.Begin(false);
+    Check(r.Active() && r.ShowsPicture() && !r.RaceRuns() && r.PictureLevel() == 1.0f && r.RaceLevel() == 0.0f, "held at first");
+    r.Advance(0.0);   // the first frame
+    r.Advance(0.30);  // a slow frame (the race's GPU work settling)
+    r.Advance(0.08);
+    Check(r.GetPhase() == S1RaceStart::Phase::Hold, "still held while the frames are slow");
+    r.Advance(0.016);
+    Check(r.GetPhase() == S1RaceStart::Phase::FadeOut && r.PictureLevel() == 1.0f, "a steady frame: the fade-out starts");
+    for (int i = 0; i < 5; ++i) r.Advance(0.05);
+    Near(r.PictureLevel(), 0.5, 1e-6, "half way out after 0.25 s");
+    Check(!r.RaceRuns(), "the race still waits");
+    for (int i = 0; i < 5; ++i) r.Advance(0.05);
+    Check(r.GetPhase() == S1RaceStart::Phase::FadeIn && r.RaceRuns() && !r.ShowsPicture() && r.RaceLevel() < 1e-6f,
+          "then the race fades in, its clock running");
+    r.Advance(0.05);
+    r.Advance(0.05);
+    Near(r.RaceLevel(), 0.2, 1e-6, "0.2 after 0.1 s");
+    for (int i = 0; i < 8; ++i) r.Advance(0.05);
+    Check(!r.Active() && r.RaceLevel() == 1.0f, "up after 0.5 s");
+    // A slow machine: held at most 3 s.
+    S1RaceStart slow;
+    slow.Begin(false);
+    for (int i = 0; i < 40; ++i) slow.Advance(0.1);
+    Check(slow.GetPhase() != S1RaceStart::Phase::Hold, "never held past 3 s");
+    // A recording (fixed steps): held 0.5 s.
+    S1RaceStart rec;
+    rec.Begin(true);
+    int frames = 0;
+    while (rec.GetPhase() == S1RaceStart::Phase::Hold && frames < 1000)
+    {
+        rec.Advance(1.0 / 60.0);
+        ++frames;
+    }
+    Check(frames == 30, "a recording holds 30 frames (0.5 s)", frames, 30);
+    // A long frame during a fade is no jump (a tenth of a second at most).
+    S1RaceStart jump;
+    jump.Begin(true);
+    for (int i = 0; i < 30; ++i) jump.Advance(1.0 / 60.0);
+    jump.Advance(2.0);
+    Near(jump.PictureLevel(), 0.8, 1e-6, "a 2 s frame advances the fade by 0.1 s");
+}
+
+void ProfileCar()
+{
+    S1Profile p;
+    Check(p.car == 0 && p.track == 0, "a fresh profile: the first car, no race yet");
+    p.car = 7;
+    p.track = 2;
+    S1Profile q;
+    Check(q.FromJson(p.ToJson()) && q.car == 7 && q.track == 2, "the last car and track read back");
+    // A file written by increment 4a (no car, no track) loads with its values unchanged and the fresh car and track.
+    S1Profile old;
+    Check(old.FromJson("{\n  \"format\": \"tse-s1-profile\",\n  \"version\": 1,\n  \"attract_track\": 3,\n  \"detail\": \"low\",\n"
+                       "  \"difficulty\": \"rookie\",\n  \"laps\": 5,\n  \"speech\": true,\n  \"music\": false,\n"
+                       "  \"name\": \"QBA\",\n  \"tracks\": 4\n}"),
+          "an increment 4a file reads");
+    Check(old.attractTrack == 3 && old.detail == 0 && old.difficulty == 0 && old.laps == 5 && old.speech && !old.music &&
+              old.name == "QBA" && old.tracks == 4,
+          "its values unchanged");
+    Check(old.car == 0 && old.track == 0, "the fresh car and track");
+    S1Profile again;
+    Check(again.FromJson(old.ToJson()) && again.ToJson() == old.ToJson(), "written back and read again: the same file");
+    S1Profile bad;
+    Check(bad.FromJson("{\"format\": \"tse-s1-profile\", \"car\": -3, \"track\": 9}") && bad.car == 0 && bad.track == 0,
+          "a malformed car or track: the fresh values");
+}
+
+// ---- S1-072 increment 5a: the start lights, the end screen, PLAY AGAIN? (src/S1RaceEnd.*) ----------------------------
+
+// Invented GAME.TXT lines in the user's file's order (no original word): 0 the position word, 1..10 the ordinals, 11 the
+// first place's line, 12..18 others, 19 the question, 20 / 21 the answers, 22 the out-of-time line.
+std::vector<std::string> InventedGameText()
+{
+    std::vector<std::string> t = {"PLACE"};
+    for (int k = 1; k <= 10; ++k) t.push_back("N" + std::to_string(k));
+    t.push_back("TOP!");
+    for (int k = 12; k <= 18; ++k) t.push_back("OTHER" + std::to_string(k));
+    t.insert(t.end(), {"AGAIN?", "AYE", "NAY", "NO CLOCK"});
+    return t;
+}
+
+void StartLights()
+{
+    using namespace s1race;
+    Check(S1StartLight(-kCountdown) == 0 && S1StartLight(-6.5) == 0, "the lights: off from the race's start (and before)");
+    Check(S1StartLight(-4.001) == 0 && S1StartLight(-4.0) == 1, "one red 2 s after the start");
+    Check(S1StartLight(-2.001) == 1 && S1StartLight(-2.0) == 2, "two red 2 s later");
+    Check(S1StartLight(-0.001) == 2 && S1StartLight(0.0) == 3, "green at GO (6 s after the start)");
+    Check(S1StartLight(1.999) == 3 && S1StartLight(2.0) == -1 && S1StartLight(60.0) == -1, "gone 2 s after GO (8 s)");
+    // Centring (measured: every end and PLAY AGAIN? line starts at 2 floor((320 - w / 2) / 2)).
+    Near(S1CentredX(275.0f), 182.0, 1e-6, "centred line, width 275 (odd half)");
+    Near(S1CentredX(91.0f), 274.0, 1e-6, "centred line, width 91");
+    Near(S1CentredX(66.0f), 286.0, 1e-6, "centred line, width 66");
+    Near(S1CentredX(333.0f), 152.0, 1e-6, "centred line, width 333");
+    Near(S1CentredX(382.0f), 128.0, 1e-6, "centred line, width 382");
+    Check(S1RaceClockText(112.55) == "01:52:55", "the total time as mm:ss:hh");
+    Check(S1RaceClockText(43.05) == "00:43:05" && S1RaceClockText(59.999) == "00:59:99", "hundredths truncated");
+    Check(S1RaceClockText(-1.0) == "00:00:00" && S1RaceClockText(7000.0) == "99:40:00", "out of range: clamped");
+}
+
+void EndScreen()
+{
+    using namespace s1race;
+    const std::vector<std::string> t = InventedGameText();
+    std::vector<S1EndLine> l = S1EndScreenLines(t, false, 4, 80.0);
+    Check(l.size() == 1 && l[0].text == "NO CLOCK" && l[0].y == kEndLineY, "out of time: the out-of-time line alone at 180");
+    l = S1EndScreenLines(t, true, 10, 112.55);
+    Check(l.size() == 2 && l[0].text == "N10 PLACE" && l[0].y == kEndLineY, "tenth: the ordinal and the position word at 180");
+    Check(l.size() == 2 && l[1].text == "01:52:55" && l[1].y == kEndTimeY, "the total time at 240");
+    l = S1EndScreenLines(t, true, 1, 95.0);
+    Check(l.size() == 3 && l[0].text == "TOP!" && l[0].y == kGreatY && l[1].text == "N1 PLACE", "first: the first place's line above");
+    l = S1EndScreenLines(t, true, 2, 95.0);
+    Check(l.size() == 2 && l[0].text == "N2 PLACE", "second: no first place's line");
+    l = S1EndScreenLines(std::vector<std::string>(t.begin(), t.begin() + 5), true, 9, 95.0);
+    Check(l.size() == 2 && l[0].text == "PLACE" && l[1].text == "01:35:00", "a short text: the missing ordinal left out");
+    Check(S1EndScreenLines({}, false, 1, 0.0).empty(), "no text, out of time: nothing");
+
+    S1RaceEnd e;
+    Check(!e.Active() && !e.AskDue(), "the race end: not before the race is over");
+    e.Begin(true, 3, 101.5);
+    Check(e.Active() && e.Finished() && e.Position() == 3 && e.Total() == 101.5, "the race end: its result");
+    for (int i = 0; i < 300; ++i) e.Advance(1.0 / 60.0);
+    Check(!e.AskDue(), "the end screen holds 5.02 s (not yet at 5.00 s)");
+    e.Advance(0.02);
+    Check(e.AskDue(), "the question due after 5.02 s (measured)");
+}
+
+void PlayAgain()
+{
+    using namespace s1race;
+    Near(S1PlayAgain::Darkening(), 0.421875, 1e-6, "the darkening: 75 % three times");
+    S1PlayAgain q;
+    Check(!q.IsOpen() && !q.Asked() && q.Level() == 1.0f, "closed: no question, full level");
+    q.Open();
+    Check(q.IsOpen() && !q.Asked() && q.Chosen() == S1PlayAgain::Choice::Yes, "opened: YES chosen, not asked yet");
+    Check(!q.Down() && !q.Accept() && !q.Escape(), "no key before the question is up");
+    for (int i = 0; i < 19; ++i) q.Advance(1.0 / 60.0);
+    Check(!q.Asked(), "not up 0.32 s after the race stopped");
+    q.Advance(1.0 / 60.0);
+    Check(q.Asked() && q.AskTime() < 1.0 / 60.0, "up 0.33 s after");
+    Check(!q.LitNow(), "the chosen word dim first");
+    q.Advance(0.16);
+    Check(q.LitNow(), "lit after 0.16 s");
+    q.Advance(0.16);
+    Check(!q.LitNow(), "dim again after 0.32 s");
+    Check(!q.Up() && q.Chosen() == S1PlayAgain::Choice::Yes, "UP on YES: nothing (no wrap)");
+    Check(q.Down() && q.Chosen() == S1PlayAgain::Choice::No, "DOWN: NO");
+    Check(!q.Down(), "DOWN on NO: nothing (no wrap)");
+    q.Advance(0.08);
+    const bool phase = q.LitNow();
+    Check(q.Up() && q.Chosen() == S1PlayAgain::Choice::Yes && q.LitNow() == phase, "UP: YES, the blink keeps its phase");
+    Check(q.Accept() && q.Leaving() && !q.Left(), "ENTER: the way out begins");
+    Check(!q.Down() && !q.Accept() && !q.Escape(), "no key once leaving");
+    q.Advance(0.1);
+    q.Advance(0.1);
+    q.Advance(0.05);
+    Near(q.Level(), 0.5, 1e-6, "the fade: half way after 0.25 s");
+    q.Advance(0.1);
+    q.Advance(0.1);
+    q.Advance(0.049);
+    Check(!q.Left(), "not left before 0.5 s");
+    q.Advance(0.002);
+    Check(q.Left() && q.Level() == 0.0f && q.Chosen() == S1PlayAgain::Choice::Yes, "left after 0.5 s: YES");
+    S1PlayAgain e;
+    e.Open();
+    e.Advance(0.4);
+    Check(e.Escape() && e.Leaving() && e.Chosen() == S1PlayAgain::Choice::No, "ESC: leaves with NO (measured)");
+    e.Advance(0.1);
+    e.Advance(0.1);
+    e.Advance(0.1);
+    e.Advance(0.1);
+    e.Advance(0.1);
+    e.Advance(0.01);
+    Check(e.Left(), "ESC: left after its fade");
+    S1PlayAgain slow;
+    slow.Open();
+    slow.Advance(0.5);
+    slow.Accept();
+    slow.Advance(0.3); // a slow frame counts a tenth of a second at most
+    Near(slow.Level(), 0.8, 1e-6, "a slow frame is no jump in the fade");
+
+    // PLAY AGAIN?'s YES starts the race again without LOADING: black until it is ready, then the 0.5 s fade-in.
+    S1RaceStart again;
+    again.Begin(true, false);
+    Check(!again.ShowsPicture() && again.PictureLevel() == 0.0f && again.RaceLevel() == 0.0f && !again.RaceRuns(),
+          "again: black, no picture, the race held");
+    for (int i = 0; i < 30; ++i) again.Advance(1.0 / 60.0);
+    Check(again.GetPhase() == S1RaceStart::Phase::FadeIn && again.RaceRuns() && !again.ShowsPicture(),
+          "again: straight to the race's fade-in after the hold (no LOADING fade-out)");
+    for (int i = 0; i < 31; ++i) again.Advance(1.0 / 60.0);
+    Check(!again.Active() && again.RaceLevel() == 1.0f, "again: the race up after its 0.5 s fade-in");
+    S1RaceStart first;
+    first.Begin(true);
+    Check(first.ShowsPicture() && first.PictureLevel() == 1.0f, "the first start: LOADING as before");
+}
+} // namespace
+
+void RaceClocks()
+{
+    // A race of three laps from the grid (behind the line): nothing runs until the first crossing.
+    S1RaceClocks c;
+    c.Start(180.0, 3);
+    Check(!c.Started() && c.Total(4.0) == 0.0 && c.LapTime(4.0) == 0.0, "TOTAL and LAP TIME stay at zero on the grid");
+    Check(c.Lap() == 1 && c.LapToBeat() == 180.0, "LAP 1 / 3, BEST LAP the record on the grid");
+    Check(c.Line(5.25) == 0.0 && c.Started(), "the first crossing starts the clocks, no lap");
+    Near(c.Total(10.0), 4.75, 1e-9, "TOTAL from the first crossing");
+    Near(c.LapTime(10.0), 4.75, 1e-9, "LAP TIME from the first crossing");
+    Near(c.Line(47.25), 42.0, 1e-9, "the first lap");
+    Check(c.LapsDone() == 1 && c.Lap() == 2, "lap 1 done, LAP 2 shown");
+    Near(c.LapToBeat(), 42.0, 1e-9, "a lap under the record takes the BEST LAP clock");
+    Near(c.LapTime(50.0), 2.75, 1e-9, "LAP TIME again from the line");
+    Near(c.Line(91.25), 44.0, 1e-9, "the second lap");
+    Near(c.LapToBeat(), 42.0, 1e-9, "a slower lap leaves the BEST LAP clock");
+    Near(c.BestLap(), 42.0, 1e-9, "the race's best lap");
+    Check(!c.IsOver() && c.Lap() == 3, "LAP 3 / 3");
+    Near(c.Line(132.25), 41.0, 1e-9, "the third lap");
+    Check(c.Finished() && c.IsOver(), "the last lap's line ends the race");
+    Near(c.FinishTotal(), 127.0, 1e-9, "the total: first crossing to the finish");
+    Near(c.Total(140.0), 127.0, 1e-9, "TOTAL stops at the finish");
+    Check(c.LapTime(140.0) == 0.0, "LAP TIME shows zero after the finish (measured)");
+    Check(c.Lap() == 3, "LAP 3 / 3 after the finish");
+    c.SetFinishPosition(4);
+    Check(c.Position(1) == 4, "POSITION stays the finishing place");
+    Check(c.Line(170.0) == 0.0 && c.LapsDone() == 3, "no lap after the race is over");
+    // Out of time: everything stops where it is.
+    S1RaceClocks o;
+    o.Start(33.5, 3);
+    o.Line(5.0);
+    o.Over(30.0, 10);
+    Near(o.Total(50.0), 25.0, 1e-9, "out of time: TOTAL stops");
+    Near(o.LapTime(50.0), 25.0, 1e-9, "out of time: LAP TIME stops");
+    Check(o.Position(3) == 10 && !o.Finished() && o.FinishTotal() == 0.0, "out of time: the position stays, no total");
+    S1RaceClocks g;
+    g.Start(180.0, 3);
+    g.Over(21.0, 10);
+    Check(g.Total(25.0) == 0.0 && g.LapTime(25.0) == 0.0, "out of time before the line: zero clocks");
+}
+
+void RecordTables()
+{
+    const S1TrackRecords fresh;
+    Check(fresh.IsFresh(), "a default table is fresh");
+    bool rows = true;
+    for (int i = 0; i < s1records::kRows; ++i)
+        rows = rows && fresh.laps[i].time == 180.0 && fresh.totals[i].time == 900.0 && fresh.laps[i].name == "GRA" &&
+               fresh.totals[i].name == "GRA" && fresh.totals[i].replay == 0;
+    Check(rows, "fresh rows: 03.00.00 and 15.00.00 under GRA (measured)");
+    Check(S1RecordTimeText(180.0) == "03.00.00" && S1RecordTimeText(900.0) == "15.00.00", "mm.ss.hh with dots");
+    Check(S1RecordTimeText(108.1339) == "01.48.13" && S1RecordTimeText(34.4806) == "00.34.48", "hundredths truncated");
+    Check(S1RecordTimeText(43.05) == "00.43.05", "43.05 s stays 00.43.05");
+    S1RecordRow r{117.29, "XYZ", 2};
+    Check(S1RecordLine(1, r) == "2. XYZ 01.57.29 R", "a row with a kept replay: 17 cells, R last");
+    Check(S1RecordLine(4, fresh.laps[4]) == "5. GRA 03.00.00  " && S1RecordLine(4, fresh.laps[4]).size() == 17,
+          "a row without: 17 cells, the last blank");
+    // Entry rules.
+    S1TrackRecords t;
+    S1RaceResult race;
+    race.finished = true;
+    race.laps = 3;
+    race.total = 120.5;
+    race.bestLap = 38.25;
+    int lapRow = -9, totalRow = -9;
+    S1EnterResult(t, race, "ABC", &lapRow, &totalRow);
+    Check(lapRow == 0 && totalRow == 0, "a finished three-lap race: its best lap and total take row 1");
+    Check(t.laps[0].name == "ABC" && t.totals[0].name == "ABC" && t.laps[1].time == 180.0 && t.totals[4].time == 900.0,
+          "the name; the fresh rows move down");
+    S1RaceResult slower = race;
+    slower.total = 130.0;
+    slower.bestLap = 40.0;
+    S1EnterResult(t, slower, "DEF", &lapRow, &totalRow);
+    Check(lapRow == 1 && totalRow == 1, "a slower race takes row 2");
+    S1RaceResult five = race;
+    five.laps = 5;
+    five.bestLap = 37.0;
+    five.total = 100.0;
+    S1EnterResult(t, five, "GHI", &lapRow, &totalRow);
+    Check(lapRow == 0 && totalRow == -1 && t.totals[0].time == 120.5, "a five-lap race: its best lap only");
+    S1RaceResult left = race;
+    left.finished = false;
+    left.bestLap = 30.0;
+    S1EnterResult(t, left, "JKL", &lapRow, &totalRow);
+    Check(lapRow == -1 && totalRow == -1 && t.laps[0].time == 37.0, "a race not finished (out of time, left) enters nothing");
+    S1TrackRecords full;
+    for (int i = 0; i < 6; ++i) full.EnterLap(50.0 + i, "MNO");
+    Check(full.laps[4].time == 54.0 && full.EnterLap(60.0, "PQR") == -1, "five rows: the slowest drops out, a slower one stays out");
+    Check(full.EnterLap(52.0, "STU") == 2 && full.laps[3].time == 52.0 && full.laps[2].name == "STU",
+          "a time goes above an equal one");
+    // The BEST LAP clock of PLAY AGAIN?'s next race.
+    S1RaceResult b;
+    b.finished = true;
+    b.bestLap = 37.48;
+    b.lapToBeat = 34.48;
+    Near(S1NextLapToBeat(b), 37.48, 1e-9, "after a finished race: its best lap, even slower than the record (measured)");
+    b.finished = false;
+    Near(S1NextLapToBeat(b), 34.48, 1e-9, "after a race not finished: the clock as it stood");
+}
+
+void ProfileRecords()
+{
+    // An increment 5a profile (no tables) loads with fresh tables and writes no tables.
+    const std::string old5a = "{\"format\": \"tse-s1-profile\", \"version\": 1, \"attract_track\": 2, \"detail\": \"mid\", "
+                              "\"difficulty\": \"pro\", \"laps\": 5, \"speech\": false, \"music\": true, \"name\": \"QWE\", "
+                              "\"tracks\": 3, \"car\": 2, \"track\": 1}";
+    S1Profile p;
+    Check(p.FromJson(old5a), "an increment 5a profile loads");
+    Check(p.attractTrack == 2 && p.detail == 1 && p.difficulty == 2 && p.laps == 5 && !p.speech && p.name == "QWE" && p.car == 2 &&
+              p.track == 1, "its values unchanged");
+    bool fresh = true;
+    for (int t = 1; t <= S1Profile::kTracks; ++t) fresh = fresh && p.Records(t).IsFresh();
+    Check(fresh, "an increment 5a profile has the fresh tables");
+    Check(p.ToJson().find("records") == std::string::npos, "fresh tables are not written (the file as before)");
+    S1Profile again;
+    Check(again.FromJson(p.ToJson()) && again.ToJson() == p.ToJson(), "round trip without tables");
+    // Tables round trip.
+    S1RaceResult race;
+    race.finished = true;
+    race.laps = 3;
+    race.total = 111.613;
+    race.bestLap = 36.0806;
+    S1EnterResult(p.Records(1), race, p.name);
+    p.Records(1).totals[0].replay = 1;
+    S1EnterResult(p.Records(4), race, "ZZZ");
+    S1Profile back;
+    Check(back.FromJson(p.ToJson()), "a profile with tables loads");
+    Check(back.ToJson() == p.ToJson(), "tables round trip");
+    Check(std::fabs(back.Records(1).laps[0].time - 36.0806) < 1e-6 && back.Records(1).laps[0].name == "QWE" &&
+              back.Records(1).totals[0].replay == 1 && back.Records(4).totals[0].name == "ZZZ" && back.Records(2).IsFresh(),
+          "every table's rows, names and replay marks kept");
+    // A bad table stays fresh; a bad name reads as the fresh name.
+    const std::string bad = "{\"format\": \"tse-s1-profile\", \"records\": [{\"track\": 1, \"laps\": [{\"time\": 40, \"name\": \"AB\"}], "
+                            "\"totals\": []}, {\"track\": 2, \"laps\": [{\"time\": 50, \"name\": \"A1C\"}, {\"time\": 40, \"name\": "
+                            "\"ABC\"}, {\"time\": 60, \"name\": \"ABC\"}, {\"time\": 70, \"name\": \"ABC\"}, {\"time\": 80, \"name\": "
+                            "\"ABC\"}], \"totals\": [{\"time\": 1}, {\"time\": 2}, {\"time\": 3}, {\"time\": 4}, {\"time\": 5}]}, "
+                            "{\"track\": 3, \"laps\": [{\"time\": 50, \"name\": \"a1\"}, {\"time\": 60}, {\"time\": 70}, {\"time\": 80}, "
+                            "{\"time\": 90}], \"totals\": [{\"time\": 100, \"replay\": 3}, {\"time\": 200}, {\"time\": 300}, "
+                            "{\"time\": 400}, {\"time\": 500}]}]}";
+    S1Profile b;
+    Check(b.FromJson(bad), "a profile with bad tables loads");
+    Check(b.Records(1).IsFresh() && b.Records(2).IsFresh(), "a short table or rows out of order stay fresh");
+    Check(!b.Records(3).IsFresh() && b.Records(3).laps[0].name == "GRA" && b.Records(3).totals[0].replay == 3,
+          "a good table kept, a bad name read as the fresh name");
+}
+
+int main()
+{
+    Layout();
+    Ripple();
+    LineAndValueChanges();
+    FlyIns();
+    OutsideAndLogos();
+    Leaving();
+    Blink();
+    Profile();
+    OptionEffects();
+    RingLayout();
+    RingDrop();
+    NameRules();
+    TrackRow();
+    ProfileSelect();
+    CarData();
+    CarRow();
+    RaceStart();
+    ProfileCar();
+    StartLights();
+    EndScreen();
+    PlayAgain();
+    RaceClocks();
+    RecordTables();
+    ProfileRecords();
+    std::printf("S1 menu model: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

@@ -1,0 +1,24 @@
+{
+  "name": "MAP5_serpent",
+  "library": "MAP5",
+  "title": "New circuit from the MAP5 pieces: the original hump, crest and banked hairpin in a serpentine",
+  "segments": [
+    {"section": [0, 8]},
+    {"piece": "ax1sa", "count": 2, "stretch": true},
+    {"section": [19, 28]},
+    {"piece": "ax1sa", "count": 2},
+    {"section": [44, 61]},
+    {"piece": "ax1sa", "count": 4},
+    {"section": [107, 112]},
+    {"piece": "ax1sa", "count": 4},
+    {"piece": "ax1cb", "count": 18, "turn": "right"},
+    {"piece": "ax1sa", "count": 16},
+    {"piece": "ax1ca", "count": 18, "turn": "left"},
+    {"piece": "ax1sa", "count": 27},
+    {"piece": "ax1ca", "count": 9, "turn": "left"},
+    {"piece": "ax1sa", "count": 23, "stretch": true},
+    {"piece": "ax1cb", "count": 9, "turn": "left"},
+    {"piece": "ax1sa", "count": 4}
+  ],
+  "scenery": "original"
+}

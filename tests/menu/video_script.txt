@@ -1,0 +1,11 @@
+# Front-end test: the timed script of the menu video (tests\menu_video.txt) reaches the race it
+# should start (Screamer, Track 5 at sunset), so the GPU turn's recording shows the right flow.
+play tests\menu_video.txt
+expect screen QUICK RACE
+expect row TRACK = TRACK 5
+expect row TIME OF DAY = SUNSET
+expect command launch
+expect arg --track MAP5.scrm
+expect arg --sky-run sunset
+expect arg --player
+launch

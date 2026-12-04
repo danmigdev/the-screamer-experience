@@ -1,0 +1,170 @@
+# Front-end test: Screamer 1's original menu pages (S1-072 increment 3a), as measured on the original under DOSBox.
+# The main page: its five lines (the user's MENU.TXT, checked by their keys: no original word is written here) do not
+# wrap; NETWORK GAME blinks NETWORK NOT FOUND until the next key (no network play); CHAMPIONSHIP opens its NEW / RESUME
+# page (the championship itself is a later increment); OPTIONS opens the options page. The options page: DETAIL,
+# DIFFICULTY, LAP NUMBER, SPEECH, MUSIC, VIEW RECORDS; ENTER steps a value round (LEFT and RIGHT do nothing), each kept
+# in Screamer 1's profile at once; ESC goes back to the main page on OPTIONS. Every page change counts an entry (the
+# fly-in styles alternate). The profile keeps the options across starts. Needs a content index with the original
+# front-end pack (s1_frontend).
+expect key s1
+accept
+expect command launch
+race                             # the intro session
+expect backdrop --s1-menu        # its end (or a skip): the letter-cube scene
+expect backdrop --no-rt
+expect backdrop --vignette 0
+menu
+expect screen S1 MAIN PAGE
+expect s1-entries 1
+expect key normal
+up                               # the main page's list does not wrap at the top
+expect key normal
+down
+expect key championship
+down
+expect key special
+down
+expect key network
+down
+expect key options
+down                             # nor at the bottom
+expect key options
+right                            # LEFT and RIGHT do nothing on the main page
+left
+expect key options
+expect screen S1 MAIN PAGE
+expect command none
+# NETWORK GAME: the original's NETWORK NOT FOUND (no network play), blinking until the next key.
+up
+expect key network
+expect s1-network no
+accept
+expect s1-network yes
+expect screen S1 MAIN PAGE
+expect command none
+tick 3
+expect s1-network yes
+down
+expect s1-network no
+expect key options
+# OPTIONS: the original's defaults; ENTER steps a value on, round; LEFT and RIGHT change nothing.
+expect profile detail hi
+expect profile difficulty normal
+expect profile laps 3
+expect profile speech on
+expect profile music on
+accept
+expect screen S1 OPTIONS PAGE
+expect s1-entries 2
+expect key detail
+up                               # no wrap at the top
+expect key detail
+right
+left
+expect profile detail hi
+accept
+expect profile detail low
+accept
+expect profile detail mid
+accept
+expect profile detail hi
+down
+expect key difficulty
+right
+expect profile difficulty normal
+accept
+expect profile difficulty pro
+accept
+expect profile difficulty rookie
+accept
+expect profile difficulty normal
+down
+expect key laps
+accept
+expect profile laps 5
+accept
+expect profile laps 10
+accept
+expect profile laps 25
+accept
+expect profile laps 3
+accept
+expect profile laps 5
+down
+expect key speech
+accept
+expect profile speech off
+accept
+expect profile speech on
+accept
+expect profile speech off
+down
+expect key music
+accept
+expect profile music off
+down
+expect key records
+accept                           # VIEW RECORDS: its list page (increment 5b; tests/menu/s1_records.txt)
+expect screen S1 RECORDS LIST
+expect command none
+back                             # ESC: back to OPTIONS, on VIEW RECORDS
+expect screen S1 OPTIONS PAGE
+expect key records
+down                             # no wrap at the bottom
+expect key records
+up
+up
+up
+up
+up
+expect key detail
+expect command none
+back                             # ESC: back to the main page, on OPTIONS (measured)
+expect screen S1 MAIN PAGE
+expect key options
+expect s1-entries 5
+# CHAMPIONSHIP: the original opens its NEW / RESUME page.
+up
+up
+up
+expect key championship
+accept
+expect screen S1 CHAMPIONSHIP PAGE
+expect s1-entries 6
+expect key new
+up
+expect key new
+down
+expect key resume
+down
+expect key resume
+accept                           # the championship itself: a later increment
+expect screen S1 CHAMPIONSHIP PAGE
+expect command none
+back
+expect screen S1 MAIN PAGE
+expect key championship
+expect s1-entries 7
+# The options are kept in Screamer 1's profile across starts.
+relaunch
+expect profile detail hi
+expect profile difficulty normal
+expect profile laps 5
+expect profile speech off
+expect profile music off
+expect profile attract 2
+expect screen THE SCREAMER EXPERIENCE
+accept
+race
+menu
+expect screen S1 MAIN PAGE
+select options
+accept
+expect screen S1 OPTIONS PAGE
+expect key detail
+back
+back                             # ESC on the main page: back to the game selector
+expect command menu
+menu
+expect screen THE SCREAMER EXPERIENCE
+expect key s1

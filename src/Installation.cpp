@@ -1,0 +1,976 @@
+#include "Installation.h"
+#include "ClassicDriving.h"
+#include "FrontEndPack.h"
+#include "S1Attract.h"
+#include "Common.h"
+#include "Json.h"
+
+#include <bcrypt.h>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <stdexcept>
+#include <cmath>
+#include <cstring>
+#include <cctype>
+
+#pragma comment(lib, "bcrypt.lib")
+
+namespace
+{
+namespace fs = std::filesystem;
+constexpr double kMaxFileBytes = 8.0 * 1024 * 1024 * 1024;
+
+void Require(bool condition, const std::string& message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string Lower(std::string text)
+{
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+void NoReparse(const fs::path& path)
+{
+    fs::path part;
+    for (const auto& component : fs::absolute(path).lexically_normal())
+    {
+        part /= component;
+        const DWORD attr = GetFileAttributesW(part.c_str());
+        Require(attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_REPARSE_POINT),
+                "Reparse points are not supported in installation paths");
+    }
+}
+
+fs::path Root(const fs::path& path)
+{
+    Require(!path.empty(), "An explicit installation/source directory is required");
+    const auto absolute = fs::absolute(path).lexically_normal();
+    NoReparse(absolute);
+    fs::path ancestor = absolute, suffix;
+    while (!fs::exists(ancestor))
+    {
+        Require(ancestor.has_parent_path() && ancestor != ancestor.parent_path(), "Cannot resolve installation path");
+        suffix = suffix.empty() ? ancestor.filename() : ancestor.filename() / suffix;
+        ancestor = ancestor.parent_path();
+    }
+    HANDLE handle = CreateFileW(ancestor.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    Require(handle != INVALID_HANDLE_VALUE, "Cannot resolve existing path ancestor");
+    wchar_t buffer[32768];
+    const DWORD count = GetFinalPathNameByHandleW(handle, buffer, DWORD(std::size(buffer)), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(handle);
+    Require(count > 0 && count < std::size(buffer), "Cannot normalise filesystem path");
+    std::wstring final(buffer, count);
+    if (final.rfind(L"\\\\?\\UNC\\", 0) == 0) final = L"\\\\" + final.substr(8);
+    else if (final.rfind(L"\\\\?\\", 0) == 0) final = final.substr(4);
+    const auto result = (suffix.empty() ? fs::path(final) : fs::path(final) / suffix).lexically_normal();
+    NoReparse(result);
+    return result;
+}
+
+std::string Relative(const Json& value)
+{
+    Require(value.IsString(), "Expected a relative file path");
+    const auto s = value.String();
+    Require(!s.empty() && s.size() <= 240 && s.front() != '/' && s.back() != '/', "Invalid relative path");
+    size_t start = 0;
+    while (start < s.size())
+    {
+        const size_t end = s.find('/', start);
+        const auto part = s.substr(start, end == std::string::npos ? s.size() - start : end - start);
+        Require(!part.empty() && part != "." && part != ".." && part.back() != '.' && part.back() != ' ',
+                "Unsafe path component");
+        for (unsigned char c : part)
+            Require(c >= 32 && c < 127 && c != '\\' && c != ':' && c != '*' && c != '?' &&
+                    c != '"' && c != '<' && c != '>' && c != '|', "Unsupported path character");
+        const auto base = Lower(part.substr(0, part.find('.')));
+        const bool numberedDevice = base.size() == 4 && (base.substr(0, 3) == "com" || base.substr(0, 3) == "lpt") &&
+                                    base[3] >= '0' && base[3] <= '9';
+        Require(base != "con" && base != "prn" && base != "aux" && base != "nul" &&
+                base != "conin$" && base != "conout$" && !numberedDevice, "Reserved Windows path");
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return s;
+}
+
+std::string ReleaseId(const Json& value)
+{
+    const auto id = Relative(value);
+    Require(id.size() <= 64 && id.find('/') == std::string::npos && id.find("..") == std::string::npos &&
+            std::isalnum(static_cast<unsigned char>(id.front())), "Invalid release ID");
+    for (unsigned char c : id)
+        Require(std::isalnum(c) || c == '.' || c == '-' || c == '_', "Invalid release ID");
+    return id;
+}
+
+fs::path Child(const fs::path& root, const std::string& relative)
+{
+    const auto path = root / fs::u8path(Relative(Json(relative)));
+    NoReparse(path);
+    return path;
+}
+
+std::string Hash(const fs::path& path)
+{
+    NoReparse(path);
+    Require(fs::is_regular_file(path), "Required file missing: " + path.u8string());
+    struct Hasher
+    {
+        BCRYPT_ALG_HANDLE algorithm = nullptr;
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        ~Hasher() { if (hash) BCryptDestroyHash(hash); if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0); }
+    } h;
+    Require(BCryptOpenAlgorithmProvider(&h.algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+            BCryptCreateHash(h.algorithm, &h.hash, nullptr, 0, nullptr, 0, 0) >= 0, "Cannot initialise SHA256");
+    std::ifstream input(path, std::ios::binary);
+    Require(bool(input), "Cannot read file for SHA256");
+    unsigned char buffer[65536];
+    while (input)
+    {
+        input.read(reinterpret_cast<char*>(buffer), sizeof(buffer));
+        const auto count = input.gcount();
+        if (count) Require(BCryptHashData(h.hash, buffer, ULONG(count), 0) >= 0, "SHA256 failed");
+    }
+    Require(!input.bad(), "File read failed");
+    unsigned char bytes[32];
+    Require(BCryptFinishHash(h.hash, bytes, sizeof(bytes), 0) >= 0, "SHA256 failed");
+    const char* hex = "0123456789abcdef";
+    std::string result;
+    for (unsigned char b : bytes) { result += hex[b >> 4]; result += hex[b & 15]; }
+    return result;
+}
+
+Json Read(const fs::path& path, const char* format)
+{
+    NoReparse(path);
+    Require(fs::is_regular_file(path) && fs::file_size(path) <= 1024 * 1024, "Missing or oversized manifest: " + path.u8string());
+    Json value;
+    std::string error;
+    Require(Json::ReadFile(path.wstring(), value, &error), "Invalid JSON: " + error);
+    Require(value.IsObject() && value["format"].String() == format &&
+            value["schema"].IsNumber() && value["schema"].Number() == 1, "Unsupported installation manifest");
+    return value;
+}
+
+std::string Unique()
+{
+    static unsigned serial = 0;
+    return std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()) + "-" + std::to_string(++serial);
+}
+
+void AtomicWrite(const fs::path& path, const Json& value)
+{
+    NoReparse(path);
+    const auto temporary = path.parent_path() / fs::u8path(".write-" + Unique());
+    const auto text = value.Dump(2) + "\n";
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(file != INVALID_HANDLE_VALUE, "Cannot create transaction metadata");
+    DWORD written = 0;
+    const bool ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) &&
+                    written == text.size() && FlushFileBuffers(file);
+    CloseHandle(file);
+    Require(ok, "Cannot persist transaction metadata; previous version retained");
+    Require(MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
+            "Cannot activate transaction metadata; previous version retained");
+}
+
+Json Document(const char* format)
+{
+    Json result = Json::MakeObject();
+    result.Set("format", format);
+    result.Set("schema", 1);
+    return result;
+}
+
+struct Lock
+{
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    explicit Lock(const fs::path& root)
+    {
+        const auto path = Child(root, ".install.lock");
+        handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        Require(handle != INVALID_HANDLE_VALUE, "Another installation operation is active, or the root is not writable");
+    }
+    ~Lock() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+};
+
+struct File
+{
+    std::string path, hash, role, license;
+    uint64_t size = 0;
+};
+
+std::vector<File> Files(const Json& list, bool package)
+{
+    Require(list.IsArray() && list.Size() > 0 && list.Size() <= 512, "Invalid file inventory");
+    std::set<std::string> seen;
+    std::vector<File> result;
+    for (const auto& item : list.Items())
+    {
+        Require(item.IsObject(), "Invalid file record");
+        File f;
+        f.path = Relative(item["path"]);
+        Require(seen.insert(Lower(f.path)).second, "Duplicate/case-aliased file path");
+        f.hash = item["sha256"].String();
+        Require(f.hash.size() == 64 && f.hash.find_first_not_of("0123456789abcdef") == std::string::npos, "Invalid SHA256");
+        const double size = item["size"].Number(-1);
+        Require(item["size"].IsNumber() && size > 0 && size <= kMaxFileBytes && std::floor(size) == size, "Invalid file size");
+        f.size = uint64_t(size);
+        if (package)
+        {
+            f.role = item["role"].String();
+            f.license = item["license"].String();
+            Require(f.role == "runtime" || f.role == "tool" || f.role == "independent", "Original/derived/unknown payloads are not distributable package roles");
+            Require(!f.license.empty(), "Package files need explicit licence/provenance review metadata");
+            static const std::set<std::string> gameFormats = {".scrm", ".dat", ".3dx", ".mlb", ".unr", ".mmp",
+                ".spl", ".pkc", ".bck", ".raw", ".pcx"};
+            Require(!gameFormats.count(Lower(fs::u8path(f.path).extension().u8string())),
+                    "Original-game formats belong in local content, not distributable packages");
+        }
+        result.push_back(f);
+    }
+    return result;
+}
+
+void Verify(const fs::path& root, const std::vector<File>& files)
+{
+    for (const auto& file : files)
+    {
+        const auto path = Child(root, file.path);
+        Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path) == file.hash,
+                "Missing, changed or incompatible file: " + file.path);
+    }
+}
+
+bool Contains(const std::vector<File>& files, const std::string& path)
+{
+    return std::any_of(files.begin(), files.end(), [&](const File& f) { return f.path == path; });
+}
+
+// The classic S1 driving data of the content (tools/s1_drive_data.py through the local generation):
+// optional, so that content generated before it existed stays installable (its S1 races keep the
+// arcade model); empty when absent.
+std::string DrivingData(const Json& content)
+{
+    return content["driving_data"].IsNull() ? std::string() : Relative(content["driving_data"]);
+}
+
+// The original S1 front-end pack (tools/s1_frontend.py through the local generation, S1-072): optional
+// (content generated before it existed stays installable); empty when absent. Its manifest must be
+// frontend/S1_frontend.json of the content.
+std::string FrontEnd(const Json& content)
+{
+    return content["frontend"].IsNull() ? std::string() : Relative(content["frontend"]);
+}
+
+// The original S1 camera posts of the track (tools/s1_cameras.py through the local generation, S1-072 increment
+// 2): optional (content generated before them stays installable; its intro keeps the stand-in view); empty when
+// absent. The file must be the track's <stem>_cameras.json.
+std::string Cameras(const Json& content)
+{
+    return content["cameras"].IsNull() ? std::string() : Relative(content["cameras"]);
+}
+
+// The race screen's HUD art (tools/hud_assets.py through the local generation, S1-072 increment 5b): optional (content
+// generated before it stays installable; its races keep the remaster's HUD); empty when absent. The table must be
+// GAME_hud.bin next to the track (where the engine looks for it), with its atlas GAME_hud.png and manifest GAME_hud.json.
+std::string Hud(const Json& content)
+{
+    return content["hud"].IsNull() ? std::string() : Relative(content["hud"]);
+}
+
+void ContentContract(const Json& content, const std::vector<File>& files)
+{
+    const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
+    Require(fs::u8path(track).extension() == ".scrm" && fs::u8path(cockpit).extension() == ".bin", "Unsupported track/cockpit types");
+    Require(Contains(files, track) && Contains(files, cockpit), "Track/cockpit must be inventoried");
+    const auto stem = fs::u8path(track).replace_extension().generic_u8string();
+    Require(Contains(files, stem + "_hd.bin") && Contains(files, stem + "_hd.png"), "Matching HD pair is required");
+    Require(cockpit == stem + "_cockpit.bin", "The cockpit must use the matching track-sidecar name");
+    const auto drive = DrivingData(content);
+    if (!drive.empty())
+    {
+        Require(drive == stem + "_drive.json", "The classic driving data must use the matching track-sidecar name");
+        Require(Contains(files, drive), "The classic driving data must be inventoried");
+    }
+    const auto cameras = Cameras(content);
+    if (!cameras.empty())
+    {
+        Require(cameras == stem + "_cameras.json", "The S1 camera posts must use the matching track-sidecar name");
+        Require(Contains(files, cameras), "The S1 camera posts must be inventoried");
+    }
+    const auto hud = Hud(content);
+    if (!hud.empty())
+    {
+        const auto prefix = fs::u8path(track).parent_path().generic_u8string();
+        const auto dir = prefix.empty() ? std::string() : prefix + "/";
+        Require(hud == dir + "GAME_hud.bin", "The HUD art must be GAME_hud.bin next to the track");
+        Require(Contains(files, hud) && Contains(files, dir + "GAME_hud.png") && Contains(files, dir + "GAME_hud.json"),
+                "The HUD art (table, atlas, manifest) must be inventoried");
+    }
+    const auto front = FrontEnd(content);
+    if (!front.empty())
+    {
+        const auto prefix = fs::u8path(track).parent_path().generic_u8string();
+        Require(front == (prefix.empty() ? std::string() : prefix + "/") + "frontend/" + FrontEndPack::kManifest,
+                "The original front-end pack must be frontend/S1_frontend.json of the content");
+        Require(Contains(files, front), "The original front-end pack manifest must be inventoried");
+    }
+}
+
+// Reads the front-end pack with the engine's own reader (format, version, every file, image and object
+// header, every rectangle and count) and requires every file it names to be inventoried with the same
+// size and SHA256 (the inventory itself is verified against the files). Returns its summary.
+std::string FrontEndContent(const fs::path& root, const Json& content, const std::vector<File>& files)
+{
+    const auto front = FrontEnd(content);
+    if (front.empty()) return std::string();
+    const auto path = Child(root, front);
+    Require(fs::is_regular_file(path), "Missing original front-end pack manifest");
+    FrontEndPack pack;
+    std::string error;
+    Require(pack.Load(path.wstring(), &error), "Unsupported original front-end pack: " + error);
+    const auto prefix = fs::u8path(front).parent_path().generic_u8string() + "/";
+    for (const auto& f : pack.Files())
+    {
+        const auto it = std::find_if(files.begin(), files.end(), [&](const File& x) { return x.path == prefix + f.path; });
+        Require(it != files.end() && it->hash == f.sha256 && it->size == f.size,
+                "The front-end pack names a file the content inventory does not hold: " + f.path);
+    }
+    return pack.Summary();
+}
+
+void Header(const fs::path& path, const char* magic, std::initializer_list<uint32_t> versions)
+{
+    std::ifstream input(path, std::ios::binary);
+    char tag[4] = {}; uint32_t version = 0;
+    input.read(tag, 4); input.read(reinterpret_cast<char*>(&version), 4);
+    Require(bool(input) && std::equal(tag, tag + 4, magic) &&
+            std::find(versions.begin(), versions.end(), version) != versions.end(), "Unsupported asset header: " + path.u8string());
+}
+
+struct TrackInfo
+{
+    uint32_t lines = 0;
+    double length = 0;
+};
+
+TrackInfo ReadTrackInfo(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    uint32_t header[15] = {};
+    input.read(reinterpret_cast<char*>(header), sizeof(header));
+    Require(bool(input) && std::memcmp(header, "SCRM", 4) == 0 && (header[1] == 4 || header[1] == 5),
+            "Invalid track metadata header");
+    Require(header[2] && header[3] && header[4] && header[5] && header[6] && header[5] <= 16384 && header[6] <= 16384 &&
+            header[7] > 0 && header[7] <= 64, "Track needs geometry and supported racing lines");
+    const uint64_t bytes = fs::file_size(path);
+    uint64_t offset = 60ull + uint64_t(header[4])*64 + uint64_t(header[2])*48 + uint64_t(header[3])*4 +
+                      uint64_t(header[5])*header[6]*4;
+    Require(offset <= bytes && bytes-offset >= 4, "Track buffers exceed the file");
+    input.seekg(std::streamoff(offset));
+    TrackInfo info; info.lines = header[7];
+    for (uint32_t line = 0; line < info.lines; ++line)
+    {
+        uint32_t count = 0;
+        input.read(reinterpret_cast<char*>(&count), 4); offset += 4;
+        const uint64_t stride = header[1] == 5 ? 16 : 12;
+        Require(bool(input) && count >= 4 && count <= 1000000 && offset <= bytes && uint64_t(count)*stride <= bytes-offset,
+                "Invalid racing-line extent");
+        double first[3] = {}, previous[3] = {};
+        for (uint32_t point = 0; point < count; ++point)
+        {
+            float value[4] = {};
+            input.read(reinterpret_cast<char*>(value), std::streamsize(stride));
+            Require(bool(input) && std::all_of(value, value+4, [](float x) { return std::isfinite(x); }),
+                    "Non-finite or truncated racing line");
+            if (line == 0)
+            {
+                if (point == 0) std::copy(value, value+3, first);
+                else
+                {
+                    double distance = 0;
+                    for (int axis = 0; axis < 3; ++axis) distance += std::pow(double(value[axis])-previous[axis], 2);
+                    info.length += std::sqrt(distance);
+                }
+                std::copy(value, value+3, previous);
+            }
+        }
+        if (line == 0)
+        {
+            double distance = 0;
+            for (int axis = 0; axis < 3; ++axis) distance += std::pow(first[axis]-previous[axis], 2);
+            info.length += std::sqrt(distance);
+        }
+        offset += uint64_t(count)*stride;
+    }
+    Require(std::isfinite(info.length) && info.length > 0 && info.length < 1000000, "Invalid track length");
+    return info;
+}
+
+// The camera posts are read with the engine's own reader (format, version, every post and its close-in code) and
+// must belong to the content's track. Returns their summary (empty without them).
+std::string CameraPostsContent(const fs::path& root, const Json& content)
+{
+    const auto cameras = Cameras(content);
+    if (cameras.empty()) return std::string();
+    const auto path = Child(root, cameras);
+    Require(fs::is_regular_file(path) && fs::file_size(path) <= 4ull * 1024 * 1024, "Missing or oversized S1 camera posts");
+    S1CameraPosts posts;
+    std::string error;
+    Require(LoadS1CameraPosts(path.wstring(), posts, error), "Unsupported S1 camera posts: " + error);
+    std::string expected = fs::u8path(Relative(content["track"])).stem().u8string();
+    for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
+    Require(posts.track == expected, "The S1 camera posts are for track " + posts.track + ", the content's track is " + expected);
+    return posts.Summary();
+}
+
+// The HUD art is read as the engine reads it (src/Overlay.cpp HudArt: 'SHUD' version 2, its element table, the radar
+// walls), without decoding pixels: every rectangle inside the atlas, the atlas PNG of the table's size, the labels, the
+// rev counter and the radar sprites present, the start lights absent (the front-end pack's), the radar walls of the
+// content's track. Returns its summary (empty without it).
+std::string HudContent(const fs::path& root, const Json& content)
+{
+    const auto hud = Hud(content);
+    if (hud.empty()) return std::string();
+    const auto path = Child(root, hud);
+    Require(fs::is_regular_file(path) && fs::file_size(path) <= 16ull * 1024 * 1024, "Missing or oversized HUD art table");
+    std::ifstream input(path, std::ios::binary);
+    std::vector<char> data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    auto u32 = [&](size_t o) {
+        Require(o + 4 <= data.size(), "Truncated HUD art table");
+        uint32_t v = 0;
+        std::memcpy(&v, &data[o], 4);
+        return v;
+    };
+    Require(data.size() >= 24 && std::memcmp(data.data(), "SHUD", 4) == 0 && u32(4) == 2 && u32(8) == 4,
+            "Unsupported HUD art table");
+    const uint32_t width = u32(12), height = u32(16), count = u32(20);
+    Require(count > 0 && count <= 4096 && data.size() >= 24 + size_t(count) * 56 + 4, "Invalid HUD art element table");
+    std::set<std::string> names;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const size_t o = 24 + size_t(i) * 56;
+        names.insert(std::string(&data[o], strnlen(&data[o], 24)));
+        int32_t r[4], ow = 0;
+        std::memcpy(r, &data[o + 40], sizeof(r));
+        std::memcpy(&ow, &data[o + 32], sizeof(ow));
+        // A blank glyph (its advance only) has an empty rectangle; every other one lies inside the atlas.
+        Require(r[0] >= 0 && r[1] >= 0 && r[2] >= 0 && r[3] > 0 && (r[2] == 0) == (ow == 0) && uint32_t(r[0] + r[2]) <= width &&
+                    uint32_t(r[1] + r[3]) <= height,
+                "HUD art rectangle outside its atlas");
+    }
+    for (const char* name : {"lbl_lap", "lbl_position", "lbl_total", "lbl_laptime", "lbl_bestlap", "tacho", "white", "aa_line",
+                             "spr_4", "spr_5"})
+        Require(names.count(name) == 1, std::string("HUD art without ") + name);
+    for (const char* name : {"spr_0", "spr_1", "spr_2", "spr_3"})
+        Require(names.count(name) == 0, "The start lights belong to the front-end pack, not to the HUD art");
+    size_t o = 24 + size_t(count) * 56;
+    Require(u32(o) == 1, "The HUD art must hold the radar walls of its track");
+    Require(o + 16 <= data.size(), "Truncated HUD radar walls");
+    const std::string walls(&data[o + 4], strnlen(&data[o + 4], 8));
+    const uint32_t segments = u32(o + 12);
+    Require(segments > 0 && data.size() == o + 16 + size_t(segments) * 16, "Malformed HUD radar walls");
+    std::string expected = fs::u8path(Relative(content["track"])).stem().u8string();
+    for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
+    Require(walls == expected, "The HUD radar walls are for track " + walls + ", the content's track is " + expected);
+    UINT w = 0, h = 0;
+    const auto atlas = path.parent_path() / "GAME_hud.png";
+    Require(ReadPngSize(atlas.wstring(), w, h) && w == width && h == height, "The HUD atlas differs from its table");
+    return std::to_string(count) + " elements, " + std::to_string(width) + "x" + std::to_string(height) + ", " +
+           std::to_string(segments) + " radar walls for " + walls;
+}
+
+void ContentHeaders(const fs::path& root, const Json& content)
+{
+    const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
+    const auto stem = fs::u8path(track).replace_extension().generic_u8string();
+    Header(Child(root, track), "SCRM", {4, 5});
+    ReadTrackInfo(Child(root, track));
+    Header(Child(root, cockpit), "SCKP", {2});
+    Header(Child(root, stem + "_hd.bin"), "SCHD", {1, 2});
+    unsigned char png[8] = {};
+    std::ifstream image(Child(root, stem + "_hd.png"), std::ios::binary);
+    image.read(reinterpret_cast<char*>(png), sizeof(png));
+    const unsigned char expected[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    Require(bool(image) && std::equal(std::begin(png), std::end(png), std::begin(expected)), "Invalid HD image signature");
+    // The driving data is read with the engine's own reader (format, supported version, complete
+    // records) and must belong to the content's track.
+    const auto drive = DrivingData(content);
+    if (!drive.empty())
+    {
+        const auto path = Child(root, drive);
+        Require(fs::is_regular_file(path) && fs::file_size(path) <= 64ull * 1024 * 1024, "Missing or oversized classic driving data");
+        ClassicDriveData data;
+        std::string error;
+        Require(LoadClassicDriveData(path.wstring(), data, error), "Unsupported classic driving data: " + error);
+        std::string expected = fs::u8path(track).stem().u8string();
+        for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
+        Require(data.track == expected, "The classic driving data is for track " + data.track + ", the content's track is " + expected);
+    }
+    CameraPostsContent(root, content);
+    HudContent(root, content);
+}
+
+void Init(const fs::path& root)
+{
+    const auto marker = Child(root, "installation.json");
+    const auto bootstrap = Child(root, "tse.exe");
+    if (fs::exists(marker))
+    {
+        const auto metadata = Read(marker, "tse-install-root");
+        Require(Hash(bootstrap) == metadata["bootstrap_sha256"].String(), "Installation bootstrap is missing or changed");
+        return;
+    }
+    const auto pending = Child(root, ".installation-pending.json");
+    const bool recovering = fs::exists(pending);
+    Json transaction = recovering ? Read(pending, "tse-initialisation-pending") : Document("tse-initialisation-pending");
+    for (const auto& item : fs::directory_iterator(root))
+    {
+        const auto name = item.path().filename().u8string();
+        const bool internal = name == ".installation-pending.json" || name == "tse.exe" ||
+                              name.rfind(".write-", 0) == 0 || name.rfind(".bootstrap-", 0) == 0;
+        Require(name == ".install.lock" || (recovering && internal && fs::is_regular_file(item.path())),
+                "Refusing to initialise a non-empty unrelated directory");
+        NoReparse(item.path());
+    }
+    wchar_t exe[32768];
+    DWORD length = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+    Require(length > 0 && length < std::size(exe), "Cannot locate native bootstrap");
+    const auto ownHash = Hash(fs::path(exe));
+    if (!recovering)
+    {
+        transaction.Set("bootstrap_sha256", ownHash);
+        AtomicWrite(pending, transaction);
+    }
+    const auto expected = transaction["bootstrap_sha256"].String();
+    Require(expected.size() == 64 && expected.find_first_not_of("0123456789abcdef") == std::string::npos,
+            "Invalid pending bootstrap identity");
+    if (!fs::is_regular_file(bootstrap) || Hash(bootstrap) != expected)
+    {
+        Require(ownHash == expected, "Resume initialisation with the original bootstrap build");
+        const auto copy = Child(root, ".bootstrap-" + Unique());
+        fs::copy_file(fs::path(exe), copy, fs::copy_options::none);
+        Require(Hash(copy) == expected, "Bootstrap copy failed validation");
+        Require(MoveFileExW(copy.c_str(), bootstrap.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
+                "Cannot finish bootstrap copy; retry this initialisation");
+    }
+    auto metadata = Document("tse-install-root");
+    metadata.Set("bootstrap_sha256", expected);
+    AtomicWrite(marker, metadata);
+    fs::remove(pending);
+}
+
+Json Ref(const fs::path& root, const std::string& id)
+{
+    const auto receipt = Read(Child(root, "staged/" + ReleaseId(Json(id)) + ".json"), "tse-staged-version");
+    Require(receipt["version"]["id"].String() == id, "Staged version receipt mismatch");
+    return receipt["version"];
+}
+
+Json ValidateVersion(const fs::path& root, const Json& ref)
+{
+    Require(ref.IsObject(), "No version is active");
+    const auto id = ReleaseId(ref["id"]);
+    const auto dir = Child(root, "versions/" + id);
+    const auto path = Child(dir, "version.json");
+    Require(Hash(path) == ref["sha256"].String(), "Installed version manifest changed");
+    const auto version = Read(path, "tse-installed-version");
+    Require(version["release"].String() == id && version["profile_schema"].IsNumber() &&
+            version["profile_schema"].Number() == 1, "Incompatible installed/profile schema");
+    const auto files = Files(version["files"], false);
+    Require(version["engine"].String() == "runtime/bin/tse.exe" && Contains(files, "runtime/bin/tse.exe"), "Installed engine is not inventoried");
+    ContentContract(version, files);
+    const auto index = Relative(version["content_index"]);
+    Require(Contains(files, index), "Installed content index is not inventoried");
+    Verify(dir, files);
+    ContentHeaders(dir, version);
+    FrontEndContent(dir, version, files);
+    return version;
+}
+
+void CopyFiles(const fs::path& source, const fs::path& destination, const std::vector<File>& files,
+               const std::string& prefix, Json& inventory)
+{
+    for (const auto& f : files)
+    {
+        const auto target = Child(destination, prefix + f.path);
+        fs::create_directories(target.parent_path());
+        fs::copy_file(Child(source, f.path), target, fs::copy_options::none);
+        Require(fs::file_size(target) == f.size && Hash(target) == f.hash, "Copied file did not verify");
+        Json row = Json::MakeObject();
+        row.Set("path", prefix + f.path);
+        row.Set("sha256", f.hash);
+        row.Set("size", double(f.size));
+        if (!f.role.empty()) { row.Set("role", f.role); row.Set("license", f.license); }
+        inventory.Push(row);
+    }
+}
+
+// Only the installed S1 track and owner-zero Shadow are exposed by this first increment. The set
+// names the content's classic driving data when it has one (the front end passes it to the race), and the
+// track's original camera posts (the attract cameras of the S1 intro).
+Json MakeIndex(const fs::path& trackFile, const std::string& track, const std::string& drivingData,
+               const std::string& frontEnd, const std::string& cameras, const std::string& hud)
+{
+    const auto info = ReadTrackInfo(trackFile);
+    Json index = Json::MakeObject();
+    index.Set("format", "openscreamer-content-index");
+    index.Set("version", 1);
+    Json cars = Json::MakeArray(), carIds = Json::MakeArray();
+    Json car = Json::MakeObject();
+    car.Set("id", "s1_auto00"); car.Set("game", "s1"); car.Set("title", "SHADOW"); car.Set("part", "auto00");
+    cars.Push(car); carIds.Push("s1_auto00");
+    Json sets = Json::MakeArray(), set = Json::MakeObject();
+    set.Set("file", track); set.Set("cars", carIds); set.Set("hd", true);
+    if (!drivingData.empty()) set.Set("driving_data", drivingData);
+    if (!cameras.empty()) set.Set("cameras", cameras);
+    if (!hud.empty()) set.Set("hud", hud); // the race screen's HUD art (S1-072 increment 5b)
+    sets.Push(set);
+    Json tracks = Json::MakeArray(), entry = Json::MakeObject();
+    entry.Set("id", "s1_installed"); entry.Set("game", "s1"); entry.Set("title", "INSTALLED S1 CIRCUIT");
+    entry.Set("base", fs::u8path(track).stem().u8string()); entry.Set("variant", "original");
+    entry.Set("sky", "day"); entry.Set("sets", sets);
+    entry.Set("lines", int(info.lines)); entry.Set("grid", int(std::min(info.lines, 10u)));
+    entry.Set("length_m", info.length);
+    tracks.Push(entry);
+    Json games = Json::MakeArray(), game = Json::MakeObject(), trackIds = Json::MakeArray();
+    trackIds.Push("s1_installed");
+    game.Set("id", "s1"); game.Set("title", "SCREAMER (1995)"); game.Set("short", "SCREAMER");
+    game.Set("year", 1995); game.Set("tracks", trackIds); game.Set("cars", carIds); game.Set("modes", Json::MakeArray());
+    games.Push(game);
+    index.Set("games", games); index.Set("tracks", tracks); index.Set("cars", cars);
+    index.Set("routes", Json::MakeArray()); index.Set("world_map", Json());
+    // The original S1 front end's assets (S1-072), when the content has them.
+    if (!frontEnd.empty()) index.Set("s1_frontend", frontEnd);
+    return index;
+}
+
+bool Within(const fs::path& path, const fs::path& root)
+{
+    auto p = path.begin();
+    for (auto r = root.begin(); r != root.end(); ++r, ++p)
+        if (p == path.end() || Lower(p->u8string()) != Lower(r->u8string())) return false;
+    return true;
+}
+
+void PublishReceipt(const fs::path& root, const Json& ref)
+{
+    Json receipt = Document("tse-staged-version");
+    receipt.Set("version", ref);
+    fs::create_directories(Child(root, "staged"));
+    AtomicWrite(Child(root, "staged/" + ReleaseId(ref["id"]) + ".json"), receipt);
+}
+
+void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& contentRoot, const fs::path& originalsRoot)
+{
+    const auto packageHash = Hash(Child(packageRoot, "package.json"));
+    const auto contentHash = Hash(Child(contentRoot, "content.json"));
+    const auto package = Read(Child(packageRoot, "package.json"), "tse-package");
+    const auto content = Read(Child(contentRoot, "content.json"), "tse-local-content");
+    const auto id = ReleaseId(package["release"]);
+    Require(package["engine"].String() == "bin/tse.exe" && package["profile_schema"].IsNumber() &&
+            package["profile_schema"].Number() == 1, "Unsupported engine/profile contract");
+    Require(content["recipe"].IsObject() && !content["recipe"]["id"].String().empty() &&
+            !content["recipe"]["version"].String().empty(), "Local content needs a versioned generation receipt");
+    const auto runtimeFiles = Files(package["files"], true);
+    const auto contentFiles = Files(content["files"], false);
+    const auto originals = Files(content["originals"], false);
+    Require(Contains(runtimeFiles, "bin/tse.exe"), "Package engine is not inventoried");
+    Require(!Contains(contentFiles, "_tse_index.json"), "Reserved generated index path");
+    ContentContract(content, contentFiles);
+    Verify(packageRoot, runtimeFiles);
+    Verify(contentRoot, contentFiles);
+    ContentHeaders(contentRoot, content);
+    FrontEndContent(contentRoot, content, contentFiles);
+    Verify(originalsRoot, originals);
+    // Input trees must never be targets, including through ancestor relationships.
+    for (const auto& source : {packageRoot, contentRoot, originalsRoot})
+    {
+        Require(!Within(root, source) && !Within(source, root), "Installation root must be separate from input trees");
+    }
+    fs::create_directories(root);
+    Lock lock(root);
+    Init(root);
+    const auto target = Child(root, "versions/" + id);
+    const bool receipted = fs::exists(Child(root, "staged/" + id + ".json"));
+    if (fs::exists(target) && !receipted)
+    {
+        const auto pending = Read(Child(target, ".stage-receipt.json"), "tse-staged-version");
+        const auto ref = pending["version"];
+        Require(ref["id"].String() == id, "Interrupted stage has a different identity");
+        const auto version = ValidateVersion(root, ref);
+        Require(version["package_manifest_sha256"].String() == packageHash &&
+                version["content_manifest_sha256"].String() == contentHash, "Resume staging with the original input manifests");
+        const auto installed = Files(version["files"], false);
+        Require(installed.size() == runtimeFiles.size() + contentFiles.size() + 1, "Interrupted inventory differs from inputs");
+        for (const auto& group : {std::make_pair(std::string("runtime/"), &runtimeFiles),
+                                 std::make_pair(std::string("content/"), &contentFiles)})
+            for (const auto& expected : *group.second)
+                Require(std::any_of(installed.begin(), installed.end(), [&](const File& f) {
+                    return f.path == group.first + expected.path && f.hash == expected.hash && f.size == expected.size;
+                }), "Interrupted version does not match the reviewed input inventory");
+        Json index;
+        Require(Json::ReadFile(Child(target, "content/_tse_index.json").wstring(), index) &&
+                index.Dump(2) == MakeIndex(Child(target, "content/" + Relative(content["track"])), Relative(content["track"]),
+                                           DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)).Dump(2),
+                "Interrupted content index differs from inputs");
+        Require(Hash(Child(packageRoot, "package.json")) == packageHash && Hash(Child(contentRoot, "content.json")) == contentHash,
+                "Input manifests changed during recovery");
+        PublishReceipt(root, ref);
+        Json result = Document("tse-install-result");
+        result.Set("staged", id); result.Set("activated", false); result.Set("recovered", true);
+        std::printf("%s\n", result.Dump(2).c_str());
+        return;
+    }
+    Require(!fs::exists(target) && !receipted, "Version IDs are immutable; stage a new release ID");
+    const auto staging = Child(root, ".staging/" + id + "-" + Unique());
+    Require(fs::create_directories(staging), "Cannot create unique staging directory");
+    Json inventory = Json::MakeArray();
+    CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory);
+    CopyFiles(contentRoot, staging, contentFiles, "content/", inventory);
+    const auto indexPath = Child(staging, "content/_tse_index.json");
+    AtomicWrite(indexPath, MakeIndex(Child(staging, "content/" + Relative(content["track"])), Relative(content["track"]),
+                                     DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)));
+    Json indexRecord = Json::MakeObject();
+    indexRecord.Set("path", "content/_tse_index.json");
+    indexRecord.Set("sha256", Hash(indexPath));
+    indexRecord.Set("size", double(fs::file_size(indexPath)));
+    inventory.Push(indexRecord);
+    Json version = Document("tse-installed-version");
+    version.Set("release", id);
+    version.Set("profile_schema", 1);
+    version.Set("engine", "runtime/bin/tse.exe");
+    version.Set("track", "content/" + Relative(content["track"]));
+    version.Set("cockpit", "content/" + Relative(content["cockpit"]));
+    if (!DrivingData(content).empty()) version.Set("driving_data", "content/" + DrivingData(content));
+    if (!FrontEnd(content).empty()) version.Set("frontend", "content/" + FrontEnd(content));
+    if (!Cameras(content).empty()) version.Set("cameras", "content/" + Cameras(content));
+    if (!Hud(content).empty()) version.Set("hud", "content/" + Hud(content));
+    version.Set("content_index", "content/_tse_index.json");
+    version.Set("files", inventory);
+    version.Set("recipe", content["recipe"]);
+    version.Set("originals", content["originals"]);
+    Require(Hash(Child(packageRoot, "package.json")) == packageHash &&
+            Hash(Child(contentRoot, "content.json")) == contentHash, "Input manifest changed during staging");
+    Verify(originalsRoot, originals);
+    version.Set("package_manifest_sha256", packageHash);
+    version.Set("content_manifest_sha256", contentHash);
+    AtomicWrite(Child(staging, "version.json"), version);
+    Verify(staging, Files(inventory, false));
+    Json ref = Json::MakeObject();
+    ref.Set("id", id);
+    ref.Set("sha256", Hash(Child(staging, "version.json")));
+    Json receipt = Document("tse-staged-version");
+    receipt.Set("version", ref);
+    AtomicWrite(Child(staging, ".stage-receipt.json"), receipt);
+    fs::create_directories(target.parent_path());
+    Require(MoveFileExW(staging.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0, "Cannot finalise staged version");
+    ValidateVersion(root, ref);
+    PublishReceipt(root, ref);
+    Json result = Document("tse-install-result");
+    result.Set("staged", id);
+    result.Set("activated", false);
+    std::printf("%s\n", result.Dump(2).c_str());
+}
+
+void Activate(const fs::path& root, const std::string& id, bool rollback)
+{
+    Read(Child(root, "installation.json"), "tse-install-root");
+    Lock lock(root);
+    const auto statePath = Child(root, "current.json");
+    Json old = fs::exists(statePath) ? Read(statePath, "tse-active-version") : Document("tse-active-version");
+    const auto next = rollback ? old["previous"] : Ref(root, id);
+    ValidateVersion(root, next);
+    const bool sameId = old["current"].IsObject() && old["current"]["id"].String() == next["id"].String();
+    if (sameId && old["current"]["sha256"].String() == next["sha256"].String())
+    {
+        std::printf("%s\n", old.Dump(2).c_str());
+        return;
+    }
+    Json state = Document("tse-active-version");
+    state.Set("current", next);
+    state.Set("previous", sameId ? old["previous"] : old["current"]);
+    AtomicWrite(statePath, state);
+    std::printf("%s\n", state.Dump(2).c_str());
+}
+
+std::wstring Quote(const std::wstring& value)
+{
+    std::wstring out = L"\"";
+    size_t slashes = 0;
+    for (wchar_t c : value)
+    {
+        if (c == L'\\') { ++slashes; continue; }
+        out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        out += c;
+    }
+    out.append(slashes * 2, L'\\');
+    return out + L"\"";
+}
+
+int Launch(const fs::path& root, int argc, wchar_t** argv)
+{
+    const auto state = Read(Child(root, "current.json"), "tse-active-version");
+    const auto version = ValidateVersion(root, state["current"]);
+    const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
+    const auto exe = Child(dir, Relative(version["engine"]));
+    const auto profile = Child(root, "profiles/default");
+    // Screamer 1's own profile (s1_profile.json, src/S1Profile.h) lives next to the settings.
+    for (const auto& name : {"settings.json", "records.json", "ghosts", "s1_profile.json"}) Child(profile, name);
+    fs::create_directories(profile / "ghosts");
+    // The engine takes the track's classic driving data from this version's content index (also
+    // for a direct race on the installed track); the menus pass it to their races.
+    if (DrivingData(version).empty())
+        LogInfo("Installation: version %s has no classic S1 driving data (older content): its S1 races use the arcade model",
+                ReleaseId(state["current"]["id"]).c_str());
+    else
+        LogInfo("Installation: version %s plays S1 races with the classic driving model (data %s)",
+                ReleaseId(state["current"]["id"]).c_str(), DrivingData(version).c_str());
+    if (!FrontEnd(version).empty())
+        LogInfo("Installation: version %s has the original S1 front-end assets (%s)", ReleaseId(state["current"]["id"]).c_str(),
+                FrontEnd(version).c_str());
+    if (!Cameras(version).empty())
+        LogInfo("Installation: version %s has the original S1 camera posts (%s)", ReleaseId(state["current"]["id"]).c_str(),
+                Cameras(version).c_str());
+    if (!Hud(version).empty())
+        LogInfo("Installation: version %s has the original race screen's HUD art (%s)", ReleaseId(state["current"]["id"]).c_str(),
+                Hud(version).c_str());
+    std::vector<std::wstring> args = {exe.wstring(), L"--content-index", Child(dir, Relative(version["content_index"])).wstring(),
+        L"--settings", (profile / "settings.json").wstring(), L"--records", (profile / "records.json").wstring(),
+        L"--ghost-dir", (profile / "ghosts").wstring()};
+    if (argc == 1) args.push_back(L"--menu");
+    else
+    {
+        args.insert(args.end(), {L"--track", Child(dir, Relative(version["track"])).wstring(),
+                                L"--cockpit", Child(dir, Relative(version["cockpit"])).wstring()});
+        for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+    }
+    std::wstring command;
+    for (const auto& arg : args) { if (!command.empty()) command += L' '; command += Quote(arg); }
+    STARTUPINFOW startup = {}; startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    Require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &startup, &process) != 0,
+            "Cannot start the selected TSE version");
+    CloseHandle(process.hThread);
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hProcess);
+    return int(code);
+}
+
+struct Options
+{
+    std::wstring operation, argument, root, content, originals;
+};
+
+Options Parse(int argc, wchar_t** argv)
+{
+    Options out;
+    auto take = [&](int& i) { Require(i + 1 < argc, "Installation option requires a value"); return std::wstring(argv[++i]); };
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::wstring a = argv[i];
+        if (a == L"--install-root") out.root = take(i);
+        else if (a == L"--local-content") out.content = take(i);
+        else if (a == L"--originals") out.originals = take(i);
+        else if (a == L"--install-stage" || a == L"--install-activate")
+        {
+            Require(out.operation.empty(), "Choose one installation operation");
+            out.operation = a; out.argument = take(i);
+        }
+        else if (a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check")
+        {
+            Require(out.operation.empty(), "Choose one installation operation"); out.operation = a;
+        }
+        else throw std::runtime_error("Unknown installation option");
+    }
+    Require(!out.operation.empty(), "Choose an installation operation");
+    return out;
+}
+} // namespace
+
+bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
+{
+    bool requested = false;
+    for (int i = 1; i < argc; ++i)
+        if (std::wstring(argv[i]).rfind(L"--install-", 0) == 0) requested = true;
+    const auto ownRoot = fs::path(GetExecutableDir());
+    const bool installed = fs::exists(ownRoot / "installation.json") || fs::exists(ownRoot / "current.json") ||
+                           fs::exists(ownRoot / "versions") || fs::exists(ownRoot / ".installation-pending.json");
+    if (!requested && !installed) return false;
+    try
+    {
+        if (!requested)
+        {
+            const auto root = Root(ownRoot);
+            Read(Child(root, "installation.json"), "tse-install-root");
+            exitCode = Launch(root, argc, argv);
+        }
+        else
+        {
+            const auto opt = Parse(argc, argv);
+            const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
+            if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
+            else if (opt.operation == L"--install-activate") Activate(root, ReleaseId(Json(WideToUtf8(opt.argument))), false);
+            else if (opt.operation == L"--install-rollback") Activate(root, "", true);
+            else
+            {
+                Read(Child(root, "installation.json"), "tse-install-root");
+                const auto statePath = Child(root, "current.json");
+                Json state = fs::exists(statePath) ? Read(statePath, "tse-active-version") : Document("tse-active-version");
+                if (opt.operation == L"--install-check")
+                {
+                    const auto version = ValidateVersion(root, state["current"]);
+                    // What the check verified of the original S1 front end (printed only, not stored).
+                    if (!FrontEnd(version).empty())
+                    {
+                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
+                        Json front = Json::MakeObject();
+                        front.Set("manifest", FrontEnd(version));
+                        front.Set("summary", FrontEndContent(dir, version, Files(version["files"], false)));
+                        state.Set("frontend", front);
+                    }
+                    // And of the track's original camera posts (S1-072 increment 2).
+                    if (!Cameras(version).empty())
+                    {
+                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
+                        Json cams = Json::MakeObject();
+                        cams.Set("file", Cameras(version));
+                        cams.Set("summary", CameraPostsContent(dir, version));
+                        state.Set("cameras", cams);
+                    }
+                    // And of the race screen's HUD art (S1-072 increment 5b).
+                    if (!Hud(version).empty())
+                    {
+                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
+                        Json art = Json::MakeObject();
+                        art.Set("file", Hud(version));
+                        art.Set("summary", HudContent(dir, version));
+                        state.Set("hud", art);
+                    }
+                }
+                std::printf("%s\n", state.Dump(2).c_str());
+            }
+            exitCode = 0;
+        }
+    }
+    catch (const std::exception& e)
+    {
+        LogError("Installation: %s", e.what());
+        if (argc == 1) MessageBoxW(nullptr, Utf8ToWide(std::string("TSE cannot start this installation.\n\n") + e.what()).c_str(),
+                                  L"The Screamer Experience", MB_OK | MB_ICONERROR);
+        exitCode = 1;
+    }
+    return true;
+}

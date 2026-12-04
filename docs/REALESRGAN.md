@@ -1,0 +1,77 @@
+# Default Real-ESRGAN generation
+
+## Owner decision
+
+Real-ESRGAN is the default local-generation method. Missing resources, unavailable GPU capacity, altered models, inference errors or invalid output must stop the operation; none permits an automatic switch to bicubic or an old generated pack. CPU bicubic is available only through explicit selection.
+
+This is one TSE product with successive accepted increments. Native `tse.exe` remains the user-facing entry point. The conversion worker and maintenance commands are internal integration tools; managed runtime provisioning and native graphical setup remain separate work.
+
+## Pinned local backend
+
+The current profile uses the owner's explicitly approved **Upscayl 2.15.0 portable NCNN/Vulkan backend**, with its **upscayl-standard-4x** model. Upscayl's versioned upstream documentation identifies Real-ESRGAN as its underlying technology. This names the exact local backend/model variant; it does not assert that every other Real-ESRGAN model produces identical pixels.
+
+`tools/recipes/s1_map1_realesrgan_v9.json` (like the historical v4 to v8) locks SHA256 identities and sizes for:
+
+- `bin/upscayl-bin.exe`
+- `bin/vcomp140.dll`
+- `models/upscayl-standard-4x.param`
+- `models/upscayl-standard-4x.bin`
+
+PE import inspection identified the release OpenMP DLL as the required local dependency. The unused debug `vcomp140d.dll` is not included in the staged allowlist. Vulkan and Windows system libraries remain host prerequisites.
+
+Settings are explicit: model/output scale 4, tile 128, load/process/save threads `1:1:1`, Vulkan device 0, PNG compression setting 0, TTA disabled. Outputs record model/backend identities, settings and the monitored device/driver. Reproducibility is measured on the validated host; different drivers/devices must not be assumed bit-identical without testing.
+
+The resource directory is explicitly selected or provided at the managed default `work/toolchains/realesrgan`. There is no implicit Downloads search and no automatic download. Before execution, only the four inventoried files are copied to a fresh private directory and reverified, excluding unexpected sibling DLLs or scripts.
+
+## Safety and failure behaviour
+
+- Fresh file/hash checks before inference and after completion; changed resources fail closed.
+- Cooperative Windows GPU mutex, checks for other renderer/compute jobs, and fresh NVIDIA/RAM measurements. Ordinary observed desktop contexts are distinguished from dedicated work; unidentified live/inaccessible processes block the turn. Stale entries are ignored only when their processes are positively confirmed exited/nonexistent.
+- One explicitly approved RustDesk desktop context is recognized by exact canonical installed path and SHA256, after its PURSLANE signature was verified locally. This is not a basename-wide exception: another location or updated binary remains blocked. Its resource usage still counts toward every GPU/RAM/power limit; other compute jobs remain excluded.
+- Limits: VRAM at most 10,000 MiB, temperature at most 82 C, at least 8 GiB free RAM, and no power draw above 185 W sustained for 15 seconds. High power already present at job start blocks launch.
+- One inference process at a time, bounded tile/threads and timeout, BelowNormal priority and inherited CPU affinity F0.
+- A native Windows kill-on-close job owns the launched upscaler and descendants, including when its parent is interrupted. Failure to establish ownership stops the child rather than running unmonitored.
+- Expected PNG filenames and exact 4x dimensions are checked; missing, additional, linked or corrupt images fail validation.
+- A failed job retains diagnostic staging but cannot publish a successful native content receipt. No automatic retry with a different algorithm, cache or model.
+
+This first monitoring profile is for NVIDIA Windows hosts. Broader Vulkan-adapter support/mapping and packaged hardware acceptance remain release work; unsupported monitoring is an error, not permission to run unguarded. This is not a sandbox against a privileged process rewriting the user's filesystem or a publisher-authentication mechanism.
+
+## Recipe selection
+
+The worker default is `s1-map1-shadow-realesrgan-v9` (v8 plus the explicit race-screen art of the front-end stage, S1-072 increment 5a: the race screen's big font and its start lights of `GFX/GAME.DAT` join the pack, the lights through the same guarded inference as the other sprites; v8 was v7 plus the explicit letter-mark method of the front-end stage, S1-072 increment 3b: the letter cube's isolated small marks by `scale4x` over the network's blank cube, see [local generation](LOCAL_GENERATION.md); v7 was v6 plus the camera-post stage, S1-072 increment 2, which runs no inference; v6 was v5 plus the five front-end archives and the front-end stage, S1-072 increment 0; v5 was v4 plus `DATA/GEN.DAT` and the classic driving data stage; the MAP1 HD stage and its lock are unchanged). The front-end stage (`tools/s1_frontend.py`) runs its own guarded inference job with the same pinned backend, model and settings: the 2D atlas, the 19 pictures and the menu object textures in one call, colour and coverage upscaled separately. Its fonts use the explicit pixel-art method `scale4x-shades` in both recipes, a visible per-asset choice recorded in the pack manifest and explained in [local generation](LOCAL_GENERATION.md#original-front-end-s1-072-increment-0); the CPU recipe (v10) uses bicubic for the rest. Developer examples, using the pinned numerical environment and reviewed resources:
+
+```text
+python -I -B tools/s1_generate.py --check-toolchain --upscaler-dir REVIEWED_RESOURCES
+python -I -B tools/s1_generate.py --originals ORIGINAL_INSTALLATION --out NEW_CONTENT_DIRECTORY --upscaler-dir REVIEWED_RESOURCES
+```
+
+CPU is explicit:
+
+```text
+python -I -B tools/s1_generate.py --quality cpu --originals ORIGINAL_INSTALLATION --out NEW_CONTENT_DIRECTORY
+```
+
+That selects the CPU v10 source lock. Earlier CPU and Real-ESRGAN recipe files and evidence are retained unchanged; they are not silently rewritten to fit new code. Historical execution requires matching historical source, not a bypass of hash checks. Current profiles exclude optional SURF emission and ambient physics-table lookup; backend, model and image-quality settings are unchanged.
+
+The worker passes its selected recipe explicitly to every stage. Real-ESRGAN completion requires actual guarded inference, matching HD metadata (`base: realesrgan`) and the exact verified upscaler provenance. A CPU-labelled output cannot be relabelled and published as the default result.
+
+## Recorded bounded validation
+
+The 2026-12-02 pass completed 173 tests with zero failures/errors/skips. Two independent default builds took about 171 seconds each and produced identical bytes for all 12 output files. Four real inference jobs (colour and coverage for each build) passed; backend logs confirm Vulkan device 0 is the monitored NVIDIA RTX 4070, with driver 616.92 on this host.
+
+Observed inference peaks were 3153 MiB VRAM, 63 C and 158.7 W, with at least about 35.75 GiB free RAM in the sampled records. Native staging, installed-root checks/menu, a complete race and all five contact scenarios passed. A guarded 15-second 1920x1080 encoded-60-fps clip was inspected at 1/7/13 seconds: `docs/videos/20261202_112823_s1_realesrgan.mp4`. This is not a real-time performance certificate or owner visual approval.
+
+Originals, working-version files, the approved resources and the historical CPU v1 recipe remain unchanged. No working-version activation or publication occurred. Detailed identities, preserved first-attempt failures and remaining limits are in the execution plan.
+
+## Distribution and provenance limits
+
+The owner approved executing this particular existing package, including private staged copies, for local testing. That is not approval to upload or redistribute the binary, model or generated game assets.
+
+Upstream references consulted:
+
+- `https://raw.githubusercontent.com/upscayl/upscayl/v2.15.0/README.md` identifies Real-ESRGAN and links the backend, described there as AGPLv3.
+- `https://github.com/upscayl/upscayl-ncnn` is the linked backend source project.
+
+The local package's hashes establish which bytes were used, not publisher authentication or a complete model/dependency licence audit. Corresponding source/notices, exact weight provenance and redistribution terms still require review before bundling a public installer. No tool/model bytes belong in source commits in this task.
+
+Original game files and all enhanced outputs remain local. See [distribution policy](DISTRIBUTION_POLICY.md), [safe generation](LOCAL_GENERATION.md) and the [execution plan](plans/20261202_100401_realesrgan_default.md) for results, failures and remaining acceptance gates.

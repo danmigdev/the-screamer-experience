@@ -1,0 +1,15 @@
+{
+  "name": "MAP1_alt",
+  "library": "MAP1",
+  "title": "Alternative route of MAP1: a shortcut across the infield instead of the long sweeper before the start",
+  "route": true,
+  "segments": [
+    {"section": [0, 92]},
+    {"piece": "ax1ct", "count": 4, "turn": "left"},
+    {"piece": "ax1sa", "count": 9, "stretch": true},
+    {"piece": "ax1ct", "count": 5, "turn": "left"},
+    {"piece": "ax1sa", "count": 1, "stretch": true},
+    {"section": [111, 118]}
+  ],
+  "scenery": "original"
+}

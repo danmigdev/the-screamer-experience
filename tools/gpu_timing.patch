@@ -1,0 +1,120 @@
+GPU timing of the scene pass (TLAS build + scene draws + sky + car glass overlays) and of the
+glass overlay pass alone, measurement only: not part of the engine. Apply with
+'git apply tools/gpu_timing.patch', build with 'set CL=/DOSR_GPU_TIMING' and 'set BUILD_NAME=perf'
+before build.bat; at exit the log prints 'GPU scene pass: n, min, p10, p25, median, p90' and the
+same for 'GPU glass pass' (first 60 frames skipped). On a shared GPU compare p10 values of
+interleaved runs (docs/plans/20261129_003010_rt_reflections.md). Cockpit round: the end timestamp
+moved after the glass overlays (drawn after the sky), plus one between sky and glass.
+
+diff --git a/src/Renderer.cpp b/src/Renderer.cpp
+index ba1f02a..9739393 100644
+--- a/src/Renderer.cpp
++++ b/src/Renderer.cpp
+@@ -25,6 +25,29 @@
+ 
+ using namespace DirectX;
+ 
++#ifdef OSR_GPU_TIMING
++// Measurement only: GPU time per frame of TLAS build + scene pass + glass overlays, and of the
++// glass overlays alone, logged at shutdown.
++#include <algorithm>
++#include <vector>
++namespace gputiming
++{
++Microsoft::WRL::ComPtr<ID3D12QueryHeap> heap;
++Microsoft::WRL::ComPtr<ID3D12Resource> readback;
++uint64_t freq = 0;
++bool pending[8] = {};
++std::vector<float> ms, glassMs;
++void Report(const char* what, std::vector<float> all)
++{
++    if (all.size() <= 80) return;
++    std::vector<float> v(all.begin() + 60, all.end()); // skip warm-up
++    std::sort(v.begin(), v.end());
++    LogInfo("GPU %s: n %zu, min %.3f ms, p10 %.3f, p25 %.3f, median %.3f, p90 %.3f", what, v.size(), v[0],
++            v[v.size() / 10], v[v.size() / 4], v[v.size() / 2], v[v.size() * 9 / 10]);
++}
++}
++#endif
++
+ namespace
+ {
+ constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+@@ -205,6 +228,12 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
+ 
+ void Renderer::Shutdown()
+ {
++#ifdef OSR_GPU_TIMING
++    gputiming::Report("scene pass", gputiming::ms);
++    gputiming::Report("glass pass", gputiming::glassMs);
++    gputiming::heap.Reset();
++    gputiming::readback.Reset();
++#endif
+     ReleaseTargets();
+     readback_.Reset();
+     atlas_.Reset();
+@@ -1006,6 +1035,41 @@ void Renderer::Render(const IScene& scene, float time)
+     std::memcpy(frameCbMapped_ + slot * kFrameCbStride, &fc, sizeof(fc));
+     const D3D12_GPU_VIRTUAL_ADDRESS cbAddr = frameCb_->GetGPUVirtualAddress() + slot * kFrameCbStride;
+ 
++#ifdef OSR_GPU_TIMING
++    if (!gputiming::heap)
++    {
++        D3D12_QUERY_HEAP_DESC qd = {};
++        qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
++        qd.Count = 3 * Device::kFramesInFlight;
++        CHECK_HR(dev_->Get()->CreateQueryHeap(&qd, IID_PPV_ARGS(&gputiming::heap)));
++        D3D12_HEAP_PROPERTIES hp = {};
++        hp.Type = D3D12_HEAP_TYPE_READBACK;
++        D3D12_RESOURCE_DESC rd = {};
++        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++        rd.Width = 24 * Device::kFramesInFlight;
++        rd.Height = 1;
++        rd.DepthOrArraySize = 1;
++        rd.MipLevels = 1;
++        rd.SampleDesc.Count = 1;
++        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++        CHECK_HR(dev_->Get()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
++                                                      nullptr, IID_PPV_ARGS(&gputiming::readback)));
++        CHECK_HR(dev_->Queue()->GetTimestampFrequency(&gputiming::freq));
++    }
++    else if (gputiming::pending[slot])
++    {
++        D3D12_RANGE r = {slot * 24, slot * 24 + 24};
++        uint64_t* ts = nullptr;
++        CHECK_HR(gputiming::readback->Map(0, &r, reinterpret_cast<void**>(&ts)));
++        const uint64_t a = ts[slot * 3], b = ts[slot * 3 + 1], c = ts[slot * 3 + 2];
++        D3D12_RANGE none = {0, 0};
++        gputiming::readback->Unmap(0, &none);
++        const double k = 1000.0 / double(gputiming::freq);
++        if (c > a) gputiming::ms.push_back(float(double(c - a) * k));
++        if (c >= b) gputiming::glassMs.push_back(float(double(c - b) * k));
++    }
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 3);
++#endif
+     // ---- Ray tracing: rebuild the TLAS from this frame's draws ------------------------------
+     if (rtActive) BuildTlas(scene, slot);
+ 
+@@ -1077,6 +1141,9 @@ void Renderer::Render(const IScene& scene, float time)
+         if (!(item.flags & (kDrawHidden | kDrawNoRaster | kDrawGlassOverlay | kDrawFirst))) drawItem(item);
+     cmd->SetPipelineState(skyPso_.Get());
+     cmd->DrawInstanced(3, 1, 0, 0);
++#ifdef OSR_GPU_TIMING
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 3 + 1);
++#endif
+ 
+     // Car glass over the cockpits, blended after everything opaque (and the sky behind it).
+     if (overlays)
+@@ -1085,6 +1152,12 @@ void Renderer::Render(const IScene& scene, float time)
+         for (const DrawItem& item : scene.Draws())
+             if ((item.flags & kDrawGlassOverlay) && !(item.flags & (kDrawHidden | kDrawNoRaster))) drawItem(item);
+     }
++#ifdef OSR_GPU_TIMING
++    cmd->EndQuery(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 3 + 2);
++    cmd->ResolveQueryData(gputiming::heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 3, 3, gputiming::readback.Get(),
++                          slot * 24);
++    gputiming::pending[slot] = true;
++#endif
+     {
+         D3D12_RESOURCE_BARRIER b[3] = {
+             TransitionBarrier(sceneColor_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState),

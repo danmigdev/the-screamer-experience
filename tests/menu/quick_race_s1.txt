@@ -1,0 +1,45 @@
+# Front-end test (--menu-test, no window or GPU): Screamer quick race with every setup row changed;
+# the launch command line must carry each choice. Needs the S1 exports in the content index.
+# Actions: up down left right accept back pause prev next erase [count], type TEXT, click ROW [PART];
+# checks: expect screen|focus|row|command|kind|arg|no-arg|setting|active, print, launch, drain.
+expect screen THE SCREAMER EXPERIENCE
+expect focus SCREAMER
+accept                          # SCREAMER
+expect screen SCREAMER (1995)
+accept                          # QUICK RACE
+expect screen QUICK RACE
+expect row TRACK = TRACK 1
+right 2
+expect row TRACK = TRACK 3
+down
+right 2
+expect row CAR = CAR 3
+down
+right 2
+expect row LAPS = 5
+down
+left 3                          # 7 -> 4 AI cars
+expect row OPPONENTS = 4
+down
+right 4                         # track default, dawn, morning, noon, afternoon
+expect row TIME OF DAY = AFTERNOON
+down
+right 4                         # track default, clear, cloudy, overcast, rain
+expect row WEATHER = RAIN
+down
+expect focus START RACE
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP3.scrm
+expect arg --player-car 2
+expect arg --player
+expect arg --laps 5
+expect arg --opponents 4
+expect arg --time-of-day 16
+expect arg --weather rain
+expect arg --camera chase
+expect arg --music original
+expect no-arg --no-hd
+expect no-arg --time-trial
+launch
