@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '17'), (generation.CPU_RECIPE_PATH, '18')):
+        for path, version in ((generation.RECIPE_PATH, '18'), (generation.CPU_RECIPE_PATH, '19')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,17 +351,37 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The bonnet revisions (v16 / CPU v17) differ from the current ones only by the source hashes of the tools that
-        # recognise the track's see-through objects, stands and tunnel pieces by rules on their shape, texels and placement
-        # instead of tables of their names (tools/props3d.py, tools/crowd3d.py), of the physics decoder, which labels its
-        # per-difficulty rows by the difficulty file's letter or their position (tools/physics_decode.py), and of
-        # tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
-        rules = {'crowd3d.py', 'physics_decode.py', 'props3d.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v16.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v17.json')):
-            with self.subTest(bonnet_revision=name):
+        # The props-rules revisions (v17 / CPU v18) differ from the current ones only by the source hashes of the tools that
+        # recognise the plants (their kind, snow and forest-strip style), the original lamp posts and the stands by rules
+        # on their shape, texels and placement instead of tables or parts of their names (tools/vegetation3d.py,
+        # tools/trees.py, tools/street_lamps.py, tools/crowd3d.py, tools/export_track.py), and of tools/s1_generate.py
+        # (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
+        plants = {'crowd3d.py', 'export_track.py', 's1_generate.py', 'street_lamps.py', 'trees.py', 'vegetation3d.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v17.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v18.json')):
+            with self.subTest(props_rules_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
                 new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, plants)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in plants:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The bonnet revisions (v16 / CPU v17) differ from the props-rules ones only by the source hashes of the tools
+        # that recognise the track's see-through objects, stands and tunnel pieces by rules on their shape, texels and
+        # placement instead of tables of their names (tools/props3d.py, tools/crowd3d.py), of the physics decoder, which
+        # labels its per-difficulty rows by the difficulty file's letter or their position (tools/physics_decode.py), and
+        # of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer selectable.
+        rules = {'crowd3d.py', 'physics_decode.py', 'props3d.py', 's1_generate.py'}
+        for ruled, name in (('s1_map1_realesrgan_v17.json', 's1_map1_realesrgan_v16.json'),
+                            ('s1_map1_cpu_v18.json', 's1_map1_cpu_v17.json')):
+            with self.subTest(bonnet_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/ruled).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, rules)

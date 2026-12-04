@@ -20,13 +20,15 @@ records of 96 bytes: the 80 bytes of tools/props3d.py write_lights plus kind, co
    (kerbed walkways beside the road). Stations above the threshold, closed over gaps and
    opened against short runs, are the city; up to OUTSKIRTS metres around them the outskirts.
    The start / finish (point 0 of the closed lines, the end of a finish leg) and the stands
-   (crowd strips and terraces) get floodlights.
+   (crowd strips and terraces with their roofs, walls and fences, original_objects) get
+   floodlights.
 3. Placement. Every SPACING metres per side (staggered), the post stands on the real surface
    beside the road (pavement or verge, within the height of the road), CLEARANCE beyond the
    edge; the spot slides along and outwards until the post, arm and head are clear of every
    existing triangle and nothing hangs over it. Where a facade rises at the edge and no post
-   fits (old town), a wall lantern hangs on the facade instead. Original lamp posts (on MAP3)
-   keep their stretch: none is added within DUP_REACH of one.
+   fits (old town), a wall lantern hangs on the facade instead. Original lamp posts (crossed
+   cards that props3d builds as lamp posts) keep their stretch: none is added within DUP_REACH
+   of one.
 4. Styles: modern city (tall octagonal post, single or double curved arm, sodium or LED head),
    old town (cast-iron post with a lantern, wall lanterns on brackets), highway / outskirts
    (tall post with a long arm, slim head), floodlight masts (lattice-like mast, frame of four
@@ -855,8 +857,13 @@ CITY_SCORE = 120.0      # weighted building wall area (m2) within +-20 m along, 
 CITY_FACADE = 60.0      # ... of which at least this much facade with windows
 CITY_GAP = 90.0         # gaps shorter than this between city stretches are city too
 CITY_MIN = 70.0         # shorter city stretches are dropped (a lone building is no street)
-STAND_STEMS = ("trb", "trib", "trbu")
-LAMP_STEMS = ("lam",)   # original lamp posts (MAP3): their stretch keeps them alone
+# Stands (original_objects; this project's design values): crowd placements of one rotation whose
+# plan boxes come this close make one stand; the placements of that rotation lying, in plan, within
+# STAND_REACH of its crowd are its roof, end walls and fences; parts at least STAND_LONG long and
+# STAND_HIGH high count.
+STAND_TOUCH = 0.5       # m
+STAND_REACH = 6.0       # m
+STAND_LONG, STAND_HIGH = 20.0, 1.0
 
 LIGHT_SPECS = {         # kind -> (cone: outer half angle deg, range / throw, min range m, max range m, gain)
     KIND_STREET: (62.0, 2.6, 16.0, 40.0, 1.0),
@@ -901,13 +908,6 @@ def model(name, lod, colour, arm=None):
         else:
             raise KeyError(name)
     return _models[key]
-
-
-def _stem(name):
-    s = name.lower()
-    if s.startswith("a"):
-        s = s[1:]
-    return s.lstrip("0123456789")
 
 
 def _runs(flags):
@@ -994,6 +994,93 @@ def zones(ref, S, style):
     return z
 
 
+def original_objects(objects, inst, mats):
+    """(original lamp posts [centre], stand parts [(lo, hi, vertices)]), metres, in placement
+    order, recognised by their shape and texels. A lamp post is an object props3d builds as one
+    (crossed cards, not green) that vegetation3d does not take as a plant. A stand is the
+    placements carrying a crowd (crowd3d.carries_crowd) of one rotation whose plan boxes touch
+    (STAND_TOUCH); its parts are every scenery placement of that rotation lying, in plan, within
+    STAND_REACH of them (the crowd, roof, end walls, fences), plan boxes taken in the frame of the
+    rotation; parts at least STAND_LONG long and STAND_HIGH high count."""
+    import crowd3d
+    import props3d
+    import scrtrack
+    import vegetation3d
+    old_lamps, stands = [], []
+    kinds = {}
+
+    def kind_of(o):
+        if o not in kinds:
+            blocks = objects[o].lods[0]
+            if vegetation3d.classify(blocks, mats) is None and props3d.classify(blocks, mats) == "lamp":
+                kinds[o] = "lamp"
+            elif crowd3d.carries_crowd(blocks, mats, props3d.crowd_strip):
+                kinds[o] = "crowd"
+            else:
+                kinds[o] = None
+        return kinds[o]
+
+    placed = [(n, i) for n, i in enumerate(inst) if i.obj < len(objects) and objects[i.obj].lods[0]]
+    world, plan = {}, {}
+
+    def boxes(n, i):
+        if n not in world:
+            V = []
+            for m in objects[i.obj].lods[0]:
+                bp = m.position
+                V += [scrtrack.transform((v[0] + bp[0], v[1] + bp[1], v[2] + bp[2]), i) for v in m.vertices]
+            V = np.array(V, float) / 256.0
+            a = scrtrack.ANGLE_SIGN * i.angle * 2.0 * math.pi / scrtrack.ANGLE_UNITS
+            c, s = math.cos(a), math.sin(a)
+            x, z = V[:, 0] * c - V[:, 2] * s, V[:, 0] * s + V[:, 2] * c  # into the rotation's frame
+            world[n] = V
+            plan[n] = (np.array([x.min(), z.min()]), np.array([x.max(), z.max()]))
+        return world[n], plan[n]
+
+    # stands: crowd placements (scenery) of one rotation whose plan boxes touch
+    crowd = [(n, i) for n, i in placed if i.raw[1] == 0 and kind_of(i.obj) == "crowd"]
+    stand = {n: n for n, _ in crowd}
+
+    def root(n):
+        while stand[n] != n:
+            n = stand[n]
+        return n
+
+    for a, (na, ia) in enumerate(crowd):
+        la, ha = boxes(na, ia)[1]
+        for nb, ib in crowd[a + 1:]:
+            lb, hb = boxes(nb, ib)[1]
+            if ia.angle == ib.angle and np.all(lb <= ha + STAND_TOUCH) and np.all(hb >= la - STAND_TOUCH):
+                stand[root(na)] = root(nb)
+    reach = {}
+    for n, i in crowd:
+        lo, hi = boxes(n, i)[1]
+        r = root(n)
+        reach[r] = (np.minimum(reach[r][0], lo), np.maximum(reach[r][1], hi), i.angle) if r in reach else \
+            (lo, hi, i.angle)
+    for n, i in placed:
+        if kind_of(i.obj) == "lamp":
+            V = boxes(n, i)[0]
+            old_lamps.append((V.min(0) + V.max(0)) / 2)
+            continue
+        if i.raw[1] != 0:
+            continue
+        part = False
+        for lo, hi, angle in reach.values():
+            if i.angle == angle:
+                plo, phi = boxes(n, i)[1]
+                if np.all(plo >= lo - STAND_REACH) and np.all(phi <= hi + STAND_REACH):
+                    part = True
+                    break
+        if not part:
+            continue
+        V = world[n]
+        lo, hi = V.min(0), V.max(0)
+        if max(hi[0] - lo[0], hi[2] - lo[2]) >= STAND_LONG and hi[1] - lo[1] >= STAND_HIGH:
+            stands.append((lo, hi, V))
+    return old_lamps, stands
+
+
 class Placed:
     def __init__(self, name, lod, colour, pos, x_axis, kind, group, zone, s, side, aim=None, arm=None):
         self.name, self.lod, self.colour, self.arm = name, lod, colour, arm
@@ -1005,7 +1092,7 @@ class Placed:
 class Planner:
     """Lamp placement on one track: geometry, racing lines, existing lamp posts and stands."""
 
-    def __init__(self, geo, lines, track, objects=None, inst=None, log=print):
+    def __init__(self, geo, lines, track, objects=None, inst=None, log=print, mats=None):
         from scipy.spatial import cKDTree
         self.geo, self.track, self.log = geo, (track or "").upper(), log
         self.style = STYLES.get(self.track, DEFAULT_STYLE)
@@ -1019,30 +1106,13 @@ class Planner:
         self.no_up = (geo.ny > 0.6) & ~geo.plant & ~geo.see   # ground and kerb tops: skipped by the post test
         self.wall_mask = self.solid & ~geo.plant & ~geo.see & ~geo.crowd & (geo.ny < 0.3) & (geo.pat == 5)
         self.old_lamps, self.stands = [], []
-        if objects is not None and inst is not None:
-            self._objects(objects, inst)
+        if objects is not None and inst is not None and mats is not None:
+            self._objects(objects, inst, mats)
         self.stats = {"sections": [], "rejected": {}}
 
     # -- existing objects -----------------------------------------------------------------
-    def _objects(self, objects, inst):
-        import scrtrack
-        for i in inst:
-            if i.obj >= len(objects) or not objects[i.obj].lods[0]:
-                continue
-            blocks = objects[i.obj].lods[0]
-            stems = {_stem(b.name) for b in blocks}
-            if not (stems & set(LAMP_STEMS) or stems & set(STAND_STEMS)):
-                continue
-            V = []
-            for m in blocks:
-                bp = m.position
-                V += [scrtrack.transform((v[0] + bp[0], v[1] + bp[1], v[2] + bp[2]), i) for v in m.vertices]
-            V = np.array(V, float) / 256.0
-            lo, hi = V.min(0), V.max(0)
-            if stems & set(LAMP_STEMS):
-                self.old_lamps.append((lo + hi) / 2)
-            elif max(hi[0] - lo[0], hi[2] - lo[2]) >= 20.0 and hi[1] - lo[1] >= 1.0:
-                self.stands.append((lo, hi, V))
+    def _objects(self, objects, inst, mats):
+        self.old_lamps, self.stands = original_objects(objects, inst, mats)
 
     # -- tests ----------------------------------------------------------------------------
     def _reject(self, why):
@@ -1524,9 +1594,9 @@ def geo_from_lists(out_v, out_i, extra_i=()):
                     (col[v0] >> np.uint64(24)).astype(np.uint32))
 
 
-def lamp_set(geo, lines, track, objects=None, inst=None, log=print):
+def lamp_set(geo, lines, track, objects=None, inst=None, log=print, mats=None):
     """Plans and builds the lamps of a track: (planner, [(placement, world mesh, lights)])."""
-    pl = Planner(geo, lines, track, objects, inst, log)
+    pl = Planner(geo, lines, track, objects, inst, log, mats)
     out = []
     for p in pl.plan():
         mesh, ls = build_placed(p)
@@ -1590,7 +1660,7 @@ def add_street_lamps(objects, inst, mats, out_v, out_i, lines, track, lights_pat
             write_lights(lights_path, list(fixture_lights))
         return "no racing lines" if not lines else "no track"
     geo.cls = material_classes(geo, _atlas_from_mats(mats), (track or "").upper())
-    pl, built = lamp_set(geo, lines, track, objects, inst, log)
+    pl, built = lamp_set(geo, lines, track, objects, inst, log, mats)
     for _, mesh, _ in built:
         emit(mesh, out_v, out_i)
     lights = [l for _, _, ls in built for l in ls]

@@ -1114,11 +1114,9 @@ def main():
             blocks = objects[o].lods[0]
             if not blocks:
                 continue
-            kinds = set(vegetation3d.classify(b.name) for b in blocks)
-            faces = [f for b in blocks for f in b.faces]
-            if len(kinds) == 1 and None not in kinds and \
-                    all(mats.lookup(f.material, f.colour)[0] == PATTERN_ATLAS_ALPHA for f in faces):
-                polys = vegetation3d.build(blocks, mats, kinds.pop(), seed=o)
+            kind = vegetation3d.classify(blocks, mats)  # a plant, by its shape and texels
+            if kind:
+                polys = vegetation3d.build(blocks, mats, kind, seed=o)
                 if polys:
                     plants[o] = (polys, True)
                     veg_objs.add(o)

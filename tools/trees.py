@@ -1,13 +1,13 @@
 r"""Realistic procedural trees for the original plant sprites (feat/vegetation).
 
-Every plant object of a track (the same objects tools/vegetation3d.py rebuilds: classified by
-block name, all faces alpha-tested) is measured on its sprite, and K variant trees are grown
-for it, each one a prototype with two levels of detail:
+Every plant object of a track (the same objects tools/vegetation3d.py rebuilds: recognised by
+their shape and texels, vegetation3d.classify) is measured on its sprite, and K variant trees
+are grown for it, each one a prototype with two levels of detail:
 
 - measurement (Sprite): the sprite's front plane rasterised in object space (vectorised
-  version of vegetation3d.sprite_canvas): crown half-widths per height (left and right of the
-  axis), trunk centre line and width, crown base, colours (blurred foliage colour field, bark
-  colour), all in metres;
+  version of vegetation3d.sprite_canvas, vegetation3d.canvas): crown half-widths per height
+  (left and right of the axis), trunk centre line and width, crown base, colours (blurred
+  foliage colour field, bark colour), all in metres;
 - broadleaf trees and bushes: space colonisation (Runions et al. 2007) inside the crown
   envelope revolved from the sprite profile (lumpy, shell-biased attraction points), pipe-model
   radii scaled to the sprite's trunk width, Laplacian-smoothed limbs;
@@ -58,102 +58,22 @@ BARK_GAIN = 1.15
 NEEDLE_GAIN = 1.08
 NEEDLE_HUE = np.array([0.9, 1.0, 1.12])
 
-NOT_PLANTS = v3d.NOT_PLANTS
-
 
 def classify(blocks, mats):
-    """Plant kind of an object (tree, pine, palm, bush, strip) or None; same rule as the
-    exporter's classic path (vegetation3d) minus the lettering above."""
-    names = set(b.name.lower() for b in blocks)
-    if names & NOT_PLANTS:
-        return None
-    kinds = set(v3d.classify(b.name) for b in blocks)
-    if len(kinds) != 1 or None in kinds:
-        return None
-    if not all(mats.lookup(f.material, f.colour)[0] == 6 for b in blocks for f in b.faces):
-        return None
-    return kinds.pop()
+    """Plant kind of an object (tree, pine, palm, bush, strip) or None: the exporter's classic
+    path's rule (vegetation3d.classify, from the object's shape and texels)."""
+    return v3d.classify(blocks, mats)
 
 
-def is_snowy(blocks):
-    return any(b.name.lower().lstrip("a").lstrip("0123456789").startswith("n") for b in blocks)
+def is_snowy(sprite):
+    """Snow on the sprite (vegetation3d.snowy: many of its lighter texels are nearly colourless)."""
+    return v3d.snowy(sprite.cv)
 
 
 # ---------------------------------------------------------------------------------------
 # Sprite measurement
 
-def sprite_canvas(blocks, mats, res=8.0):
-    """Vectorised vegetation3d.sprite_canvas: front plane of the sprite rasterised in object
-    space (res units per pixel): rgba, original uv and texture index per pixel."""
-    faces = [(b, f) for b in blocks for f in b.faces]
-    if not faces:
-        return None
-    n = np.array(faces[0][1].normal, float)
-    n /= np.linalg.norm(n) or 1.0
-    h = np.cross([0.0, 1.0, 0.0], n)
-    if np.linalg.norm(h) < 1e-6:
-        return None
-    h /= np.linalg.norm(h)
-    front = []
-    for b, f in faces:
-        fn = np.array(f.normal, float)
-        if np.dot(fn, n) / (np.linalg.norm(fn) or 1.0) > 0.99:
-            P = [np.array(b.vertices[i], float) + np.array(b.position, float) for i in f.indices]
-            UV = [tuple(b.uvs[i][:2]) for i in f.indices]
-            front.append((P, UV, mats.lookup(f.material, f.colour)))
-    if not front:
-        return None
-    S = [float(np.dot(p, h)) for P, _, _ in front for p in P]
-    Y = [p[1] for P, _, _ in front for p in P]
-    s0, s1, y0, y1 = min(S), max(S), min(Y), max(Y)
-    W, H = int((s1 - s0) / res) + 1, int((y1 - y0) / res) + 1
-    rgba = np.zeros((H, W, 4), np.uint8)
-    uvs = np.full((H, W, 2), -1.0, np.float32)
-    tex = np.full((H, W), -1, np.int32)
-    textures = []
-    pal = np.array(mats.pal, np.uint8).reshape(-1, 3)
-    mlb = np.frombuffer(mats.mlb, np.uint8)
-    jj, ii = np.meshgrid(np.arange(W), np.arange(H))
-    px, py = s0 + (jj + 0.5) * res, y0 + (ii + 0.5) * res
-    for P, UV, mat in front:
-        ti = len(textures)
-        textures.append(v3d.Texture(mats, mat))
-        tx = textures[ti]
-        q = [(float(np.dot(p, h)), p[1]) for p in P]
-        for t in range(1, len(q) - 1):
-            a, b, c = q[0], q[t], q[t + 1]
-            ua, ub, uc = np.array(UV[0], float), np.array(UV[t], float), np.array(UV[t + 1], float)
-            det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
-            if abs(det) < 1e-9:
-                continue
-            j0 = max(int((min(a[0], b[0], c[0]) - s0) / res), 0)
-            j1 = min(int((max(a[0], b[0], c[0]) - s0) / res) + 1, W)
-            i0 = max(int((min(a[1], b[1], c[1]) - y0) / res), 0)
-            i1 = min(int((max(a[1], b[1], c[1]) - y0) / res) + 1, H)
-            X, Yp = px[i0:i1, j0:j1], py[i0:i1, j0:j1]
-            l1 = ((X - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (Yp - a[1])) / det
-            l2 = ((b[0] - a[0]) * (Yp - a[1]) - (X - a[0]) * (b[1] - a[1])) / det
-            inside = (l1 >= -1e-6) & (l2 >= -1e-6) & (l1 + l2 <= 1 + 1e-6)
-            if not inside.any():
-                continue
-            u = ua[0] + (ub[0] - ua[0]) * l1 + (uc[0] - ua[0]) * l2
-            v = ua[1] + (ub[1] - ua[1]) * l1 + (uc[1] - ua[1]) * l2
-            ui = np.clip((u * tx.w / 256.0).astype(int), 0, tx.w - 1)
-            vi = np.clip((v * tx.h / 256.0).astype(int), 0, tx.h - 1)
-            addr = tx.base + vi * 256 + ui
-            k = np.where(addr < len(mlb), mlb[np.minimum(addr, len(mlb) - 1)], 0)
-            sub_rgba = rgba[i0:i1, j0:j1]
-            opaque_new = k != 0
-            # keep an opaque texel of an overlapping quad
-            write = inside & (opaque_new | (sub_rgba[..., 3] == 0))
-            col = np.zeros(k.shape + (4,), np.uint8)
-            col[..., :3] = pal[k]
-            col[..., 3] = np.where(opaque_new, 255, 0)
-            sub_rgba[write] = col[write]
-            uvs[i0:i1, j0:j1][write] = np.stack([u, v], -1)[write]
-            tex[i0:i1, j0:j1][write] = ti
-    return {"rgba": rgba, "uv": uvs, "tex": tex, "textures": textures, "h": h, "s0": s0, "y0": y0,
-            "res": res, "W": W, "H": H}
+sprite_canvas = v3d.canvas  # front plane of the sprite rasterised in object space (vectorised)
 
 
 class Sprite:
@@ -1094,32 +1014,34 @@ def build_palm(sprite, seed, base_s=None, depth=0.0, height=None, crown_r=None, 
 # ---------------------------------------------------------------------------------------
 # Forest strips
 
-def strip_style(sprite, blocks):
-    names = " ".join(b.name.lower() for b in blocks)
-    if "jung" in names:
-        return "jungle"
+# Peaks of a strip's skyline (median drop within 1.5 m of a top): a cone drops ~3 m, a round crown
+# of 4 m radius ~0.3 m; palm crowns (fronds arching from the top of a bare trunk) lie between.
+CONIFER_PEAKS = 1.4  # m: sharper peaks are a row of conifers
+PALM_PEAKS = 1.0     # m: sharper peaks (up to CONIFER_PEAKS) are a jungle row with palms
+
+
+def strip_style(sprite):
     tops, _ = sprite.skyline()
     valid = tops > 0
     if valid.sum() < 8:
         return "broadleaf"
     t = ndimage.uniform_filter1d(np.where(valid, tops, tops[valid].min()), 3)
-    # Conifer rows: sharp peaks (a cone drops ~3 m within 1.5 m of its top; a round crown of 4 m
-    # radius drops 0.3 m).
     k = max(1, int(1.5 / sprite.res_m))
     drops = []
     w = max(1, int(1.0 / sprite.res_m))
     for j in range(k, len(t) - k):
         if valid[j] and t[j] >= t[max(j - w, 0):j + w + 1].max():
             drops.append(t[j] - 0.5 * (t[j - k] + t[j + k]))
-    return "conifer" if drops and np.median(drops) > 1.4 else "broadleaf"
+    peak = np.median(drops) if drops else 0.0
+    return "conifer" if peak > CONIFER_PEAKS else "jungle" if peak > PALM_PEAKS else "broadleaf"
 
 
-def build_strip(sprite, blocks, seed, snowy=False, detail=0.45):
+def build_strip(sprite, seed, snowy=False, detail=0.45):
     """A row of varied trees along the strip's skyline, in two staggered rows, plus undergrowth.
     Returns [lod0, lod1] meshes."""
     rng = random.Random(seed)
     sp = sprite
-    style = strip_style(sp, blocks)
+    style = strip_style(sp)
     tops, bots = sp.skyline()
     W = sp.W
     lods = [Mesh(), Mesh()]
@@ -1193,13 +1115,13 @@ def build_strip(sprite, blocks, seed, snowy=False, detail=0.45):
 def build_species(blocks, mats, kind, seed, sprite=None):
     """[lod0 Mesh, lod1 Mesh] for one variant of a plant object."""
     sp = sprite or Sprite(blocks, mats)
-    snowy = is_snowy(blocks)
+    snowy = is_snowy(sp)
     if kind == "pine":
         return build_conifer(sp, seed, snowy=snowy)
     if kind == "palm":
         return build_palm(sp, seed)
     if kind == "strip":
-        return build_strip(sp, blocks, seed, snowy=snowy)
+        return build_strip(sp, seed, snowy=snowy)
     if kind == "bush":
         meshes, _ = build_broadleaf(sp, seed, kind="bush")
         return meshes

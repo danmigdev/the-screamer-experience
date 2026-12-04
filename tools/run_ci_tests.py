@@ -15,7 +15,7 @@ MODULES = [
     'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_surfaces',
     'test_terrain_contract', 'test_flipbook', 'test_animation_integration', 'test_s1_drive_data', 'test_s1_frontend',
     'test_s1_front_flow', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
-    'test_s1_replay', 'test_s1_attack', 'test_props_rules',
+    'test_s1_replay', 'test_s1_attack', 'test_props_rules', 'test_plants_rules',
     'content.test_content',  # the contributed-content tools (tools/content/): glTF, the CC0 samples, packs
 ]
 

@@ -1,7 +1,8 @@
 """3D vegetation built from the original sprites (trees, palms, pines, bushes, forest strips).
 
-The original draws plants as crossed textured quads (the "sprites"). Every generated part is
-textured with the sprite's own texels (and so with the HD pack too):
+The original draws plants as crossed textured quads (the "sprites"). classify() recognises them
+by their shape and texels (below). Every generated part is textured with the sprite's own texels
+(and so with the HD pack too):
 
 - sprite_canvas(): one plane of the sprite's quads rasterised in object space: per pixel the
   colour, coverage and the original uv, so any point of the silhouette maps back to the
@@ -25,25 +26,255 @@ import numpy as np
 UNITS = 256.0
 SHADE_FLAG = 1 << 14  # pattern bit: multiply the texture by the vertex colour (baked shading)
 
-# Block-name stems (after the 'a', 'a1', 'n' ... prefixes) of the original sprite plants.
-KIND_BY_STEM = {
-    "tree": "tree", "albe": "tree", "pinop": "pine", "pinom": "pine", "pinog": "pine",
-    "palm": "palm", "cesp": "bush", "for": "strip", "jung": "strip", "sherw": "strip",
-}
+# ---------------------------------------------------------------------------------------------
+# Plants recognised by their shape and texels
+#
+# A plant is one block whose faces are all see-through, drawn on one or two upright planes, whose
+# coloured texels are mostly green (snow and shadow are grey). Two planes that cross are a plant
+# drawn as crossed cards; one plane is a forest strip when it is a row of crowns standing on the
+# ground. The kind comes from the silhouette of the front card (canvas()): a bush is wider than
+# tall without a bare trunk, a pine narrows to a point, a palm carries its crown on a tall bare
+# trunk or has a crown of thin fronds, anything else is a tree. The thresholds are this project's
+# design values (the rules' measures), not values of the game's files.
+
+ALPHA_PATTERN = 6          # see-through (alpha-tested) atlas faces
+FOLIAGE_CHROMA = 16        # a texel is coloured when its channels are at least this many levels apart
+FOLIAGE_COLOURED = 0.1     # a plant has at least this share of coloured opaque texels ...
+FOLIAGE_GREEN = 0.45       # ... and green is the strongest channel in at least this share of them
+CROWN_FILL = 0.6           # crossed cards: the widest rows are covered at least this much between their
+                           # outer edges (a cactus's arms leave them mostly see-through)
+STRIP_HEIGHT = 8.0         # m: a forest strip is at least this tall,
+STRIP_WIDE = 1.1           # at least this many times as wide as tall,
+STRIP_GROUND = 0.6         # its lowest tenth covered at least this much (foliage down to the ground)
+STRIP_SKYLINE = 0.9        # and its row at 90 % of the height covered for at most this share of its
+                           # widest row (the gaps between crowns, not the straight top of a picture)
+CONE_TOP = 0.25            # a pine: at 90 % of its height at most this share of its widest row, which
+                           # is in its lower half
+PALM_CROWN = 0.5           # a palm: its crown starts above this share of its height (a tall bare trunk)
+PALM_FRONDS = 0.2          # or this share of the opaque pixels of its upper half lies on the outline
+                           # (a crown of thin fronds)
+SNOW_SHARE = 0.2           # snowy: this share of the opaque texels lighter than most (above the 60th
+                           # percentile) and nearly colourless (saturation below 0.15)
 
 
-# Objects named like plants that are cut-out lettering (a word on MAP2, a vertical sign on MAP6).
-# They stay sprites (or go to the props builder).
-NOT_PLANTS = {"a17albe", "asherw"}
+def _planes(blocks):
+    """The planes of the object's faces: [(unit normal, offset, [face corner arrays])], the
+    normal's largest component positive; faces whose normals agree within 0.999 and whose offsets
+    within 3 units share a plane."""
+    groups = []
+    for b in blocks:
+        bp = np.array(b.position, float)
+        for f in b.faces:
+            P = np.array([np.array(b.vertices[i], float) + bp for i in f.indices])
+            n = np.array(f.normal, float)
+            ln = np.linalg.norm(n)
+            if ln < 1e-6:
+                n = np.cross(P[1] - P[0], P[2] - P[0])
+                ln = np.linalg.norm(n) or 1.0
+            n = n / ln
+            if n[int(np.argmax(np.abs(n)))] < 0:
+                n = -n
+            d = float(np.dot(n, P.mean(axis=0)))
+            for g in groups:
+                if abs(np.dot(g[0], n)) > 0.999 and abs(g[1] - d) < 3.0:
+                    g[2].append(P)
+                    break
+            else:
+                groups.append([n, d, [P]])
+    return groups
 
 
-def classify(name):
-    if name.lower() in NOT_PLANTS:
+def _crossing(planes):
+    """Two upright planes that cross within each other's horizontal extent."""
+    (na, da, Pa), (nb, db, Pb) = planes
+    M = np.array([[na[0], na[2]], [nb[0], nb[2]]])
+    if abs(np.linalg.det(M)) <= 1e-6:
+        return False  # parallel
+    x, z = np.linalg.solve(M, [da, db])
+    for n, P in ((na, Pa), (nb, Pb)):
+        u = np.array([-n[2], 0.0, n[0]])
+        s = np.concatenate([p @ u for p in P])
+        if not s.min() - 1.0 <= float(np.dot([x, 0.0, z], u)) <= s.max() + 1.0:
+            return False
+    return True
+
+
+def _foliage(cv):
+    """The opaque texels are a plant's: enough of them coloured, and green the strongest channel
+    in most of the coloured ones."""
+    A = cv["rgba"][..., 3] > 0
+    rgb = cv["rgba"][..., :3][A].astype(np.int32)
+    if not len(rgb):
+        return False
+    coloured = rgb.max(axis=1) - rgb.min(axis=1) >= FOLIAGE_CHROMA
+    if coloured.mean() < FOLIAGE_COLOURED:
+        return False
+    c = rgb[coloured]
+    return float(((c[:, 1] >= c[:, 0]) & (c[:, 1] >= c[:, 2])).mean()) >= FOLIAGE_GREEN
+
+
+def _outline(A):
+    """Opaque pixels with a see-through 4-neighbour (outside the canvas counts as opaque)."""
+    P = np.pad(A, 1, constant_values=True)
+    inner = P[:-2, 1:-1] & P[2:, 1:-1] & P[1:-1, :-2] & P[1:-1, 2:]
+    return A & ~inner
+
+
+def silhouette(cv):
+    """Measures of the canvas's silhouette (rows grow upwards), from each row's span (its outer
+    edges) and covered pixels: w and h, its width and height (m); crown_fill, the covered share of
+    the spans of the rows at least 70 % as wide as the widest; base, the median span of the lowest
+    tenth over the widest; ground, the covered share of the lowest tenth of the bounding box; top
+    and skyline, the span and the covered pixels of the row at 90 % of the height over the widest
+    span; widest, the height of the widest row; crown, where analyse() starts the crown; fronds,
+    the share of the upper half's opaque pixels on the outline. Heights are shares of h. None for
+    fewer than 4 rows."""
+    A = cv["rgba"][..., 3] > 0
+    rows = [np.nonzero(A[i])[0] for i in range(cv["H"])]
+    filled = [i for i, J in enumerate(rows) if len(J)]
+    if len(filled) < 4:
         return None
-    stem = name.lower().lstrip("a").lstrip("0123456789")
-    if stem.startswith("n") and stem[1:] in KIND_BY_STEM:  # snowy versions (neve)
-        stem = stem[1:]
-    return KIND_BY_STEM.get(stem)
+    bottom, top = filled[0], filled[-1]
+    hgt = top - bottom + 1
+    span = np.array([(J[-1] - J[0] + 1) if len(J) else 0 for J in rows], float)
+    cov = np.array([len(J) for J in rows], float)
+    widest = span.max()
+    j0 = min(int(rows[i][0]) for i in filled)
+    j1 = max(int(rows[i][-1]) for i in filled)
+    box = A[bottom:top + 1, j0:j1 + 1]
+    wide = span >= 0.7 * widest
+    upper = np.zeros_like(A)
+    upper[bottom + hgt // 2:top + 1] = True
+    an = analyse(cv)
+    row90 = bottom + int(0.9 * (hgt - 1))
+    return {"w": (j1 - j0 + 1) * cv["res"] / UNITS, "h": hgt * cv["res"] / UNITS,
+            "crown_fill": float(cov[wide].sum() / span[wide].sum()),
+            "base": float(np.median(span[bottom:bottom + max(2, (top - bottom) // 10)]) / widest),
+            "ground": float(box[:max(1, hgt // 10)].mean()),
+            "top": float(span[row90] / widest), "skyline": float(cov[row90] / widest),
+            "widest": float((int(np.argmax(span)) - bottom) / hgt),
+            "crown": float((an["crown_start"] - an["bottom"]) / hgt) if an else 0.0,
+            "fronds": float((_outline(A) & upper).sum() / max((A & upper).sum(), 1))}
+
+
+def classify(blocks, mats):
+    """Plant kind of an object (tree, pine, palm, bush, strip) from its shape and texels, or None
+    (see the rules above). Each builder still checks the sprite and returns None when it does not
+    fit."""
+    if len(blocks) != 1 or not blocks[0].faces:
+        return None
+    if not all(mats.lookup(f.material, f.colour)[0] == ALPHA_PATTERN for f in blocks[0].faces):
+        return None
+    planes = _planes(blocks)
+    if not 1 <= len(planes) <= 2 or any(abs(n[1]) >= 0.3 for n, _, _ in planes):
+        return None
+    if len(planes) == 2 and not _crossing(planes):
+        return None
+    cv = canvas(blocks, mats)
+    if cv is None or not _foliage(cv):
+        return None
+    s = silhouette(cv)
+    if s is None:
+        return None
+    if len(planes) == 1:
+        if s["h"] >= STRIP_HEIGHT and s["w"] >= STRIP_WIDE * s["h"] and s["ground"] >= STRIP_GROUND and \
+                s["skyline"] <= STRIP_SKYLINE:
+            return "strip"
+        return None
+    if s["crown_fill"] < CROWN_FILL:
+        return None
+    if s["w"] > s["h"] and s["base"] >= 1.0 / 3.0:
+        return "bush"
+    if s["top"] <= CONE_TOP and s["widest"] <= 0.5:
+        return "pine"
+    if s["crown"] >= PALM_CROWN or s["fronds"] >= PALM_FRONDS:
+        return "palm"
+    return "tree"
+
+
+def snowy(cv):
+    """Snow on the plant: many of its lighter texels are nearly colourless."""
+    A = cv["rgba"][..., 3] > 0
+    rgb = cv["rgba"][..., :3][A].astype(np.float64)
+    if not len(rgb):
+        return False
+    mx, mn = rgb.max(axis=1), rgb.min(axis=1)
+    sat = (mx - mn) / np.maximum(mx, 1.0)
+    return float(((mx > np.percentile(mx, 60)) & (sat < 0.15)).mean()) >= SNOW_SHARE
+
+
+def canvas(blocks, mats, res=8.0):
+    """Vectorised sprite_canvas: the front plane of the sprite rasterised in object space (res
+    units per pixel): rgba, original uv and texture index per pixel."""
+    faces = [(b, f) for b in blocks for f in b.faces]
+    if not faces:
+        return None
+    n = np.array(faces[0][1].normal, float)
+    n /= np.linalg.norm(n) or 1.0
+    h = np.cross([0.0, 1.0, 0.0], n)
+    if np.linalg.norm(h) < 1e-6:
+        return None
+    h /= np.linalg.norm(h)
+    front = []
+    for b, f in faces:
+        fn = np.array(f.normal, float)
+        if np.dot(fn, n) / (np.linalg.norm(fn) or 1.0) > 0.99:
+            P = [np.array(b.vertices[i], float) + np.array(b.position, float) for i in f.indices]
+            UV = [tuple(b.uvs[i][:2]) for i in f.indices]
+            front.append((P, UV, mats.lookup(f.material, f.colour)))
+    if not front:
+        return None
+    S = [float(np.dot(p, h)) for P, _, _ in front for p in P]
+    Y = [p[1] for P, _, _ in front for p in P]
+    s0, s1, y0, y1 = min(S), max(S), min(Y), max(Y)
+    W, H = int((s1 - s0) / res) + 1, int((y1 - y0) / res) + 1
+    rgba = np.zeros((H, W, 4), np.uint8)
+    uvs = np.full((H, W, 2), -1.0, np.float32)
+    tex = np.full((H, W), -1, np.int32)
+    textures = []
+    pal = np.array(mats.pal, np.uint8).reshape(-1, 3)
+    mlb = np.frombuffer(mats.mlb, np.uint8)
+    jj, ii = np.meshgrid(np.arange(W), np.arange(H))
+    px, py = s0 + (jj + 0.5) * res, y0 + (ii + 0.5) * res
+    for P, UV, mat in front:
+        ti = len(textures)
+        textures.append(Texture(mats, mat))
+        tx = textures[ti]
+        q = [(float(np.dot(p, h)), p[1]) for p in P]
+        for t in range(1, len(q) - 1):
+            a, b, c = q[0], q[t], q[t + 1]
+            ua, ub, uc = np.array(UV[0], float), np.array(UV[t], float), np.array(UV[t + 1], float)
+            det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            if abs(det) < 1e-9:
+                continue
+            j0 = max(int((min(a[0], b[0], c[0]) - s0) / res), 0)
+            j1 = min(int((max(a[0], b[0], c[0]) - s0) / res) + 1, W)
+            i0 = max(int((min(a[1], b[1], c[1]) - y0) / res), 0)
+            i1 = min(int((max(a[1], b[1], c[1]) - y0) / res) + 1, H)
+            X, Yp = px[i0:i1, j0:j1], py[i0:i1, j0:j1]
+            l1 = ((X - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (Yp - a[1])) / det
+            l2 = ((b[0] - a[0]) * (Yp - a[1]) - (X - a[0]) * (b[1] - a[1])) / det
+            inside = (l1 >= -1e-6) & (l2 >= -1e-6) & (l1 + l2 <= 1 + 1e-6)
+            if not inside.any():
+                continue
+            u = ua[0] + (ub[0] - ua[0]) * l1 + (uc[0] - ua[0]) * l2
+            v = ua[1] + (ub[1] - ua[1]) * l1 + (uc[1] - ua[1]) * l2
+            ui = np.clip((u * tx.w / 256.0).astype(int), 0, tx.w - 1)
+            vi = np.clip((v * tx.h / 256.0).astype(int), 0, tx.h - 1)
+            addr = tx.base + vi * 256 + ui
+            k = np.where(addr < len(mlb), mlb[np.minimum(addr, len(mlb) - 1)], 0)
+            sub_rgba = rgba[i0:i1, j0:j1]
+            opaque_new = k != 0
+            # keep an opaque texel of an overlapping quad
+            write = inside & (opaque_new | (sub_rgba[..., 3] == 0))
+            col = np.zeros(k.shape + (4,), np.uint8)
+            col[..., :3] = pal[k]
+            col[..., 3] = np.where(opaque_new, 255, 0)
+            sub_rgba[write] = col[write]
+            uvs[i0:i1, j0:j1][write] = np.stack([u, v], -1)[write]
+            tex[i0:i1, j0:j1][write] = ti
+    return {"rgba": rgba, "uv": uvs, "tex": tex, "textures": textures, "h": h, "s0": s0, "y0": y0,
+            "res": res, "W": W, "H": H}
 
 
 def _rgba(r, g, b, a=255):
