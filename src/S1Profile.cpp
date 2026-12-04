@@ -5,20 +5,34 @@
 #include "Json.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 namespace
 {
 constexpr const char* kFormat = "tse-s1-profile";
-constexpr int kVersion = 1; // fields added since (the options) are optional: older files keep the defaults
+// Written, not read: fields added since (the options) are optional, older files keep the defaults. The difficulty is
+// its file's letter (issue #84): the value an older build wrote is not converted, it reads as the default difficulty
+// and the rest of the file as before, so the version stays.
+constexpr int kVersion = 1;
 const char* const kDetail[3] = {"low", "mid", "hi"};
-const char* const kDifficulty[3] = {"rookie", "normal", "pro"};
 
 int Pick(const std::string& v, const char* const* names, int count, int fallback)
 {
     for (int i = 0; i < count; ++i)
         if (v == names[i]) return i;
     return fallback;
+}
+
+// The OPTIONS' difficulty (0..2) of its difficulty file's letter (s1difficulty::File), either case; -1 for anything else.
+int DifficultyOfLetter(const Json& v)
+{
+    const std::string& s = v.String(); // empty for a value that is not a string
+    if (s.size() != 1) return -1;
+    const char c = char(std::toupper(static_cast<unsigned char>(s[0])));
+    for (int d = 0; d < 3; ++d)
+        if (c == s1difficulty::File(d)) return d;
+    return -1;
 }
 } // namespace
 
@@ -36,7 +50,7 @@ std::string S1Profile::ToJson() const
     j.Set("version", kVersion);
     j.Set("attract_track", attractTrack);
     j.Set("detail", kDetail[std::clamp(detail, 0, 2)]);
-    j.Set("difficulty", kDifficulty[std::clamp(difficulty, 0, 2)]);
+    j.Set("difficulty", std::string(1, s1difficulty::File(difficulty)));
     j.Set("laps", kLaps[LapIndex()]);
     j.Set("speech", speech);
     j.Set("music", music);
@@ -81,8 +95,9 @@ bool S1Profile::ValidName(const std::string& n)
     return true;
 }
 
-bool S1Profile::FromJson(const std::string& text)
+bool S1Profile::FromJson(const std::string& text, bool* unknownDifficulty)
 {
+    if (unknownDifficulty) *unknownDifficulty = false;
     Json j;
     if (!Json::Parse(text, j) || !j.IsObject() || j["format"].String() != kFormat) return false;
     *this = S1Profile();
@@ -90,7 +105,10 @@ bool S1Profile::FromJson(const std::string& text)
     attractTrack = n >= 1 && n <= kTracks ? n : 1;
     const S1Profile defaults;
     detail = Pick(j["detail"].String(), kDetail, 3, defaults.detail);
-    difficulty = Pick(j["difficulty"].String(), kDifficulty, 3, defaults.difficulty);
+    // The difficulty: its file's letter. Anything else is not converted: the default (an increment 2 file has none).
+    const int d = DifficultyOfLetter(j["difficulty"]);
+    difficulty = d >= 0 ? d : defaults.difficulty;
+    if (d < 0 && j.Has("difficulty") && unknownDifficulty) *unknownDifficulty = true;
     laps = j["laps"].Int(defaults.laps);
     laps = kLaps[LapIndex()];
     speech = j["speech"].IsBool() ? j["speech"].Bool() : defaults.speech;
@@ -150,12 +168,17 @@ bool S1Profile::Load(const std::wstring& path)
     size_t n;
     while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
     std::fclose(f);
-    if (!FromJson(text))
+    bool unknownDifficulty = false;
+    if (!FromJson(text, &unknownDifficulty))
     {
         LogWarn("S1 profile %s: not a Screamer 1 profile, a fresh one is used", WideToUtf8(path).c_str());
         *this = S1Profile();
         return false;
     }
+    if (unknownDifficulty)
+        LogWarn("S1 profile %s: its difficulty is not a difficulty file's letter A, B or C (an older build's value?): the "
+                "default, file %c, is used; the rest of the profile is kept",
+                WideToUtf8(path).c_str(), s1difficulty::File(difficulty));
     return true;
 }
 

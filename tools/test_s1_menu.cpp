@@ -12,7 +12,8 @@
 // without LOADING; the race clocks, the record tables and BEST LAP (increment 5b, src/S1Records.*): TOTAL and LAP TIME from
 // the first crossing of the line, the laps at the line, the HUD stopped at the race's end, the lap to beat, the fresh
 // tables, the entry rules, the rows' text, the profile's tables (round trip, an increment 5a file unchanged, bad tables
-// left fresh). The expected values are the measurements of the original under DOSBox (plans docs/plans/
+// left fresh); the profile's difficulty as its file's letter, an unknown value read as the default with the rest of the
+// profile kept (issue #84). The expected values are the measurements of the original under DOSBox (plans docs/plans/
 // 20261203_203025_s1_front_inc3a_menu_scene.md, 20261203_215011_s1_front_inc3b_sounds_options.md,
 // 20261204_002509_s1_front_inc4a_name_track.md, 20261204_013717_s1_front_inc4b_car_loading_race.md,
 // 20261204_030633_s1_front_inc5a_lights_end_playagain.md, 20261204_043930_s1_front_inc5b_hud_records.md). Synthetic words and
@@ -28,6 +29,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -278,10 +281,12 @@ void Blink()
 
 void Profile()
 {
-    // The original's defaults (measured on a fresh copy): HI DETAIL, DIFF. NORMAL, LAP NUMBER 3, SPEECH ON, MUSIC ON.
+    // The original's defaults (measured on a fresh copy): HI DETAIL, the second difficulty (file B), LAP NUMBER 3, SPEECH
+    // ON, MUSIC ON.
     S1Profile p;
     Check(p.detail == 2 && p.difficulty == 1 && p.laps == 3 && p.speech && p.music, "the original's option defaults");
-    // ENTER steps each value on, round (measured): HI -> LOW -> MID -> HI, NORMAL -> PRO -> ROOKIE, 3 -> 5 -> 10 -> 25 -> 3.
+    // ENTER steps each value on, round (measured): HI -> LOW -> MID -> HI, the difficulties second -> third -> first (files
+    // B -> C -> A), 3 -> 5 -> 10 -> 25 -> 3.
     p.NextDetail();
     Check(p.detail == 0, "HI -> LOW");
     p.NextDetail();
@@ -289,9 +294,9 @@ void Profile()
     p.NextDetail();
     Check(p.detail == 2, "MID -> HI");
     p.NextDifficulty();
-    Check(p.difficulty == 2, "NORMAL -> PRO");
+    Check(p.difficulty == 2, "difficulty file B -> C");
     p.NextDifficulty();
-    Check(p.difficulty == 0, "PRO -> ROOKIE (AFTERBURNER locked)");
+    Check(p.difficulty == 0, "difficulty file C -> A (the unlockable one stays locked)");
     const int laps[] = {5, 10, 25, 3};
     for (int want : laps)
     {
@@ -326,7 +331,7 @@ void OptionEffects()
     Check(s1difficulty::File(0) == 'A' && s1difficulty::File(1) == 'B' && s1difficulty::File(2) == 'C',
           "the OPTIONS' three difficulties in order: files A, B, C (the race's --difficulty)");
     S1Profile p;
-    Check(s1detail::ViewDistance(p.detail) == 0.0f && p.difficulty == 1 && p.laps == 3, "the defaults change nothing (HI, NORMAL, 3 laps)");
+    Check(s1detail::ViewDistance(p.detail) == 0.0f && p.difficulty == 1 && p.laps == 3, "the defaults change nothing (HI, file B, 3 laps)");
 }
 
 // ---- Increment 4a: ENTER YOUR NAME, TRACK SELECTION ------------------------------------------------------------
@@ -495,10 +500,10 @@ void ProfileSelect()
     p.tracks = 5;
     S1Profile q;
     Check(q.FromJson(p.ToJson()) && q.name == "XYZ" && q.tracks == 5, "the name and the unlock level read back");
-    // A file written by increment 3b (no name, no unlock level) loads unchanged, with the fresh name and three tracks.
+    // A file with increment 3b's fields only (no name, no unlock level) loads unchanged, with the fresh name and three tracks.
     S1Profile old;
     Check(old.FromJson("{\n  \"format\": \"tse-s1-profile\",\n  \"version\": 1,\n  \"attract_track\": 4,\n  \"detail\": \"mid\",\n"
-                       "  \"difficulty\": \"pro\",\n  \"laps\": 10,\n  \"speech\": false,\n  \"music\": false\n}"),
+                       "  \"difficulty\": \"C\",\n  \"laps\": 10,\n  \"speech\": false,\n  \"music\": false\n}"),
           "an increment 3b file reads");
     Check(old.attractTrack == 4 && old.detail == 1 && old.difficulty == 2 && old.laps == 10 && !old.speech && !old.music,
           "its values unchanged");
@@ -642,10 +647,10 @@ void ProfileCar()
     p.track = 2;
     S1Profile q;
     Check(q.FromJson(p.ToJson()) && q.car == 7 && q.track == 2, "the last car and track read back");
-    // A file written by increment 4a (no car, no track) loads with its values unchanged and the fresh car and track.
+    // A file with increment 4a's fields only (no car, no track) loads with its values unchanged and the fresh car and track.
     S1Profile old;
     Check(old.FromJson("{\n  \"format\": \"tse-s1-profile\",\n  \"version\": 1,\n  \"attract_track\": 3,\n  \"detail\": \"low\",\n"
-                       "  \"difficulty\": \"rookie\",\n  \"laps\": 5,\n  \"speech\": true,\n  \"music\": false,\n"
+                       "  \"difficulty\": \"A\",\n  \"laps\": 5,\n  \"speech\": true,\n  \"music\": false,\n"
                        "  \"name\": \"QBA\",\n  \"tracks\": 4\n}"),
           "an increment 4a file reads");
     Check(old.attractTrack == 3 && old.detail == 0 && old.difficulty == 0 && old.laps == 5 && old.speech && !old.music &&
@@ -891,9 +896,9 @@ void RecordTables()
 
 void ProfileRecords()
 {
-    // An increment 5a profile (no tables) loads with fresh tables and writes no tables.
+    // A profile with increment 5a's fields only (no tables) loads with fresh tables and writes no tables.
     const std::string old5a = "{\"format\": \"tse-s1-profile\", \"version\": 1, \"attract_track\": 2, \"detail\": \"mid\", "
-                              "\"difficulty\": \"pro\", \"laps\": 5, \"speech\": false, \"music\": true, \"name\": \"QWE\", "
+                              "\"difficulty\": \"C\", \"laps\": 5, \"speech\": false, \"music\": true, \"name\": \"QWE\", "
                               "\"tracks\": 3, \"car\": 2, \"track\": 1}";
     S1Profile p;
     Check(p.FromJson(old5a), "an increment 5a profile loads");
@@ -935,6 +940,81 @@ void ProfileRecords()
           "a good table kept, a bad name read as the fresh name");
 }
 
+// ---- Issue #84: the profile's difficulty as its file's letter -----------------------------------------------------------
+
+// The file keeps the difficulty as its difficulty file's letter, A / B / C for the OPTIONS' three values. A value that is
+// none of them (what an older build wrote, another file's letter, anything else) is not converted: the profile loads
+// with the default difficulty (file B), the loader is told (Load logs it), and every other field is kept. Invented values.
+void ProfileDifficulty()
+{
+    for (int d = 0; d < 3; ++d)
+    {
+        S1Profile p;
+        p.difficulty = d;
+        const std::string want = std::string("\"difficulty\": \"") + s1difficulty::File(d) + "\"";
+        Check(p.ToJson().find(want) != std::string::npos, "the file holds the difficulty file's letter", d, d);
+        S1Profile q;
+        bool unknown = true;
+        Check(q.FromJson(p.ToJson(), &unknown) && q.difficulty == d && !unknown, "each letter reads back", q.difficulty, d);
+    }
+    S1Profile lower;
+    bool unknown = true;
+    Check(lower.FromJson("{\"format\": \"tse-s1-profile\", \"difficulty\": \"c\"}", &unknown) && lower.difficulty == 2 && !unknown,
+          "a letter in either case");
+    S1Profile none;
+    unknown = true;
+    Check(none.FromJson("{\"format\": \"tse-s1-profile\", \"attract_track\": 4}", &unknown) && none.difficulty == 1 && !unknown,
+          "no difficulty (an increment 2 file): the default, nothing to report");
+    S1Profile notProfile;
+    unknown = true;
+    Check(!notProfile.FromJson("{\"format\": \"another\", \"difficulty\": \"x\"}", &unknown) && !unknown,
+          "not a profile: refused as before, no difficulty reported");
+
+    // A profile with every field: the options, the name and unlock level, the last car and track, a table with a kept
+    // replay. Its difficulty replaced by an unknown value: the same profile at the default difficulty.
+    S1Profile full;
+    full.attractTrack = 5, full.detail = 0, full.difficulty = 2, full.laps = 10, full.speech = false, full.music = false;
+    full.name = "QWE", full.tracks = 4, full.car = 3, full.track = 2;
+    S1RaceResult race;
+    race.finished = true;
+    race.laps = 3;
+    race.total = 123.456;
+    race.bestLap = 40.125;
+    S1EnterResult(full.Records(2), race, full.name);
+    full.Records(2).totals[0].replay = 2;
+    const std::string text = full.ToJson();
+    const std::string letter = "\"difficulty\": \"C\"";
+    const size_t at = text.find(letter);
+    Check(at != std::string::npos, "the profile holds its letter");
+    if (at == std::string::npos) return;
+    S1Profile kept = full;
+    kept.difficulty = 1;
+    const char* const unknownValues[] = {"\"steady\"", "\"D\"", "\"E\"", "\"\"", "\"CB\"", "2", "null", "true", "{}"};
+    for (const char* v : unknownValues)
+    {
+        const std::string changed = text.substr(0, at) + "\"difficulty\": " + v + text.substr(at + letter.size());
+        S1Profile r;
+        unknown = false;
+        Check(r.FromJson(changed, &unknown), "a profile with an unknown difficulty loads");
+        Check(unknown, "the unknown difficulty is reported");
+        Check(r.difficulty == 1, "the default difficulty (file B)", r.difficulty, 1);
+        Check(r.name == "QWE" && r.detail == 0 && r.laps == 10 && r.car == 3 && r.Records(2).totals[0].replay == 2 &&
+                  r.ToJson() == kept.ToJson(),
+              "every other field kept: written back, the file with difficulty B");
+    }
+    // The same through Load, from a file (it logs the default once and keeps the profile).
+    const std::wstring path = (std::filesystem::temp_directory_path() / L"tse_s1_menu_test_profile.json").wstring();
+    {
+        std::ofstream f(path, std::ios::binary);
+        f << text.substr(0, at) << "\"difficulty\": \"steady\"" << text.substr(at + letter.size());
+    }
+    S1Profile loaded;
+    Check(loaded.Load(path) && loaded.difficulty == 1 && loaded.ToJson() == kept.ToJson(),
+          "Load: the default difficulty, the rest of the profile kept");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 int main()
 {
     Layout();
@@ -961,6 +1041,7 @@ int main()
     RaceClocks();
     RecordTables();
     ProfileRecords();
+    ProfileDifficulty();
     std::printf("S1 menu model: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

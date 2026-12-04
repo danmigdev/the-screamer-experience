@@ -493,16 +493,15 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const float want = float(std::atof(w.size() > 1 ? w[1].c_str() : "1"));
                 if (std::fabs(fe.S1PageLevel() - want) > 0.04f) fail(l, "level is " + std::to_string(fe.S1PageLevel()));
             }
-            else if (what == "profile") // expect profile attract N | detail low|mid|hi | difficulty rookie|normal|pro |
-            {                            //   laps N | speech on|off | music on|off: the S1 profile (as saved)
+            else if (what == "profile") // expect profile attract N | detail low|mid|hi | difficulty A|B|C (its file's
+            {                            //   letter) | laps N | speech on|off | music on|off: the S1 profile (as saved)
                 const S1Profile& p = fe.S1Prof();
                 const std::string field = w.size() > 1 ? w[1] : "", want = w.size() > 2 ? w[2] : "";
                 static const char* const detail[3] = {"low", "mid", "hi"};
-                static const char* const difficulty[3] = {"rookie", "normal", "pro"};
                 std::string got;
                 if (field == "attract") got = std::to_string(p.attractTrack);
                 else if (field == "detail") got = detail[std::clamp(p.detail, 0, 2)];
-                else if (field == "difficulty") got = difficulty[std::clamp(p.difficulty, 0, 2)];
+                else if (field == "difficulty") got = std::string(1, s1difficulty::File(p.difficulty));
                 else if (field == "laps") got = std::to_string(p.laps);
                 else if (field == "speech") got = p.speech ? "on" : "off";
                 else if (field == "music") got = p.music ? "on" : "off";
