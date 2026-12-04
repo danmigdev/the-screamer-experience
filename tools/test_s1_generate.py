@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '10'), (generation.CPU_RECIPE_PATH, '11')):
+        for path, version in ((generation.RECIPE_PATH, '11'), (generation.CPU_RECIPE_PATH, '12')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,6 +351,19 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
+        # The HUD revisions of increment 5b differ from the current ones only by the source hash of tools/s1_generate.py
+        # (its process affinity fits the machine's cores; every output is unchanged): kept unchanged, no longer selectable.
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v10.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v11.json')):
+            with self.subTest(hud_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertNotEqual(old['tools']['s1_generate.py'], new['tools']['s1_generate.py'])
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version'], recipe['tools']['s1_generate.py']
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
         # The race-screen revisions of increment 5a (no HUD stage) are kept unchanged, no longer selectable.
         for name in ('s1_map1_realesrgan_v9.json', 's1_map1_cpu_v10.json'):
             with self.subTest(race_screen_revision=name):
@@ -507,6 +520,70 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(ValueError): generation.load_recipe(self.recipe_file)
         for name in ('../outside.py', '/outside.py', 'C:/outside.py', '..\\outside.py'):
             with self.subTest(name=name), self.assertRaises(ValueError): generation.source_file(name)
+
+
+class ProcessAffinityTests(unittest.TestCase):
+    """The cores of the constrained process (tools/s1_generate.py affinity_mask and its copies in tools/check_s1_races.py
+    and tools/check_shadow_contacts.py) on invented affinity masks: bit n = logical core n."""
+    CASES = ((0xFFFF, 0xF0),        # 16 logical cores: exactly cores 4-7
+             (0xFFFFFFFF, 0xF0),    # 32
+             (0xFF, 0xF0),          # 8
+             (0xF0, 0xF0),          # already on cores 4-7
+             (0x3F, 0x30),          # 6: cores 4-5
+             (0x1F, 0x10),          # 5: core 4
+             (0x55, 0x50),          # cores 0, 2, 4, 6: cores 4 and 6
+             (0xF, 0xC),            # 4 (the test pipeline's runner): the upper half, cores 2-3
+             (0xC, 0xC),            # cores 2-3 (constrained again)
+             (0x7, 0x6),            # 3: cores 1-2
+             (0x3, 0x3),            # 2: both
+             (0x2, 0x2),            # core 1 only
+             (0x1, 0x1),            # 1
+             (0xF00, 0xC00),        # cores 8-11 only: cores 10-11
+             (0x1000F, 0x1000C))    # cores 0-3 and 16: the upper half of the five, cores 2, 3 and 16
+
+    def implementations(self):
+        import check_s1_races
+        with mock.patch.object(sys, 'path', list(sys.path)), mock.patch.dict(os.environ):
+            import check_shadow_contacts  # it puts tools/physics on the path and sets the numerical threads
+        return {'s1_generate': generation.affinity_mask, 'check_s1_races': check_s1_races.affinity_mask,
+                'check_shadow_contacts': check_shadow_contacts.affinity_mask}
+
+    def test_invented_masks(self):
+        for tool, choose in self.implementations().items():
+            for available, expected in self.CASES:
+                with self.subTest(tool=tool, available=hex(available)):
+                    chosen = choose(available)
+                    self.assertEqual(chosen, expected)
+                    self.assertEqual(chosen & ~available, 0)  # never a core the process may not use
+                    if available & 0xF0 or bin(available).count('1') <= 4:
+                        self.assertEqual(choose(chosen), chosen)  # constraining again changes nothing
+            with self.subTest(tool=tool, available='none'), self.assertRaises(ValueError):
+                choose(0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process affinity')
+    def test_constrain_process_sets_a_valid_mask_on_this_machine(self):
+        import ctypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        kernel.GetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+                                                  ctypes.POINTER(ctypes.c_size_t)]
+        kernel.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        def masks():
+            process, system = ctypes.c_size_t(), ctypes.c_size_t()
+            self.assertTrue(kernel.GetProcessAffinityMask(kernel.GetCurrentProcess(), ctypes.byref(process),
+                                                          ctypes.byref(system)))
+            return process.value, system.value
+        before, system = masks()
+        expected = generation.affinity_mask(before)
+        with mock.patch.dict(os.environ):
+            generation.constrain_process()
+        after, system_after = masks()
+        self.assertEqual(system_after, system)
+        if after != expected:  # acceptable only where Windows keeps a job object's cores (a container's CPU set)
+            kernel.SetProcessAffinityMask(kernel.GetCurrentProcess(), expected)
+            self.assertEqual((after, masks()[0]), (before, before))
+        self.assertEqual(kernel.GetPriorityClass(kernel.GetCurrentProcess()), 0x4000)  # BelowNormal
 
 
 class CpuHdTests(unittest.TestCase):
