@@ -22,12 +22,17 @@ import scr3d
 import shadow_mesh
 from check_shadow_views import holes
 from scrm_io import VERTEX_DTYPE
+from shadow_glazing import Windows
 from test_s1_drive_data import model3dx
 
 # Invented wheel pivots (model units, 1/256 m; front z < 0, left x > 0): the car of these tests, identified by them.
 PIVOTS = {'bl': (240, 100, 470), 'br': (-240, 100, 470), 'fl': (240, 90, -460), 'fr': (-240, 90, -460)}
 # Another game's first car, also exported as auto00: other wheel heights and axle positions.
 RALLY_PIVOTS = {'bl': (250, 96, 430), 'br': (-250, 96, 430), 'fl': (250, 96, -420), 'fr': (-250, 96, -420)}
+# The fixtures' cars have no windows (their models have no reflection faces).
+NO_WINDOWS = Windows(np.empty((0, 3, 3)), ())
+# An invented material table: entry 0 an opaque texture, entry 16 a reflection material (type 160).
+MLB = struct.pack('<4i', 16, 64, 30, 20) + struct.pack('<4i', 160, 64, 119, 59) + bytes(16)
 
 
 def model_blocks(pivots):
@@ -39,12 +44,38 @@ def model_blocks(pivots):
     return blocks
 
 
-def extraction(root, track='MAP7', pivots=PIVOTS):
-    """An invented extraction: the track's graphics folder with the car model AUTO00.3DX."""
+def extraction(root, track='MAP7', pivots=PIVOTS, model=None):
+    """An invented extraction: the track's graphics folder with the car model AUTO00.3DX (MODEL's bytes, or a car with
+    its wheels at PIVOTS) and the track's material table."""
     folder = Path(root) / 'extract' / (track + 'H')
     folder.mkdir(parents=True)
-    (folder / 'AUTO00.3DX').write_bytes(model3dx(model_blocks(pivots)))
+    (folder / 'AUTO00.3DX').write_bytes(model or model3dx(model_blocks(pivots)))
+    (folder / (track + '.MLB')).write_bytes(MLB)
     return folder.parent
+
+
+def model3dx_faces(blocks):
+    """A .3DX model of blocks [(name, flags, (x, y, z), vertices, faces)]: VERTICES in model units, FACES as
+    (material offset, vertex indices); each block placed by a position record."""
+    head = bytearray(0x324)
+    struct.pack_into('<i', head, 0, 600)
+    struct.pack_into('<i', head, 0x10, -1)
+    struct.pack_into('<i', head, 0x14, len(blocks))
+    meshes, at = b'', len(head)
+    for k, (name, flags, position, vertices, faces) in enumerate(blocks):
+        mesh = bytearray(0x78 + 36 * len(faces))
+        record_at = at + len(mesh)
+        struct.pack_into('<10i', mesh, 0, 100, 0, 0, record_at, len(vertices), len(faces), flags, record_at + 28, 0, -1)
+        mesh[0x68:0x68 + len(name)] = name.encode('latin-1')
+        for i, (material, ids) in enumerate(faces):
+            struct.pack_into('<4H', mesh, 0x78 + 36 * i, 0, 0, material, len(ids))
+            struct.pack_into('<%dH' % len(ids), mesh, 0x78 + 36 * i + 8, *(6 * j for j in ids))
+        record = struct.pack('<4i3i', 0, 0, 0, 0, *position)
+        points = b''.join(struct.pack('<3h', *v) for v in vertices) + struct.pack('<3h', 32767, 32767, 32767)
+        struct.pack_into('<i', head, 0x18 + 4 * k, at)
+        meshes += bytes(mesh) + record + points
+        at += len(mesh) + len(record) + len(points)
+    return bytes(head) + meshes
 
 
 def car_parts(centres, revision=0., owner=0):
@@ -94,7 +125,7 @@ def read_mesh(path):
 
 class ShadowRepairTests(unittest.TestCase):
     def test_fresh_glazing_drops_collapsed_faces_before_strict_classification(self):
-        from test_shadow_glazing import pane
+        from test_shadow_glazing import WINDOWS, pane
         from shadow_glazing import GLASS, restore_glazing
         front = pane()
         front['pattern'] |= GLASS
@@ -106,13 +137,13 @@ class ShadowRepairTests(unittest.TestCase):
         parts = [[b'auto00', 0, len(indices), 1, 0, 0., 0., 0., 0.]]
         class GlazingChecked(Exception):
             pass
-        def check(triangles):
+        def check(triangles, windows):
             self.assertEqual(len(triangles), 2)
-            _, report = restore_glazing(triangles)
+            _, report = restore_glazing(triangles, windows)
             self.assertEqual(report['glass_triangles'], 2)
             raise GlazingChecked()
         with mock.patch('shadow_glazing.restore_glazing', side_effect=check), self.assertRaises(GlazingChecked):
-            repair.close_shadow(parts, 0, vertices, indices)
+            repair.close_shadow(parts, 0, vertices, indices, windows=WINDOWS)
         np.testing.assert_array_equal(vertices, original)
 
     def test_missing_reconstructed_normals_use_face_winding_without_geometry_edits(self):
@@ -132,7 +163,7 @@ class ShadowRepairTests(unittest.TestCase):
             repair.normalise_reconstructed_normals(vertices)
 
     def test_fresh_glazing_still_rejects_nonwindow_nondegenerate_faces(self):
-        from test_shadow_glazing import pane
+        from test_shadow_glazing import WINDOWS, pane
         from shadow_glazing import GLASS
         front = pane()
         front['pattern'] |= GLASS
@@ -140,8 +171,8 @@ class ShadowRepairTests(unittest.TestCase):
         vertices = front.ravel()
         indices = np.arange(len(vertices), dtype='<u4')
         parts = [[b'auto00', 0, len(indices), 1, 0, 0., 0., 0., 0.]]
-        with self.assertRaisesRegex(ValueError, 'outside verified Shadow window patches'):
-            repair.close_shadow(parts, 0, vertices, indices)
+        with self.assertRaisesRegex(ValueError, 'outside the verified Shadow windows'):
+            repair.close_shadow(parts, 0, vertices, indices, windows=WINDOWS)
 
     def test_diagonal_background_is_not_a_body_hole(self):
         mask = np.eye(3, dtype=bool)
@@ -199,7 +230,7 @@ class ShadowRepairTests(unittest.TestCase):
                     target = Path(directory) / f'repaired{version}.scrm'
                     old_parts, old_vertices, old_indices, tail = fixture(source, version)
                     original = source.read_bytes()
-                    self.assertTrue(repair.repair(source, target, pivots=PIVOTS))
+                    self.assertTrue(repair.repair(source, target, pivots=PIVOTS, windows=NO_WINDOWS))
                     self.assertEqual(source.read_bytes(), original)
                     parts, vertices, indices, actual_tail = read_mesh(target)
                     self.assertEqual(actual_tail, tail)
@@ -213,7 +244,7 @@ class ShadowRepairTests(unittest.TestCase):
                         self.assertEqual(part[2] % 3, 0)
                         self.assertLess(int(selected.max()), len(vertices))
                     patched = target.read_bytes()
-                    self.assertFalse(repair.repair(target, pivots=PIVOTS))
+                    self.assertFalse(repair.repair(target, pivots=PIVOTS, windows=NO_WINDOWS))
                     self.assertEqual(target.read_bytes(), patched)
 
     def test_current_geometry_still_repairs_a_later_hd_pack(self):
@@ -223,12 +254,12 @@ class ShadowRepairTests(unittest.TestCase):
             data = bytearray(path.read_bytes())
             struct.pack_into('<f', data, 60 + 60, repair.REVISION)
             path.write_bytes(data)
-            keys = {(0, 64 | (34 << 16))}
+            keys = {(0, 9 | (5 << 16))}  # invented; the HD repair is mocked
             def prepared(parts, target, vertices, indices, atlas):
                 return atlas, keys, np.empty(0, dtype=np.int64)
             with mock.patch.object(repair, 'prepare_bonnet_atlas', side_effect=prepared), mock.patch(
                     'shadow_bonnet_texture.repair_hd_sidecars', return_value={'status': 'repaired'}) as hd:
-                self.assertTrue(repair.repair(path, pivots=PIVOTS))
+                self.assertTrue(repair.repair(path, pivots=PIVOTS, windows=NO_WINDOWS))
                 hd.assert_called_once_with(path, path, keys, allow_inplace=True)
             self.assertEqual(path.read_bytes(), data)
 
@@ -282,17 +313,17 @@ class ShadowRepairTests(unittest.TestCase):
             second.write_bytes(bytes(header) + b''.join(repair.PART.pack(*p) for p in parts)
                                + padded_vertices.tobytes() + padded_indices.tobytes() + tail + b'other payload')
             cache = {}
-            repair.repair(first, root / 'first_out.scrm', pivots=PIVOTS, cache=cache)
-            repair.repair(second, root / 'cached.scrm', pivots=PIVOTS, cache=cache)
+            repair.repair(first, root / 'first_out.scrm', pivots=PIVOTS, windows=NO_WINDOWS, cache=cache)
+            repair.repair(second, root / 'cached.scrm', pivots=PIVOTS, windows=NO_WINDOWS, cache=cache)
             self.assertEqual(len(cache), 1)
-            repair.repair(second, root / 'uncached.scrm', pivots=PIVOTS)
+            repair.repair(second, root / 'uncached.scrm', pivots=PIVOTS, windows=NO_WINDOWS)
             self.assertEqual((root / 'cached.scrm').read_bytes(), (root / 'uncached.scrm').read_bytes())
             changed = bytearray(second.read_bytes())
             atlas_start = 60 + len(parts) * repair.PART.size + len(padded_vertices) * 48 + len(padded_indices) * 4
             changed[atlas_start] ^= 1
             third = root / 'third.scrm'
             third.write_bytes(changed)
-            repair.repair(third, root / 'third_out.scrm', pivots=PIVOTS, cache=cache)
+            repair.repair(third, root / 'third_out.scrm', pivots=PIVOTS, windows=NO_WINDOWS, cache=cache)
             self.assertEqual(len(cache), 2)
 
     def test_tyre_has_a_real_rim_aperture_and_closed_rubber(self):
@@ -379,13 +410,13 @@ class ShadowRepairTests(unittest.TestCase):
             path = Path(directory) / 'rally.scrm'
             fixture(path, shadow=False)
             original = path.read_bytes()
-            self.assertFalse(repair.repair(path, pivots=PIVOTS))
+            self.assertFalse(repair.repair(path, pivots=PIVOTS, windows=NO_WINDOWS))
             self.assertEqual(path.read_bytes(), original)
             # A car checked against another model's pivots (another game's auto00 against the Screamer 1 member).
             fixture(path)
             original = path.read_bytes()
-            self.assertFalse(repair.repair(path, pivots=RALLY_PIVOTS))
-            self.assertFalse(repair.repair(path, pivots=None))
+            self.assertFalse(repair.repair(path, pivots=RALLY_PIVOTS, windows=NO_WINDOWS))
+            self.assertFalse(repair.repair(path, pivots=None, windows=NO_WINDOWS))
             self.assertEqual(path.read_bytes(), original)
 
     def test_wheel_pivots_follow_the_exporters_corners(self):
@@ -404,6 +435,49 @@ class ShadowRepairTests(unittest.TestCase):
             self.assertEqual(repair.source_pivots(extract, 'MAP7'), PIVOTS)
             with self.assertRaises(FileNotFoundError):
                 repair.source_pivots(extract, 'MAP8')
+
+    def test_source_windows_read_the_users_own_model(self):
+        # An invented car: a body with a windscreen quad and an opaque roof triangle, a wheel block with a reflection
+        # face (not body: left out).
+        points = [(-200, 230, -420), (200, 230, -420), (180, 320, -120), (-180, 320, -120)]
+        model = model3dx_faces([('body', 0x200, (0, 0, 0), points, [(16, (0, 1, 2, 3)), (0, (0, 2, 3))]),
+                                ('wheel', 0x1, (240, 90, -460), points, [(16, (0, 1, 2))])])
+        with tempfile.TemporaryDirectory() as directory:
+            extract = extraction(directory, model=model)
+            windows = repair.source_windows(extract, 'MAP7')
+            expected = np.array([[points[0], points[1], points[2]], [points[0], points[2], points[3]]]) / 256
+            np.testing.assert_array_equal(windows.patches, expected)
+            self.assertEqual(windows.sizes, (119 | (59 << 16),))
+            with self.assertRaises(FileNotFoundError):
+                repair.source_windows(extract, 'MAP8')
+            (extract / 'MAP7H' / 'MAP7.MLB').unlink()
+            with self.assertRaises(FileNotFoundError):
+                repair.source_windows(extract, 'MAP7')
+
+    def test_front_treads_are_the_front_tyres_own_middles(self):
+        vertices = np.zeros(9, dtype=VERTEX_DTYPE)
+        vertices['pos'][:, 0] = [.05, .45, .25, -.45, -.05, -.25, .1, .3, .2]
+        indices = np.arange(9, dtype='<u4')
+        parts = [[b'auto00', 0, 0, 1, 0, 0., 0., 0., 0.],
+                 [b'auto00_fl', 0, 3, 2, 0, .9, .35, -1.8, .35],
+                 [b'auto00_fr', 3, 3, 2, 0, -.9, .35, -1.8, .35],
+                 [b'auto00_fl_hub', 6, 3, 3, 0, .9, .35, -1.8, .35],
+                 [b'auto00_bl', 6, 3, 2, 0, .9, .35, 1.9, .35],
+                 [b'auto01_fl', 6, 3, 2, 1, 3., .35, -1.8, .35]]
+        treads = repair.front_treads(parts, vertices, indices, 0)
+        self.assertEqual(sorted(treads), [-1, 1])
+        self.assertAlmostEqual(treads[1][0], 1.15, places=6)
+        self.assertAlmostEqual(treads[-1][0], -1.15, places=6)
+        self.assertAlmostEqual(treads[1][1], -1.8, places=6)
+        self.assertEqual(repair.front_treads(parts, vertices, indices, 2), {})
+
+    def test_arch_backing_is_found_by_the_body_flag_not_by_name(self):
+        import export_track
+        model = scr3d.parse_object(model3dx([('a', 0x200, (0, 0, 0)), ('b', 0x1, (0, 0, 0)), ('c', 0xA01, (0, 0, 0)),
+                                             ('b', 0x6A00, (0, 0, 0)), ('d', 0x0, (0, 0, 0)),
+                                             ('e', 0x1, (240, 90, -460)), ('f', 0x800, (240, 90, -460))]))
+        self.assertEqual([export_track.arch_backing(block) for block in model.lods[0]],
+                         [False, True, False, False, True, False, False])
 
     def test_identity_is_the_users_model_not_the_name(self):
         exact = list(PIVOTS.values())

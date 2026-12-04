@@ -1,40 +1,52 @@
 """Restore the verified Shadow's legacy glazing without rebuilding its body.
 
-The caller must first verify repair_shadow.is_shadow. Coordinates below describe
-only the original Shadow window patches; atlas addresses deliberately do not.
+The caller must first verify repair_shadow.is_shadow. The windows are read from the
+user's own model of the car (model_windows: its reflection faces and their texture
+sizes, repair_shadow.source_windows); this module holds no coordinates or sizes of
+the original, and atlas addresses deliberately play no part.
 """
+
+from collections import namedtuple
+import struct
 
 import numpy as np
 
 GLASS = np.uint32(0x8000)
 INNER_SKIN_COLOR = 0xFF1C1A1A
 MATTE = 0xE0000000
-WINDOW_SIZE = 254 | (254 << 16)
 MAX_OFFSET = .0042
 POSITION_EPS = .00003
+# .MLB material table (format): 16-byte entries (type, record offset, max u, max v); type 160 is the reflection
+# material (the fake environment texture of the car windows), which tools/export_track.py turns into glass.
+MAT_REFLECTION = 160
+UNITS_PER_METRE = 256.0
 
-# Original Shadow window patches, in the game's 1/256-metre coordinates.
-_PATCHES = np.array([
-    [[243,238,-443],[-242,238,-443],[-184,330,-107]],
-    [[243,238,-443],[-184,330,-107],[0,330,-107]],
-    [[243,238,-443],[0,330,-107],[183,330,-107]],
-    [[-242,238,-443],[-298,246,-363],[-184,330,-107]],
-    [[-298,246,-363],[-323,207,-326],[-184,330,-107]],
-    [[299,246,-363],[243,238,-443],[183,330,-107]],
-    [[183,330,-107],[325,207,-326],[299,246,-363]],
-    [[196,341,138],[343,258,161],[325,207,-326]],
-    [[325,207,-326],[183,330,-107],[196,341,138]],
-    [[-323,207,-326],[-343,258,161],[-196,341,138]],
-    [[-196,341,138],[-184,330,-107],[-323,207,-326]],
-    [[-343,258,161],[-220,322,370],[-196,341,138]],
-    [[-347,300,436],[-220,322,370],[-343,258,161]],
-    [[343,258,161],[196,341,138],[220,322,370]],
-    [[220,322,370],[349,300,436],[343,258,161]],
-    [[141,295,216],[154.5,338,216],[-152,338,216]],
-    [[-152,338,216],[-140,295,216],[141,295,216]],
-], dtype=np.float64) / 256.
+# The windows of the car's model: PATCHES, an (N, 3, 3) array of triangles in metres (each reflection face as a fan in
+# its own vertex order, in the model's face order), and SIZES, the packed texture sizes (max u | max v << 16) of their
+# materials.
+Windows = namedtuple('Windows', 'patches sizes')
 _SAMPLES = np.array([[1,0,0],[0,1,0],[0,0,1],[.5,.5,0],[0,.5,.5],
                      [.5,0,.5],[1/3,1/3,1/3]], dtype=np.float64)
+
+
+def model_windows(model, mlb):
+    """The windows of a parsed car model (tools/scr3d.py) with the material table MLB of its track: the faces of the
+    body blocks (the blocks at the origin, as tools/export_track.py exports them) whose material is a reflection
+    material."""
+    patches, sizes = [], set()
+    for block in (model.lods[0] if model.lods else []):
+        if tuple(block.position) != (0, 0, 0):
+            continue
+        for face in block.faces:
+            if face.material + 16 > len(mlb):
+                continue
+            kind, _, width, height = struct.unpack_from('<4i', mlb, face.material)
+            if kind != MAT_REFLECTION:
+                continue
+            points = [block.vertices[i] for i in face.indices]
+            patches += [(points[0], points[k], points[k + 1]) for k in range(1, len(points) - 1)]
+            sizes.add((width & 0xFFFF) | ((height & 0xFFFF) << 16))
+    return Windows(np.array(patches, dtype=np.float64).reshape(-1, 3, 3) / UNITS_PER_METRE, tuple(sorted(sizes)))
 
 
 def _normals(points):
@@ -60,9 +72,11 @@ def _projection(samples, points):
     return bary, distance, gradient, normals, good
 
 
-def _on_shadow_patches(points, tolerance):
+def _on_windows(points, tolerance, patches):
+    if not len(patches):
+        return np.zeros(len(points), bool), np.zeros((len(points), 3))
     samples = np.einsum('sv,nvd->nsd', _SAMPLES, points)
-    bary, distance, gradient, normals, good = _projection(samples.reshape(-1, 3), _PATCHES)
+    bary, distance, gradient, normals, good = _projection(samples.reshape(-1, 3), patches)
     # Convert the positional tolerance to a separate bound for each barycentric.
     full_gradient = np.concatenate((-gradient.sum(1, keepdims=True), gradient), 1)
     allowance = tolerance * np.linalg.norm(full_gradient, axis=2) + 1e-6
@@ -115,9 +129,12 @@ def _covered(points, uv, reference, reference_uv, facing=None, inward=True, allo
     return (geometry & compatible).any(1)
 
 
-def restore_glazing(triangles):
+def restore_glazing(triangles, windows):
     """Return (corrected triangles, report), modifying only verified window faces.
 
+    WINDOWS (Windows, from the user's model of the car: model_windows) are the
+    reference: a face is a window when it lies on them, and a legacy window face
+    (no glass flag yet) also carries one of their texture sizes.
     Supports scrm_io and cockpit3d vertex field spellings. Raises ValueError for
     malformed data, ambiguous reflection materials, or partial backing matches.
     Input buffers are never modified. The caller verifies the Shadow identity.
@@ -140,19 +157,21 @@ def restore_glazing(triangles):
     patterns, colors = out['pattern'][:, 0], out['color'][:, 0]
     flagged = (patterns & GLASS) != 0
     tint = (colors & 0xFFFFFF) != 0
-    material = ((patterns & 255) == 5) & (out[size][:, 0] == WINDOW_SIZE) & tint
+    patches = np.asarray(windows.patches, dtype=np.float64).reshape(-1, 3, 3)
+    material = ((patterns & 255) == 5) & np.isin(out[size][:, 0], list(windows.sizes)) & tint
     potential = np.flatnonzero(material | flagged)
     valid = np.zeros(len(out), bool)
     reference_normals = np.zeros((len(out), 3))
     if len(potential):
-        valid[potential], reference_normals[potential] = _on_shadow_patches(points[potential], MAX_OFFSET+POSITION_EPS)
+        valid[potential], reference_normals[potential] = _on_windows(points[potential], MAX_OFFSET+POSITION_EPS,
+                                                                     patches)
     valid &= area2 > 1e-10
     legacy = material & valid
     keys = set(zip(out[base][legacy, 0].tolist(), out[size][legacy, 0].tolist()))
     if len(keys) > 1:
-        raise ValueError('Ambiguous Shadow reflection texture: multiple 255x255 tiles')
+        raise ValueError('Ambiguous Shadow reflection texture: multiple window tiles')
     if np.any(flagged & ~valid):
-        raise ValueError('Glass-tagged face lies outside verified Shadow window patches')
+        raise ValueError('Glass-tagged face lies outside the verified Shadow windows')
     selected = np.flatnonzero(legacy | flagged)
     drop = np.zeros(len(out), bool)
     reversed_count = 0

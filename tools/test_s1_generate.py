@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '14'), (generation.CPU_RECIPE_PATH, '15')):
+        for path, version in ((generation.RECIPE_PATH, '15'), (generation.CPU_RECIPE_PATH, '16')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,18 +351,40 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The Shadow-guard revisions (v13 / CPU v14) differ from the current ones only by the source hashes of the ten
-        # tools whose comments and docstrings describe the original's content in general terms, without values or names
-        # from the game's data files (tools/physics_decode.py's own look-alike notes also name no real car makers, in its
-        # own cars.json only), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no
-        # longer selectable.
-        general = {'crowd3d.py', 'export_track.py', 'flipbook.py', 'ground_fill.py', 'physics_decode.py', 'props3d.py',
-                   'scrtrack.py', 'street_lamps.py', 'vegetation3d.py', 'waterfalls.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v13.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v14.json')):
-            with self.subTest(shadow_guard_revision=name):
+        # The general-comments revisions (v14 / CPU v15) differ from the current ones only by the source hashes of the six
+        # tools in which the Shadow's remaining per-car values are found by rules or read from the user's files instead of
+        # written in the code (the wheel-arch backing by its model's body flag, the windows from its own model's
+        # reflection faces, the bonnet panels over its own front tyres, the name on its dials from the user's
+        # CARDAT.TXT), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no longer
+        # selectable.
+        values = {'cockpit3d.py', 'export_track.py', 'repair_shadow.py', 'shadow_bonnet.py', 'shadow_glazing.py',
+                  'shadow_interior.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v14.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v15.json')):
+            with self.subTest(general_comments_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
                 new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, values)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in values:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The Shadow-guard revisions (v13 / CPU v14) differ from the general-comments ones only by the source hashes of the
+        # ten tools whose comments and docstrings describe the original's content in general terms, without values or
+        # names from the game's data files (tools/physics_decode.py's own look-alike notes also name no real car makers,
+        # in its own cars.json only), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept
+        # unchanged, no longer selectable.
+        general = {'crowd3d.py', 'export_track.py', 'flipbook.py', 'ground_fill.py', 'physics_decode.py', 'props3d.py',
+                   'scrtrack.py', 'street_lamps.py', 'vegetation3d.py', 'waterfalls.py', 's1_generate.py'}
+        for commented, name in (('s1_map1_realesrgan_v14.json', 's1_map1_realesrgan_v13.json'),
+                                ('s1_map1_cpu_v15.json', 's1_map1_cpu_v14.json')):
+            with self.subTest(shadow_guard_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/commented).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, general)

@@ -199,6 +199,12 @@ def geometric_normal(pts):
     return _norm(_cross(_sub(pts[1], pts[0]), _sub(pts[2], pts[0])))
 
 
+def arch_backing(block):
+    """Whether a car model's block is its wheel-arch backing (flat black): a block at the car's origin, where the body
+    blocks are, that the model does not flag as body (0x200, tools/scr3d.py)."""
+    return tuple(block.position) == (0, 0, 0) and not block.flags & 0x200
+
+
 def emit_polygon(out_v, out_i, pts, uvs, normals, mat):
     """Appends one convex polygon (fan) keeping its vertex order (= the original winding)."""
     pattern, color, base, size = mat
@@ -1256,10 +1262,10 @@ def main():
             x, _, z = part.position
             if tuple(part.position) == (0, 0, 0):
                 xf = to_m
-                if part.name == "fai":
-                    # Wheel-arch backing (flat black). The original drew it before the body, so
-                    # the body covers it except inside the arches; with a depth buffer it must
-                    # sit behind the body sides: pull it towards the car's centre plane.
+                if arch_backing(part):
+                    # The original drew the wheel-arch backing before the body, so the body covers
+                    # it except inside the arches; with a depth buffer it must sit behind the body
+                    # sides: pull it towards the car's centre plane.
                     xf = lambda v: to_m((v[0] * 0.78, v[1], v[2]))
                 if tessellate:
                     tessellated_triangles(part, mats, xf, vertices, indices)
@@ -1372,9 +1378,10 @@ def main():
     exported_vertices, exported_indices = len(vertices), len(indices)
     if any(p[0] == "auto00" and p[3] == 1 for p in parts):
         # The Shadow's repair, guarded by the car's identity: its wheels at the pivots of the member it was exported
-        # from (AUTO00.3DX of this track's graphics archive, read again from the user's extraction).
-        from repair_shadow import repair, source_pivots
-        if repair(out_path, pivots=source_pivots(extract_dir, track)):
+        # from (AUTO00.3DX of this track's graphics archive, read again from the user's extraction); its windows are
+        # that model's reflection faces.
+        from repair_shadow import repair, source_pivots, source_windows
+        if repair(out_path, pivots=source_pivots(extract_dir, track), windows=source_windows(extract_dir, track)):
             with open(out_path, "rb") as f:
                 exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 

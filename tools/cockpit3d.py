@@ -476,12 +476,47 @@ def model_pivots(extract, track, name):
         return scr3d.wheel_pivots(scr3d.parse_object(source.read()))
 
 
+def model_title(extract, name):
+    """The name of the car model whose exported body is NAME (autonn), as the user's files give it: its first entry in
+    LOCAL/CARDAT.TXT of the extraction, read by the engine's rules (src/S1Select.cpp): lines starting with '*' are
+    comments, the rest are trimmed of spaces and tabs and blank ones skipped; six lines per car (name, gearbox, top
+    speed, grip, acceleration, bonus flag), each model listed as an automatic then a manual, so model nn's first entry
+    is entry 2 * nn; the list ends at the first group that is not well formed. None when NAME is not such a body, the
+    text is missing or holds no such entry, or the name is not printable ASCII (the dial's font draws ASCII)."""
+    match = re.fullmatch(r"auto([0-9]{2})", name, re.IGNORECASE)
+    path = os.path.join(extract, "LOCAL", "CARDAT.TXT")
+    if match is None or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as source:
+        lines = []
+        for raw in source.read().split(b"\n"):
+            raw = raw[:-1] if raw.endswith(b"\r") else raw
+            line = raw.rstrip(b" \t\r").lstrip(b" \t")
+            if line and not raw.startswith(b"*"):
+                lines.append(line)
+
+    def integer(text, low, high):
+        return 0 < len(text) <= 6 and text.isdigit() and low <= int(text) <= high
+
+    entry = 2 * int(match.group(1))
+    for start in range(0, 6 * (entry + 1), 6):
+        group = lines[start:start + 6]
+        if (len(group) < 6 or integer(group[0], 0, 999999) or not integer(group[1], 0, 1)
+                or not integer(group[2], 1, 9999) or not integer(group[3], 0, 4) or not integer(group[4], 0, 4)
+                or not integer(group[5], 0, 1)):
+            return None
+    title = lines[6 * entry]
+    return title.decode("ascii") if all(0x20 <= c < 0x7F for c in title) else None
+
+
 class Car:
-    def __init__(self, scrm, model, source_pivots=None):
+    def __init__(self, scrm, model, source_pivots=None, title=None):
         self.model = model
         # The wheel pivots of the car's own model in the user's files (model_pivots), when known: the Shadow's identity
         # guard (tools/shadow_interior.py) compares the exported wheels with them.
         self.source_pivots = source_pivots
+        # The car's name in the user's files (model_title), when known: the Shadow's dials carry it.
+        self.title = title
         body = next(p for p in scrm["parts"] if p["kind"] == 1 and p["owner"] == model)
         self.name = body["name"]
         v, idx = scrm["v"], scrm["idx"]
@@ -1637,7 +1672,7 @@ def main():
         if only is not None and model not in only:
             continue
         name = next(p["name"] for p in scrm["parts"] if p["kind"] == 1 and p["owner"] == model)
-        car = Car(scrm, model, model_pivots(extract, track, name))
+        car = Car(scrm, model, model_pivots(extract, track, name), model_title(extract, name))
         g, gn, ws = car.glass_info()
         if not ws.any():
             print("%s: no windscreen glass in this export, no cockpit" % car.name)

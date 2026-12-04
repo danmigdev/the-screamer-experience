@@ -1,19 +1,36 @@
-"""Synthetic Shadow glazing regressions; no original game assets required."""
+"""Synthetic Shadow glazing regressions; no original game assets required. The windows, their texture size and the
+panes are invented."""
 
 from pathlib import Path
+import struct
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
+import scr3d
 from scrm_io import VERTEX_DTYPE
-from shadow_glazing import GLASS, INNER_SKIN_COLOR, MATTE, WINDOW_SIZE, restore_glazing
+from shadow_glazing import GLASS, INNER_SKIN_COLOR, MATTE, Windows, model_windows, restore_glazing
+
+# An invented windscreen: a sloped plane, its window in the car's model (two triangles of a quad, metres) and the
+# window material's texture size.
+WINDOW_SIZE = 199 | (99 << 16)
+
+
+def height(z):
+    return .9 + (z + 1.6) * .3
+
+
+_QUAD = np.array([[-.6, 0, -1.5], [-.6, 0, -.4], [.6, 0, -.4], [.6, 0, -1.5]])
+_QUAD[:, 1] = height(_QUAD[:, 2])
+WINDOWS = Windows(np.array([_QUAD[[0, 1, 2]], _QUAD[[0, 2, 3]]]), (WINDOW_SIZE,))
+NO_WINDOWS = Windows(np.empty((0, 3, 3)), ())
 
 
 def pane():
     p = np.array([[-.4,0,-1.3],[-.4,0,-.6],[.4,0,-.6],[.4,0,-1.3]])
-    p[:, 1] = 238/256 + (p[:, 2]+443/256)*92/336
+    p[:, 1] = height(p[:, 2])
     vertices = np.zeros(4, VERTEX_DTYPE)
     vertices['pos'] = p
     vertices['uv'] = np.column_stack((p[:, 0]*60+110, p[:, 2]*80+150))
@@ -54,7 +71,7 @@ class GlazingTests(unittest.TestCase):
     def test_fresh_legacy_material_uses_shape_and_size_not_atlas_address(self):
         front = pane()
         original = front.copy()
-        fixed, report = restore_glazing(front)
+        fixed, report = restore_glazing(front, WINDOWS)
         self.assertEqual(report['glass_triangles'], 2)
         self.assertEqual(report['removed_backings'], 0)
         self.assertTrue(np.all(fixed['pattern'] == (5 | GLASS)))
@@ -69,14 +86,14 @@ class GlazingTests(unittest.TestCase):
         bonnet = opaque_triangle([[-.3,.8,-2.4],[.3,.8,-2.4],[0,.8,-1.9]])
         frame = opaque_triangle([[.4,1.1,-.8],[.4,1.2,-.8],[.4,1.2,-.7]])
         rest = np.concatenate((roof, bonnet, frame))
-        fixed, report = restore_glazing(np.concatenate((front, back, rest)))
+        fixed, report = restore_glazing(np.concatenate((front, back, rest)), WINDOWS)
         self.assertEqual(report['removed_backings'], 2)
         self.assertEqual(len(fixed), 5)
         np.testing.assert_array_equal(fixed[2:], rest)
 
     def test_tangential_offset_uses_original_uv_mapping(self):
         front = pane()
-        fixed, report = restore_glazing(np.concatenate((front, backing(front, .0037, tangential=.001))))
+        fixed, report = restore_glazing(np.concatenate((front, backing(front, .0037, tangential=.001))), WINDOWS)
         self.assertEqual(report['removed_backings'], 2)
         self.assertEqual(len(fixed), 2)
 
@@ -86,7 +103,7 @@ class GlazingTests(unittest.TestCase):
         unrelated['uv'] += 60
         distant = backing(front, .006)
         rest = np.concatenate((unrelated, distant))
-        fixed, report = restore_glazing(np.concatenate((front, rest)))
+        fixed, report = restore_glazing(np.concatenate((front, rest)), WINDOWS)
         self.assertEqual(report['removed_backings'], 0)
         np.testing.assert_array_equal(fixed[2:], rest)
 
@@ -95,7 +112,7 @@ class GlazingTests(unittest.TestCase):
         roof = front[:1].copy()
         roof['pos'][0] = [[-.3,1.33,0],[.3,1.33,0],[0,1.33,.5]]
         roof['normal'] = [0,-1,0]
-        fixed, report = restore_glazing(np.concatenate((front, roof)))
+        fixed, report = restore_glazing(np.concatenate((front, roof)), WINDOWS)
         self.assertEqual(report['glass_triangles'], 2)
         np.testing.assert_array_equal(fixed[-1], roof[0])
 
@@ -104,7 +121,7 @@ class GlazingTests(unittest.TestCase):
         reverse = front[:, ::-1].copy()
         reverse['normal'] *= -1
         reverse['pattern'] |= GLASS
-        fixed, report = restore_glazing(reverse)
+        fixed, report = restore_glazing(reverse, WINDOWS)
         self.assertEqual(report['reversed_panes'], 2)
         np.testing.assert_allclose(fixed['pos'], front['pos'])
         np.testing.assert_allclose(fixed['normal'], front['normal'])
@@ -116,7 +133,7 @@ class GlazingTests(unittest.TestCase):
         back['pattern'] = front['pattern']
         back['color'] = front['color']
         back['tex_base'], back['tex_size'] = front['tex_base'], front['tex_size']
-        fixed, report = restore_glazing(np.concatenate((back, front, front[:, ::-1])))
+        fixed, report = restore_glazing(np.concatenate((back, front, front[:, ::-1])), WINDOWS)
         self.assertEqual(report['removed_duplicate_glass'], 4)
         self.assertEqual(len(fixed), 2)
         np.testing.assert_array_equal(fixed, front)
@@ -128,38 +145,38 @@ class GlazingTests(unittest.TestCase):
         back = front[:, ::-1].copy()
         back['pos'] -= .003*back['normal']
         back['normal'] *= -1
-        fixed, report = restore_glazing(np.concatenate((back, front)))
+        fixed, report = restore_glazing(np.concatenate((back, front)), WINDOWS)
         self.assertEqual(report['removed_duplicate_glass'], 2)
         np.testing.assert_array_equal(fixed, front)
 
     def test_idempotence(self):
         front = pane()
-        first, _ = restore_glazing(np.concatenate((front, backing(front))))
-        second, report = restore_glazing(first)
+        first, _ = restore_glazing(np.concatenate((front, backing(front))), WINDOWS)
+        second, report = restore_glazing(first, WINDOWS)
         self.assertEqual(first.tobytes(), second.tobytes())
         self.assertEqual(report['removed_backings'], 0)
         self.assertEqual(report['removed_duplicate_glass'], 0)
 
     def test_invalid_input_and_ambiguous_tiles_fail(self):
         with self.assertRaises(ValueError):
-            restore_glazing(np.zeros((2,3,3)))
+            restore_glazing(np.zeros((2,3,3)), WINDOWS)
         bad = pane()
         bad['pos'][0,0,0] = np.nan
         with self.assertRaises(ValueError):
-            restore_glazing(bad)
+            restore_glazing(bad, WINDOWS)
         bad = pane()
         bad['tex_base'][0,0] += 1
         with self.assertRaises(ValueError):
-            restore_glazing(bad)
+            restore_glazing(bad, WINDOWS)
         bad = pane()
         bad['tex_base'][1] += 1
         with self.assertRaisesRegex(ValueError, 'Ambiguous'):
-            restore_glazing(bad)
+            restore_glazing(bad, WINDOWS)
         bad = pane()
         bad['pos'][:, :, 1] += 1
         bad['pattern'] |= GLASS
         with self.assertRaisesRegex(ValueError, 'outside'):
-            restore_glazing(bad)
+            restore_glazing(bad, WINDOWS)
 
     def test_partial_backing_match_fails_without_mutating_input(self):
         front = pane()
@@ -168,8 +185,54 @@ class GlazingTests(unittest.TestCase):
         combined = np.concatenate((front, back))
         original = combined.copy()
         with self.assertRaisesRegex(ValueError, 'Ambiguous'):
-            restore_glazing(combined)
+            restore_glazing(combined, WINDOWS)
         np.testing.assert_array_equal(combined, original)
+
+    def test_windows_are_the_reference_not_the_module(self):
+        # Glass off the model's windows is refused; with no windows in the model nothing is a window.
+        front = pane()
+        front['pattern'] |= GLASS
+        moved = Windows(WINDOWS.patches + (0, .5, 0), WINDOWS.sizes)
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            restore_glazing(front, moved)
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            restore_glazing(front, NO_WINDOWS)
+        # A legacy pane (no glass flag) is a window only with one of the windows' texture sizes.
+        fixed, report = restore_glazing(pane(), Windows(WINDOWS.patches, (WINDOW_SIZE + 1,)))
+        self.assertEqual(report['glass_triangles'], 0)
+        np.testing.assert_array_equal(fixed, pane())
+        fixed, report = restore_glazing(pane(), NO_WINDOWS)
+        self.assertEqual(report['glass_triangles'], 0)
+
+
+def mesh(position, vertices, faces, flags=0x200):
+    """An invented model block: VERTICES in model units, FACES as (material offset, vertex indices)."""
+    return scr3d.Mesh('block', 100, flags, vertices, [], [scr3d.Face(m, 0, 0, list(ids), (0, 0, 0), 0) for m, ids in faces],
+                      position)
+
+
+class ModelWindowsTests(unittest.TestCase):
+    def test_reflection_faces_of_the_body_in_their_own_order(self):
+        # Material table: entry 0 an opaque texture, entry 16 a reflection material, entry 32 another one.
+        mlb = struct.pack('<4i', 16, 64, 30, 20) + struct.pack('<4i', 160, 64, 99, 49) \
+            + struct.pack('<4i', 160, 64, 59, 59) + bytes(16)
+        vertices = [(0, 256, 0), (256, 256, 0), (256, 512, 0), (0, 512, 0), (512, 256, 128), (512, 512, 256)]
+        body = mesh((0, 0, 0), vertices, [(0, (0, 1, 2)), (16, (0, 1, 2, 3)), (32, (1, 4, 5)), (999, (0, 1, 3))])
+        wheel = mesh((300, 90, -400), vertices, [(16, (0, 1, 2))], flags=0x1)
+        model = scr3d.Object3D(600, 1, [[body, wheel]])
+        windows = model_windows(model, mlb)
+        expected = np.array([[vertices[0], vertices[1], vertices[2]], [vertices[0], vertices[2], vertices[3]],
+                             [vertices[1], vertices[4], vertices[5]]], dtype=float) / 256
+        np.testing.assert_array_equal(windows.patches, expected)
+        self.assertEqual(windows.sizes, tuple(sorted((59 | (59 << 16), 99 | (49 << 16)))))
+
+    def test_a_model_without_reflection_faces_has_no_windows(self):
+        mlb = struct.pack('<4i', 16, 64, 30, 20)
+        model = scr3d.Object3D(600, 1, [[mesh((0, 0, 0), [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, (0, 1, 2))])]])
+        windows = model_windows(model, mlb)
+        self.assertEqual(windows.patches.shape, (0, 3, 3))
+        self.assertEqual(windows.sizes, ())
+        self.assertEqual(model_windows(scr3d.Object3D(600, 0, []), mlb).patches.shape, (0, 3, 3))
 
 
 if __name__ == '__main__':

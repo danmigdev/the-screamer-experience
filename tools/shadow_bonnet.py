@@ -1,4 +1,7 @@
-"""Reconstruct continuous Shadow bonnet surfaces from the original panel mapping."""
+"""Reconstruct continuous Shadow bonnet surfaces from the original panel mapping.
+
+The panels are found over the car's own front wheels (repair_shadow.front_treads),
+not at positions written here."""
 from collections import defaultdict
 
 import numpy as np
@@ -6,9 +9,14 @@ import numpy as np
 from shadow_mesh import clean_triangles, conform_seams, split_polygon, triangulate
 
 
-def bonnet_reference(triangles, side):
-    """Fit the surviving original panel, rather than extrapolating one tiny cut face."""
-    probe = np.array((side * 1.08, -1.90, 1.))
+def bonnet_reference(triangles, side, tread):
+    """The bonnet panel on SIDE (-1 or 1, the sign of x): (a face's first vertex, the panel's plane and UV mapping), or
+    None. TREAD is (x, z) of that side's front tyre tread centre (repair_shadow.front_treads); the panel is the highest
+    upward-facing textured face with a source mapping above it. Fit the surviving original panel, rather than
+    extrapolating one tiny cut face."""
+    if tread is None:
+        return None
+    probe = np.array((tread[0], tread[1], 1.))
     choices = []
     for triangle in triangles:
         pattern = int(triangle['pattern'][0])
@@ -25,8 +33,6 @@ def bonnet_reference(triangles, side):
         if bary.min() < -1e-5:
             continue
         height = float(bary @ p[:, 1])
-        if not .75 < height < 1.:
-            continue
         mapping = np.linalg.solve(matrix, np.column_stack((p[:, 1], triangle['uv'])))
         if abs(np.linalg.det(mapping[:2, 1:])) < 1.:
             continue  # An earlier constant-texel patch is not a source mapping.
@@ -76,14 +82,15 @@ def _panel_boundary(triangles, reference, mapping, side):
     return np.asarray(lower[:-1] + upper[:-1])
 
 
-def restore_bonnet_paint(triangles, atlas):
+def restore_bonnet_paint(triangles, atlas, treads):
     """Reparameterize the complete original panels, including exposed exterior skin.
 
     No cover faces or rectangular colour regions are added. Existing wheelhouse shape,
     inner walls and clearance remain intact; each vertex gets the panel's spatial UV
     mapping, and shared exterior vertices get area-weighted geometric normals.
+    TREADS: {side: (x, z)} of the front tyres (repair_shadow.front_treads).
     """
-    refs = {side: bonnet_reference(triangles, side) for side in (-1, 1)}
+    refs = {side: bonnet_reference(triangles, side, treads.get(side)) for side in (-1, 1)}
     if any(value is None for value in refs.values()):
         if np.ptp(triangles['pos'][:, :, 2]) > 4.:
             raise ValueError('Cannot identify both original Shadow bonnet surfaces')
