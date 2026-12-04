@@ -2,6 +2,7 @@
 #include "ClassicDriving.h"
 #include "FrontEndPack.h"
 #include "S1Attract.h"
+#include "S1Select.h"
 #include "Common.h"
 #include "Json.h"
 
@@ -615,19 +616,38 @@ void CopyFiles(const fs::path& source, const fs::path& destination, const std::v
     }
 }
 
-// Only the installed S1 track and owner-zero Shadow are exposed by this first increment. The set
-// names the content's classic driving data when it has one (the front end passes it to the race), and the
-// track's original camera posts (the attract cameras of the S1 intro).
-Json MakeIndex(const fs::path& trackFile, const std::string& track, const std::string& drivingData,
+// The installed car's title, read from the user's files: the first car of the front-end pack's CARDAT.TXT (the first
+// model's, as CAR SELECTION shows it). Content without the pack, or whose text holds no car, gets the remaster's
+// neutral title (the generated index's for the first S1 car); so does a name with bytes other than printable ASCII
+// (the index is UTF-8 JSON, the text is in the game's own code page).
+std::string InstalledCarTitle(const fs::path& content, const std::string& frontEnd)
+{
+    const std::string neutral = "CAR 1";
+    if (frontEnd.empty()) return neutral;
+    FrontEndPack pack;
+    std::string error;
+    Require(pack.Load(Child(content, frontEnd).wstring(), &error), "Unsupported original front-end pack: " + error);
+    const auto cars = S1CarStatsFrom(pack.TextLines("CARDAT.TXT"));
+    if (cars.empty() || cars.front().name.empty()) return neutral;
+    const std::string& name = cars.front().name;
+    const bool printable = std::all_of(name.begin(), name.end(), [](char c) { return c >= 0x20 && c < 0x7F; });
+    return printable ? name : neutral;
+}
+
+// Only the installed S1 track and the first car model are exposed by this first increment (content is the version's
+// content directory). The set names the content's classic driving data when it has one (the front end passes it to
+// the race), and the track's original camera posts (the attract cameras of the S1 intro).
+Json MakeIndex(const fs::path& content, const std::string& track, const std::string& drivingData,
                const std::string& frontEnd, const std::string& cameras, const std::string& hud)
 {
-    const auto info = ReadTrackInfo(trackFile);
+    const auto info = ReadTrackInfo(Child(content, track));
     Json index = Json::MakeObject();
     index.Set("format", "openscreamer-content-index");
     index.Set("version", 1);
     Json cars = Json::MakeArray(), carIds = Json::MakeArray();
     Json car = Json::MakeObject();
-    car.Set("id", "s1_auto00"); car.Set("game", "s1"); car.Set("title", "SHADOW"); car.Set("part", "auto00");
+    car.Set("id", "s1_auto00"); car.Set("game", "s1"); car.Set("title", InstalledCarTitle(content, frontEnd));
+    car.Set("part", "auto00");
     cars.Push(car); carIds.Push("s1_auto00");
     Json sets = Json::MakeArray(), set = Json::MakeObject();
     set.Set("file", track); set.Set("cars", carIds); set.Set("hd", true);
@@ -720,7 +740,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
                 }), "Interrupted version does not match the reviewed input inventory");
         Json index;
         Require(Json::ReadFile(Child(target, "content/_tse_index.json").wstring(), index) &&
-                index.Dump(2) == MakeIndex(Child(target, "content/" + Relative(content["track"])), Relative(content["track"]),
+                index.Dump(2) == MakeIndex(Child(target, "content"), Relative(content["track"]),
                                            DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)).Dump(2),
                 "Interrupted content index differs from inputs");
         Require(Hash(Child(packageRoot, "package.json")) == packageHash && Hash(Child(contentRoot, "content.json")) == contentHash,
@@ -738,7 +758,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory);
     CopyFiles(contentRoot, staging, contentFiles, "content/", inventory);
     const auto indexPath = Child(staging, "content/_tse_index.json");
-    AtomicWrite(indexPath, MakeIndex(Child(staging, "content/" + Relative(content["track"])), Relative(content["track"]),
+    AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), Relative(content["track"]),
                                      DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)));
     Json indexRecord = Json::MakeObject();
     indexRecord.Set("path", "content/_tse_index.json");

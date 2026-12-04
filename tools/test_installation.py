@@ -128,7 +128,7 @@ class InstallationTests(unittest.TestCase):
         script = self.base/'menu.txt'
         script.write_text('expect screen THE SCREAMER EXPERIENCE\naccept\nexpect screen SCREAMER (1995)\n'
                           'accept\nexpect screen QUICK RACE\nexpect row TRACK = INSTALLED S1 CIRCUIT\n'
-                          'expect row CAR = SHADOW\nclick 6\nexpect command launch\nexpect arg --track MAP1.scrm\n', encoding='utf-8')
+                          'expect row CAR = CAR 1\nclick 6\nexpect command launch\nexpect arg --track MAP1.scrm\n', encoding='utf-8')
         result = self.call('--menu-test', script, exe=self.root/'tse.exe')
         self.assertIn('0 failed', result.stdout)
         self.assertTrue((self.root/'profiles/default').is_dir())
@@ -139,6 +139,7 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(index['tracks'][0]['grid'], 1)
         self.assertEqual(index['tracks'][0]['lines'], 1)
         self.assertAlmostEqual(index['tracks'][0]['length_m'], 40.0)
+        self.assertEqual(index['cars'][0]['title'], 'CAR 1')   # no front-end pack: the neutral title
 
     def test_invalid_racing_line_metadata_is_rejected(self):
         for field in ('zero_paths','bad_extent','nan_point'):
@@ -553,6 +554,19 @@ class FrontEndInstallationTests(unittest.TestCase):
                 if path.is_file() and relative not in skip:
                     self.local['files'].append(record(self.content, relative))
 
+    def give_cardat(self, text):
+        """The copied pack's CARDAT.TXT replaced by an invented one; its manifest row and the inventory follow."""
+        front = self.content/'frontend'
+        (front/'text/CARDAT.TXT').write_bytes(text.encode('latin-1'))
+        manifest = json.loads((front/'S1_frontend.json').read_text(encoding='utf-8'))
+        for row in manifest['files']:
+            if row['path'] == 'text/CARDAT.TXT':
+                row.update(size=(front/'text/CARDAT.TXT').stat().st_size, sha256=digest(front/'text/CARDAT.TXT'))
+        write_json(front/'S1_frontend.json', manifest)
+        changed = ('frontend/text/CARDAT.TXT', 'frontend/S1_frontend.json')
+        self.local['files'] = [row for row in self.local['files'] if row['path'] not in changed]
+        self.local['files'] += [record(self.content, path) for path in changed]
+
     def test_frontend_reaches_version_index_and_check(self):
         self.add_frontend()
         self.stage(); self.activate()
@@ -571,6 +585,30 @@ class FrontEndInstallationTests(unittest.TestCase):
         result = self.call('--menu-test', script, exe=self.root/'tse.exe')
         self.assertIn('0 failed', result.stdout)
         self.assertIn('has the original S1 front-end assets (content/frontend/S1_frontend.json)', result.stdout+result.stderr)
+
+    def test_installed_car_title_is_read_from_the_pack(self):
+        def title(release):
+            return json.loads((self.root/'versions'/release/'content/_tse_index.json').read_text())['cars'][0]['title']
+        self.add_frontend()
+        self.stage()
+        self.assertEqual(title('r1'), 'CAR 1')   # the synthetic pack's text holds no car: the neutral title
+        # An invented roster (six lines a car: name, gearbox, top speed, grip, acceleration, flag): its first car.
+        self.give_cardat('* invented roster\r\nTEST CAR ONE\r\n0\r\n200\r\n3\r\n2\r\n0\r\n'
+                         'TEST CAR TWO\r\n1\r\n180\r\n2\r\n3\r\n0\r\n')
+        self.stage('r2')
+        self.assertEqual(title('r2'), 'TEST CAR ONE')
+        # An interrupted stage resumes: the index made again from the staged pack is the same.
+        receipts, held = self.root/'staged', self.root/'held-receipts'
+        receipts.rename(held)
+        receipts.write_text('Temporary filesystem obstruction.\n')
+        self.stage('r3', success=False)
+        receipts.unlink(); held.rename(receipts)
+        self.assertTrue(json.loads(self.stage('r3').stdout)['recovered'])
+        self.assertEqual(title('r3'), 'TEST CAR ONE')
+        # A name with a byte outside printable ASCII is not carried into the UTF-8 index: the neutral title.
+        self.give_cardat('TEST CAR \xe9\r\n0\r\n200\r\n3\r\n2\r\n0\r\n')
+        self.stage('r4')
+        self.assertEqual(title('r4'), 'CAR 1')
 
     def test_content_without_frontend_stays_valid_and_rollback(self):
         self.stage(); self.activate()
