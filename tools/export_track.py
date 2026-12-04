@@ -98,8 +98,8 @@ PATTERN_ATLAS_ALPHA = 6  # textured, palette index 0 transparent (alpha test)
 PATTERN_REFLECTIVE = 0x8000  # flag (bit 15): reflective glass, material type 160
 # Vertex colour alpha of the ground fill (tools/ground_fill.py): the shaders ignore the colour
 # alpha of opaque textured and flat faces; the engine's collision world leaves these faces out (the
-# fill is ground for the eye only: under a gap in a road it lay 0.3-1 m below the road, and a car's
-# wheel found it there instead of no face; MAP5's car 8 sank onto it and hit walls).
+# fill is ground for the eye only: under a gap in a road it lay a little below the road, and a car's
+# wheel found it there instead of no face; on MAP5 a car sank onto it and hit walls).
 GROUND_FILL_ALPHA = 254
 
 # .MLB material types (filler routine of the original renderer):
@@ -510,13 +510,13 @@ def mesh_polygons(mesh, dilate=0.0, no_grow=None):
     return out
 
 
-SEAM_DILATE_UNITS = 10.0  # ~4 cm: closes the measured gaps (mostly <= 3.5 cm) from both sides
+SEAM_DILATE_UNITS = 10.0  # ~4 cm: closes the measured gaps (nearly all narrower) from both sides
 
 
 def seam_skirts(records, out_v, out_i, max_step=0.3, min_step=0.003):
-    """Road pieces also meet with small height steps (measured 1-2 cm on MAP1's banked
-    curve). Overlapping in plan does not help there: a low view slips under the higher
-    piece's edge and sees the sky. Wherever an open edge of an upward surface has a lower
+    """Road pieces also meet with small height steps (measured on MAP1's banked curve: a few
+    centimetres at most). Overlapping in plan does not help there: a low view slips under the
+    higher piece's edge and sees the sky. Wherever an open edge of an upward surface has a lower
     neighbouring surface just outside it, a vertical skirt hangs from the edge down past that
     surface, facing outward, with the edge's own texture. Returns the number of skirts."""
     tris = []
@@ -846,7 +846,7 @@ def inner_skin(records, out_v, out_i):
     (pattern 6, alpha-tested cut-outs) not a flat dark face either (it filled their cut-outs from
     inside): the decal itself, reversed, with its texture and alpha test, so that its cut-outs stay
     open from both sides. (Without any copy, a single-sided cut-out part seen from behind was
-    culled away: the CPU hole finder's see-through pixels on MAP1's cars went 2-67 -> 145-6185.)"""
+    culled away: the CPU hole finder counted many times more see-through pixels on MAP1's cars.)"""
     for start, count, _owner, _k, _mesh in records:
         pattern, color, base, size = out_v[start][4], out_v[start][3], out_v[start][5], out_v[start][6]
         if pattern & PATTERN_REFLECTIVE:
@@ -873,9 +873,9 @@ def round_tyre(blocks, centre, colour_rgba, xform, out_v, out_i, segments=28):
     x0 = min(p[0] for p in pts)
     x1 = max(p[0] for p in pts)
     # Radius = the wheel centre's height above the road (model y = 0): the original tyre is an
-    # irregular polygon (0.43..0.49 m on car 0) whose lowest corner touches the road there, and
-    # the hub disc picture has the same radius. The farthest corner made the round tyre 3-9 cm
-    # too big: it sank into the road.
+    # irregular polygon (its corners at uneven distances from the centre) whose lowest corner
+    # touches the road there, and the hub disc picture has the same radius. The farthest corner
+    # made the round tyre a few centimetres too big: it sank into the road.
     r = centre[1] if centre[1] > 0 else max(math.sqrt(p[1] * p[1] + p[2] * p[2]) for p in pts)
     tread = (PATTERN_FLAT, colour_rgba(38, 38, 40), 0, 0)
     side = (PATTERN_FLAT, colour_rgba(20, 20, 22), 0, 0)

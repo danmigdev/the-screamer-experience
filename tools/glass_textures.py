@@ -55,9 +55,9 @@ GUTTER = 16                 # HD texels of context around each rectangle (tools/
 OVERRIDES = {
     (958279, 0x0016001A): True,    # MAP1: brown facade with two blue window bands (cut by the edge)
     (2311413, 0x00320044): True,   # MAP1: dark facade with two vertical glass strips
-    (865859, 0x0032001A): False,   # MAP4: "M" sign over blue and white stripes
-    (1001529, 0x00620026): False,  # MAP4: "Tenil Libe" sign
-    (297669, 0x002200DA): False,   # MAP5: "TIGER Brakes" banner
+    (865859, 0x0032001A): False,   # MAP4: a lettered sign over blue and white stripes
+    (1001529, 0x00620026): False,  # MAP4: a lettered sign
+    (297669, 0x002200DA): False,   # MAP5: a lettered banner
     (2377977, 0x00140012): False,  # MAP5: orange wall with a blue cap
 }
 REFLECT_RANGE = (0.62, 0.86)

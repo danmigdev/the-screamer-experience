@@ -19,7 +19,7 @@ Files of track n (archives extracted by s2dat.py into DATDIR):
     list 4  variable  (not decoded)
 Screamer 1's reader read every list as 64-byte records; on Screamer 2 that runs past the end
 of the file, so lists 0 and 1 are read here on their own. Word 15 of a road instance is the
-road kind of MAPnDAT.DTR's ROAD KINDS (36 asphalt, 27 grass on MAP1). Yaw: 2048 units per
+road kind of MAPnDAT.DTR's ROAD KINDS (the kind's id in that list). Yaw: 2048 units per
 turn, negative sign, as Screamer 1 (checked with `check`: vertex coincidence of neighbours).
 
     python -I tools\\s2\\s2_track.py list DATDIR

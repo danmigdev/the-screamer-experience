@@ -1,6 +1,6 @@
 """Repacks a Screamer Rally material library into a compact .MLB-like buffer and its RGBA atlas
 rows, so a track, its sky, the vegetation layers and the five cars fit the engine's 256 x 16384
-atlas (Rally textures are up to 255 x 255; MAP4's library alone is 18,225 rows).
+atlas (Rally textures are up to 255 x 255; one track's library alone has more rows than the atlas).
 
 The result is an ordinary Screamer 1 style library (same table, same record layout, texel
 offsets rewritten, max u / max v shrunk for downscaled materials): every tool written for

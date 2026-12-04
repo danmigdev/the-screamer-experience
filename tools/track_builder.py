@@ -17,24 +17,25 @@ right as seen driving through), so a piece snaps exactly onto the previous one: 
 yaw-only rotation like the original placements. Bank (height across a port) must agree
 between neighbours: banked runs are best taken as original sections.
 
-Layout JSON (see tools/track_layouts/*.json):
+Layout JSON (see tools/track_layouts/*.json; <piece>, <straight>, <curve> and <slope> stand
+for the block names of pieces of the library track, listed by `pieces`):
     {"name": "MAP1_hills", "library": "MAP1", "title": "...",
      "segments": [                                   driven in this order from the start line
-        {"piece": "ax1sb"},                          one piece by its block name
-        {"piece": "ax1sa", "count": 6},              repeated
-        {"piece": "ax1ct", "count": 9, "turn": "right"},  a curve driven so that it turns right
-        {"piece": "ax2da", "count": 4, "climb": "down"},  a slope driven downhill
-        {"piece": "ax1sa", "length": 37.5},          straight run of a given length (m): whole
+        {"piece": "<piece>"},                        one piece by its block name
+        {"piece": "<straight>", "count": 6},         repeated
+        {"piece": "<curve>", "count": 9, "turn": "right"},  a curve driven so that it turns right
+        {"piece": "<slope>", "count": 4, "climb": "down"},  a slope driven downhill
+        {"piece": "<straight>", "length": 37.5},     straight run of a given length (m): whole
                                                      pieces, uniformly stretched (0.7..1.4)
-        {"piece": "ax1sa", "count": 3, "stretch": true},  exactly two straight runs, not
+        {"piece": "<straight>", "count": 3, "stretch": true},  exactly two straight runs, not
                                                      parallel: their lengths are solved so the
                                                      loop closes exactly
         {"section": [11, 19]},                       original pieces 11..19 (driving order,
                                                      see `chain`), placed rigidly with their
                                                      own scenery; "reverse": true drives them
                                                      the other way (a climb becomes a descent)
-        {"piece": "ax1sa", "scenery": false}         no scenery carried for this segment
-        {"piece": "ax1sa", "fill": true}             route only, right before an original
+        {"piece": "<straight>", "scenery": false}    no scenery carried for this segment
+        {"piece": "<straight>", "fill": true}        route only, right before an original
                                                      section: straight pieces along the exact
                                                      line to its entry (count and stretch found)
      ],
@@ -1307,7 +1308,8 @@ class Builder:
         return False
 
     # Route: scenery this close to a road lines it (verges, walls, barriers, signs, and the
-    # cliffs of MAP6's canyon, 9..24 m out): it goes with the road, bypassed or carried.
+    # cliffs of MAP6's canyon, further out but within this reach): it goes with the road, bypassed
+    # or carried.
     ROUTE_TRACKSIDE = 25.0 * UNITS
 
     def _outline_original(self, k):
@@ -1489,7 +1491,8 @@ class Builder:
                 self._gap_curve(prev, pl.entry, step, xs, ys, zs, hw, tl)
             elif gap > GAP_FILL * UNITS:
                 # A joint of the original layout a little out of line (Screamer 1 MAP2 / MAP6:
-                # 1.5..2.7 m sideways): spread over the line around it (below), not a kink.
+                # sideways, more than GAP_FILL and less than GAP_SPREAD): spread over the line
+                # around it (below), not a kink.
                 small.append((len(xs), (pl.entry.mid()[0] - prev.mid()[0], pl.entry.mid()[2] - prev.mid()[2])))
             if pl.segment in sec_g:
                 # An original section of a source with its own reference line (Screamer 2,

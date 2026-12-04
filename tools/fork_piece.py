@@ -16,8 +16,9 @@ Spec ("fork" in a leg layout):
     {"widen": 90, "radius": 420, "angle": 22, "straight": 60,      metres / degrees
      "widths": [24.1, 28.1],       end width of the left / right arm (the next legs' start
                                    widths; default: the leg's own width)
-     "piece": "ax1sa",             straight piece for the surface (default: the most placed
-                                   level straight closest to the leg's width)
+     "piece": "<straight>",        straight piece for the surface, by its block name in the
+                                   library (default: the most placed level straight closest
+                                   to the leg's width)
      "signs": ["SIERRA PASS", "MOJAVE RUN"],   destination boards (left arm, right arm)
      "decision": 350}              decision point, metres before the nose: the two racing-line
                                    sets are equal up to there

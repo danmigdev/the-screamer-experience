@@ -3,8 +3,8 @@
 //
 // Plume, per jet and tick: from the nozzle (the effects' disc fit) along its axis. The flame level
 // follows the throttle like the effects' flame (0.05 s up, 0.15 s down); visible flame
-// R x (2.2 + 8 level) (Bullet: 0.8 m idle .. 3.7 m full), hot gas reaching 1.6 x flame + 0.6 m
-// (1.9 .. 6.5 m), intensity 0.3 + 0.7 level. Across the jet a Gaussian of half-width (1/e)
+// R x (2.2 + 8 level) (R the nozzle's radius), hot gas reaching 1.6 x flame + 0.6 m, intensity
+// 0.3 + 0.7 level. Across the jet a Gaussian of half-width (1/e)
 // R + 0.15 x, the axis rising 0.02 x^2 m (at most 0.5 m: the hot gas is buoyant); along it full
 // over the first 35% of the flame, then 1 / (1 + ((x - x0) / (0.5 flame + 0.3))^2), faded out over
 // the last quarter of the reach. On a surface: x (0.3 + 0.7 cos) facing the flow, 0.3 (1 + cos)

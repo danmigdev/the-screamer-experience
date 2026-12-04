@@ -137,8 +137,8 @@ def mlb_rgba(mlb, pal):
 
 def _pairs(table8, table16):
     """Material index pairs (256-colour entry, 65K entry) showing the same texture. The tables
-    usually match entry for entry; MAP4's night set has two entries fewer and other types from
-    entry 113 on, so the tables are aligned on their sequence of (width, height, frames)."""
+    usually match entry for entry; MAP4's night set has a few entries fewer and other types from
+    some entry on, so the tables are aligned on their sequence of (width, height, frames)."""
     import difflib
 
     def keys(t):
@@ -367,7 +367,7 @@ def glow_cutout(out_path, datdir, track, night, log=print):
     """Material type 208 (not in Screamer 1) is a light-haze billboard blended by the original
     renderer: a street lamp or floodlight panel, or MAP7's trusses, inside a blue glow. The
     Screamer 1 exporter draws unknown types opaque: big blue panels, and the night lamp halos
-    (13 x 16 m, California) stood across the streets as walls for the collision world. Here they
+    (wide and tall, California) stood across the streets as walls for the collision world. Here they
     become cut-outs: the haze texels (blue-dominant) transparent, the rest alpha-tested
     (pattern 6), which the collision world skips when mostly transparent."""
     s = load_scrm(out_path)

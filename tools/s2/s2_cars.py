@@ -1,17 +1,17 @@
 """Screamer 2 cars: files, names, material frames (lamps, wheel blur, damage).
 
-GFX\\CARStvc.DAT   t = team 1..4 (CONDOR, ANGELS, WASP, ZEUS: menu order of STRINGS.TXT),
-                  v = 0 day, 1 night (the night models add headlight-beam geometry, flag 0x20
-                  on MV_mauto, 12 x 19 m), c = 1 256 colours (AUTOn.COL), 2 65K (AUTOn.HIC)
+GFX\\CARStvc.DAT   t = team 1..4 (menu order of STRINGS.TXT),
+                  v = 0 day, 1 night (the night models add headlight-beam geometry, marked by a
+                  flag bit of the body centre block),
+                  c = 1 256 colours (AUTOn.COL), 2 65K (AUTOn.HIC)
     AUTO1..4.3DX  the four league cars, the same models in every team (AUTO3 differs slightly
                   in teams 2-4), each team its own livery (own .MLB)
     AUTO5.3DX     the team's bonus car (a different model per team)
 Each car has its own palette and material table (Screamer 1 cars used the track's).
 
-Model: s2_3d object, 12 blocks in LOD0 (13 max), 12 in LOD1, 1 in LOD2:
-    MV_mauto (body centre, 0x6A00), fauto / rauto (nose / tail, 0xA00), fai (arch backing,
-    0x201), fli / fri / rli / rri (tyres, 0x1), flx / frx / blx / brx (hub discs, 0x800).
-    Facing -Z, left = +X, as Screamer 1.
+Model: s2_3d object with three levels of detail. The nearest one's blocks are the body centre,
+    the nose and the tail, the wheel-arch backing, four tyres and four hub discs, each role with
+    its own flag bits. Facing -Z, left = +X, as Screamer 1.
 Material frames: 128 per material, the frame index is a 7-bit car state:
     bit 0 brake lights on        bit 1 front wheels blurred (spinning)
     bit 2 front damage           bit 3 rear damage
@@ -19,15 +19,10 @@ Material frames: 128 per material, the frame index is a 7-bit car state:
 Frame 0 = intact, lamps off, wheels still. A brake lamp is a material whose frame 1 differs
 from frame 0 (Screamer 1's [on, on, off, off] test would take the wheel-blur discs for lamps).
 
-Names (DATA\\GAME.DAT CARS.DTR comments, SOUND GAME.DTR engine samples, CRUSC.DTR):
-    car 0 (AUTO1) "Porche"     engine sample M_PORSCH
-    car 1 (AUTO2)              M_CELICA
-    car 2 (AUTO3)              M_ACUV1
-    car 3 (AUTO4)              M_MK5
-    bonus team 1 Stock Car (M_STOCK), team 2 Corvette (M_CORV), team 3 Jeep (M_MONTER),
-    team 4 Pick up (M_PICK)
-The menu names (STRINGS.TXT) RADIANCE, HORIZON, NEBULA, SPARK, BLACK CLAW, AFRODYTE, HORNET,
-THUNDER are eight, one per model; their pairing with the models is not stored next to them.
+Names: the team names and the eight menu car names are in STRINGS.TXT (one menu name per model;
+their pairing with the models is not stored next to them). Other sources: DATA\\GAME.DAT's
+CARS.DTR (its comments name the cars), SOUND's GAME.DTR (each model's engine sample: the sample
+names of MODELS and BONUS below) and CRUSC.DTR.
 
     python -I tools\\s2\\s2_cars.py list DATDIR
 """
@@ -43,9 +38,9 @@ import export_track  # noqa: E402
 import s2_3d  # noqa: E402
 
 TEAMS = {1: "CONDOR", 2: "ANGELS", 3: "WASP", 4: "ZEUS"}
-MODELS = {1: "car 0 (Porsche-like, M_PORSCH)", 2: "car 1 (M_CELICA)", 3: "car 2 (M_ACUV1)",
+MODELS = {1: "car 0 (M_PORSCH)", 2: "car 1 (M_CELICA)", 3: "car 2 (M_ACUV1)",
           4: "car 3 (M_MK5)"}
-BONUS = {1: "Stock Car", 2: "Corvette", 3: "Jeep", 4: "Pick up"}
+BONUS = {1: "Stock Car", 2: "sports car", 3: "off-roader", 4: "Pick up"}  # our own labels, no makes
 
 BIT_BRAKE = 1
 

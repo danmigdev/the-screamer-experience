@@ -12,12 +12,12 @@ What the original does (verified in STARTH.EXE, see docs/plans/*_waterfalls.md):
     animation clock & 0x3FFF. The clock is 65535 * a sawtooth that
     advances 0.3 per second of smoothed frame time: the low 14 bits wrap 1.2 times a second, so
     every animated scenery texture runs through all its frames in 0.83 s.
-  * Screamer 1 MAP2: material 0x730 (type 64, 22 frames of 151 x 151: water flowing down a
-    rock face, the rock still) on the fall a2mcasc (12 faces, 47 m high, 38 m wide) and the
-    cascade in front of its foot a1mriv (4 faces, 14 m), a looping "watfall" sound on an
-    invisible animation object (MAP2DAT.DTR ANIMATIONS: akknulla on spline 1 of MAP2ANM.SPL,
-    at the foot). Screamer 2 Columbia: material 0x7A0 (type 64, 23 frames of 51 x 91, white
-    water) on a(04casc (one 47 m sheet), the same frame selection in its STARTH.EXE.
+  * Screamer 1 MAP2: one see-through multi-frame material (frames of one size: water flowing
+    down a rock face, the rock the same in every frame) on the standing faces of a tall fall
+    and of the cascade in front of its foot, and a looping sound on an invisible animation
+    object at the foot (the track's MAPnDAT.DTR ANIMATIONS, placed on a spline of MAPnANM.SPL).
+    Screamer 2 Columbia: the same kind of material (white water) on a single standing sheet,
+    the same frame selection in its STARTH.EXE.
 
 What is exported here:
   * A water material: a multi-frame record whose changing texels are light and stay light in

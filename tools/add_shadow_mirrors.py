@@ -107,7 +107,7 @@ def add_mirrors(source,destination,cockpit,pivots):
                   output_sha256=digest(destination),repair_revision=MIRROR_REVISION,
                   old_buffers_other_parts_and_trailing_payload_unchanged=True,body_bounds_before=old_bounds,
                   body_bounds_after=new_bounds,added_vertices=len(added_v),added_triangles=len(added_i)//3,
-                  styling='body-coloured rounded angular pods and flattened pedestals, referenced to early Diablo mirrors',
+                  styling='body-coloured rounded angular pods and flattened pedestals, referenced to early-1990s mid-engined supercar mirrors',
                   design_status='prototype exterior shape; S1-064 redesign and owner visual acceptance are pending',
                   runtime_requirement='exterior accessory tag 6 must be excluded from rigid-chassis bounds and inferred mass; mirror material 8 must not receive paint clearcoat',
                   collision_scope='visual accessories excluded from the rigid chassis; no separate mirror breakaway physics is implemented')

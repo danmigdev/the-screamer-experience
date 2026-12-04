@@ -20,8 +20,8 @@ def load_track(extract_dir: str, name: str, hi=True):
     gfx = os.path.join(extract_dir, name + ("H" if hi else "L"))
     objects = scr3d.parse_unr(open(os.path.join(gfx, name + ".UNR"), "rb").read())
     # Placements: lists 0 (road, raw[1] = 1) and 1 (scenery, raw[1] = 0) hold only these; list 2
-    # holds a few more with the same signature (raw[8] = -1), e.g. a road tile of MAP6 that left
-    # a 16 m hole, among records of other types. Exact duplicates are dropped.
+    # holds a few more with the same signature (raw[8] = -1), e.g. a road tile of MAP6 whose absence
+    # left a hole in the road, among records of other types. Exact duplicates are dropped.
     inst, seen = [], set()
     for i in scrmap.parse_mmp(open(os.path.join(gfx, name + ".MMP"), "rb").read()):
         if not (0 <= i.obj < len(objects)) or i.raw[8] != -1 or i.raw[1] not in (0, 1):

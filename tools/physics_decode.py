@@ -424,17 +424,21 @@ def unify_s1_car(c, menu, dims, part):
     }
 
 
-# Model files and looks (feat/screamer2 and feat/screamer-rally inventories).
-S2_LOOKS = {0: ("Porsche 911-style coupe", "M_PORSCH"), 1: ("Celica / Supra-like fastback", "M_CELICA"),
-            2: ("NSX-like wedge coupe", "M_ACUV1"), 3: ("small rounded coupe", "M_MK5")}
-S2_BONUS = {0: ("Stock car", "M_STOCK"), 1: ("Corvette", "M_CORV"), 2: ("Jeep", "M_MONTER"), 3: ("Pick-up", "M_PICK")}
-SR_LOOKS = {0: "Toyota Celica GT-Four-like coupe", 1: "Ford Escort Cosworth-like hatch",
+# Model files and looks (feat/screamer2 and feat/screamer-rally inventories). The looks are our own
+# body-style descriptions; they name no real car maker or model.
+S2_LOOKS = {0: ("rear-engined sports coupe", "M_PORSCH"), 1: ("long-nosed fastback coupe", "M_CELICA"),
+            2: ("mid-engined wedge coupe", "M_ACUV1"), 3: ("small rounded coupe", "M_MK5")}
+S2_BONUS = {0: ("Stock car", "M_STOCK"), 1: ("front-engined sports car", "M_CORV"),
+            2: ("off-road four-by-four", "M_MONTER"), 3: ("Pick-up", "M_PICK")}
+SR_LOOKS = {0: "four-wheel-drive rally coupe", 1: "rally hatch with a high rear wing",
             2: "three-door kit-car coupe-hatch", 3: "three-door kit-car hatch",
-            4: "Lancia Delta Integrale-like hatch (bonus 'Delta')"}
+            4: "boxy four-wheel-drive rally hatch (the bonus car)"}
 S1_ASSUMED_DRIVE = {"AUTO00": "RWD", "AUTO01": "RWD", "AUTO02": "4WD", "AUTO03": "4WD", "AUTO04": "RWD",
                     "AUTO05": "RWD", "AUTO06": "RWD"}
-S1_LOOKS = {"AUTO00": "Lamborghini", "AUTO01": "Ferrari F40", "AUTO02": "Bugatti EB110",
-            "AUTO03": "Mitsubishi 3000GT", "AUTO04": "Porsche", "AUTO05": "Corvette", "AUTO06": "Raz car"}
+S1_LOOKS = {"AUTO00": "wedge-shaped mid-engined supercar", "AUTO01": "mid-engined supercar with a high rear wing",
+            "AUTO02": "rounded mid-engined supercar", "AUTO03": "front-engined grand tourer",
+            "AUTO04": "rear-engined sports coupe", "AUTO05": "long-bonneted front-engined sports car",
+            "AUTO06": "Raz car"}
 
 
 def build(s1=S1_DIR, s2=S2_DIR, sr=SR_DIR, dims=True, log=print):
