@@ -23,10 +23,12 @@ The project-wide [distribution and local-generation policy](DISTRIBUTION_POLICY.
 - **No real-world brands.** No manufacturer names, logos or sponsor marks, on cars or on
   track-side banners. Invent your own.
 - **A licence that lets the project ship it.** Accepted: `CC0-1.0`, `CC-BY-4.0`,
-  `CC-BY-SA-4.0`, `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `Unlicense`,
-  `OFL-1.1`, `GPL-2.0-or-later`, `GPL-3.0-only`, `GPL-3.0-or-later`. Licences with NC (no
-  commercial use) or ND (no derivatives) still build, but the pack cannot be included in the
-  project. The full licence text goes in a file in the pack (`LICENSE.txt`).
+  `CC-BY-SA-4.0`, `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `MIT`, `Apache-2.0`, `BSD-2-Clause`,
+  `BSD-3-Clause`, `Zlib`, `Unlicense`, `OFL-1.1`. Non-commercial (NC) licences fit, since the
+  project itself is non-commercial; GPL licences are not accepted (they are meant for code, and no
+  GPL code enters the project), nor are ND (no derivatives) licences. Packs that use another
+  licence still build, but cannot be included in the project. The full licence text goes in a file
+  in the pack (`LICENSE.txt`).
 - **Credit what you did not make.** Third-party assets (a CC-BY texture, a CC0 photo) are
   listed in `credits` with their author, licence and source, and their licences must allow
   redistribution under the pack's licence.

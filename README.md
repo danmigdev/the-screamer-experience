@@ -28,6 +28,14 @@ VIEW RECORDS, and TIME ATTACK. Still to come: CONE CARNAGE and SLALOM, the champ
 unlocks, the other tracks and cars, the race sounds and the commentary, and the original FM music
 when no CD image is present. The roadmap and the work in progress are on the project board.
 
+## Requirements
+
+- **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of free
+  disk space.
+- **Recommended:** an NVIDIA RTX card: ray tracing and DLSS are used where the card supports them.
+- **Your own copy of Screamer (1995).** Any edition is the goal, on a best-effort basis; today the generator
+  recognises the GOG release, and support for the others is being added.
+
 ## Contributing
 
 Developers are welcome. Read the [contributor guidelines](CONTRIBUTING.md) first: they explain the

@@ -40,11 +40,13 @@ first game is complete.
 
 - Windows 10 or 11, 64-bit.
 - Visual Studio 2022 with "Desktop development with C++" and a current Windows SDK (it provides `dxc`).
-- A GPU with DirectX 12 ray tracing; DLSS needs an NVIDIA RTX card.
+- **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of
+  free disk space. **Recommended:** an NVIDIA RTX card: ray tracing and DLSS are used where the card supports them.
 - Python 3.12 for the tools and the tests (`numpy`, `pillow`, `scipy`; the exact versions are pinned
   in `tools/recipes/`).
-- For the full game: **your own copy of Screamer (1995)**. The generator checks the archives'
-  identities and refuses an unknown edition rather than guessing.
+- For the full game: **your own copy of Screamer (1995)**. The goal is to accept any edition on a best-effort basis,
+  with clear warnings when something does not match; today the generator recognises the GOG release, and support
+  for the others is being added.
 
 ### Build
 
@@ -79,6 +81,8 @@ all fit here.
   request, never mix refactoring with behaviour changes. Nobody pushes to `main` directly.
 - **Tests decide.** The test pipeline runs on every pull request. A pull request is merged into `main`
   only when the tests pass and a maintainer has reviewed it.
+- **Maintainers.** The project's owner reviews and merges at first. Contributors who show steady, careful work
+  can become co-maintainers, who review and merge too. This is a volunteer project: we answer as soon as we can.
 - **Releases are built on purpose.** Merging does not build a release. When the maintainers publish a
   new version, they tag it (`vX.Y.Z`); the release pipeline runs the tests again and, only if they
   pass, builds the release.
@@ -88,7 +92,7 @@ all fit here.
   `C:\Users\<name>\...`. A test (`tools/test_no_local_paths.py`) checks this, and personal e-mail
   addresses and secrets too.
 - **Talk on GitHub.** Issues are for work; GitHub Discussions is for questions, ideas and help.
-- **English** for code, commits, issues and pull requests.
+- **English** for everything: code, commits, issues, pull requests and Discussions, so that everyone can follow.
 
 ## 4. The clean-room rule
 
