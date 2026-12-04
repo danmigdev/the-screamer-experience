@@ -1,9 +1,8 @@
 """3D spectators on the grandstands, animated in the vertex shader.
 
 The original draws its crowds as pictures: a see-through strip of painted half-length people
-in front of the stands of MAP1 / MAP4 (object a3trb), and opaque "crowd carpets" (a tiled
-picture of a crowd on the slope of a stand: MAP1 / MAP4 a4trb, MAP2 a1trib, MAP3 / MAP6 a3trbu
-and a4trbu). Here every stand gets rows of low-poly people:
+in front of the stands of MAP1 / MAP4, and opaque "crowd carpets" (a tiled picture of a crowd
+on the slope of a stand: MAP1 to MAP4 and MAP6). Here every stand gets rows of low-poly people:
 
 - figures: an ellipsoid head with a vertex-coloured face (hair, brows / eyes, cheeks) and neck,
   a lofted torso with shoulders, two-bone arms with hands and two-bone legs with shoes, posed

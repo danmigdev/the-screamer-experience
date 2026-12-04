@@ -16,7 +16,7 @@ Route JSON (tools/route_layouts/coast_to_coast.json):
      "clock": {"speed": 38.0, "extra": 8.0},   time per leg = length / speed (+ extra on the
                                                first leg); every checkpoint adds the next leg's
      "fork": {...},                            defaults of every fork (see fork_piece.py)
-     "drop_scenery": ["acheck", ...],          original objects left out on every leg (block
+     "drop_scenery": ["<pattern>", ...],       original objects left out on every leg (block
                                                name patterns; a leg may add its own)
      "legs": [{"id": "1-1", "name": ..., "region": ..., "library": "MAP5",
                "segments": [...],              as in track layouts (sections and pieces)

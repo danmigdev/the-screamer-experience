@@ -29,8 +29,8 @@ import sys
 MAGIC = 0x314D4E41      # 'ANM1'
 FLIPBOOK_ALPHA = 253    # vertex colour alpha of a flipbook face (254 = ground fill, 255 = plain)
 SHADE_FLAG = 0x4000     # baked shading uses the vertex colour: never a flipbook
-# At least this many different frames: Screamer 1's scenery animations have 5..22; Screamer 2's
-# 2- and 3-frame materials are switched by the game (start lights "asemaf", a barrier, lights,
+# At least this many different frames: Screamer 1's scenery animations all have more; Screamer 2's
+# materials with fewer frames are switched by the game (the start lights, a barrier, lights,
 # lightning), not run by the clock.
 MIN_DISTINCT = 4
 ATLAS_WIDTH = 256

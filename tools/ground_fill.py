@@ -518,10 +518,10 @@ def build(polys, mats, emit, horizon=None):
             break
     # Cells whose lowest geometry stands well above the interpolated ground (a bridge deck, an
     # overpass, MAP6's monorail: nothing under them in the data) take the ground level, not a
-    # mound 0.25 m under their underside (a deck 2-3 cells wide raised a ridge of fill to it).
+    # mound 0.25 m under their underside (a deck a few cells wide raised a ridge of fill to it).
     # The other occupied cells (roads, the feet of buildings and walls) then join the ground
     # surfaces as known levels: where a district has no ground material (MAP3's streets), the
-    # interpolation came from far away, and open ground between a road and the houses rose 10-15 m
+    # interpolation came from far away, and open ground between a road and the houses rose far
     # over their street level, hiding them.
     elevated = occ & (floor - UNDER - h_ground > ELEVATED)
     if gsrc.any():

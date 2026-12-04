@@ -715,7 +715,7 @@ void ScreamerScene::FindLamps(CarModel& m) const
 {
     const MeshRange shell = m.Shell(); // body and glass, as before the glass got its own draw
     // The car's extent along its axis: within 2.2 m of the axles. The night cars (MAP4) carry
-    // painted light beams reaching ~15 m ahead in their body mesh; triangles leaving this window
+    // painted light beams reaching far ahead in their body mesh; triangles leaving this window
     // are not part of the car.
     float zMin = -1e9f, zMax = 1e9f;
     if (!m.wheels.empty())
@@ -1230,8 +1230,8 @@ void ScreamerScene::Step(float dt)
 void ScreamerScene::MeasureTreads(CarModel& m)
 {
     // Tread of each tyre across the axle (its vertices are relative to the wheel centre, axle
-    // along X): the wheel centre is the original part's pivot, often near one sidewall
-    // (AUTO00: the tread runs from -0.02 to +0.53 m), so the contact patch is not there.
+    // along X): the wheel centre is the original part's pivot, often near one sidewall (on
+    // AUTO00 the tread runs almost entirely to one side of it), so the contact patch is not there.
     // Original tyres (kind 2, not spinning) and the whole wheels of content packs (spinning,
     // flagged smoke); the original hub discs share their tyre's patch.
     for (Wheel& w : m.wheels)

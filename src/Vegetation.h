@@ -126,7 +126,7 @@ constexpr float kFarGrassFull = 50.0f;  // ... fully in here (tools/grass_far.py
 constexpr float kFarGrassEnd = 250.0f;  // ... and fade out over the last 50 m: the ground shading alone beyond
 constexpr float kFarGrassArea = 0.18f;  // vertical card area per m2 of ground at kFarGrassStart (falls as 1/sqrt)
 constexpr uint32_t kFarMaxCards = 49152;
-constexpr uint32_t kFarMaxTiles = 12288; // MAP2 with the ground fill: 3 800 mean in the band
+constexpr uint32_t kFarMaxTiles = 12288; // MAP2 with the ground fill: its mean in the band is well below
 constexpr uint32_t kFarCardVerts = 6;   // one quad
 constexpr float kFarFillReach = 120.0f; // far cards on the ground fill up to this far from the track
 // Reference projection: 0.5 x 1600 render lines / tan(31 deg), pixels per metre at 1 m.

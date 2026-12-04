@@ -45,7 +45,7 @@ public:
     bool SurfaceHeightIn(const std::vector<uint32_t>& faces, float x, float z, float yRef, float& y) const;
     // The highest of those faces at (x, z) within [yLo, yHi] (a tyre stands on the top layer: a
     // kerb or a pavement over the road that runs on under it), faces larger than maxArea (m^2)
-    // left out (terrain planes the road dips under: MAP2 has a 370 m^2 one 0.3 m over the road).
+    // left out (terrain planes the road dips under: MAP2 has a large one just over the road).
     bool SurfaceTopIn(const std::vector<uint32_t>& faces, float x, float z, float yLo, float yHi, float maxArea,
                       float& y) const;
 

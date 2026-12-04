@@ -1,7 +1,7 @@
 """Racing lines for Screamer 2 tracks.
 
 Screamer 2 stores ONE opponents' spline per track (DATA\\MAPn\\MAPnOPP.SPL, Screamer 1's
-format) with few nodes (36 over MAP1's 4 km). Read as Screamer 1's quadratic B-spline it cuts
+format) with few nodes, far apart. Read as Screamer 1's quadratic B-spline it cuts
 corners: on MAP1 it climbs the grass banks inside the hairpins and crosses a rock cutting
 (the original's opponents only aim at it and keep to the road on their own). The engine
 follows its lines exactly, so the lines are made from the road itself, as the track builder
@@ -19,7 +19,7 @@ makes them (tools/track_builder.py):
    further than the layout's walls (MMP list 3, the original's collision walls either side of
    the road: scenery banks reach into the road pieces), smoothed with a running minimum. Kinds
    the centre line itself runs on are carriageway even when their name says verge (MAP2's
-   road fords its river: kind "Fiume").
+   road fords its river: a river kind).
 4. Minimum-curvature line inside the width less 2.5 m a side (track_builder's solver), ten
    variants (a share of it plus a sideways offset), the grid behind the start node: rows of
    two 8 m apart (columns 1.7..2.5 m off the middle), single file 7 m apart where the road is
@@ -323,7 +323,7 @@ def wall_distances(walls, x, z, nx, nz, every=4, reach=20.0):
 def level_ground(y, max_grade=0.08, max_dip=0.15):
     """True where the line (1 m steps, units) is level enough for a grid slot: grade within
     max_grade over +-3 m, no dip or crest deeper than max_dip metres over +-6 m (MAP2's grid ran
-    into a river ford 1.6 m deep)."""
+    into a deep river ford)."""
     grade = np.abs(np.roll(y, -3) - np.roll(y, 3)) / (6.0 * UNITS)
     dip = np.abs(np.roll(y, -6) + np.roll(y, 6) - 2 * y) / UNITS
     ok = (grade < max_grade) & (dip < max_dip)
@@ -340,7 +340,7 @@ def racing_lines(objects, inst, centre_pts, spline, drivable, road, cars=10, fro
     x, z, L = centre_line(centre_pts, spline, log)
     n = len(x)
     # Kinds the centre line itself runs on (>= 8 m) are carriageway even when their name says
-    # verge: MAP2's road fords its river (kind "Fiume").
+    # verge: MAP2's road fords its river (a river kind).
     on_line = {}
     for xx, zz in zip(x[::2], z[::2]):
         for tri, kind in surf.grid.get((int(xx // surf.CELL), int(zz // surf.CELL)), ()):

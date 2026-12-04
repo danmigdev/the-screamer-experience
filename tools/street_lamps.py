@@ -25,7 +25,7 @@ records of 96 bytes: the 80 bytes of tools/props3d.py write_lights plus kind, co
    beside the road (pavement or verge, within the height of the road), CLEARANCE beyond the
    edge; the spot slides along and outwards until the post, arm and head are clear of every
    existing triangle and nothing hangs over it. Where a facade rises at the edge and no post
-   fits (old town), a wall lantern hangs on the facade instead. Original lamp posts (MAP3 `lam`)
+   fits (old town), a wall lantern hangs on the facade instead. Original lamp posts (on MAP3)
    keep their stretch: none is added within DUP_REACH of one.
 4. Styles: modern city (tall octagonal post, single or double curved arm, sodium or LED head),
    old town (cast-iron post with a lantern, wall lanterns on brackets), highway / outskirts

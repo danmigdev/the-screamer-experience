@@ -44,7 +44,8 @@ VARY = {"cactus": True}
 
 
 def stem_of(name):
-    """Block name without its leading 'a' and number: 'a2mcc' -> 'mcc', 'aalpen' -> 'alpen'."""
+    """Block name without its leading 'a' and number (invented examples: 'a2xyz' -> 'xyz',
+    'aqrs' -> 'qrs')."""
     s = name.lower()
     if s.startswith("a"):
         s = s[1:]
@@ -57,7 +58,7 @@ SIGN_STEMS = ("nsc", "ccrt", "seg", "stop", "cart", "pcart", "profu", "inseg", "
 LETTER_STEMS = ("megac", "skerr", "phila", "jhon", "start", "edel", "hotel", "bann", "queen", "furim",
                 "sooter", "ins", "infe", "giza", "flag", "check", "tcart", "insc", "poncart", "inse",
                 "trv", "close", "strc", "entra",
-                "albe", "sherw")  # MAP2 "Timber", MAP6 "Sherwood": not plants (vegetation3d.NOT_PLANTS)
+                "albe", "sherw")  # cut-out lettering on MAP2 / MAP6: not plants (vegetation3d.NOT_PLANTS)
 FENCE_STEMS = ("mcc", "m", "mp", "gkm", "trb", "trbu", "mtsa", "mtca", "mtcb", "mctb", "mcta", "msa", "dca",
                "mdba", "pon", "tra", "mura", "cca", "trp")
 CACTUS_STEMS = ("cact",)
@@ -1637,7 +1638,7 @@ def _crowd_like(block, mats):
     if not 0.5 <= h <= 1.8:
         return False
     t = Tex.get(mats, alpha[0].mat)
-    # a wide strip of colourful figures (MAP1 chroma 84, MAP4 45; railings and frames < 20)
+    # a wide strip of colourful figures (strongly coloured; railings and frames are nearly grey)
     return t.chroma() > 30 and t.w >= 2.5 * t.h
 
 

@@ -6,7 +6,7 @@
 For every TRACKDIR\\S2MAPn?.scrm:
   - track_check.py: grid, racing lines on the road, bank, steps (one line, OK / problems).
     Its road share counts only opaque faces: the plank bridges of MAP2 (alpha-tested planks,
-    solid for the engine's collision world) show up as a gap of ~65 m;
+    solid for the engine's collision world) show up as a gap in the road;
   - OUTDIR\\maps\\<name>.png        top-down map without the ground fill's ring;
   - OUTDIR\\views\\<name>.png       six chase views spread over the lap;
   - OUTDIR\\art\\<name>.png         the game's loading picture next to the view at the start line;

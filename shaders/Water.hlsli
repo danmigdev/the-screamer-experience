@@ -1,6 +1,6 @@
 // Waterfalls (tools/waterfalls.py, included by Scene.hlsl): the falling sheet (pattern 10) and
-// the plunge pool at its foot (pattern 11). The original animated these faces with a 22-frame
-// flipbook (Screamer 1 MAP2, 23 frames on Screamer 2 Columbia); here the water is procedural,
+// the plunge pool at its foot (pattern 11). The original animated these faces with a multi-frame
+// flipbook (Screamer 1 MAP2, Screamer 2 Columbia); here the water is procedural,
 // lit like the rest of the scene (sun or moon with RT shadows, sky light, car lamps, fog) and
 // reflects the sky (the pool: ray traced). tools/waterfall_preview.py runs the same maths on
 // the CPU: keep the two in step.

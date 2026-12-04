@@ -310,8 +310,8 @@ def ground_ring(vertices, indices, t0, t1, paths, atlas, log=print, road_reach=3
 def shrink_sprites(objects, inst, mats, log=print):
     """Scales the oversized plant sprites (every face alpha-tested) to SPRITE_HEIGHT and returns
     the instance list with moved anchors. The sprites are centred on their anchor; composite
-    plants are stacks of parts on one anchor (Wales a1gtree + a4gtree: two cards, 77 m in all;
-    Sweden mtree). Per stem one factor (target / median plant height); every part is scaled about
+    plants are stacks of parts on one anchor (on Wales and Sweden: two cards, far taller than a
+    tree in all). Per stem one factor (target / median plant height); every part is scaled about
     its own origin and its anchor moves towards the plant's foot, so the stack stays joined and
     the foot stays on the ground. The classic 3D plants, the realistic trees grown from the
     sprites and the plain sprites all follow."""
@@ -452,8 +452,8 @@ def _main(argv=None):
     log("%s (MAP%d): %d objects, %d instances" % (name, n, len(objects), len(inst)))
     dtr = open(os.path.join(args.dat, "MAP%d" % n, "MAP%dDAT.DTR" % n), "r", encoding="latin-1").read()
     kinds = {row[0]: row for row in rdtr.road_kinds(dtr)}
-    # Rally 'tree' sprites much wider than tall are tree lines (Wales a3tree: 62 x 29 m): grown as
-    # forest strips, not as one tree (vegetation3d / trees.py classify by block name).
+    # Rally 'tree' sprites much wider than tall are tree lines (as on Wales): grown as forest
+    # strips, not as one tree (vegetation3d / trees.py classify by block name).
     big = {}
     for o in sorted(set(i.obj for i in inst)):
         for b in objects[o].lods[0]:

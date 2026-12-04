@@ -184,7 +184,7 @@ void ScreamerScene::BuildCollision()
     float maxHalfW = 0.0f;
     for (const CarModel& m : models_) maxHalfW = std::max(maxHalfW, m.halfW);
     // Room to the walls up to the roof of the car that races each line (round 1: 1.4 m for all;
-    // a 1.63 m roof met what hangs lower over the road edge on MAP3 at 27 m/s).
+    // a taller car's roof met what hangs lower over the road edge on MAP3 at speed).
     std::vector<float> lineHeights(paths_.size(), 1.4f);
     if (!physicsLegacy_)
         for (size_t i = 0; i < paths_.size(); ++i) lineHeights[i] = std::max(1.4f, models_[i % models_.size()].roof + 0.05f);
@@ -244,7 +244,7 @@ void ScreamerScene::BuildTrackCollision(const std::vector<Vertex>& vertices, con
 }
 
 // Folds where two spline pieces of a racing line overlap (MAP5, lines 7-9 near their start: the
-// line turns back by up to 160 deg for a point, a car on it jumps back and forth by ~0.9 m): the
+// line turns sharply back for a point, a car on it jumps back and forth): the
 // points around a kink sharper than any curve (12 deg between 1 m segments) are replaced by the
 // straight run between their neighbours 6 points away.
 void ScreamerScene::CleanRacingLines(std::vector<Path>& paths)
@@ -666,13 +666,14 @@ void ScreamerScene::PlaceCar(size_t k)
         const float ref = lineHeight(px[i], pz[i]);
         hit[i] = CarInWorld(k) && world_.SurfaceHeight(px[i], pz[i], ref, h[i]);
         // The layer the car's line climbs onto (round 4): where a road runs on under a ramp, the face
-        // nearest to the last plane is the road underneath while the line rises with the ramp (MAP5
-        // s ~1297: the left wheels stayed on the old road under the ramp, the right ones and the
-        // tyres, which stand on the top layer under them, climbed it: body 0.38 m off its chassis
-        // for 14 frames). When the line's plane lies more than kLayerGap above the face taken and a
-        // higher face lies within kLayerGap of the line's plane, the wheel takes that face: the top
-        // layer, bounded by the line's height. Upwards only: a wheel on a kerb or a pavement over
-        // the road (the line at road height) and a car on its line's layer find no such face.
+        // nearest to the last plane is the road underneath while the line rises with the ramp (seen
+        // on a ramp of MAP5: the left wheels stayed on the old road under the ramp, the right ones
+        // and the tyres, which stand on the top layer under them, climbed it: the body was pulled
+        // off its chassis for several frames). When the line's plane lies more than kLayerGap above
+        // the face taken and a higher face lies within kLayerGap of the line's plane, the wheel takes
+        // that face: the top layer, bounded by the line's height. Upwards only: a wheel on a kerb or
+        // a pavement over the road (the line at road height) and a car on its line's layer find no
+        // such face.
         if (hit[i] && predicted)
         {
             constexpr float kLayerGap = 0.1f; // m

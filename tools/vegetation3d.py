@@ -32,8 +32,8 @@ KIND_BY_STEM = {
 }
 
 
-# Objects named like plants that are cut-out lettering: MAP2 a17albe ("Timber"), MAP6 asherw
-# (vertical "Sherwood" sign). They stay sprites (or go to the props builder).
+# Objects named like plants that are cut-out lettering (a word on MAP2, a vertical sign on MAP6).
+# They stay sprites (or go to the props builder).
 NOT_PLANTS = {"a17albe", "asherw"}
 
 
@@ -253,7 +253,7 @@ def _tube(bld, path, radii, tex_mat, uv_strip, sides=8, shade_bottom=0.55):
     for k, p in enumerate(path):
         d = np.array(path[min(k + 1, len(path) - 1)]) - np.array(path[max(k - 1, 0)])
         ln = np.linalg.norm(d)
-        # Repeated path points (a palm trunk's last sample, MAP5 a1palm) gave d = 0 and NaN rings.
+        # Repeated path points (a palm trunk whose last sample repeats, on MAP5) gave d = 0 and NaN rings.
         d = d / ln if ln > 1e-9 else d_prev
         d_prev = d
         a = np.cross(d, [1.0, 0.0, 0.0])
