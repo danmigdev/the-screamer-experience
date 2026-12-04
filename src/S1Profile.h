@@ -23,10 +23,11 @@ struct S1Profile
 {
     static constexpr int kTracks = 6;
     int attractTrack = 1; // 1..6
-    // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, DIFF. NORMAL, LAP NUMBER
-    // 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID, 2 HI;
-    // DIFFICULTY 0 ROOKIE, 1 NORMAL, 2 PRO; laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions
-    // started from the S1 pages: Frontend::S1SessionArgs and the namespaces below.
+    // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, the second difficulty,
+    // LAP NUMBER 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID,
+    // 2 HI; DIFFICULTY the OPTIONS' three values in their order, 0..2 (the file keeps their difficulty files' letters,
+    // A / B / C: s1difficulty below); laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions started from
+    // the S1 pages: Frontend::S1SessionArgs and the namespaces below.
     int detail = 2;
     int difficulty = 1;
     int laps = 3;
@@ -67,7 +68,10 @@ struct S1Profile
     bool Load(const std::wstring& path);       // false: missing or unreadable (a fresh profile stays)
     bool Save(const std::wstring& path) const; // whole file, temporary file + rename
     std::string ToJson() const;
-    bool FromJson(const std::string& text);
+    // false: not a Screamer 1 profile. A difficulty that is not one of the three letters (a value an older build wrote,
+    // another file's letter, anything else) is not converted: the default difficulty, the rest of the profile as read,
+    // and *unknownDifficulty (when given) set. A file without a difficulty (increment 2's): the default, not reported.
+    bool FromJson(const std::string& text, bool* unknownDifficulty = nullptr);
     // s1_profile.json in the folder of the settings file (empty settings path: none).
     static std::wstring PathFor(const std::wstring& settingsPath);
 };
@@ -90,7 +94,7 @@ inline float ViewDistance(int detail) { return detail >= 2 || detail < 0 ? 0.0f 
 } // namespace s1detail
 
 // DIFFICULTY: the track's difficulty file, A / B / C for the OPTIONS' three values in their order (the unlockable one,
-// file E, stays locked); the race takes the letter (--difficulty).
+// file E, stays locked); the race takes the letter (--difficulty), and the profile's file keeps it.
 namespace s1difficulty
 {
 inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : 'C'; }

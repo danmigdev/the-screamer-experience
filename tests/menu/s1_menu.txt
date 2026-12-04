@@ -49,7 +49,7 @@ expect s1-network no
 expect key options
 # OPTIONS: the original's defaults; ENTER steps a value on, round; LEFT and RIGHT change nothing.
 expect profile detail hi
-expect profile difficulty normal
+expect profile difficulty B
 expect profile laps 3
 expect profile speech on
 expect profile music on
@@ -71,13 +71,13 @@ expect profile detail hi
 down
 expect key difficulty
 right
-expect profile difficulty normal
+expect profile difficulty B
 accept
-expect profile difficulty pro
+expect profile difficulty C
 accept
-expect profile difficulty rookie
+expect profile difficulty A
 accept
-expect profile difficulty normal
+expect profile difficulty B
 down
 expect key laps
 accept
@@ -148,7 +148,7 @@ expect s1-entries 7
 # The options are kept in Screamer 1's profile across starts.
 relaunch
 expect profile detail hi
-expect profile difficulty normal
+expect profile difficulty B
 expect profile laps 5
 expect profile speech off
 expect profile music off

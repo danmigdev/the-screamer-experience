@@ -51,8 +51,8 @@ expect sound value
 right
 expect sound none
 down
-accept                           # DIFF. NORMAL -> PRO
-expect profile difficulty pro
+accept                           # DIFF. file B -> C
+expect profile difficulty C
 down
 accept
 accept                           # LAP NUMBER 3 -> 5 -> 10
@@ -153,15 +153,15 @@ tick 0.51
 expect command menu
 menu
 expect screen S1 MAIN PAGE
-# MID draws as far as LOW; ROOKIE; 25 laps.
+# MID draws as far as LOW; difficulty file A; 25 laps.
 select options
 accept
 expect screen S1 OPTIONS PAGE
 accept                           # DETAIL LOW -> MID
 expect profile detail mid
 down
-accept                           # DIFF. PRO -> ROOKIE
-expect profile difficulty rookie
+accept                           # DIFF. file C -> A
+expect profile difficulty A
 down
 accept                           # LAP NUMBER 10 -> 25
 expect profile laps 25
@@ -199,14 +199,14 @@ expect no-arg --view-distance
 race
 menu
 expect screen S1 MAIN PAGE
-# Back to the original's defaults: HI DETAIL (no view distance), DIFF. NORMAL, 3 laps, MUSIC ON.
+# Back to the original's defaults: HI DETAIL (no view distance), difficulty file B, 3 laps, MUSIC ON.
 select options
 accept
 accept                           # DETAIL MID -> HI
 expect profile detail hi
 down
-accept                           # DIFF. ROOKIE -> NORMAL
-expect profile difficulty normal
+accept                           # DIFF. file A -> B
+expect profile difficulty B
 down
 accept                           # LAP NUMBER 25 -> 3
 expect profile laps 3
