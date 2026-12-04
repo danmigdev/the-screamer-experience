@@ -45,8 +45,10 @@ PATH_STEP = 1.0                       # m between path points
 # Files in the original game's formats (and the engine's exports of them) never belong in a pack.
 FORBIDDEN_EXT = {".3dx", ".raw", ".spl", ".dtr", ".pcx", ".pkc", ".mrk", ".mlb", ".col", ".unr", ".smg",
                  ".mmp", ".bck", ".hmp", ".spr", ".fnt", ".bnk", ".drc", ".dat", ".tab", ".scrm"}
-FREE_LICENSES = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause",
-                 "Zlib", "Unlicense", "OFL-1.1", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later"}
+# Licences a pack can be included under (owner decision 2026-12-04): open and non-commercial ones fit the project
+# (itself non-commercial); GPL (meant for code) and ND licences do not.
+FREE_LICENSES = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "MIT", "Apache-2.0",
+                 "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unlicense", "OFL-1.1"}
 SUPPORTED_EXTENSIONS = {"KHR_materials_unlit", "KHR_texture_transform"}
 
 BUDGET = {
