@@ -420,7 +420,7 @@ edges on wider displays.
   shadow and a bevel lit from the top left.
 
 The art is generated from your game files by the local generation (never distributed): since S1-072
-increment 5b the pinned recipes (Real-ESRGAN v10 by default, CPU v11 by explicit choice; see
+increment 5b the pinned recipes (now Real-ESRGAN v11 by default, CPU v12 by explicit choice; see
 [LOCAL_GENERATION](docs/LOCAL_GENERATION.md)) run `tools/hud_assets.py` as a stage that writes
 `GAME_hud.png`, `GAME_hud.bin` and `GAME_hud.json` next to the track, where the engine looks for them: the
 labels (IMPLET_H.PKC), the rev counter (IMPRES_H.PKC) and the radar's sprites (GAMEH.SPR 4-5) through the

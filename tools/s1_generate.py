@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v10.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v11.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v11.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v12.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v10'
-PROFILES = {RECIPE_ID: ('10', 'realesrgan-x4'), 's1-map1-shadow-cpu-v11': ('11', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v11'
+PROFILES = {RECIPE_ID: ('11', 'realesrgan-x4'), 's1-map1-shadow-cpu-v12': ('12', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -35,6 +35,8 @@ PROFILES = {RECIPE_ID: ('10', 'realesrgan-x4'), 's1-map1-shadow-cpu-v11': ('11',
 # v10 / CPU v11 (S1-072 increment 5b): the race screen's HUD art (tools/hud_assets.py: GAME_hud.png / .bin / .json, the
 # labels, the rev counter, the HUD's fonts and the radar sprites of GFX/GAME.DAT with MAP1's radar walls) as a stage after
 # the others, whose outputs are unchanged.
+# v11 / CPU v12: only this file's source changed (constrain_process fits the machine's cores, see affinity_mask); every
+# output unchanged.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
@@ -85,6 +87,19 @@ def write_json(path, value):
         os.fsync(stream.fileno())
 
 
+def affinity_mask(available, preferred=0xF0):
+    """The cores of the constrained process (bit n = logical core n), chosen from AVAILABLE, the process's current
+    affinity mask: the preferred cores 4-7 it may use; if it may use none of them (a machine with 4 or fewer logical
+    cores, such as the test pipeline's runner), the upper half of the available cores, or all of them when only 1 or 2
+    are available. The result is never empty and never names a core outside AVAILABLE."""
+    if available <= 0:
+        raise ValueError('No CPU core is available to this process')
+    if available & preferred:
+        return available & preferred
+    cores = [bit for bit in range(available.bit_length()) if available >> bit & 1]
+    return available if len(cores) <= 2 else sum(1 << bit for bit in cores[len(cores)//2:])
+
+
 def constrain_process():
     for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
         os.environ[key] = '1'
@@ -92,9 +107,14 @@ def constrain_process():
         k = ctypes.WinDLL('kernel32', use_last_error=True)
         k.GetCurrentProcess.restype = ctypes.c_void_p
         k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        k.GetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
         k.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
         handle = k.GetCurrentProcess()
-        if not k.SetPriorityClass(handle, 0x4000) or not k.SetProcessAffinityMask(handle, 0xF0):
+        available, system = ctypes.c_size_t(), ctypes.c_size_t()
+        if not k.SetPriorityClass(handle, 0x4000) or not k.GetProcessAffinityMask(handle, ctypes.byref(available),
+                                                                                  ctypes.byref(system)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not k.SetProcessAffinityMask(handle, affinity_mask(available.value)):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
