@@ -187,18 +187,18 @@ def make_extraction(root):
     lights = [(-2 + k, 3, np.pad(np.full((5, 14), 60 + k, np.uint8), 1)) for k in range(5)]
     (root/'GAME/GAMEH.SPR').write_bytes(spr_bytes(lights))
     (root/'MENU/MENU.MLB').write_bytes(mlb_bytes())
-    letter = dict(name='MV_lette', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV,
+    letter = dict(name='cube', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV,
                   faces=[(16, 0, [0, 1, 2, 3]), (0, 0, [3, 2, 1, 0])])
     (root/'MENU/ALETTER.3DX').write_bytes(object_3dx([letter]))
     for k in range(7):
-        body = dict(name='MV_mauto', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV, faces=[(32, 0, [0, 1, 2, 3])])
-        wheel = dict(name='fri', position=(300, 100, -400), vertices=TRI, uvs=QUAD_UV[:3], faces=[(48, 9, [0, 1, 2])],
+        body = dict(name='shell', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV, faces=[(32, 0, [0, 1, 2, 3])])
+        wheel = dict(name='wheel', position=(300, 100, -400), vertices=TRI, uvs=QUAD_UV[:3], faces=[(48, 9, [0, 1, 2])],
                      flags=1)
         (root/'MENU'/('AAUTO%02d.3DX' % k)).write_bytes(object_3dx([body, wheel]))
-    (root/'MENU/ASHADOW.3DX').write_bytes(object_3dx([dict(name='MV_qshad', position=(0, 0, 0), vertices=QUAD,
+    (root/'MENU/ASHADOW.3DX').write_bytes(object_3dx([dict(name='shade', position=(0, 0, 0), vertices=QUAD,
                                                            uvs=QUAD_UV, faces=[(64, 0, [0, 1, 2, 3])], flags=0x20)]))
     for k in range(1, 7):
-        blocks = [dict(name='MV_map%da' % k, position=(1000 * b, 0, -500 * b), vertices=QUAD, uvs=QUAD_UV,
+        blocks = [dict(name='route%d' % k, position=(1000 * b, 0, -500 * b), vertices=QUAD, uvs=QUAD_UV,
                        faces=[(48, 50 + b, [0, 1, 2, 3]), (48, 60, [0, 1, 2])], flags=1) for b in range(2)]
         (root/'MENU'/('AMAP%d.3DX' % k)).write_bytes(object_3dx(blocks))
     for name in fe.TEXTS:
@@ -662,12 +662,12 @@ class MalformedInputTests(unittest.TestCase):
         self.expect_failure()
 
     def test_material_outside_the_library(self):
-        letter = dict(name='MV_lette', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV, faces=[(65520, 0, [0, 1, 2, 3])])
+        letter = dict(name='cube', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV, faces=[(65520, 0, [0, 1, 2, 3])])
         (self.extract/'MENU/ALETTER.3DX').write_bytes(object_3dx([letter]))
         self.expect_failure()
 
     def test_invalid_face_vertex(self):
-        data = bytearray(object_3dx([dict(name='MV_x', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV,
+        data = bytearray(object_3dx([dict(name='broken', position=(0, 0, 0), vertices=QUAD, uvs=QUAD_UV,
                                           faces=[(48, 1, [0, 1, 2, 3])])]))
         struct.pack_into('<H', data, 0x324 + 0x78 + 8, 6 * 40)   # vertex offset past the list
         (self.extract/'MENU/AMAP3.3DX').write_bytes(bytes(data))
