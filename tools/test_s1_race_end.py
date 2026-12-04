@@ -55,7 +55,7 @@ class S1RaceEndRunTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='tse-s1-race-end-test-')
         cls.out, cls.rows = {}, {}
         base = ['--track', CONTENT/'MAP1.scrm', '--player', '--driving-data', CONTENT/'MAP1_drive.json', '--difficulty',
-                'normal', '--countdown', '6', '--s1-race-start', '1', '--s1-front', CONTENT/'frontend/S1_frontend.json']
+                'B', '--countdown', '6', '--s1-race-start', '1', '--s1-front', CONTENT/'frontend/S1_frontend.json']
         for name, extra in cls.RUNS.items():
             log = Path(cls.temp.name)/(name + '.csv')
             p = subprocess.run([str(EXE), *map(str, base), *extra, '--s1-race-log', str(log)], capture_output=True, text=True,

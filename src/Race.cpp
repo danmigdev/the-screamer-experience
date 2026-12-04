@@ -98,7 +98,7 @@ bool ParseRaceArg(int argc, wchar_t** argv, int& i, RaceOptions& o)
     else if (a == L"--difficulty" && value())
     {
         const int file = ClassicDifficultyFile(WideToUtf8(v));
-        if (file < 0) LogWarn("--difficulty %s: expected rookie, normal or pro", WideToUtf8(v).c_str());
+        if (file < 0) LogWarn("--difficulty %s: expected a difficulty file's letter, A..E", WideToUtf8(v).c_str());
         else o.difficulty = file;
     }
     else if (a == L"--test-driver" && value()) { o.testDriver = WideToUtf8(v); o.player = true; }
@@ -135,8 +135,8 @@ const char* RaceUsage()
            "                           use arcade (the log says why); --driving arcade forces arcade (development)\n"
            "  --driving-data FILE      classic model data (MAPn_drive.json of the local generation, or\n"
            "                           tools/s1_drive_data.py); the installed tse.exe and its menus add it\n"
-           "  --difficulty rookie|normal|pro  the original's difficulty file of a classic race (A / B / C, default\n"
-           "                           normal): the checkpoint clock's bonus and the opponents' pace\n"
+           "  --difficulty A..E        the original's difficulty file of a classic race (default B; the S1\n"
+           "                           OPTIONS' three values are A, B, C): the checkpoint bonus and the opponents' pace\n"
            "  --classic-camera near|far|engine  chase view with --driving classic: the original's near (default)\n"
            "                           or far chase view, or the race's own chase camera; key C: near -> far -> next\n"
            "  --test-driver follower|taps  with --driving classic: the original's automatic test driver (tests);\n"
@@ -291,8 +291,8 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     if (net_.GetRole() == net::Session::Role::None && opt_.playerSlot > 0 && size_t(opt_.playerSlot) < scene.cars_.size())
         SetLocalSlot(opt_.playerSlot);
     else if (net_.GetRole() != net::Session::Role::Client) SetLocalSlot(0);
-    // The difficulty file's pace on the AI cars of a classic single-player race (NORMAL: as before, untouched).
-    if (classicData_ && net_.GetRole() == net::Session::Role::None && opt_.difficulty != int(ClassicDriveData::kNormal))
+    // The difficulty file's pace on the AI cars of a classic single-player race (the default file B: untouched).
+    if (classicData_ && net_.GetRole() == net::Session::Role::None && opt_.difficulty != int(ClassicDriveData::kDefaultFile))
     {
         // The acceleration only downwards: the remaster's AI already launches harder (12.5 m/s2, its own) than the
         // original's opponents accelerate; a faster file keeps the AI's own acceleration.
@@ -305,11 +305,11 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
                 scene.cars_[k].pace = accel;
             }
         if (classicData_->opponents.empty())
-            LogInfo("[race] difficulty %s: the classic data has no opponents (version 3): they race at NORMAL's pace",
-                    ClassicDifficultyName(size_t(opt_.difficulty)));
+            LogInfo("[race] difficulty file %c: the classic data has no opponents (version 3): they race at file B's pace",
+                    ClassicDifficultyLetter(size_t(opt_.difficulty)));
         else
-            LogInfo("[race] difficulty %s: the opponents at %.3f of NORMAL's top speed and %.3f of its acceleration (file %.3f)",
-                    ClassicDifficultyName(size_t(opt_.difficulty)), pace.speed, accel, pace.accel);
+            LogInfo("[race] difficulty file %c: the opponents at %.3f of file B's top speed and %.3f of its acceleration (file %.3f)",
+                    ClassicDifficultyLetter(size_t(opt_.difficulty)), pace.speed, accel, pace.accel);
     }
     phase_ = net_.GetRole() == net::Session::Role::None ? net::kCountdown : net::kLobby;
     clock_ = -double(opt.countdown);
@@ -525,13 +525,13 @@ bool RaceSession::SelectDrivingModel()
     classicCar_ = car;
     if (size_t(opt_.difficulty) >= classicData_->checkpointBonus.size())
     {
-        LogWarn("[race] the classic data has no difficulty file %c: NORMAL", char('A' + opt_.difficulty));
-        opt_.difficulty = int(ClassicDriveData::kNormal);
+        LogWarn("[race] the classic data has no difficulty file %c: file B", ClassicDifficultyLetter(size_t(opt_.difficulty)));
+        opt_.difficulty = int(ClassicDriveData::kDefaultFile);
     }
     LogInfo("[race] classic checkpoint clock: %.0f s at the green light, at the line and the checkpoints what is left / 5 "
-            "+ %.0f s (difficulty %s); %zu road-direction points; car wheel anchors %+.3f / %+.3f m, half track %.3f m",
+            "+ %.0f s (difficulty file %c); %zu road-direction points; car wheel anchors %+.3f / %+.3f m, half track %.3f m",
             ClassicCheckpointClock::kStart, classicData_->checkpointBonus[size_t(opt_.difficulty)],
-            ClassicDifficultyName(size_t(opt_.difficulty)), classicData_->area.DirectionCount(), car->frontAxle,
+            ClassicDifficultyLetter(size_t(opt_.difficulty)), classicData_->area.DirectionCount(), car->frontAxle,
             car->rearAxle, car->halfTrack);
     classicCamera_ = opt_.classicCamera != "engine";
     classicCam_.SetView(opt_.classicCamera == "far" ? ClassicView::Far : ClassicView::Near);

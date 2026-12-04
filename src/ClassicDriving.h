@@ -275,10 +275,11 @@ struct ClassicDriveData
     std::vector<ClassicCarSpec> cars;
     std::vector<ClassicZone> zones;
     ClassicTrackArea area; // the drivable area and the wall lines (version 2), the road directions (3)
-    // Checkpoint clock refill (s) per difficulty file A..E (version 3); the race uses its difficulty's (RaceOptions::
-    // difficulty: ROOKIE A, NORMAL B, PRO C; S1-072 increment 3b), kNormal by default.
+    // Checkpoint clock refill (s) per difficulty file A..E (version 3); the race uses its difficulty file's
+    // (RaceOptions::difficulty, S1-072 increment 3b), kDefaultFile by default.
     std::vector<float> checkpointBonus;
-    static constexpr size_t kNormal = 1; // the original's default difficulty (NORMAL, file B)
+    // The original's default difficulty: file B, the second of the OPTIONS' three values (measured on a fresh copy).
+    static constexpr size_t kDefaultFile = 1;
     // The opponents of each difficulty file A..E (version 4; empty from a version 3 sidecar): the mean max_spd (m/s)
     // and accel (m/s2) of its OPPONENTS rows, read from the user's own files by the local generation.
     struct OpponentPace
@@ -290,22 +291,27 @@ struct ClassicDriveData
     const ClassicCarSpec* Find(int model, bool automatic) const;
 };
 
-// The opponents' pace of a difficulty file against NORMAL's (file B), S1-072 increment 3b: the ratios of the file's
-// mean max_spd and mean accel to file B's, from the sidecar's opponents (the user's own files, read by the local
-// generation). Measured on the original: in a NORMAL race every opponent accelerates at its file-B row's accel and
-// reaches its max_spd, so the files' rows are the opponents' pace. NORMAL, a file without data, a sidecar without
-// opponents (version 3) or implausible values: 1, 1 (the opponents as before). The remaster's racing-line AI takes the
-// ratios on its own top speed and acceleration, the equivalent parameters it has (the race applies the acceleration only
-// downwards); the per-car rows, the catch-up ('skill'), the brakes and the lap markers' pace stay with the original-AI
-// content card (R11).
+// The opponents' pace of a difficulty file against the default file's (file B), S1-072 increment 3b: the ratios of the
+// file's mean max_spd and mean accel to file B's, from the sidecar's opponents (the user's own files, read by the local
+// generation). Measured on the original: in a race at the default difficulty every opponent accelerates at its file-B
+// row's accel and reaches its max_spd, so the files' rows are the opponents' pace. File B, a file without data, a
+// sidecar without opponents (version 3) or implausible values: 1, 1 (the opponents as before). The remaster's
+// racing-line AI takes the ratios on its own top speed and acceleration, the equivalent parameters it has (the race
+// applies the acceleration only downwards); the per-car rows, the catch-up ('skill'), the brakes and the lap markers'
+// pace stay with the original-AI content card (R11).
 struct ClassicPace
 {
     float speed = 1.0f, accel = 1.0f;
 };
 ClassicPace ClassicDifficultyPace(const ClassicDriveData& data, size_t file);
-// "rookie" | "normal" | "pro" or a file letter A..E -> the file (0..4); -1 when it is none of them.
-int ClassicDifficultyFile(const std::string& name);
-const char* ClassicDifficultyName(size_t file); // ROOKIE NORMAL PRO DUMMY AFTERBURNER
+// A difficulty is named by its file: the track's difficulty files are MAPnA..E.DTR, so the race takes the file's letter
+// (--difficulty A..E) and logs it. The words the original shows for them are the user's menu text, which the S1 front
+// end reads by index (s1words::kDifficulty); the race does not need them.
+constexpr size_t kClassicDifficultyFiles = 5; // A..E
+// A file letter A..E, either case -> the file (0..4); -1 for anything else.
+int ClassicDifficultyFile(const std::string& letter);
+// The file's letter 'A'..'E' ('?' beyond them).
+char ClassicDifficultyLetter(size_t file);
 
 // Reads and validates a sidecar written by tools/s1_drive_data.py (version 3: cars with their wheel
 // anchors, zones with the checkpoint flag, road polygons, wall lines, the checkpoint bonus, the

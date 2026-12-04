@@ -909,17 +909,17 @@ void TestSidecar()
     Check(car && car->frontAxle == 1.25f && car->rearAxle == -1.75f && car->halfTrack == 1.0f,
           "version 3: the car model's wheel anchors");
     float yaw = 0.0f;
-    Check(ok && data.zones[0].checkpoint && data.checkpointBonus.size() == 3 && data.checkpointBonus[ClassicDriveData::kNormal] == 36.0f &&
+    Check(ok && data.zones[0].checkpoint && data.checkpointBonus.size() == 3 && data.checkpointBonus[ClassicDriveData::kDefaultFile] == 36.0f &&
               data.area.DirectionCount() == 2 && data.area.Direction(1, 90, yaw) && yaw == -3.0f,
-          "version 3: checkpoint flag, bonus per difficulty (NORMAL %.0f s), road directions (nearest %.1f rad)",
-          ok ? data.checkpointBonus[ClassicDriveData::kNormal] : 0.0f, yaw);
+          "version 3: checkpoint flag, bonus per difficulty (file B %.0f s), road directions (nearest %.1f rad)",
+          ok ? data.checkpointBonus[ClassicDriveData::kDefaultFile] : 0.0f, yaw);
     Check(data.Find(0, false) && data.Find(0, false)->index == 1 && !data.Find(1, false), "manual record and a missing one");
     Check(ok && data.zones[0].k == 0.7f && data.zones[0].radius == 4.0f && !data.zones[0].tunnel, "zone values");
     Check(ok && data.area.PolygonCount() == 2 && data.area.RoughCount() == 1 && data.area.Walls().size() == 1 &&
               data.area.At(5, 5) == ClassicSurface::Road && data.area.At(11, 1) == ClassicSurface::Rough &&
               data.area.PushOut(-0.5f, 5).found,
           "contact world: road and rough polygons, a wall line");
-    Check(ok && data.opponents.empty(), "version 3: no opponents (every difficulty at NORMAL's pace)");
+    Check(ok && data.opponents.empty(), "version 3: no opponents (every difficulty at file B's pace)");
     // Version 4: the same with the opponents of each difficulty file (invented values).
     std::string v4 = good;
     v4.replace(v4.find("\"version\": 3"), 12, "\"version\": 4");
@@ -2118,31 +2118,40 @@ void TestCrashInModel()
     Check(core.Speed() == v && std::fabs(core.X() + 0.3f) < 1e-6f, "a tumbling car is only pushed out of a wall");
 }
 
-// S1-072 increment 3b: the difficulty file of a classic race (Screamer 1's DIFF.: ROOKIE A, NORMAL B, PRO C) and the
-// opponents' pace per file against NORMAL's, from the sidecar's opponents (an invented sidecar's values).
+// S1-072 increment 3b: the difficulty file of a classic race, named by its letter (MAPnA..E.DTR; the OPTIONS' three
+// values are A, B, C) and the opponents' pace per file against the default file B's, from the sidecar's opponents (an
+// invented sidecar's values).
 void TestDifficulty()
 {
-    Check(ClassicDifficultyFile("rookie") == 0 && ClassicDifficultyFile("NORMAL") == 1 && ClassicDifficultyFile("pro") == 2 &&
-              ClassicDifficultyFile("C") == 2 && ClassicDifficultyFile("e") == 4 && ClassicDifficultyFile("ultra") == -1,
-          "difficulty: names and file letters");
-    Check(std::string(ClassicDifficultyName(1)) == "NORMAL" && std::string(ClassicDifficultyName(4)) == "AFTERBURNER",
-          "difficulty: file names");
+    Check(ClassicDifficultyFile("A") == 0 && ClassicDifficultyFile("b") == 1 && ClassicDifficultyFile("C") == 2 &&
+              ClassicDifficultyFile("d") == 3 && ClassicDifficultyFile("E") == 4,
+          "difficulty: the file letters A..E, either case");
+    // Anything but one letter A..E names no file: invented words (a difficulty's word is the user's menu text, not
+    // the race's), a letter beyond E, a digit, two letters, nothing.
+    for (const char* s : {"gentle", "Brisk", "fierce", "F", "z", "1", "AB", "", " B"})
+        Check(ClassicDifficultyFile(s) == -1, "difficulty: '%s' names no file", s);
+    Check(ClassicDifficultyLetter(0) == 'A' && ClassicDifficultyLetter(1) == 'B' && ClassicDifficultyLetter(4) == 'E' &&
+              ClassicDifficultyLetter(5) == '?',
+          "difficulty: a file's letter for the logs");
+    Check(ClassicDriveData::kDefaultFile == 1 && kClassicDifficultyFiles == 5, "difficulty: file B by default, five files");
+    for (size_t f = 0; f < kClassicDifficultyFiles; ++f)
+        Check(ClassicDifficultyFile(std::string(1, ClassicDifficultyLetter(f))) == int(f), "difficulty: file %zu round trip", f);
     // Invented opponents per file A..E: mean top speeds 40, 50, 60, 20, 80 m/s and accelerations 3, 4, 6, 1, 8 m/s2.
     ClassicDriveData d;
     const float speeds[5] = {40.0f, 50.0f, 60.0f, 20.0f, 80.0f}, accels[5] = {3.0f, 4.0f, 6.0f, 1.0f, 8.0f};
     for (int f = 0; f < 5; ++f) d.opponents.push_back({speeds[f], accels[f]});
-    const ClassicPace normal = ClassicDifficultyPace(d, 1), rookie = ClassicDifficultyPace(d, 0), pro = ClassicDifficultyPace(d, 2);
-    Check(normal.speed == 1.0f && normal.accel == 1.0f, "difficulty: NORMAL leaves the opponents as they are");
-    Check(rookie.speed == 0.8f && rookie.accel == 0.75f, "difficulty: file A over file B (%.3f, %.3f)", rookie.speed, rookie.accel);
-    Check(pro.speed == 1.2f && pro.accel == 1.5f, "difficulty: file C over file B (%.3f, %.3f)", pro.speed, pro.accel);
+    const ClassicPace fileB = ClassicDifficultyPace(d, 1), fileA = ClassicDifficultyPace(d, 0), fileC = ClassicDifficultyPace(d, 2);
+    Check(fileB.speed == 1.0f && fileB.accel == 1.0f, "difficulty: file B leaves the opponents as they are");
+    Check(fileA.speed == 0.8f && fileA.accel == 0.75f, "difficulty: file A over file B (%.3f, %.3f)", fileA.speed, fileA.accel);
+    Check(fileC.speed == 1.2f && fileC.accel == 1.5f, "difficulty: file C over file B (%.3f, %.3f)", fileC.speed, fileC.accel);
     Check(ClassicDifficultyPace(d, 4).speed == 1.6f, "difficulty: any file with data, against file B");
-    Check(ClassicDifficultyPace(d, 7).speed == 1.0f && ClassicDifficultyPace(d, 7).accel == 1.0f, "difficulty: a file beyond the data: as NORMAL");
+    Check(ClassicDifficultyPace(d, 7).speed == 1.0f && ClassicDifficultyPace(d, 7).accel == 1.0f, "difficulty: a file beyond the data: as file B");
     ClassicDriveData none;
     Check(ClassicDifficultyPace(none, 2).speed == 1.0f && ClassicDifficultyPace(none, 0).accel == 1.0f,
-          "difficulty: a sidecar without opponents (version 3): every file as NORMAL");
+          "difficulty: a sidecar without opponents (version 3): every file as file B");
     ClassicDriveData zero = d;
     zero.opponents[1].accel = 0.0f;
-    Check(ClassicDifficultyPace(zero, 2).speed == 1.0f, "difficulty: implausible NORMAL data: as NORMAL");
+    Check(ClassicDifficultyPace(zero, 2).speed == 1.0f, "difficulty: implausible file B data: as file B");
     // The checkpoint clock takes the file's bonus (the sidecar's checkpoint_bonus_s; invented values A 47, B 38, C 31).
     const std::vector<float> bonus = {47.0f, 38.0f, 31.0f};
     for (size_t f = 0; f < bonus.size(); ++f)
@@ -2151,8 +2160,8 @@ void TestDifficulty()
         c.Start(bonus[f], {true, false});
         c.Step(kTick, 1);
         c.Step(kTick, 0);
-        Check(std::fabs(c.Left() - ((15.0f - 2.0f * kTick) / 5.0f + bonus[f])) < 1e-3f, "difficulty %s: the line refills with its "
-              "file's bonus (%.3f s)", ClassicDifficultyName(f), c.Left());
+        Check(std::fabs(c.Left() - ((15.0f - 2.0f * kTick) / 5.0f + bonus[f])) < 1e-3f, "difficulty file %c: the line refills "
+              "with its file's bonus (%.3f s)", ClassicDifficultyLetter(f), c.Left());
     }
 }
 

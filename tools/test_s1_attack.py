@@ -61,7 +61,7 @@ class S1AttackRunTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='tse-s1-attack-test-')
         d = Path(cls.temp.name)
         cls.out, cls.rows, cls.poses, cls.args = {}, {}, {}, {}
-        base = ['--track', CONTENT/'MAP1.scrm', '--player', '--driving-data', CONTENT/'MAP1_drive.json', '--difficulty', 'normal',
+        base = ['--track', CONTENT/'MAP1.scrm', '--player', '--driving-data', CONTENT/'MAP1_drive.json', '--difficulty', 'B',
                 '--countdown', '6', '--s1-race-start', '1', '--s1-front', CONTENT/'frontend/S1_frontend.json', '--opponents', '0',
                 '--laps', '1', '--s1-attack', '--music', 'off']
         for name, extra, ghost, answer in cls.RUNS:

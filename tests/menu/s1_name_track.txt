@@ -131,7 +131,7 @@ expect screen S1 LOADING
 expect kind quick
 expect arg --track MAP1
 expect arg --laps 3
-expect arg --difficulty normal
+expect arg --difficulty B
 expect arg --player
 race
 play-again                       # the end screen's end: PLAY AGAIN? (increment 5a; was the results' CONTINUE)

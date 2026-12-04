@@ -35,9 +35,10 @@ struct RaceOptions
     // Chase camera of the classic model (src/ClassicCamera.*): "near" (default) or "far", the
     // original's chase views, or "engine", the race's own chase camera.
     std::string classicCamera = "near"; // --classic-camera near|far|engine
-    // The original's difficulty file of a classic race (S1-072 increment 3b): 0 A ROOKIE, 1 B NORMAL (default), 2 C
-    // PRO: the checkpoint clock's bonus and the opponents' pace (ClassicDifficultyPace). Screamer 1's OPTIONS set it.
-    int difficulty = 1; // --difficulty rookie|normal|pro (or A..E)
+    // The original's difficulty file of a classic race (S1-072 increment 3b): 0..4 for files A..E, 1 (B) by default:
+    // the checkpoint clock's bonus and the opponents' pace (ClassicDifficultyPace). Screamer 1's OPTIONS set it (their
+    // three values in order: A, B, C).
+    int difficulty = 1; // --difficulty A..E
     // Tests with --driving classic (src/ClassicTestDriver.*): the original's automatic test driver
     // steering by a local reference-point file, and a CSV of every fixed step it drove.
     std::string testDriver;     // --test-driver follower|taps

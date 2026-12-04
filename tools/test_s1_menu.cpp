@@ -323,10 +323,8 @@ void OptionEffects()
     Near(s1detail::ViewDistance(2), 0.0, 0.0, "HI: the engine's full drawing (the default race as before)");
     Check(s1detail::kDepthUnits[2] == 43808.0f, "the original's HI depth (measured, in use at HI)");
     Check(s1detail::ViewDistance(0) < s1detail::kDepthUnits[2] / s1detail::kUnitsPerMetre, "LOW / MID draw less far than the original's HI");
-    Check(s1difficulty::File(0) == 'A' && s1difficulty::File(1) == 'B' && s1difficulty::File(2) == 'C', "ROOKIE A, NORMAL B, PRO C");
-    Check(std::string(s1difficulty::Name(0)) == "rookie" && std::string(s1difficulty::Name(1)) == "normal" &&
-              std::string(s1difficulty::Name(2)) == "pro",
-          "the difficulty names of the race's --difficulty");
+    Check(s1difficulty::File(0) == 'A' && s1difficulty::File(1) == 'B' && s1difficulty::File(2) == 'C',
+          "the OPTIONS' three difficulties in order: files A, B, C (the race's --difficulty)");
     S1Profile p;
     Check(s1detail::ViewDistance(p.detail) == 0.0f && p.difficulty == 1 && p.laps == 3, "the defaults change nothing (HI, NORMAL, 3 laps)");
 }
