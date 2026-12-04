@@ -64,7 +64,7 @@ expect arg --track MAP1
 expect arg --player
 expect no-arg --player-car         # the first model
 expect arg --laps 3
-expect arg --difficulty normal
+expect arg --difficulty B
 expect arg --driving-data MAP1_drive
 expect arg --opponents 9
 expect arg --player-slot 9         # behind the opponents (measured: place 10, the last racing line)

@@ -89,10 +89,10 @@ constexpr float kDepthUnits[3] = {27808.0f, 27808.0f, 43808.0f}; // LOW, MID, HI
 inline float ViewDistance(int detail) { return detail >= 2 || detail < 0 ? 0.0f : kDepthUnits[detail] / kUnitsPerMetre; }
 } // namespace s1detail
 
-// DIFFICULTY: the track's data file, A / B / C for ROOKIE / NORMAL / PRO (AFTERBURNER, file E, stays locked).
+// DIFFICULTY: the track's difficulty file, A / B / C for the OPTIONS' three values in their order (the unlockable one,
+// file E, stays locked); the race takes the letter (--difficulty).
 namespace s1difficulty
 {
-inline const char* Name(int d) { return d <= 0 ? "rookie" : d == 1 ? "normal" : "pro"; }
 inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : 'C'; }
 } // namespace s1difficulty
 

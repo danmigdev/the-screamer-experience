@@ -107,7 +107,7 @@ accept
 expect command launch
 expect kind quick
 expect arg --laps 10
-expect arg --difficulty pro
+expect arg --difficulty C
 expect arg --view-distance 108.6
 expect arg --music off
 expect arg --player
@@ -141,7 +141,7 @@ accept
 expect command launch
 expect kind s1attack
 expect arg --laps 1
-expect arg --difficulty pro
+expect arg --difficulty C
 expect arg --view-distance 108.6
 expect arg --music off
 race
@@ -178,7 +178,7 @@ accept
 accept
 expect command launch
 expect arg --laps 25
-expect arg --difficulty rookie
+expect arg --difficulty A
 expect arg --view-distance 108.6
 race
 menu
@@ -194,7 +194,7 @@ expect command launch
 expect kind s1intro
 expect arg --music off
 expect arg --music-slot title
-expect no-arg --difficulty       # the attract race keeps the original's NORMAL and its full drawing
+expect no-arg --difficulty       # the attract race keeps the default difficulty (file B) and its full drawing
 expect no-arg --view-distance
 race
 menu
@@ -226,7 +226,7 @@ accept
 accept
 expect command launch
 expect arg --laps 3
-expect arg --difficulty normal
+expect arg --difficulty B
 expect no-arg --view-distance
 expect arg --music original
 race

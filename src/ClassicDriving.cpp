@@ -780,7 +780,7 @@ bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::
     }
     out.area.Build(std::move(road), std::move(lines));
     const Json& bonus = doc["checkpoint_bonus_s"];
-    if (!bonus.IsArray() || bonus.Size() <= ClassicDriveData::kNormal)
+    if (!bonus.IsArray() || bonus.Size() <= ClassicDriveData::kDefaultFile)
     {
         error = "checkpoint_bonus_s needs a bonus time per difficulty file";
         return false;
@@ -2053,27 +2053,23 @@ void ClassicDrivingModel::Settle(float dt, bool snap)
 ClassicPace ClassicDifficultyPace(const ClassicDriveData& data, size_t file)
 {
     const auto& o = data.opponents;
-    if (file == ClassicDriveData::kNormal || file >= o.size() || ClassicDriveData::kNormal >= o.size()) return {};
-    const ClassicDriveData::OpponentPace& normal = o[ClassicDriveData::kNormal];
+    const size_t base = ClassicDriveData::kDefaultFile;
+    if (file == base || file >= o.size() || base >= o.size()) return {};
+    const ClassicDriveData::OpponentPace& b = o[base];
     const ClassicDriveData::OpponentPace& f = o[file];
-    if (!(normal.maxSpeed > 0.0f && normal.accel > 0.0f && f.maxSpeed > 0.0f && f.accel > 0.0f)) return {};
-    return {f.maxSpeed / normal.maxSpeed, f.accel / normal.accel};
+    if (!(b.maxSpeed > 0.0f && b.accel > 0.0f && f.maxSpeed > 0.0f && f.accel > 0.0f)) return {};
+    return {f.maxSpeed / b.maxSpeed, f.accel / b.accel};
 }
 
-int ClassicDifficultyFile(const std::string& name)
+int ClassicDifficultyFile(const std::string& letter)
 {
-    std::string n;
-    for (char c : name) n += char(std::tolower(static_cast<unsigned char>(c)));
-    if (n == "rookie" || n == "a") return 0;
-    if (n == "normal" || n == "b") return 1;
-    if (n == "pro" || n == "c") return 2;
-    if (n == "d") return 3;
-    if (n == "afterburner" || n == "e") return 4;
-    return -1;
+    if (letter.size() != 1) return -1;
+    const char c = letter[0];
+    const int file = c >= 'a' && c <= 'z' ? c - 'a' : c - 'A';
+    return file >= 0 && file < int(kClassicDifficultyFiles) ? file : -1;
 }
 
-const char* ClassicDifficultyName(size_t file)
+char ClassicDifficultyLetter(size_t file)
 {
-    static const char* const names[] = {"ROOKIE", "NORMAL", "PRO", "DUMMY", "AFTERBURNER"};
-    return file < 5 ? names[file] : "NORMAL";
+    return file < kClassicDifficultyFiles ? char('A' + file) : '?';
 }

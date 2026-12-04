@@ -554,7 +554,7 @@ std::vector<std::wstring> Frontend::S1SessionArgs(bool race) const
     const S1Profile& p = s1Profile_;
     if (race)
     {
-        a.insert(a.end(), {L"--difficulty", W(std::string(s1difficulty::Name(p.difficulty)))});
+        a.insert(a.end(), {L"--difficulty", W(std::string(1, s1difficulty::File(p.difficulty)))});
         const float view = s1detail::ViewDistance(p.detail);
         if (view > 0.0f) a.insert(a.end(), {L"--view-distance", W(view)});
     }

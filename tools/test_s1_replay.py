@@ -59,7 +59,7 @@ class S1ReplayRunTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='tse-s1-replay-test-')
         cls.dir = Path(cls.temp.name)
         cls.out = {}
-        base = ['--track', CONTENT/'MAP1.scrm', '--player', '--driving-data', CONTENT/'MAP1_drive.json', '--difficulty', 'normal',
+        base = ['--track', CONTENT/'MAP1.scrm', '--player', '--driving-data', CONTENT/'MAP1_drive.json', '--difficulty', 'B',
                 '--countdown', '6', '--s1-race-start', '1', '--s1-front', CONTENT/'frontend/S1_frontend.json', '--laps', '1']
         for name, extra in cls.RACES.items():
             cls.run_exe([*base, *extra, '--s1-race-log', cls.dir/(name + '.csv'), '--s1-replay-out', cls.dir/(name + '.s1rp'),
