@@ -29,7 +29,7 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 | `gauges`: radius | the dial's size in picture pixels | measured | **A** |
 | `gauges`: zero and full-scale angles | where the scale's first and last marks are | measured | **A** |
 | `gauges`: full scale | the scale's last number (and its unit) | measured (painted on the dial) | **A** |
-| `binnacle` | the instrument hood's rounded rectangle in picture pixels (round 1's relief only) | measured | **B** |
+| `binnacle` | the instrument hood's rounded rectangle in picture pixels (round 1's relief only) | measured | **B** (done: `dash3d.measure_hood`, `fit_binnacle`; below) |
 | `dash_top` | the rows above which the picture is not dash (canopy struts) | measured | **C1** |
 
 `tools/dash3d.py`, `DASH` (per car model):
@@ -61,7 +61,8 @@ dials (`tools/shadow_interior.py`, its design).
 - **A (this pull request)**: the gauges of `CARS` and the gauge dials' centre and radius in `DASH`, measured on the
   user's picture; the real car models removed from the camera note and the comment. New recipe revisions.
 - **B**: the binnacle of `CARS` (only round 1's relief, `--round1`, uses it): measured as the hood's outline around the
-  dials (an edge contour, rounded rectangle fit). No generated file changes (the generation builds round 2).
+  dials (an edge contour, rounded rectangle fit). No generated file changes (the generation builds round 2). Done in its
+  own pull request (section "Part B" below).
 - **C1**: the dashboard's shape in the picture: the hood outline and closure, the lip's skipped columns and wrap, the
   band rows, the canopy rows (`dash_top`), the panel's texture box: edge and colour segmentation of the picture.
 - **C2**: the details: the material sample boxes, bolts, lamps, insets, blocks, knobs, pods, vents, hoses and the small
@@ -203,7 +204,7 @@ by name).
 - [x] 6. CPU payload comparison.
 - [x] 7. Frames for the owner.
 - [x] 8. Python suite (pinned environment and system Python), `test_no_local_paths`.
-- [ ] 9. Signed-off commit, draft pull request, checks.
+- [x] 9. Signed-off commit, draft pull request, checks (merged as #145).
 
 ## Results
 
@@ -238,3 +239,158 @@ by name).
   junctioned to the main checkout's): in the pinned environment 483 tests, 0 failures, 0 errors, 34 skipped. With the
   system Python (not the recipe's pins): 483 tests, 3 failures, 3 errors, 34 skipped: the six tests that run the
   generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
+
+# Part B: round 1's binnacle
+
+Added 2026-12-05. Issue #79, part B. Branch `cleanroom/cockpit-binnacle` from `main` (`ea665d9`, part A merged as #145),
+rebased on `4c83f13` (#146, the materials of #84, which took Real-ESRGAN v20 / CPU v21) and renumbered,
+worktree `wt/cockpit-b`. Evidence, scripts and logs: `sc/work/agent_cockpit_measure/20261205/b/` (local only); frames
+for the owner: `sc/work/owner_review/20261205/cockpits_b/` (local only).
+
+## What the binnacle is
+
+`CARS[model]["binnacle"]` was a rounded rectangle (x0, y0, x1, y1, corner radius; picture pixels, the corner in
+columns with the rows stretched as on the screen) that only round 1's relief reads (`Cockpit.depth`, `--round1`): the
+picture inside it is pushed 4 cm back, its edge is a rim 1.8 cm nearer. The generation builds round 2, which never reads
+it. The hand rectangles were drawn loosely: some on the hood's rim, some on the dark panel inside it, one around the
+bolts of a flat panel that no edge on the picture bounds.
+
+## Measurement (B): the hood on the user's picture
+
+`tools/dash3d.py`, on the opaque pixels of the car's `GAME\COCKnnAH.PKC`, rows stretched 1.2 times, around the gauges
+part A measures; only rules and tolerances are in the code.
+
+1. **Outline** (`measure_hood`): the strongest smooth arch over the gauges. Rays leave a point centred between the
+   gauges, level with the lowest dial's bottom, every half degree from 100 degrees left of 12 o'clock to 100 degrees
+   right. Along each ray the edge strength is the largest change of the luminance or of either colour-opponent channel
+   (red-green, yellow-blue; so a wood panel on a grey dash of the same brightness has an edge), normalised by the
+   picture's 99th percentile and capped at 1 (one very strong mark counts no more than an edge). Edges inside a dial's
+   bezel zone (1.3 face radii) or within 4 stretched rows of the dash's silhouette (the picture's own top edge, where the
+   picture ends) do not count. A dynamic programme takes one point per ray, beyond every bezel zone and below the
+   picture's transparent part, the sum of the edges as large as possible, turning about 45 degrees at most between two
+   rays: one smooth contour that bridges the gaps where a dark part (a vent, a panel) touches the hood. The outline may
+   run beyond the picture's sides and bottom, where it gives no point.
+2. **Binnacle** (`fit_binnacle`): the rounded rectangle closest to the outline's points above the gauges' centres
+   (least absolute signed distances, the same distance `Cockpit.depth` reads), its bottom 20 rows below the picture
+   (`HOOD_BELOW`, the remaster's design: every hood continues below the picture's bottom edge), its corner at most half
+   its width and height; a pattern search (each side, the corner, and the joint moves an arch needs) from four starting
+   corners. Below the gauges' centres the hood meets vents and panels; the outline is not used there.
+3. `tools/cockpit3d.py`: `CARS` carries no binnacle; `Art.binnacle()` measures it when round 1 is built (`main`,
+   `--round1`), and round 1's report records it; `Cockpit.depth` reads it through `dash3d.rounded_rect_distance`.
+
+About 0.2 s per picture. The generation does not call it (it builds round 2).
+
+## Comparison with the hand values, per car (differences only)
+
+Measured on the owner's seven pictures (`scripts/run_binnacle.py`, `measured.json`, `differences.json`), measured minus
+hand, picture pixels (x0, x1, the corner: columns; y0, y1: rows):
+
+| car | x0 | y0 | x1 | bottom | corner |
+|---|---|---|---|---|---|
+| 00 | -15.3 | +4.8 | +6.0 | 0 | +22.9 |
+| 01 | +3.0 | +3.7 | +10.2 | 0 | +36.6 |
+| 02 | +7.4 | -6.1 | +2.5 | +58.0 | -23.8 |
+| 03 | +40.2 | +11.0 | -19.6 | 0 | +11.4 |
+| 04 | -70.7 | -41.9 | +73.1 | +35.0 | +82.4 |
+| 05 | -14.7 | -10.8 | +33.6 | 0 | +51.7 |
+| 06 | +1.7 | -19.2 | +28.1 | 0 | +51.1 |
+
+Every difference beyond a few pixels was checked on the picture (`overlays/binnacle_NN.png`: the picture stretched 1.2
+times, x2, the measured outline's points, the measured binnacle and the hand one; `overlays/relief_carNN.png`: what each
+does to round 1's relief):
+
+- **Cars 00, 01, 05, 06** (sides and top by 2 to 34 pixels, corners 23 to 52 larger): the measured rectangle lies on the
+  hood's rim (car 00's pod, car 01's hood, car 05's arched hood, car 06's cowl) and its corner follows the hood's
+  rounded shoulders; the hand rectangles were tighter (on the dark panel inside the rim) or squarer. Measurement right.
+- **Car 02** (the burr walnut panel under a glossy brow): sides within 8 pixels, top 6 rows higher, corner square; the
+  hand rectangle closed at the wood panel's bottom, the measured one runs below the picture like every other (the hood's
+  outline is measured over the dials; below them the wood meets the dark lower dash). The measured top lies between the
+  wood's top edge and the brow over its left half. Close; the open bottom is the rule.
+- **Car 03** (sides 20 to 40 pixels inside, top 11 rows lower): the measured rectangle follows the sweeping hood's rim on
+  its inner edge (the highlight's lower edge, the strongest edge there); the hand rectangle also took in the hood's
+  flanks with the knobs. The measured one is the hood's opening. Measurement right for a binnacle (the recess is the
+  hood's opening).
+- **Car 04** (the large differences): the car has no separate hood; its brow spans the whole dash. The measured outline
+  is the brow's highlight over the dials (the strongest arch), so the binnacle is the whole brow; the hand rectangle was
+  drawn around the bolts of the flat instrument area, along no edge of the picture. In round 1's relief the whole brow
+  is now recessed with the rim along its top, where before only the instrument area was: **for the owner's review** on
+  the frames (the brow's lower, soft edge, where the black instrument area begins, is not the strongest edge; part C1
+  measures the hood's outline for round 2 and looks at this again).
+
+## Generated payload
+
+Expected: every generated file byte-identical (the generation builds round 2; the round 2 cockpits of all seven cars
+built with `main`'s and this branch's tools are byte-identical too).
+
+CPU v21 from `main`'s tools (exported from `4c83f13`) and CPU v22 from this branch, on the owner's originals, pinned
+environment, BelowNormal, affinity 0xF0, no GPU (`scripts/generate_cockpit_b2.py`, `scripts/compare_payload_b2.py`,
+`comparison_renumbered.json`): 215 s each; receipts `a806da2e...` and `ac44a4a5...`. All 167 payload files (152 of them
+the front-end pack, 200,659,517 bytes) byte-identical, none added or missing (`MAP1_cockpit.bin` `b8d423a5...`,
+`MAP1_cockpit.json` `ec60f288...`, `MAP1.scrm` `142475ab...`). `generation.json` differs only by the recipe (id, version,
+SHA256) and the three source hashes (source lock and import records; every stage imports the same modules);
+`content.json` only by the recipe's id, SHA256 and version and the row of `generation.json`. Originals (51 files)
+unchanged. Before the rebase the same comparison (CPU v20 from `ea665d9`, receipt `d309b4c1...`, against this change
+numbered CPU v21, receipt `5d87b84a...`) gave the same result (`comparison_first_numbering.json`).
+
+## Recipes
+
+Pinned sources changed: `cockpit3d.py`, `dash3d.py`, and `s1_generate.py` (its defaults). New revisions Real-ESRGAN v21
+and CPU v22, each its predecessor (#146's v20 / CPU v21) with 5 lines changed (id, version and those 3 of the 43 pinned
+source hashes; `scripts/pin_cockpit_b_recipes.py`); v20 and CPU v21 byte-unchanged and no longer selectable; the
+contract tests and the documents name the new revisions.
+
+`s1_map1_realesrgan_v21.json` `3c756da1...`, `s1_map1_cpu_v22.json` `fda002de...`; v20 (`01ca7544...`) and CPU v21
+(`5db9a38e...`) byte-unchanged. First prepared as v20 / CPU v21 on `ea665d9`; #146 took those numbers, so the branch was
+rebased on `4c83f13` and renumbered (`CONTRIBUTING.md` section 3), and the payload comparison redone against it.
+
+## Tests (invented pictures only)
+
+`tools/test_cockpit_hood.py` (in `tools/run_ci_tests.py`): an invented dash, hood and dials drawn on invented pictures:
+a rounded hood with a rim (the binnacle on the rim, its corner), the outline over the gauges (one point per ray, on the
+rim), an arch whose corner is as large as the rectangle allows, a wood-coloured panel on a grey dash of the same
+brightness (found by colour alone), slatted vents beside the hood, a seam across the dash, bolts, lamps and a display
+inside it (the binnacle moves by less than 2 pixels), the dash's silhouette is not the hood (a hood below it; a pod that
+rises to it), no gauges or no outline over them refused, the rounded rectangle's distance, `CARS` carries no binnacle and
+`Art.binnacle` measures it. `tools/test_s1_generate.py`, `tools/test_s1_upscaler.py`: the v21 / CPU v22 contract (v20 /
+CPU v21 differ only by the three source hashes, kept and no longer selectable).
+
+## Evidence and frames
+
+- `scripts/run_binnacle.py`, `measured.json`, `differences.json`, `overlays/binnacle_NN.png`, `overlays/relief_carNN.png`.
+- CPU generations (CPU v21 from `main`'s tools, CPU v22 from this branch) and `comparison_renumbered.json`.
+- All seven cars' cockpits on the CPU v20 export (`allcars/`), round 2 (`old_r2_`, `new_r2_`: byte-identical) and round 1
+  (`old_r1_`, `new_r1_`: the reports differ only by the binnacle now recorded; vertex and triangle counts identical).
+- Frames for the owner (`sc/work/owner_review/20261205/cockpits_b/`): the engine built from `main`'s `src/`
+  (`build/main_ea665d9`, `third_party` junctioned to the main checkout's), the CPU v20 content, `--cockpit` round 1's
+  all-car cockpit before / after, `--player-car N --camera interior`, 1280 x 960, vsync, 4 frames, one instance at a time
+  (GPU at most 41 C, at least 10 GB free): per car a standing start (paused) and 12 s into the race (`frames/`); the
+  software preview with the head 10 cm to the right, where the relief shows (`tools/cockpit_preview.py`, CPU); the relief
+  maps (`relief/`) and the overlays (`overlays/`); `side_by_side_carNN.png` puts them together. From the driver's eye
+  round 1's relief lines up with the picture by construction: the frames before and after differ in 0.06 to 0.25 % of
+  their pixels (car 06 at the standing start 1.5 %), the shading of the relief around the binnacle's rim.
+
+## Steps (B)
+
+- [x] 1. Measurement (`measure_hood`, `fit_binnacle`), wired into `cockpit3d.py` (round 1 only).
+- [x] 2. Comparison with the hand values on every car; overlays and relief maps checked.
+- [x] 3. Tests with invented pictures.
+- [x] 4. Recipes Real-ESRGAN v21 / CPU v22 (renumbered after #146), defaults, contract tests, documents.
+- [x] 5. CPU payload comparison; round 2 cockpits of all cars unchanged.
+- [x] 6. Frames for the owner.
+- [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
+- [ ] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+
+## Results (B)
+
+- Base: `main` `4c83f13` (#146; first prepared on `ea665d9`, #145). Recipes Real-ESRGAN v21 / CPU v22.
+- Measurement on the owner's seven pictures: an outline and a binnacle on every car, about 0.2 s per picture; the
+  differences and their checks are above.
+- CPU payload: all 167 payload files byte-identical (above).
+- Round 2's cockpits of all seven cars byte-identical; round 1's differ only by the relief around the binnacle.
+- `tools/run_ci_tests.py` with `TSE_INSTALL_TEST_EXE` set to the build of `main`'s `src/` (this branch changes no
+  `src/` or `shaders/`; `main`'s `src/` is unchanged from `ea665d9` to `4c83f13`), after the rebase: in the pinned
+  environment 517 tests, 0 failures, 0 errors, 34 skipped. With the system Python (not the recipe's pins): 517 tests, 3
+  failures, 3 errors, 34 skipped: the six tests that run the generation's
+  toolchain check, the same six as on `main`. `test_no_local_paths` passes.
+- For the owner's review: car 04's binnacle is now its whole brow (above); the frames show the change only off the
+  driver's eye.
