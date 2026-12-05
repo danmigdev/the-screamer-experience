@@ -2,7 +2,7 @@ r"""Glass panes for an HD texture pack: finds the window panes of building facad
 as real glass and writes their reflectivity into alpha for the ray-traced glass of the engine.
 
     python tools\glass_textures.py work\MAP1.scrm OUT_DIR [--hd STEM] [--sheet FILE.png]
-                                   [--include 12,34] [--exclude 56] [--list]
+                                   [--include 12,34] [--exclude 56] [--list] [--mlb FILE]
 
 Reads the track (.scrm, tools/export_track.py) and its HD pack (<track>_hd.bin / .png from
 tools/hd_textures.py, SCHD v1 or v2, or --hd STEM), writes OUT_DIR\<track>_hd.png, the .bin
@@ -23,8 +23,10 @@ overlap (a pane split by a painted cloud), grown over the loose blue and cloud t
 box, holes filled (painted reflections of other buildings), cut along light mullions; fully
 white panes count when they line up with blue ones. A material is glazed when its panes repeat
 (pairs of the same size holding a good part of the glass, or many pairs), or when it is a single
-long window strip; one or a few blue shapes of different sizes (logos, posters) are not. The
-OVERRIDES table corrects the few wrong decisions found on the contact sheets of the six tracks.
+long window strip; one or a few blue shapes of different sizes (logos, posters) are not. For a
+few materials the remaster decides instead (GLASS_CHOICES: chosen by eye on the contact sheets of
+the six tracks), named by their index in the track's .MLB, which --mlb gives (without it those
+choices are not applied, and a warning says so).
 Frames, mullions, lettering and signs keep their original texels and alpha 255.
 
 Each pane is repainted: dark glass (one tint per material, as bright as the original panes so
@@ -48,18 +50,31 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw
 
+import hd_materials
+
 Image.MAX_IMAGE_PIXELS = None
 GUTTER = 16                 # HD texels of context around each rectangle (tools/hd_textures.py)
-# Decisions of the automatic test corrected after checking the contact sheets of the six tracks,
-# keyed by the material's atlas address (texBase, texSize): stable across HD pack rebuilds.
-OVERRIDES = {
-    (958279, 0x0016001A): True,    # MAP1: brown facade with two blue window bands (cut by the edge)
-    (2311413, 0x00320044): True,   # MAP1: dark facade with two vertical glass strips
-    (865859, 0x0032001A): False,   # MAP4: a lettered sign over blue and white stripes
-    (1001529, 0x00620026): False,  # MAP4: a lettered sign
-    (297669, 0x002200DA): False,   # MAP5: a lettered banner
-    (2377977, 0x00140012): False,  # MAP5: orange wall with a blue cap
+# The remaster's own glazing choices (issue #84): this project's decisions, made by eye on the
+# contact sheets of the six tracks, for materials whose painted panes the automatic test reads
+# differently from how the remaster wants them. True: glazed even when its panes do not repeat
+# (facades whose windows are cut by the texture's edge or are single strips); False: never
+# glazed (lettered signs and banners over blue, a plain wall with a blue cap). A material is
+# named by its index in the track's material file: the n-th 16-byte entry of the material table
+# at the start of <track>.MLB (tools/hd_materials.py material_indices, as for DESIGN_CLASSES).
+GLASS_CHOICES = {
+    "MAP1": {35: True, 151: True},
+    "MAP4": {152: False, 195: False},
+    "MAP5": {52: False, 221: False},
 }
+
+
+def glass_choices(track, mlb):
+    """{(texBase, texSize): glazed} of the remaster's own choices (GLASS_CHOICES) for a track's
+    materials, with mlb the bytes of the track's .MLB; empty without it or for another track."""
+    by_index = GLASS_CHOICES.get(track, {})
+    if not by_index or mlb is None:
+        return {}
+    return {key: by_index[n] for key, n in hd_materials.material_indices(mlb).items() if n in by_index}
 REFLECT_RANGE = (0.62, 0.86)
 PATTERN_ATLAS = 5
 KIND_TRACK = 0
@@ -586,6 +601,11 @@ def main():
     include, exclude = ids("--include"), ids("--exclude")
     list_only = "--list" in args
     track = os.path.splitext(os.path.basename(scrm))[0]
+    mlb = open(opt("--mlb"), "rb").read() if opt("--mlb") else None
+    if mlb is None and GLASS_CHOICES.get(track.upper()):
+        print("WARNING: no --mlb: the remaster's own glazing choices of %d materials of %s are not applied"
+              % (len(GLASS_CHOICES[track.upper()]), track.upper()))
+    choices = glass_choices(track.upper(), mlb)
 
     stats = facade_stats(scrm)
     raw, version, recs, img = read_pack(stem_in)
@@ -596,11 +616,11 @@ def main():
         st = stats.get((base, size))
         if st is None:
             continue
-        override = OVERRIDES.get((base, size))
+        override = choices.get((base, size))
         forced = i in include or override is True
         if i in exclude or override is False:
             if list_only:
-                print("mat %3d: excluded (%s)" % (i, "--exclude" if i in exclude else "override table"))
+                print("mat %3d: excluded (%s)" % (i, "--exclude" if i in exclude else "the remaster's choice"))
             continue
         if not forced:
             if st["cars"] or st["plant"] or st.get("animated") or not st["opaque"] or st["track_area"] <= 0.0:
@@ -617,7 +637,7 @@ def main():
         panes, why = detect_panes(block[..., :3])
         ok, note = accept_material(panes) if panes.any() else (False, why)
         if forced and panes.any():
-            ok, note = True, note + ", forced" + (" (override table)" if override is True else "")
+            ok, note = True, note + ", forced" + (" (the remaster's choice)" if override is True else "")
         if list_only:
             print("mat %3d %4dx%-4d vertical %.2f: %s (%s)" % (i, w, h, st["vertical"], "GLASS" if ok else "no", note))
             continue
