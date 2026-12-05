@@ -1,6 +1,6 @@
 # Contributing cars and tracks
 
-OpenScreamer RTX runs on the original Screamer data from your own copy of the game. Alongside
+The Screamer Experience runs on the original Screamer data from your own copy of the game. Alongside
 it, the engine can load **content packs**: new cars and new tracks made by contributors, kept
 apart from the game data, each under its own licence. A track pack also runs on its own, with
 no game data at all.

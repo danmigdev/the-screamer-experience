@@ -199,7 +199,8 @@ The tests run without any game file; tests that need generated content skip them
 ```
 tools\test_classic_driving.bat            native tests; also test_frontend_pack, test_s1_intro,
                                           test_s1_attract, test_s1_menu, test_s1_sound,
-                                          test_s1_replay, test_s1_attack
+                                          test_s1_replay, test_s1_attack,
+                                          test_tyre_support, test_engine_units
 set TSE_INSTALL_TEST_EXE=%CD%\build\release\bin\tse.exe
 python tools\run_ci_tests.py              the Python suite (numpy, pillow, scipy)
 powershell -File tools\menu_tests.ps1     the front end's scripted tests (tests\menu\*.txt;

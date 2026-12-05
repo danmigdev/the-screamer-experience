@@ -10,11 +10,9 @@ Do not distribute original game files or game-derived outputs without separately
 
 This policy applies across the project. Implementation remains Screamer 1995 first; it does not unfreeze World, Screamer 2 or Rally.
 
-## Separate development tools
+## Development tools
 
-Project Workshop is a separate development-tool project, not a Screamer game/project component. Its board application, web server, UI, launcher, tests, caches and backups must not appear in Screamer installers, updates or release payloads. Treat it as external development infrastructure even when it reads the Screamer roadmap.
-
-Screamer roadmap and milestone records are project-owned development data, not game runtime content. Keep those records separate from the Workshop application and out of end-user packages. The general eligibility of independently written tools below applies only to reviewed product transformation/runtime tooling; it does not make every development utility a release component. Release assembly must use a positive component allowlist, never recursive copies of development checkouts or neighboring tool directories.
+Development tools (tests, previews, probes, the issue tracker and its records) are not game runtime content and must not appear in installers, updates or release payloads. The general eligibility of independently written tools below applies only to reviewed product transformation/runtime tooling; it does not make every development utility a release component. Release assembly must use a positive component allowlist, never recursive copies of development checkouts or neighboring tool directories.
 
 ## Provenance classes
 
@@ -86,4 +84,4 @@ Qualified legal review of the actual package and target jurisdictions remains re
 
 The current hash-checked S1 configuration belongs to the single evolving TSE product; its M1 deployment remains pending. Its runtime/asset integrity checks do not prove lawful acquisition, code/asset provenance or release clearance. Importer completeness, automated provenance enforcement, clean packaging and legal acceptance remain unverified until their own tasks are completed.
 
-Related documentation: [current version](CURRENT_VERSION.md), [independent content packs](CONTRIBUTING_CONTENT.md), [adoption plan](plans/20261202_004943_local_asset_distribution.md).
+Related documentation: [independent content packs](CONTRIBUTING_CONTENT.md), [adoption plan](plans/20261202_004943_local_asset_distribution.md).
