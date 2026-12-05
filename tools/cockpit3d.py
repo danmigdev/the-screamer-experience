@@ -94,13 +94,12 @@ ART_W, ART_H = 640, 400
 
 # Per car, the remaster's own design of the cabin: the driver's seat (the seat's centre across the
 # car) and eye (height and fore-aft position), model space, and the wipers (a tandem pair or one
-# central blade; the original has none). Still measured by hand on the original picture, until it
-# is measured on the user's picture like the gauges (issue #79): the rows above which the picture is
-# not dash (canopy struts and bodywork painted in the picture, as a polyline of (x, row)). The
-# gauges (each dial's pivot, face radius, the angles of its zero and full-scale marks and its full
-# scale, during the generation) and round 1's binnacle (the instrument hood as a rounded rectangle,
-# when round 1 is built) are measured on the user's own picture (Art.gauges, Art.binnacle;
-# dash3d.measure_gauges, dash3d.measure_hood); no gauge or binnacle value is written here.
+# central blade; the original has none). The gauges (each dial's pivot, face radius, the angles of
+# its zero and full-scale marks and its full scale), the rows above which the picture is not dash
+# (canopy struts and the car's body seen through the canopy) and round 1's binnacle (the instrument
+# hood as a rounded rectangle, when round 1 is built) are measured on the user's own picture
+# (Art.gauges, Art.canopy, Art.binnacle; dash3d.measure_gauges, measure_canopy, measure_hood); no
+# picture value is written here.
 CARS = {
     0: dict(seat_x=0.55, eye=(1.10, 0.38), wipers=2),
     1: dict(seat_x=0.50, eye=(1.26, 0.80), wipers=1),
@@ -108,9 +107,7 @@ CARS = {
     3: dict(seat_x=0.52, eye=(1.35, 0.42), wipers=2),
     4: dict(seat_x=0.45, eye=(1.32, 0.40), wipers=1),
     5: dict(seat_x=0.55, eye=(1.15, 0.80), wipers=2),
-    6: dict(seat_x=0.00, eye=(1.38, 0.72), wipers=1,
-            dash_top=[(0, 262), (120, 258), (175, 252), (200, 240), (215, 236), (430, 236), (445, 240), (470, 250),
-                      (520, 256), (640, 262)]),
+    6: dict(seat_x=0.00, eye=(1.38, 0.72), wipers=1),
 }
 
 
@@ -608,12 +605,11 @@ class Art:
         # angles, full scale), dash3d.gauge_rows.
         self.measured_gauges = dash3d.measure_gauges(self.rgb, mask)
         self.gauges = dash3d.gauge_rows(self.measured_gauges)
-        # Not dash: rows above the given polyline (canopy struts, bodywork seen through the canopy).
-        if "dash_top" in spec:
-            xs, ys = zip(*spec["dash_top"])
-            lim = np.interp(np.arange(ART_W), xs, ys)
-            rows = np.arange(ART_H)[:, None]
-            self.mask &= rows >= lim[None, :]
+        # Not dash: the rows above the canopy's line, measured on the picture (canopy struts and the
+        # car's body seen through the canopy; none on most pictures).
+        self.canopy = dash3d.measure_canopy(self.rgb, mask, self.measured_gauges)
+        if self.canopy is not None:
+            self.mask &= np.arange(ART_H)[:, None] >= self.canopy[None, :]
         # Bonnet paint along the top of the dash (the car seen over the dash): cut, the real bonnet
         # shows there. Saturated, not tan leather, within the first rows of each column.
         hsv = np.array(Image.fromarray(self.rgb).convert("HSV")).astype(float)
@@ -629,6 +625,16 @@ class Art:
                 self.cut[y, x] = True
                 y += 1
         self.top = np.array([np.nonzero(self.mask[:, x])[0][0] if self.mask[:, x].any() else ART_H for x in range(ART_W)])
+
+    def layout(self, spec, gauges):
+        """A car's round 2 layout (dash3d.DASH) on this picture: its gauge dials on the measured
+        gauges (gauge rows), its shape measured (dash3d.measure_cluster on the whole picture,
+        dash3d.measure_bands on the dash)."""
+        cluster = dash3d.measure_cluster(self.rgb, self.opaque, self.measured_gauges)
+        bands = dash3d.measure_bands(self.rgb, self.mask, len(spec.get("bands", [])))
+        self.shape = dict(brow=cluster["brow"], lip_skip=cluster["lip_skip"], bands=bands,
+                          canopy=self.canopy is not None)
+        return dash3d.with_shape(dash3d.with_gauges(spec, gauges), cluster, bands)
 
     def binnacle(self):
         """Round 1's binnacle (a rounded rectangle x0, y0, x1, y1, corner radius): the instrument hood
@@ -1563,10 +1569,12 @@ class Cockpit:
             static.add(self.kit.mesh)
             self.info['dash3d'] = self.kit.info
         elif not round1 and self.car.model in dash3d.DASH:
-            # Round 2: the dashboard modelled in 3D (tools/dash3d.py), its dials on the measured gauges.
-            self.kit = dash3d.DashKit(self, dash3d.with_gauges(dash3d.DASH[self.car.model], self.spec["gauges"])).build(dial_hd)
+            # Round 2: the dashboard modelled in 3D (tools/dash3d.py), its dials on the measured gauges,
+            # its shape (the cluster's outline, the lip, the bands) measured on the picture.
+            self.kit = dash3d.DashKit(self, self.art.layout(dash3d.DASH[self.car.model], self.spec["gauges"])).build(dial_hd)
             static.add(self.kit.mesh)
             self.info["dash3d"] = self.kit.info
+            self.info["shape"] = self.art.shape
         else:
             static.add(self.build_dash())
         self.info["dash_tris"] = static.tris()

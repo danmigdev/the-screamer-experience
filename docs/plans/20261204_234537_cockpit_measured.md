@@ -30,19 +30,19 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 | `gauges`: zero and full-scale angles | where the scale's first and last marks are | measured | **A** |
 | `gauges`: full scale | the scale's last number (and its unit) | measured (painted on the dial) | **A** |
 | `binnacle` | the instrument hood's rounded rectangle in picture pixels (round 1's relief only) | measured | **B** (done: `dash3d.measure_hood`, `fit_binnacle`; below) |
-| `dash_top` | the rows above which the picture is not dash (canopy struts) | measured | **C1** |
+| `dash_top` | the rows above which the picture is not dash (canopy struts) | measured | **C1** (done: `dash3d.measure_canopy`; below) |
 
 `tools/dash3d.py`, `DASH` (per car model):
 
 | field | class | where it goes |
 |---|---|---|
 | `lip_depth`, `lean`, `drop`, `bulge`, `wrap`, `lip_radius`, `half_width`, `stations`, `facia_rows`, `lip_sigma` | design (depths and the dash body's profile, metres) | stays |
-| `wrap_from`, `lip_skip`, `lip_row_offset` | measured (picture columns and rows where the lip follows the picture) | **C1** |
+| `wrap_from`, `lip_skip`, `lip_row_offset` | measured (picture columns and rows where the lip follows the picture) | **C1** (done: `lip_skip` measured; `wrap_from` reclassified as design, `lip_row_offset` unused; below) |
 | `plastic_boxes`, `panel_boxes`, `leather_boxes`, `rim_boxes`, `wood_boxes`, `plastic_grain`, `grains` | measured (picture boxes the materials are sampled from) | **C2** |
 | `plastic_gloss`, `plastic_gain`, `leather_gain`, `colours` (colour, gloss), `tint`, `needle`, `glow`, `light`, `light_range` | design (materials, colours, the needles' look, the night tints) | stays |
 | `bands`: material and step | design | stays |
-| `bands`: row, `band_ref_x` | measured (picture row and column of the material boundary) | **C1** |
-| `cluster`: `outline`, `closure`, `centre`, `panel_tex` | measured (the hood's outline and the panel's picture box) | **C1** |
+| `bands`: row, `band_ref_x` | measured (picture row and column of the material boundary) | **C1** (done: rows measured, the column one design strip; below) |
+| `cluster`: `outline`, `closure`, `centre`, `panel_tex` | measured (the hood's outline and the panel's picture box) | **C1** (done: `dash3d.measure_cluster`; below) |
 | `cluster`: `depth`, `rho`, `panel_depth`, `flare`, `back`, `closure_wall`, `recess`, `recess_margin`, `samples`, materials | design | stays |
 | `dials` of the gauges (`speed`, `rpm`, `aux`): `c`, `r` | measured (the same measurement as `CARS` gauges) | **A** |
 | `dials` of the gauges: `bezel` (the 3D ring's width), `bezel_mat`, `tube`, `proud`, `in_panel`, `segments`, `res`, `lift`, `tube_mat` | design (how the remaster models the dial) | stays, documented |
@@ -64,7 +64,8 @@ dials (`tools/shadow_interior.py`, its design).
   dials (an edge contour, rounded rectangle fit). No generated file changes (the generation builds round 2). Done in its
   own pull request (section "Part B" below).
 - **C1**: the dashboard's shape in the picture: the hood outline and closure, the lip's skipped columns and wrap, the
-  band rows, the canopy rows (`dash_top`), the panel's texture box: edge and colour segmentation of the picture.
+  band rows, the canopy rows (`dash_top`), the panel's texture box: edge and colour segmentation of the picture. Done in
+  its own pull request, stacked on B (section "Part C1" below).
 - **C2**: the details: the material sample boxes, bolts, lamps, insets, blocks, knobs, pods, vents, hoses and the small
   dial without a needle: blob, colour-class and stripe detection (the analyses `tools/dash_analyse.py` already does).
 
@@ -378,7 +379,8 @@ CPU v21 differ only by the three source hashes, kept and no longer selectable).
 - [x] 5. CPU payload comparison; round 2 cockpits of all cars unchanged.
 - [x] 6. Frames for the owner.
 - [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
-- [ ] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+- [x] 8. Signed-off commit, draft pull request, checks; the owner's visual approval (#147: approved by the owner,
+  rebased on `4c83f13` and renumbered, ready for review).
 
 ## Results (B)
 
@@ -394,3 +396,193 @@ CPU v21 differ only by the three source hashes, kept and no longer selectable).
   toolchain check, the same six as on `main`. `test_no_local_paths` passes.
 - For the owner's review: car 04's binnacle is now its whole brow (above); the frames show the change only off the
   driver's eye.
+
+# Part C1: the dash's shape in the picture
+
+Added 2026-12-05. Issue #79, part C1. Branch `cleanroom/cockpit-shape`, stacked on part B's branch
+(`cleanroom/cockpit-binnacle`, #147, not yet merged; rebased onto its head after it was rebased on `4c83f13`), worktree
+`wt/cockpit-c1`. Evidence, scripts and logs:
+`sc/work/agent_cockpit_measure/20261205/c1/` (local only); frames for the owner:
+`sc/work/owner_review/20261205/cockpits_c1/` (local only).
+
+## What C1 covers
+
+Round 2's layouts (`dash3d.DASH`) and one field of `cockpit3d.CARS`:
+
+- `cluster.outline`, `closure`, `centre`: where round 2 builds the instrument cluster (its rim, inner walls, shell and
+  recessed panel); `panel_tex`: the picture's box the panel shows (one layout);
+- `lip_skip`: the columns where the dash body's lip is not read from the picture's silhouette (a hood forms it there);
+- `bands`: the rows where the dash's material bands begin, and `band_ref_x`, the column they were read at;
+- `CARS[...]["dash_top"]`: the rows above which the picture is not dash (one car's canopy).
+
+Reclassified after looking at the pictures: `wrap_from` (where the lip starts to wrap towards the door) is the remaster's
+design, not a measurement: the seven silhouettes show no feature at those columns (they are smooth there), and the
+values are round numbers chosen for the modelling; it stays in the layouts, documented. `lip_row_offset` is used by no
+layout (the code's default stays). `band_ref_x` becomes one design strip for every car (below).
+
+None of this is read by the generation: it builds only the Shadow's own interior (`tools/shadow_interior.py`), and the
+Shadow's picture has no canopy. The all-car cockpits (a developer build, `tools/cockpit3d.py` without `--cars`) change.
+
+## Measurement (C1)
+
+`tools/dash3d.py`, on the opaque pixels of the car's picture (the bands on the dash as `cockpit3d.Art` cuts it), rows
+stretched 1.2 times, around the gauges part A measures and the hood's arch part B measures; only rules and tolerances
+are in the code.
+
+1. **Outline** (`measure_cluster`): the hood's arch (`measure_hood`) above the gauges' centres, smoothed along the rays
+   (a running median over 15 rays, 7.5 degrees, then a Gaussian).
+   - A hood wider than three quarters of the picture is the dash's own brow, not a separate hood: the cluster is the
+     panel under it, its outline where the panel's colour ends going out from the dials (`panel_rays`: the panel's
+     colour is the median just outside the bezel zones inside the arch; a colour within twice the median distance
+     there, at least 12, is the panel's; each ray's last panel point between the last bezel zone it crosses and the
+     arch).
+   - Otherwise, over the hood's top (rays within 60 degrees of 12 o'clock) the rim between the panel's edge and the arch
+     has one width: where the arch strays farther than the rim's median width there plus 4 stretched pixels, it follows
+     the panel's edge at that width (the arch strayed onto a brow beyond the hood).
+   - Down each side, from half-way down the outline's height to the dials' centres, the side turns outwards by at most
+     0.35 columns per stretched row (a vent or panel the arch strays onto beside the hood is not followed); below the
+     dials' centres it runs straight on as it leans just above them (never inwards, at most 0.2 outwards) to 25 rows
+     below the picture, where the panel closes (40 rows below; both the remaster's design: the hoods continue below the
+     picture). The outline keeps one point every 2.5 degrees of ray.
+   - The centre (which side of the outline is inside) is the gauges' centre.
+2. **Lip** (`lip_skip`): a separate hood whose top (rays within 30 degrees of 12 o'clock) comes within 20 stretched rows
+   of the dash's silhouette forms the silhouette over its width: the lip is not read over the outline's extent.
+3. **Panel texture box**: for a layout whose panel shows the picture (`panel_tex=True`, design), the outline's extent in
+   the picture, down to the picture's bottom.
+4. **Bands** (`measure_bands`): in the strip of columns 24 to 56 at the picture's left (design: beside every hood), the
+   strip's mean colour per row (luminance and colour-opponent channels), from 12 rows below its silhouette to the bottom,
+   split into one run more than the layout has bands, each at least 12 rows, as uniform as possible (least squares, an
+   optimal segmentation); each band begins where the colour changes fastest within 12 rows of its run's start (a run's
+   shading moves the least-squares boundary). The layouts give only each band's material and step.
+5. **Canopy** (`measure_canopy`): when opaque parts rise more than a tenth of the picture's height above the silhouette
+   over the gauges (canopy struts), the opaque parts above that silhouette are the car's body, and so is everything they
+   reach before the dials and the picture's bottom row do, flooding over the colour edges (a watershed): above that line
+   the picture is not dash. On the other six pictures nothing rises that far and nothing is cut.
+6. `tools/cockpit3d.py`: `Art` cuts the canopy (`Art.canopy`); `Art.layout` gives round 2's layout on the picture
+   (`dash3d.with_shape(dash3d.with_gauges(...))`); the cockpit report records the shape found (`shape`: brow or hood,
+   the lip's skipped columns, the bands' rows, whether a canopy was cut). `CARS` carries no canopy rows; the layouts carry
+   no outline, closure, centre, panel box, skipped columns or band rows.
+
+About 0.45 s per picture.
+
+## Comparison with the hand values, per car (differences only)
+
+Measured on the owner's seven pictures (`scripts/run_shape.py`, `measured.json`, `differences.json`), measured minus
+hand. Outline: along rays from below the gauges, over the part above the gauges' centres, stretched pixels (negative:
+nearer the dials); ends: the outline's two ends below the picture, columns; lip: the skipped range's ends, columns;
+bands: rows.
+
+| car | kind | outline median (p10, p90) | ends left, right | lip range | bands | other |
+|---|---|---|---|---|---|---|
+| 00 | hood | -2.3 (-6.8, -1.1) | -0.2, -1.1 | +4, -8 | +3.5 | |
+| 01 | hood | -5.9 (-13.3, -2.1) | -19.9, +24.9 | -14, +17 | -2.5, +6.5 | |
+| 02 | hood | +6.1 (-2.9, +15.1) | -3.6, +20.2 | hand range gone | | panel box +2.9, -12.5, +13.3, 0 |
+| 03 | hood | -11.2 (-17.2, +1.6) | +60.3, -51.3 | +66, -56 | +1.5 (column +10) | |
+| 04 | brow | -1.1 (-16.7, +2.3) | +13.1, -19.2 | none, as hand | | |
+| 05 | hood | -3.8 (-13.2, -0.6) | -1.4, -15.1 | none, as hand | | |
+| 06 | hood | -1.8 (-5.8, +8.3) | -5.8, +22.1 | 0, +17 | | canopy rows median 0 (p10 -2.8, p90 +17.0, max 22.2) |
+
+Checked on the pictures (`overlays/shape_NN.png`: the picture stretched 1.2 times, x2, the hand outline, lip range, band
+rows, panel box and canopy line against the measured ones) and in 3D (`look/eye_cmp.png`: the CPU preview from the eye,
+`main`'s all-car cockpit against this branch's):
+
+- **Cars 00, 04, 05, 06**: the outline lies on the hand outline within a few pixels; car 04's brow is recognised and
+  its cluster is the black instrument area under the brow, as the hand layout had it.
+- **Car 01** (outline 6 pixels nearer the dials over the top, ends 20 to 25 columns wider): the measured outline lies on
+  the hood's rim (the hand one on its outer silhouette, which the dash's own top meets); the sides keep the hood's lean
+  where vents touch it. Close; the cluster's rim is slightly smaller.
+- **Car 02** (the walnut panel): over its left half the outline follows the glossy brow's lower edge, 6 to 15 pixels above
+  the wood (the dark shadow between them has the panel's colour, so the rim rule cannot tell), elsewhere the wood's edge.
+  The hand layout's skipped lip range was the console tower beside the cluster (a detail of part C2), not the hood: no
+  range is measured now, so the lip follows the tower's top there. **For the owner's review.**
+- **Car 03** (outline 11 pixels nearer over the top, ends 51 to 60 columns narrower): the measured outline is the
+  sweeping hood's rim on its inner edge (its strongest edge) and its sides go down at most 0.2 outwards, so they do not
+  sweep out to the knob housings and the round pod as the hand outline did. **For the owner's review**: the cluster is
+  narrower at the bottom.
+- **Bands** (cars 00, 01, 03): within 1.5 to 6.5 rows of the hand rows, each on the picture's boundary between the two
+  materials (car 01's leather begins where the tan colour begins, 6 rows below the hand row); car 03's band was read 10
+  columns further left by hand (the design strip is the same for every car).
+- **Car 06's canopy**: the struts and the light body beside the cowl are cut as the hand line had them; at the picture's
+  far sides the measured line is up to 22 rows lower (it also takes the dark sill under the body, which no strong edge
+  separates from it).
+
+What changes in the all-car cockpit (same export; `allcars/`): car 00 (the Shadow, its own interior) is identical in
+its report and its frames; cars 01 to 06 change in their cluster (car 01 and car 06 also in the dash body, by the lip's
+range and the canopy); triangle counts within 8 per car; the report now records the shape found.
+
+## Generated payload
+
+Expected: every generated file byte-identical (the generation builds only the Shadow's own interior, which reads no
+layout, and the Shadow's picture has no canopy).
+
+CPU v22 from part B's rebased branch (the base of this one; receipt `ac44a4a5...`, from B's payload comparison against
+`main`'s CPU v21) and CPU v23 from this branch (`scripts/generate_cockpit_c1b.py`, pinned environment, BelowNormal,
+affinity 0xF0, no GPU, 282 s, receipt `7c818efe...`), compared file by file (`scripts/compare_payload_c1b.py`,
+`comparison_renumbered.json`): all 167 payload files (152 of them the front-end pack, 200,659,517 bytes) byte-identical,
+none added or missing; `generation.json` differs only by the recipe (id, version, SHA256) and the three source hashes
+(source lock and import records; every stage imports the same modules); `content.json` only by the recipe's id, SHA256
+and version and the row of `generation.json`. Originals (51 files) unchanged. With B's comparison, the payload is the
+same as `main`'s CPU v21. (Before the rebase, CPU v21 from B's first numbering, receipt `5d87b84a...`, against this
+change numbered CPU v22, receipt `34f62ea6...`, gave the same result: `comparison_first_numbering.json`.)
+
+## Recipes
+
+Pinned sources changed: `cockpit3d.py`, `dash3d.py`, and `s1_generate.py` (its defaults). New revisions Real-ESRGAN v22
+and CPU v23, stacked on B's v21 / CPU v22, each its predecessor with 5 lines changed (id, version and those 3 of the 43
+pinned source hashes; `scripts/pin_cockpit_c1_recipes.py`): `s1_map1_realesrgan_v22.json` `f30d19eb...`,
+`s1_map1_cpu_v23.json` `1e72e87f...`. B's v21 (`3c756da1...`) and CPU v22 (`fda002de...`) byte-unchanged and no longer
+selectable. First prepared as v21 / CPU v22 on B's first numbering; #146 took v20 / CPU v21, B was renumbered to
+v21 / CPU v22, and this branch was rebased onto it and renumbered.
+
+## Tests (invented pictures only)
+
+`tools/test_cockpit_shape.py` (in `tools/run_ci_tests.py`): on invented dashes, hoods, dials, bands and struts: the
+cluster's outline on a hood's rim, its ends and closure below the picture, its centre and extent; a hood on the dash's
+silhouette skips the lip over its width, one below it does not; slatted vents touching the hood's sides are not
+followed; a brow across the dash gives the panel under it; no gauges refused; band rows on two boundaries (and the
+strongest one alone), shading inside a band does not move it, no bands and too many refused; no struts no canopy;
+struts with a light body beside the hood cut down to the body's lower edge and nothing over the hood; the layouts and
+`CARS` carry no picture values; `with_shape` (the panel box only when the layout asks); `Art.layout`.
+`tools/test_shadow_interior.py`: a car with a layout gets it from its picture (`Art.layout`).
+`tools/test_s1_generate.py`, `tools/test_s1_upscaler.py`: the v22 / CPU v23 contract.
+
+## Evidence and frames
+
+- `scripts/run_shape.py`, `measured.json`, `differences.json`, `overlays/shape_NN.png`; `look/eye_cmp.png` (the CPU preview
+  from the eye, before and after, cars 01 to 06).
+- The CPU generation (CPU v23) and `comparison_renumbered.json`.
+- All seven cars' cockpits on the CPU v20 export (`allcars/`): round 2 before (`old_r2_`, `main`'s and B's tools, which
+  build the same) and after (`new_r2_`), and round 1 after (`new_r1_`: the canopy also changes car 06's round 1 mask).
+- Frames for the owner (`sc/work/owner_review/20261205/cockpits_c1/`): the engine built from `main`'s `src/` (part B's
+  build), the CPU v20 content, `--cockpit` the all-car round 2 cockpit before / after, `--player-car N --camera
+  interior`, 1280 x 960, vsync, 4 frames, one instance at a time (GPU at most 45 C, at least 10 GB free): per car a
+  standing start (paused) and 12 s into the race (`frames/`); `side_by_side_carNN.png` with the dash at full size, the CPU
+  previews from the eye and with the head 10 cm to the right, and the overlay (`overlays/`). Car 00 identical; cars 01
+  to 06 differ in 3 to 8 % of the pixels (the cluster's rim and walls, car 06's dash at the sides).
+
+## Steps (C1)
+
+- [x] 1. Measurement (`measure_cluster`, `panel_rays`, `measure_bands`, `measure_canopy`, `with_shape`), wired into
+  `cockpit3d.py`; `wrap_from` reclassified as design.
+- [x] 2. Comparison with the hand values on every car; overlays and the 3D preview checked.
+- [x] 3. Tests with invented pictures.
+- [x] 4. Recipes Real-ESRGAN v22 / CPU v23 (renumbered after #146), defaults, contract tests, documents.
+- [x] 5. CPU payload comparison.
+- [x] 6. Frames for the owner.
+- [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
+- [x] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+
+## Results (C1)
+
+- Base: part B's rebased branch (#147) on `main` `4c83f13` (first prepared on B's first head on `ea665d9`). Recipes
+  Real-ESRGAN v22 / CPU v23 follow B's.
+- Measurement on the owner's seven pictures: a cluster on every car (one brow, six hoods), the lip's ranges on four,
+  band rows on the three layouts that have bands, a canopy on the one picture with struts; about 0.45 s per picture.
+- CPU payload: all 167 payload files byte-identical (above).
+- All-car cockpits: round 2 as above; round 1 differs from B's only for car 06 (its mask, by the canopy).
+- `tools/run_ci_tests.py` with `TSE_INSTALL_TEST_EXE` set to the build of `main`'s `src/`, after the rebase: in the
+  pinned environment 530 tests, 0 failures, 0 errors, 34 skipped. With the system Python: 530 tests, 3 failures, 3
+  errors, 34 skipped: the six
+  tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
+- The owner reviewed the frames and approved this part as it is; car 02's rim bump and its console tower's lip range
+  and car 03's narrower cluster are to be looked at again in those cars' cockpit steps (noted on #23 and #24).

@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '21'), (generation.CPU_RECIPE_PATH, '22')):
+        for path, version in ((generation.RECIPE_PATH, '22'), (generation.CPU_RECIPE_PATH, '23')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,16 +351,36 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The materials revisions (v20 / CPU v21) differ from the current ones only by the source hashes of the cockpit
+        # The binnacle revisions (v21 / CPU v22) differ from the current ones only by the source hashes of the cockpit
+        # tools, in which the dash's shape in the cockpit picture (the cluster's outline, the lip, the bands, the
+        # canopy) is measured on the user's picture instead of written in per-car tables (tools/cockpit3d.py,
+        # tools/dash3d.py), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no
+        # longer selectable.
+        shape = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v21.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v22.json')):
+            with self.subTest(binnacle_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, shape)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in shape:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The materials revisions (v20 / CPU v21) differ from the binnacle ones only by the source hashes of the cockpit
         # tools, in which round 1's binnacle is measured on the user's cockpit picture instead of written in per-car
         # tables (tools/cockpit3d.py, tools/dash3d.py), and of tools/s1_generate.py (its defaults); every output is
         # unchanged. Kept unchanged, no longer selectable.
         binnacle = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v20.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v21.json')):
+        for binned, name in (('s1_map1_realesrgan_v21.json', 's1_map1_realesrgan_v20.json'),
+                             ('s1_map1_cpu_v22.json', 's1_map1_cpu_v21.json')):
             with self.subTest(materials_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
-                new = json.loads(path.read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/binned).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, binnacle)
