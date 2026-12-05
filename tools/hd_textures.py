@@ -3,7 +3,7 @@ with procedural photoreal detail per material class and per-texel reflectivity m
 
     tools\.venv\Scripts\python tools\hd_textures.py work\MAP1.scrm [--out DIR] [--detail 0..1]
         [--reflect 0|1] [--base-pack PACK] [--contact-sheet] [--classes-only] [--cache DIR]
-        [--no-upscayl | --cpu-upscale] [--jobs N] [--upscayl DIR] [--model NAME]
+        [--no-upscayl | --cpu-upscale] [--jobs N] [--upscayl DIR] [--model NAME] [--mlb FILE]
 
     --out DIR        where the pack goes (default: next to the .scrm). The engine loads
                      <track>_hd.* next to the .scrm it is given, so put (or hard-link) the
@@ -26,6 +26,10 @@ with procedural photoreal detail per material class and per-texel reflectivity m
     --cpu-upscale   deterministic bicubic x4 base directly from source texels; no network,
                      GPU, cache or pre-generated pack. This is not Real-ESRGAN quality.
     --jobs N         worker processes for the per-material stage (default half the cores, max 8)
+    --mlb FILE       the track's material file (<TRACK>.MLB of the extracted game, for example
+                     work\extract\MAP1H\MAP1.MLB): it names the materials that take the
+                     remaster's own class (hd_materials.DESIGN_CLASSES, by material index).
+                     Without it every material keeps the rules' class (a warning says so).
 
 Reads the materials used by the exported track (texBase, texSize of every textured vertex)
 and the original atlas inside the .scrm, and writes:
@@ -42,8 +46,8 @@ and the original atlas inside the .scrm, and writes:
                   info bit 11 (0x800) procedural detail added
                   info bit 12 (0x1000) facade with window panes found (MAP1_hd_panes.png)
                   info bit 13 (0x2000) class not hd_materials.classify()'s: changed by its
-                                    refine() rules or its remaining fixes (OVERRIDES), or
-                                    frame 0's class on a later frame
+                                    refine() rules, the remaster's own class of the material
+                                    (DESIGN_CLASSES), or frame 0's class on a later frame
                   info bit 14 (0x4000) an animated texture (tools/flipbook.py): the entries of
                                     its frames 1..n-1 follow in sequence order (n-1 in bits
                                     16..23; the engine adds the frame to the material index)
@@ -77,7 +81,8 @@ keeps a gutter of upscaled context around it for mipmapping.
 
 Photoreal detail (tools/hd_materials.py): every material is classified from its texels and its
 usage on the track (floor / wall / ceiling area, car parts, alpha test, texel density; then
-refinement rules and the fixes no rule reproduces yet), then relief-shaded periodic height fields per class (road aggregate
+refinement rules, or the remaster's own class for a few materials named by their index in the
+track's .MLB), then relief-shaded periodic height fields per class (road aggregate
 and cracks, worn paint, grass clumps, soil pebbles, concrete roughness, air holes and rain
 streaks, rough stone and rock, brushed metal, wood grain, leaf clusters) modulate the upscaled
 colour multiplicatively (hue kept), at the physical scale given by the texel density (fading
@@ -334,9 +339,8 @@ def bicubic_up(img):
 def build_tile(job):
     """One material (runs in a worker process): analysis, detail, alpha -> tile with gutter."""
     rgba, alpha = job["rgba"], job["alpha"]
-    if job.get("cls") is not None:  # a frame of an animated texture: frame 0's class
-        hm.OVERRIDES.setdefault(job["track"], {})[tuple(job["key"])] = job["cls"]
-    mat = hm.Material(job["key"], rgba, alpha, job["usage"], job["track"])
+    # A given class: frame 0's for a later frame of an animated texture, or the remaster's own.
+    mat = hm.Material(job["key"], rgba, alpha, job["usage"], job["fixed"])
     up = job["up"].astype(np.float32)
     if job["grain"] is not None:
         # Network output: re-inject grain on the padded image so the gutter matches the inside.
@@ -394,6 +398,13 @@ def main(*, upscale_runner=None, upscaler_identity=None):
     mats, atlas, usage, frames = load_scrm(scrm)
     keys = sorted(mats)
     print("%s: %d textured materials" % (scrm, len(keys)))
+    # The remaster's own classes of some materials, named by their index in the track's .MLB.
+    mlb_path = option(args, "--mlb", None)
+    mlb = open(mlb_path, "rb").read() if mlb_path else None
+    if mlb is None and hm.DESIGN_CLASSES.get(track):
+        print("  WARNING: no --mlb: the remaster's own classes of %d materials of %s are not applied"
+              % (sum(len(v) for v in hm.DESIGN_CLASSES[track].values()), track))
+    fixes = hm.design_classes(track, mlb)
     # Full-resolution sources (tools/rally/export_rally.py): textures halved to fit the 16384-row
     # atlas, as <texBase>_<texSize>.png in <scrm stem>_fullres. They are upscaled instead of the
     # atlas texels, so their HD rectangle is x4 of the original (the shader maps uv to any rectangle).
@@ -409,7 +420,7 @@ def main(*, upscale_runner=None, upscaler_identity=None):
         return cut(atlas, *key)
 
     if "--contact-sheet" in args or "--classes-only" in args:
-        analysis = [hm.Material(k, cut(atlas, *k), mats[k], usage.get(k), track) for k in keys]
+        analysis = [hm.Material(k, cut(atlas, *k), mats[k], usage.get(k), fixes.get(k)) for k in keys]
         counts = np.bincount([a.cls for a in analysis], minlength=len(hm.CLASS_NAMES))
         print("  classes: " + ", ".join("%s %d" % (n, c) for n, c in zip(hm.CLASS_NAMES, counts) if c))
         items = [(a.rgba, a.cls, ("%d %dx%d%s" % (i, a.f["w"], a.f["h"], " *override" if a.overridden else ""),
@@ -426,7 +437,7 @@ def main(*, upscale_runner=None, upscaler_identity=None):
     # of frame 0 (no detail flicker between frames); passed to the workers per key.
     forced = {}
     for k0, seq in frames.items():
-        cls0 = hm.Material(k0, cut(atlas, *k0), mats[k0], usage.get(k0), track).cls
+        cls0 = hm.Material(k0, cut(atlas, *k0), mats[k0], usage.get(k0), fixes.get(k0)).cls
         for fk in seq:
             forced[fk] = cls0
     if frames:
@@ -486,8 +497,8 @@ def main(*, upscale_runner=None, upscaler_identity=None):
                 alpha = mats[key]
                 h, w = rgba.shape[:2]
                 job = {"i": i, "key": key, "rgba": rgba, "alpha": alpha, "usage": usage.get(key),
-                       "track": track, "detail": detail, "reflect": reflect, "grain": None, "mask": None,
-                       "cls": forced.get(key)}
+                       "detail": detail, "reflect": reflect, "grain": None, "mask": None,
+                       "fixed": forced.get(key, fixes.get(key))}
                 t = from_pack(patlas, prects[key], w, h) if source == "pack" and key in prects else None
                 if t is not None:
                     job["up"] = t[..., :3]
