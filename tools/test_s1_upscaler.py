@@ -136,7 +136,7 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v21.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v22.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')

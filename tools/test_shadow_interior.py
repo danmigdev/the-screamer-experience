@@ -111,10 +111,13 @@ class InteriorTests(unittest.TestCase):
         ck.build_wipers=lambda:None
         ck.bake=lambda mesh:None
         legacy=SimpleNamespace(mesh=c3.Mesh(),info={'legacy':True},glow=c3.Mesh(),cover=c3.Mesh(),lamps=[],dials={},spec={})
+        layout=object()
+        ck.art=mock.Mock();ck.art.layout.return_value=layout;ck.art.shape={}  # the layout on the car's picture (Art.layout)
         with mock.patch.object(c3.dash3d,'DashKit') as builder, mock.patch('shadow_interior.ShadowInterior') as custom:
             builder.return_value.build.return_value=legacy
             ck.build()
-            builder.assert_called_once_with(ck,c3.dash3d.with_gauges(c3.dash3d.DASH[1],GAUGES))
+            ck.art.layout.assert_called_once_with(c3.dash3d.DASH[1],GAUGES)
+            builder.assert_called_once_with(ck,layout)
             custom.assert_not_called()
         self.assertTrue(ck.info['dash3d']['legacy'])
 

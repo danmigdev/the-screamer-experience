@@ -32,11 +32,12 @@ instrument light (position, direction, colour, range) for the engine's local lig
 
 Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are wide). The gauges
 (the dials with needles: centre, face radius, scale) are measured on the user's own picture during
-the generation (measure_gauges), and so is the hood around them (measure_hood; round 1's binnacle).
-The other picture positions of the per-car tables below (outlines, boxes, details) were measured by
-hand with tools/dash_analyse.py (grids, colour classes) and are to be measured on the user's picture
-in the same way (issue #79); depths, materials, colours, tints and the dials' bezels and tubes are
-the remaster's design.
+the generation (measure_gauges), and so are the hood around them (measure_hood; round 1's binnacle)
+and the dash's shape (measure_cluster, measure_bands, measure_canopy: the cluster's outline, the lip,
+the material bands, the canopy). The other picture positions of the per-car tables below (boxes,
+details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to be
+measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
+the dials' bezels and tubes are the remaster's design.
 """
 
 import math
@@ -754,6 +755,13 @@ def measure_hood(rgb, mask, gauges):
     (X, Y), one per ray from the left over the top to the right (a ray whose point lies beyond the
     picture's sides or bottom gives none). Raises ValueError without gauges or when no outline fits
     under the picture's transparent part."""
+    rays = hood_rays(rgb, mask, gauges)
+    return [to_picture(x, y) for x, y in rays["points"] if rays["in_picture"](x, y)]
+
+
+def hood_rays(rgb, mask, gauges):
+    """measure_hood's arch as rays (stretched pixels): dict(origin (cx, cy), angles (degrees clockwise
+    from 12 o'clock), rho (each ray's point), points (x, y), in_picture (x, y) -> bool)."""
     if not gauges:
         raise ValueError("no gauges to find the hood around")
     C = stretched(opponent(np.asarray(rgb)[..., :3]))
@@ -818,7 +826,8 @@ def measure_hood(rgb, mask, gauges):
     for j in range(len(angles) - 1, 0, -1):
         rho[j - 1] = back[j][rho[j]]
     points = [(cx + r * math.sin(t), cy - r * math.cos(t)) for r, t in zip(rho, np.radians(angles))]
-    return [to_picture(x, y) for x, y in points if 0.0 <= x <= W - 1.0 and 0.0 <= y <= H - 1.0]
+    return dict(origin=(cx, cy), angles=angles, rho=rho.astype(float), points=points,
+                in_picture=lambda x, y: 0.0 <= x <= W - 1.0 and 0.0 <= y <= H - 1.0)
 
 
 def rounded_rect_distance(X, Y, rect):
@@ -875,6 +884,260 @@ def fit_binnacle(outline, gauges, height):
         if best is None or c < best[0] - 1e-9:
             best = (c, clamp(p))
     return tuple(float(v) for v in best[1])
+
+
+# ---- the dash's shape in the picture, measured ------------------------------------------------------
+#
+# Round 2 builds the instrument cluster (rim, inner walls, shell, recessed panel) along the hood's
+# outline, lays the dash body's lip along the picture's silhouette and its material bands at the rows
+# where the picture's materials change. These are measured on the user's picture by rules (on the
+# stretched picture, results in picture pixels):
+#
+# - The cluster's outline is the hood's arch (measure_hood) above the gauges' centres, smoothed along
+#   the rays (a running median over SMOOTH_RAYS rays, then a Gaussian). A hood wider than BROW_WIDTH
+#   of the picture is the dash's own brow, not a separate hood: the cluster is then the panel under
+#   it, and its outline is where the panel's colour ends going out from the dials (panel_rays).
+#   Otherwise, over the hood's top (the rays within TOP_RAYS of 12 o'clock) the rim between the panel
+#   and the arch has one width: where the arch strays farther from the panel's edge than the rim's
+#   usual width there (the median) plus RIM_SLACK, it follows the panel's edge at that width (the
+#   arch strayed onto a brow beyond the hood).
+# - Down each side, from half-way down the outline's height to the dials' centres, the side turns
+#   outwards by at most SIDE_STEP columns per stretched row (a vent or a panel the arch strays onto
+#   beside the hood is not followed); below the dials' centres it runs straight on as it leans just
+#   above them (never inwards, at most SIDE_FLARE outwards) to OUTLINE_BELOW rows below the picture,
+#   where the panel closes (CLOSURE_BELOW; both the remaster's design: the hoods continue below the
+#   picture). The cluster's centre (which side of the outline is inside) is the gauges' centre.
+# - A separate hood whose top comes within SILHOUETTE_REACH stretched rows of the dash's silhouette
+#   forms the silhouette over its width: the dash's lip is not read there (lip_skip).
+# - The panel's texture box (for a layout whose panel shows the picture) is the outline's extent in
+#   the picture, down to the picture's bottom.
+# - The material bands: in a strip of columns at the picture's left (BAND_STRIP, design: beside every
+#   hood), the strip's mean colour per row, from BAND_WINDOW rows below its silhouette to the bottom,
+#   split into one run more than the layout has bands, each at least BAND_WINDOW rows, as uniform as
+#   possible (least squares); each band begins where the colour changes fastest within BAND_WINDOW
+#   rows of its run's start.
+# - The canopy: when opaque parts rise more than CANOPY_RISE of the picture's height above the
+#   silhouette over the gauges (canopy struts), the opaque parts above that silhouette are the car's
+#   body, and so is all they reach before the dials and the picture's bottom row do, flooding over the
+#   colour edges (a watershed): above it the picture is not dash.
+
+OUTLINE_BELOW = 25        # picture rows below the picture where the cluster's outline ends (design)
+CLOSURE_BELOW = 40        # picture rows below the picture where the cluster's panel closes (design)
+BROW_WIDTH = 0.75         # share of the picture's width: a hood this wide is the dash's own brow
+SIDE_STEP = 0.35          # columns per stretched row: the steepest outward turn down a hood's side
+SIDE_FLARE = 0.2          # columns per stretched row: the steepest outward lean below the dials' centres
+SMOOTH_RAYS = 15          # rays (7.5 degrees) of the outline's running median
+RIM_SLACK = 4.0           # stretched pixels the hood's rim may widen beyond its usual width
+TOP_RAYS = 60.0           # degrees either side of 12 o'clock: the hood's top (its sides lean, above)
+SILHOUETTE_REACH = 20.0   # stretched rows between a hood's top and the silhouette it forms
+BAND_STRIP = (24, 56)     # picture columns where the material bands are read (design)
+BAND_WINDOW = 12          # picture rows: the shortest run of one material in the strip
+CANOPY_RISE = 0.1         # share of the picture's height that canopy struts rise above the dash
+
+
+def silhouette(mask):
+    """Per picture column, the first opaque row (the dash's silhouette; the height where none)."""
+    mask = np.asarray(mask, bool)
+    return np.where(mask.any(0), np.argmax(mask, 0), mask.shape[0])
+
+
+def smooth_rays(rho):
+    """The arch's distances along its rays, smoothed: a running median over SMOOTH_RAYS rays (a
+    stray of a few degrees goes), then a Gaussian of a third of that."""
+    r = ndimage.median_filter(np.asarray(rho, float), SMOOTH_RAYS, mode="nearest")
+    return ndimage.gaussian_filter1d(r, SMOOTH_RAYS / 5.0, mode="nearest")
+
+
+def panel_rays(rgb, mask, gauges, rays):
+    """Per ray of the hood's arch (hood_rays), where the panel's colour ends going out from the dials
+    (stretched pixels): the panel's colour is the median just outside the bezel zones and inside the
+    arch (a colour within twice the median distance there, at least 12, is the panel's); a ray's
+    edge is its last panel-coloured point between the last bezel zone it crosses and the arch (the
+    arch where there is none)."""
+    C = stretched(opponent(np.asarray(rgb)[..., :3]))
+    C = np.stack([ndimage.gaussian_filter(C[..., k], 1.5) for k in range(3)], -1)
+    H, W = C.shape[:2]
+    cx, cy = rays["origin"]
+    ys, xs = np.mgrid[0:H, 0:W]
+    bezel = np.zeros((H, W), bool)
+    ring = np.zeros((H, W), bool)
+    for g in gauges:
+        d = np.hypot(xs - (g["centre"][0] - 0.5), ys - (g["centre"][1] * ASPECT_Y - 0.5))
+        bezel |= d <= HOOD_BEZEL * g["radius"]
+        ring |= d <= HOOD_BEZEL * g["radius"] + 8.0
+    theta = np.degrees(np.arctan2(xs - cx, cy - ys))
+    reach = np.interp(theta, rays["angles"], rays["rho"], left=0.0, right=0.0)
+    ring &= ~bezel & (np.hypot(xs - cx, ys - cy) < reach - 3.0)
+    ring &= stretched(np.asarray(mask, float), 0) > 0.5
+    if not ring.any():
+        return rays["rho"].copy()
+    dist = np.linalg.norm(C - np.median(C[ring], 0), axis=-1)
+    limit = max(12.0, 2.0 * float(np.median(dist[ring])))
+    edge = []
+    for a, r_arch in zip(np.radians(rays["angles"]), rays["rho"]):
+        rs = np.arange(0.0, r_arch, 0.5)
+        at = [cy - rs * math.cos(a), cx + rs * math.sin(a)]
+        inb = np.nonzero(ndimage.map_coordinates(bezel.astype(float), at, order=0, mode="nearest") > 0.5)[0]
+        beyond = rs > (rs[inb[-1]] if len(inb) else -1.0)  # past the last bezel zone the ray crosses
+        k = np.nonzero((ndimage.map_coordinates(dist, at, order=1, mode="nearest") < limit) & beyond)[0]
+        edge.append(rs[k[-1]] if len(k) else r_arch)  # no panel between the bezels and the arch: the arch
+    return ndimage.median_filter(np.array(edge), 21, mode="nearest")
+
+
+def measure_cluster(rgb, mask, gauges):
+    """Round 2's instrument cluster in the picture, by the rules above: dict(outline (picture points
+    from below the picture's bottom on the left, over the hood, to below it on the right), closure,
+    centre, brow (the dash's own brow, not a separate hood), lip_skip (column ranges), extent (the
+    outline's box in the picture: x0, y0, x1, bottom row))."""
+    rays = hood_rays(rgb, mask, gauges)
+    H, W = np.asarray(mask).shape
+    cx, cy = rays["origin"]
+    a = np.radians(rays["angles"])
+    level = float(np.mean([g["centre"][1] for g in gauges])) * ASPECT_Y - 0.5
+    rho = smooth_rays(rays["rho"])
+    x, y = cx + rho * np.sin(a), cy - rho * np.cos(a)
+    upper = np.nonzero((y <= level) & (x >= 0.0) & (x <= W - 1.0))[0]
+    if len(upper) < 8:
+        raise ValueError("the hood's outline does not rise over the gauges")
+    upper = np.arange(upper[0], upper[-1] + 1)
+    brow = float(x[upper].max() - x[upper].min()) >= BROW_WIDTH * W
+    panel = smooth_rays(panel_rays(rgb, mask, gauges, rays))
+    if brow:
+        rho = panel
+    else:
+        top_rays = np.abs(rays["angles"]) <= TOP_RAYS
+        width = float(np.median((rho - panel)[top_rays])) if top_rays.any() else 0.0
+        rho = np.where(top_rays, np.minimum(rho, panel + max(width, 0.0) + RIM_SLACK), rho)
+    x, y = cx + rho * np.sin(a), cy - rho * np.cos(a)
+    top_y = float(y[upper].min())
+    shoulder = level - (level - top_y) / 2.0
+    y_end = (H + OUTLINE_BELOW) * ASPECT_Y
+    x = x.copy()
+    ends = []
+    for side in (0, 1):
+        order = upper[:len(upper) // 2][::-1] if side == 0 else upper[len(upper) // 2:]
+        order = [j for j in order if y[j] >= shoulder]
+        out = -1.0 if side == 0 else 1.0
+        for i, j in enumerate(order[1:], 1):
+            p = order[i - 1]
+            reach = x[p] + out * SIDE_STEP * max(y[j] - y[p], 0.0)
+            x[j] = min(x[j], reach) if side else max(x[j], reach)
+        last = upper[0] if side == 0 else upper[-1]
+        k = [j for j in order if y[j] >= level - (level - shoulder) / 2.0]
+        lean = float(np.polyfit(y[k], x[k], 1)[0]) if len(k) >= 3 and np.ptp(y[k]) > 1.0 else 0.0
+        lean = out * min(max(out * lean, 0.0), SIDE_FLARE)
+        ends.append((x[last] + lean * (y_end - y[last]), y_end))
+    step = max(1, int(round(2.5 / float(rays["angles"][1] - rays["angles"][0]))))
+    keep = list(upper[::step]) + ([upper[-1]] if (len(upper) - 1) % step else [])
+    outline = [(ends[0][0] + 0.5, ends[0][1] / ASPECT_Y)] + [to_picture(x[j], y[j]) for j in keep] +               [(ends[1][0] + 0.5, ends[1][1] / ASPECT_Y)]
+    closure = [(outline[-1][0], float(H + CLOSURE_BELOW)), (outline[0][0], float(H + CLOSURE_BELOW))]
+    centre = (float(np.mean([g["centre"][0] for g in gauges])), float(np.mean([g["centre"][1] for g in gauges])))
+    # In the picture: the outline down to the picture's bottom row (the sides cut there).
+    inside = []
+    for (xa, ya), (xb, yb) in zip(outline[:-1], outline[1:]):
+        for (xp, yp) in ((xa, ya), (xb, yb)):
+            if yp <= H:
+                inside.append((xp, yp))
+        if (ya - H) * (yb - H) < 0:
+            inside.append((xa + (xb - xa) * (H - ya) / (yb - ya), float(H)))
+    xs_in = [min(max(p[0], 0.0), float(W)) for p in inside]
+    extent = (min(xs_in), min(p[1] for p in inside), max(xs_in), float(H - 1))
+    lip_skip = []
+    if not brow:
+        sil = silhouette(mask)
+        near = [j for j in upper if abs(rays["angles"][j]) <= 30.0]  # the hood's top
+        gap = [y[j] - (sil[int(min(max(round(x[j]), 0), W - 1))] * ASPECT_Y) for j in near]
+        if gap and float(np.median(gap)) <= SILHOUETTE_REACH:
+            lip_skip = [(int(math.floor(max(0.0, min(xs_in)))), int(math.ceil(min(float(W), max(xs_in)))))]
+    return dict(outline=outline, closure=closure, centre=centre, brow=brow, lip_skip=lip_skip, extent=extent)
+
+
+def measure_bands(rgb, mask, count):
+    """The rows (picture) where the layout's `count` material bands begin, by the rule above, top to
+    bottom; [] for none. Raises ValueError when the strip is too short for them."""
+    if count <= 0:
+        return []
+    x0, x1 = BAND_STRIP
+    C = opponent(np.asarray(rgb)[:, x0:x1, :3])
+    M = np.asarray(mask, bool)[:, x0:x1]
+    first = int(silhouette(M).max()) + BAND_WINDOW
+    rows = [r for r in range(first, C.shape[0]) if M[r].mean() >= 0.5]
+    if len(rows) < (count + 1) * BAND_WINDOW:
+        raise ValueError("the picture's strip is too short for the layout's bands")
+    V = np.array([C[r][M[r]].mean(0) for r in rows])
+    n = len(V)
+    # Optimal segmentation into count + 1 runs of at least BAND_WINDOW rows (least squares).
+    S1 = np.vstack([np.zeros(3), np.cumsum(V, 0)])
+    S2 = np.concatenate([[0.0], np.cumsum((V * V).sum(1))])
+
+    def sse(i, j):
+        d = S1[j] - S1[i]
+        return float(S2[j] - S2[i] - (d * d).sum() / (j - i))
+
+    w = BAND_WINDOW
+    cost = {(0, j): sse(0, j) for j in range(w, n + 1)}
+    cut = {}
+    for k in range(1, count + 1):
+        for j in range((k + 1) * w, n + 1):
+            best = None
+            for i in range(k * w, j - w + 1):
+                c = cost[(k - 1, i)] + sse(i, j)
+                if best is None or c < best[0]:
+                    best = (c, i)
+            cost[(k, j)], cut[(k, j)] = best
+    bounds, j = [], n
+    for k in range(count, 0, -1):
+        j = cut[(k, j)]
+        bounds.append(j)
+    # Each boundary where the colour changes fastest within BAND_WINDOW rows of it (a run's shading
+    # moves the least-squares boundary).
+    step = np.linalg.norm(np.diff(ndimage.uniform_filter1d(V, 3, axis=0, mode="nearest"), axis=0), axis=1)
+    out = []
+    for b in sorted(bounds):
+        lo, hi = max(1, b - w), min(n - 1, b + w)
+        out.append(float(rows[lo + int(np.argmax(step[lo - 1:hi]))]))
+    return out
+
+
+def measure_canopy(rgb, mask, gauges):
+    """Per picture column, the row above which the picture is not dash (the canopy and the car's body
+    seen through it), by the rule above; None when no part of the picture rises that far."""
+    mask = np.asarray(mask, bool)
+    H, W = mask.shape
+    sil = silhouette(mask)
+    xs = [g["centre"][0] for g in gauges]
+    horizon = float(np.median(sil[int(min(xs)):int(max(xs)) + 1]))
+    rows = np.arange(H)[:, None]
+    if not (mask & (rows < horizon - CANOPY_RISE * H)).any():
+        return None
+    F = opponent(np.asarray(rgb, float)[..., :3])
+    G = np.sqrt(sum(ndimage.gaussian_gradient_magnitude(F[..., k], 1.0) ** 2 for k in range(3)))
+    G[~mask] = 0.0
+    ys, xx = np.mgrid[0:H, 0:W]
+    dash = np.zeros((H, W), bool)
+    for g in gauges:
+        dash |= np.hypot(xx + 0.5 - g["centre"][0], (ys + 0.5 - g["centre"][1]) * ASPECT_Y) <= g["radius"]
+    dash[H - 1, :] = True
+    markers = np.zeros((H, W), np.int16)
+    markers[dash & mask] = 1
+    markers[mask & (rows < horizon)] = 2
+    level = np.clip(G / max(float(np.percentile(G[mask], 99.5)), 1e-6) * 65000.0, 0, 65000).astype(np.uint16)
+    body = (ndimage.watershed_ift(level, markers, structure=np.ones((3, 3), int)) == 2) & mask
+    return np.array([np.nonzero(body[:, c])[0].max() + 1 if body[:, c].any() else 0 for c in range(W)])
+
+
+def with_shape(spec, cluster, bands):
+    """A car's layout (DASH) with the dash's shape measured on its picture (measure_cluster,
+    measure_bands): the cluster's outline, closure and centre (and the panel's texture box when the
+    layout's panel shows the picture), the lip's skipped columns and the bands' rows; the layout's
+    other entries are the remaster's design."""
+    cl = dict(spec["cluster"], outline=cluster["outline"], closure=cluster["closure"], centre=cluster["centre"])
+    if cl.get("panel_tex"):
+        cl["panel_tex"] = cluster["extent"]
+    out = dict(spec, cluster=cl, lip_skip=cluster["lip_skip"], band_ref_x=sum(BAND_STRIP) / 2.0)
+    if spec.get("bands"):
+        out["bands"] = [(name, row, step) for (name, step), row in zip(spec["bands"], bands)]
+    return out
 
 
 # ---- textures ---------------------------------------------------------------------------------
@@ -2352,25 +2615,26 @@ class DashKit:
 
 # ---- per-car layouts (picture pixels; depths in metres) -----------------------------------------
 # A gauge dial ("speed", "rpm", "aux") names the measured gauge it sits on (with_gauges); its own
-# entries (bezel width, bezel material, tube depth, how proud) are the remaster's design.
+# entries (bezel width, bezel material, tube depth, how proud) are the remaster's design. The dash's
+# shape in the picture is measured too (with_shape): the cluster's outline, closure and centre (and,
+# with panel_tex=True, the panel's texture box), the lip's skipped columns and the bands' rows; a
+# layout gives only each band's material and step, top to bottom. The cluster's depths and profile,
+# and where the lip starts to wrap towards the door (wrap_from, picture columns: a modelling choice,
+# no feature of the picture marks it), are the remaster's design.
 
 DASH = {
     # 00: red "1" (a flat wedge sports car): rounded black pod with a dark grey rim, two dials and a clock,
     # a lamp strip, seven gear lamps N-6; tan leather lower dash, eyeball vents at both ends.
     0: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.05, wrap_from=110,
-        lip_skip=[(100, 540)],
         plastic_boxes=[(540, 250, 630, 270), (60, 290, 100, 305)],
         panel_boxes=[(300, 300, 340, 330)],
         colours={"rim": ((112, 112, 118), 1.0)},
         leather_boxes=[(10, 330, 70, 380), (560, 340, 630, 385)],
-        bands=[("leather", 312, 0.008)], band_ref_x=40,
+        bands=[("leather", 0.008)],
         tint=(1.0, 0.72, 0.42), needle=(255, 110, 30),
         cluster=dict(
-            outline=[(98, 425), (102, 400), (112, 350), (125, 300), (138, 266), (160, 240), (200, 230), (320, 228),
-                     (440, 230), (480, 238), (500, 262), (512, 300), (525, 350), (535, 400), (538, 425)],
-            closure=[(538, 440), (98, 440)],
-            centre=(318, 330), depth=0.615, rho=0.011, panel_depth=0.06,
+            depth=0.615, rho=0.011, panel_depth=0.06,
             flare=[0.004, 0.004, 0.0, 0.0, 0.004, 0.004], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="dark", tube=0.03),
@@ -2388,19 +2652,15 @@ DASH = {
     # two amber lamps above, seven red lamps below, slatted vents, tan leather.
     1: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=100,
-        lip_skip=[(140, 505)],
         plastic_boxes=[(0, 255, 120, 290), (520, 245, 640, 290)], plastic_gloss=0.7, plastic_gain=0.8,
         plastic_grain=[(10, 260, 110, 290), (530, 250, 630, 285)],
         panel_boxes=[(300, 290, 330, 320)],
         colours={"rim": ((48, 48, 51), 1.0), "dark": ((32, 32, 34), 0.35)},
         leather_boxes=[(5, 368, 120, 395), (520, 368, 545, 395)],
-        bands=[("dark", 300, 0.004), ("leather", 362, 0.008)], band_ref_x=40,
+        bands=[("dark", 0.004), ("leather", 0.008)],
         tint=(1.0, 0.66, 0.30), needle=(255, 120, 30),
         cluster=dict(
-            outline=[(140, 425), (143, 380), (145, 330), (150, 292), (162, 262), (185, 240), (240, 223), (320, 215),
-                     (400, 222), (455, 240), (480, 262), (493, 292), (498, 330), (500, 380), (502, 425)],
-            closure=[(502, 440), (140, 440)],
-            centre=(320, 330), depth=0.62, rho=0.014, panel_depth=0.065,
+            depth=0.62, rho=0.014, panel_depth=0.065,
             flare=[0.012, 0.01, 0.0, 0.0, 0.01, 0.012], back=[0.10, 0.12, 0.22, 0.22, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="silver", tube=0.03),
@@ -2424,7 +2684,6 @@ DASH = {
     # orange hazard switch and a coiled phone cable.
     2: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=90, lip_radius=0.035,
-        lip_skip=[(505, 640)],
         plastic_boxes=[(0, 240, 100, 280), (200, 215, 300, 240)], plastic_gloss=0.6,
         panel_boxes=[(140, 330, 160, 360)],
         colours={"rim": ((52, 52, 56), 1.0)},
@@ -2432,12 +2691,9 @@ DASH = {
                     (300, 365, 330, 379)],
         tint=(1.0, 0.86, 0.62), needle=(255, 120, 40),
         cluster=dict(
-            outline=[(118, 395), (123, 360), (133, 322), (150, 287), (172, 262), (205, 248), (320, 246), (440, 246),
-                     (461, 248), (464, 280), (464, 330), (463, 395)],
-            closure=[(463, 397), (118, 397)],
-            centre=(300, 320), depth=0.64, rho=0.008, panel_depth=0.03, closure_wall=0.08,
+            depth=0.64, rho=0.008, panel_depth=0.03, closure_wall=0.08,
             flare=[0.004, 0.006, 0.0, 0.0, 0.004], back=[0.08, 0.12, 0.2, 0.2, 0.08],
-            rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=(118, 244, 466, 399)),
+            rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=True),
         dials=[dict(name="speed", bezel=6, bezel_mat="black", tube=0.028),
                dict(name="rpm", bezel=6, bezel_mat="black", tube=0.028)],
         bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
@@ -2464,19 +2720,14 @@ DASH = {
     # knobs at each end of the hood, a round pod with an orange display, light grey lower dash.
     3: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80,
-        lip_skip=[(40, 566)],
         plastic_boxes=[(0, 240, 80, 300)], plastic_gloss=0.55, plastic_gain=1.3,
         panel_boxes=[(300, 330, 330, 360)],
         colours={"rim": ((60, 60, 63), 1.0), "lightgrey": ((96, 96, 98), 0.45)},
         grains={"lightgrey": [(0, 340, 50, 390), (600, 375, 640, 400)]},
-        bands=[("lightgrey", 300, 0.006)], band_ref_x=30,
+        bands=[("lightgrey", 0.006)],
         tint=(0.55, 1.0, 0.62), needle=(255, 110, 30),
         cluster=dict(
-            outline=[(40, 425), (55, 392), (80, 360), (115, 318), (150, 285), (200, 252), (250, 239), (300, 234),
-                     (340, 232), (380, 236), (412, 248), (442, 265), (472, 285), (502, 300), (538, 310), (558, 330),
-                     (564, 380), (566, 425)],
-            closure=[(566, 440), (40, 440)],
-            centre=(320, 340), depth=0.62, rho=0.016, panel_depth=0.06,
+            depth=0.62, rho=0.016, panel_depth=0.06,
             flare=[0.02, 0.01, 0.0, 0.0, 0.01, 0.02], back=[0.10, 0.14, 0.22, 0.22, 0.14, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
@@ -2499,10 +2750,7 @@ DASH = {
         panel_boxes=[(300, 360, 340, 390)],
         tint=(1.0, 0.42, 0.20), needle=(255, 120, 40),
         cluster=dict(
-            outline=[(55, 425), (62, 360), (75, 318), (100, 288), (150, 265), (220, 252), (320, 248), (420, 251),
-                     (500, 263), (550, 284), (575, 318), (588, 360), (592, 425)],
-            closure=[(592, 440), (55, 440)],
-            centre=(320, 340), depth=0.63, rho=0.03, panel_depth=0.06,
+            depth=0.63, rho=0.03, panel_depth=0.06,
             flare=[0.01, 0.02, 0.03, 0.03, 0.02, 0.01], back=[0.10, 0.16, 0.22, 0.22, 0.16, 0.10],
             rim="plastic", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
@@ -2524,10 +2772,7 @@ DASH = {
                  "dark": ((40, 40, 42), 0.35)},
         tint=(0.5, 1.0, 0.56), needle=(255, 110, 30),
         cluster=dict(
-            outline=[(130, 425), (140, 370), (155, 322), (175, 292), (215, 272), (260, 263), (320, 259), (400, 263),
-                     (455, 279), (490, 302), (512, 340), (525, 390), (530, 425)],
-            closure=[(530, 440), (130, 440)],
-            centre=(320, 350), depth=0.63, rho=0.016, panel_depth=0.06,
+            depth=0.63, rho=0.016, panel_depth=0.06,
             flare=[0.01, 0.008, 0.0, 0.0, 0.008, 0.01], back=[0.10, 0.14, 0.2, 0.2, 0.14, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
@@ -2549,16 +2794,12 @@ DASH = {
     # lower corners; the canopy struts are the car's body.
     6: dict(
         lip_depth=0.72, lean=0.03, drop=0.50, bulge=0.012, wrap=0.0, half_width=0.62,
-        lip_skip=[(122, 500)],
         plastic_boxes=[(140, 360, 190, 385), (460, 360, 520, 385)], plastic_gloss=0.4,
         panel_boxes=[(330, 380, 360, 395)],
         colours={"rim": ((50, 50, 54), 1.0), "chrome": ((150, 152, 156), 1.0)},
         tint=(0.55, 0.85, 1.0), needle=(255, 110, 30),
         cluster=dict(
-            outline=[(122, 425), (125, 380), (132, 330), (145, 296), (165, 268), (200, 247), (260, 238), (320, 236),
-                     (400, 240), (440, 251), (465, 270), (482, 300), (492, 340), (498, 390), (500, 425)],
-            closure=[(500, 440), (122, 440)],
-            centre=(320, 340), depth=0.60, rho=0.014, panel_depth=0.06,
+            depth=0.60, rho=0.014, panel_depth=0.06,
             flare=[0.008, 0.006, 0.0, 0.0, 0.006, 0.008], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=4, bezel_mat="chrome", tube=0.03),
