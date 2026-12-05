@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v23.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v24.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v24.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v25.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v23'
-PROFILES = {RECIPE_ID: ('23', 'realesrgan-x4'), 's1-map1-shadow-cpu-v24': ('24', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v24'
+PROFILES = {RECIPE_ID: ('24', 'realesrgan-x4'), 's1-map1-shadow-cpu-v25': ('25', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -88,6 +88,11 @@ PROFILES = {RECIPE_ID: ('23', 'realesrgan-x4'), 's1-map1-shadow-cpu-v24': ('24',
 # DESIGN_CLASSES, design_classes; the HD stage gets the track's .MLB, --mlb, and tools/street_lamps.py,
 # tools/surfaces.py, tools/terrain_blend.py and tools/export_track.py pass it on), and this file's defaults and the HD
 # stage's --mlb argument; every output unchanged.
+# v24 / CPU v25: only sources changed: the cockpits' materials take their colours and texture samples from regions
+# measured on the user's own cockpit picture (tools/dash3d.py sample_regions, measure_samples) instead of sample boxes
+# written in per-car tables (tools/dash3d.py, tools/cockpit3d.py), the per-car comments describe the pictures without
+# their painted texts, and this file's defaults; every output unchanged (the generation builds only the Shadow's own
+# interior, which reads none of them).
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables

@@ -629,12 +629,17 @@ class Art:
     def layout(self, spec, gauges):
         """A car's round 2 layout (dash3d.DASH) on this picture: its gauge dials on the measured
         gauges (gauge rows), its shape measured (dash3d.measure_cluster on the whole picture,
-        dash3d.measure_bands on the dash)."""
+        dash3d.measure_bands on the dash), its materials' sample boxes measured on the dash
+        (dash3d.measure_samples)."""
         cluster = dash3d.measure_cluster(self.rgb, self.opaque, self.measured_gauges)
         bands = dash3d.measure_bands(self.rgb, self.mask, len(spec.get("bands", [])))
         self.shape = dict(brow=cluster["brow"], lip_skip=cluster["lip_skip"], bands=bands,
                           canopy=self.canopy is not None)
-        return dash3d.with_shape(dash3d.with_gauges(spec, gauges), cluster, bands)
+        shaped = dash3d.with_shape(dash3d.with_gauges(spec, gauges), cluster, bands)
+        self.samples = dash3d.measure_samples(self.rgb, self.mask, self.measured_gauges, shaped)
+        self.shape["samples"] = {name: None if v["colour"] is None else [int(round(c)) for c in v["colour"]]
+                                 for name, v in self.samples.items()}
+        return dash3d.with_samples(shaped, self.samples)
 
     def binnacle(self):
         """Round 1's binnacle (a rounded rectangle x0, y0, x1, y1, corner radius): the instrument hood
