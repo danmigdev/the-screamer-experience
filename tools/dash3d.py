@@ -34,10 +34,12 @@ Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are 
 (the dials with needles: centre, face radius, scale) are measured on the user's own picture during
 the generation (measure_gauges), and so are the hood around them (measure_hood; round 1's binnacle)
 and the dash's shape (measure_cluster, measure_bands, measure_canopy: the cluster's outline, the lip,
-the material bands, the canopy). The other picture positions of the per-car tables below (boxes,
-details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to be
-measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
-the dials' bezels and tubes are the remaster's design.
+the material bands, the canopy), its materials' samples (measure_samples) and its round details
+(measure_details: lamps, a small plain dial, knobs, pods, bolts). The other picture positions of the
+per-car tables below (the boxes of insets and displays, blocks and vents, the hoses' paths) were
+measured by hand with tools/dash_analyse.py (grids, colour classes) and are to be measured on the
+user's picture in the same way (issue #79); depths, materials, colours, tints and the dials' bezels
+and tubes are the remaster's design.
 """
 
 import math
@@ -1320,6 +1322,466 @@ def with_samples(spec, samples):
     if spec.get("grains"):
         out["grains"] = {name: samples[name]["boxes"] for name in spec["grains"]}
     return out
+
+# ---- the round details, measured on the picture ----------------------------------------------------
+#
+# The dash's round details (lamps, a small plain dial, knobs, pods, bolts) are found on the user's
+# picture by rules, as the gauges are, and precision comes first: a detail the rules do not find is
+# not built (it stays painted on the dash, flat, as it is in the picture), and no rule may build a
+# detail where the picture has none. On the stretched picture (results in picture pixels; radii in
+# picture columns), on the dash as cockpit3d.Art cuts it:
+#
+# - round outlines: blobs of the colour-opponent channels (opponent; the scale-normalised Laplacian's
+#   extremes at the radii ROUND_SCALES, at least ROUND_BLOB) seed circles of ROUND_SEEDS times the
+#   blob's radius (those already holding on ROUND_TRY of the rays are refined); along
+#   ROUND_RAYS rays from a circle's centre the strongest colour step is found, and the circle is an
+#   outline when that step lies at its radius (within ROUND_TOL: pixels, share of the radius) and is
+#   at least ROUND_EDGE (opponent levels per pixel) on ROUND_SUPPORT of the rays whose point on the
+#   circle is on the dash (refined to those steps by least squares; the dials' faces are left out);
+# - lamps: outlines of at least LAMP_RADIUS whose inside (0.8 of the radius) is at least LAMP_COLOUR
+#   lamp-coloured (CHROMA: the brightest channel's lead over the darkest at least 0.3 of it and at
+#   least CHROMA[1] levels), with ROUND_WHOLE of their rim on the dash, not inside another lamp, and
+#   in a row with at least one like lamp (centres within LAMP_ROW stretched rows, radii within
+#   LAMP_LIKE of each other). A row of at least GEAR_ROW lamps is the gear lamps (neutral, then the
+#   gears, left to right); of the other lamps the rightmost is the shift lamp and the others, left to
+#   right, the high beam lamp and the instruments' lamps (the remaster's choice of what they show);
+# - a small plain dial (a face without a needle, as a clock's): an outline of DIAL_RADIUS[0] to
+#   GAUGE_RADII[0] whose inside is plain (luminance spread below DIAL_PLAIN) and not lamp-coloured,
+#   inside the cluster's outline, between the gauges (the remaster builds it as a dial with SMALL_DIAL's
+#   bezel and tube);
+# - knobs: outlines of KNOB_RADIUS whose steps hold on KNOB_SUPPORT of the rays, unsaturated inside
+#   (lamp-coloured at most KNOB_COLOUR), the cap at least KNOB_LIGHT brighter than the ring around it
+#   (1.25 to 1.25 + 3 pixels of the radius out);
+# - pods: dark round floors beside the cluster (outside its outline and the dials): the dash's pixels
+#   darker than POD_DARK of the dash's median outside the cluster, or lamp-coloured (a display on the
+#   floor), opened over 3 x 3 pixels and filled, at least POD_RADIUS across and clear of the picture's
+#   edges; the floor's rim is found along ROUND_RAYS rays from its centre (the strongest rise in
+#   luminance) and an oval (axis-aligned ellipse) fitted to it, which must hold on POD_SUPPORT of the
+#   rays (within POD_TOL), be at most POD_ASPECT wider than tall (or taller than wide) and hold a
+#   lamp-coloured display (at least POD_DISPLAY of its floor). The pod's housing frame (POD_FRAME
+#   picture pixels around the floor) and how proud it stands are the remaster's design;
+# - bolts: small heads inside the cluster's outline, clear of the dials (BOLT_CLEAR face radii) and
+#   of the round details above (BOLT_AWAY of their radii) and BOLT_MARGIN pixels inside the dash: the
+#   colour Laplacian's peaks (sigma 1.5; centred on the response's centroid within 5 x 5 pixels, as a
+#   slot splits a head) whose 7 x 7 pixel disc stands out of the ring around it (5
+#   and 6.5 pixels out) by at least BOLT_CONTRAST times the ring's own spread (plus 4 levels), whose
+#   ring is even (its 90th percentile distance from the ring's median at most BOLT_EVEN of the
+#   head's contrast), and whose head (the pixels at least half as far from the ring's colour,
+#   connected to the centre) is compact: at most BOLT_LONG times longer than wide, wholly inside the
+#   11 x 11 pixels around it.
+
+ROUND_RAYS = 48
+ROUND_SCALES = tuple(5.0 * 1.2 ** k for k in range(14))   # stretched pixels: blob radii, 5 to ~45
+ROUND_SEEDS = (0.8, 1.0, 1.25, 2.0, 3.0, 4.0)
+ROUND_BLOB = 3.0          # opponent levels: the weakest blob that seeds circles
+ROUND_TRY = 0.15          # share of the rays a seeded circle must already hold to be refined
+ROUND_EDGE = 4.0          # opponent levels per pixel: the weakest step that counts as an outline
+ROUND_TOL = (1.5, 0.12)   # pixels, share of the radius: how far the step may lie from the circle
+ROUND_SUPPORT = 0.7       # share of the rays on the dash that must find the outline
+ROUND_WHOLE = 0.9         # share of a lamp's or knob's rim that must lie on the dash
+CHROMA = (0.3, 14.0)      # lamp colour: the channels' spread, as a share of the brightest and in levels
+LAMP_RADIUS = 8.0         # picture columns: the smallest lamp
+LAMP_COLOUR = 0.2         # share of a lamp's inside that is lamp-coloured
+LAMP_ROW = 3.0            # stretched rows between the centres of lamps in a row
+LAMP_LIKE = 0.15          # share of the radius two lamps of a row may differ by
+GEAR_ROW = 5              # lamps: the shortest row of gear lamps
+DIAL_RADIUS = (12.0, GAUGE_RADII[0])
+DIAL_PLAIN = 3.0          # opponent levels: the luminance spread of a plain face
+KNOB_RADIUS = (5.0, 9.0)
+KNOB_SUPPORT = 0.9
+KNOB_COLOUR = 0.05
+KNOB_LIGHT = 100.0        # opponent levels
+POD_DARK = 0.5
+POD_RADIUS = 18.0         # stretched pixels: the smallest floor (as a disc of the same area)
+POD_TOL = (2.0, 0.08)
+POD_SUPPORT = 0.6         # share of the rays that must find the floor's rim (its lit side fades)
+POD_ASPECT = 1.67
+POD_DISPLAY = 0.05
+POD_DEPTH = 40.0          # opponent levels: how much darker the floor is than its rim
+BOLT_CLEAR = 1.08
+BOLT_AWAY = 1.3
+BOLT_MARGIN = 8
+BOLT_CONTRAST = 3.0
+BOLT_EVEN = 0.6
+BOLT_LONG = 3.0
+
+# The remaster's design for what the rules find (not measured).
+LAMP_EMISSION = {LAMP_GEAR: 2.4, LAMP_SHIFT: 2.4, LAMP_HIGHBEAM: 2.2, LAMP_INSTRUMENT: 2.2}
+SMALL_DIAL = dict(bezel=3, bezel_mat="dark", tube=0.02)
+KNOB_LENGTH = 0.014       # metres
+POD_FRAME = 8             # picture pixels
+POD_PROUD = 0.02          # metres
+
+
+def lamp_coloured(rgb):
+    """Pixels of a lamp's colour (CHROMA): the brightest channel leads the darkest by at least
+    CHROMA[0] of it and by at least CHROMA[1] levels."""
+    a = np.asarray(rgb, float)
+    hi, lo = a.max(-1), a.min(-1)
+    return (hi - lo >= CHROMA[0] * hi) & (hi - lo >= CHROMA[1])
+
+
+def round_seeds(F, dash):
+    """Circles to try (stretched x, y, radius): the scale-space extremes of the colour-opponent
+    channels' normalised Laplacian (its magnitude over the three channels) at ROUND_SCALES."""
+    stack = []
+    for r in ROUND_SCALES:
+        s = r / math.sqrt(2.0)
+        stack.append(np.sqrt(sum(((s * s) * ndimage.gaussian_laplace(F[..., k], s)) ** 2 for k in range(3))))
+    stack = np.stack(stack)
+    stack[:, ~dash] = 0.0
+    peak = (stack == ndimage.maximum_filter(stack, (3, 5, 5))) & (stack > ROUND_BLOB)
+    k, y, x = np.nonzero(peak)
+    return [(float(x[i]), float(y[i]), ROUND_SCALES[k[i]]) for i in range(len(x))]
+
+
+def ray_steps(F, dash, cx, cy, reach, inner=0.0):
+    """Along ROUND_RAYS rays from (cx, cy) (stretched), out to `reach` pixels: the distance of the
+    strongest colour step (opponent levels per pixel) and its size, and the samples' positions."""
+    H, W = dash.shape
+    a = np.linspace(0.0, 2.0 * np.pi, ROUND_RAYS, endpoint=False)
+    t = np.arange(max(1.5, inner), reach, 0.5)
+    X = np.clip(cx + np.cos(a)[:, None] * t, 0.0, W - 1.0)
+    Y = np.clip(cy + np.sin(a)[:, None] * t, 0.0, H - 1.0)
+    P = np.stack([ndimage.map_coordinates(F[..., k], [Y, X], order=1) for k in range(3)], -1)
+    step = np.zeros(P.shape[:2])
+    step[:, 1:-1] = np.sqrt(((P[:, 2:] - P[:, :-2]) ** 2).sum(-1))  # over one pixel
+    j = np.argmax(step, 1)
+    return a, t[j], step[np.arange(len(a)), j]
+
+
+def on_dash(dash, x, y):
+    H, W = dash.shape
+    xi, yi = np.round(x).astype(int), np.round(y).astype(int)
+    ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+    out = np.zeros(len(xi), bool)
+    out[ok] = dash[yi[ok], xi[ok]]
+    return out
+
+
+def circle_support(F, dash, cx, cy, r):
+    """A circle's outline evidence (ROUND_RAYS rays): (share of the rays whose point on the circle is
+    on the dash, share of those whose strongest step lies on the circle and is at least ROUND_EDGE,
+    the steps' points on the circle (x, y))."""
+    a, d, s = ray_steps(F, dash, cx, cy, 1.5 * r + 2.0, 0.5 * r)
+    tol = max(ROUND_TOL[0], ROUND_TOL[1] * r)
+    rim = on_dash(dash, cx + np.cos(a) * (r + tol), cy + np.sin(a) * (r + tol))
+    hold = rim & (s >= ROUND_EDGE) & (np.abs(d - r) <= tol)
+    return rim.mean(), hold.sum() / max(1, rim.sum()), np.stack([cx + np.cos(a[hold]) * d[hold], cy + np.sin(a[hold]) * d[hold]], 1)
+
+
+def fit_circle(x, y):
+    A = np.stack([x, y, np.ones_like(x)], 1)
+    p = np.linalg.lstsq(A, -(x * x + y * y), rcond=None)[0]
+    cx, cy = -p[0] / 2.0, -p[1] / 2.0
+    return cx, cy, math.sqrt(max(cx * cx + cy * cy - p[2], 0.0))
+
+
+def refine_circle(F, dash, cx, cy, r):
+    """A seeded circle refined to its outline steps (least squares, at most four rounds, each moving
+    it by less than half its radius): (cx, cy, r, rim share, support)."""
+    for _ in range(4):
+        rim, hold, pts = circle_support(F, dash, cx, cy, r)
+        if len(pts) < 6:
+            break
+        nx, ny, nr = fit_circle(pts[:, 0], pts[:, 1])
+        if math.hypot(nx - cx, ny - cy) > 0.5 * r or abs(nr - r) > 0.3 * r:
+            break
+        cx, cy, r = nx, ny, nr
+    rim, hold, _ = circle_support(F, dash, cx, cy, r)
+    return cx, cy, r, rim, hold
+
+
+def round_outlines(rgb, mask, gauges):
+    """The picture's round outlines (the rules above), the dials' faces left out: dicts with
+    c (picture X, Y), r (picture columns), rim (share on the dash), support, colour (lamp-coloured
+    share of the inside), light (the inside's mean luminance), spread (its spread), ring (the mean
+    luminance 1.25 to 1.25 + 3 pixels of the radius out)."""
+    rgb = np.asarray(rgb)[..., :3].astype(float)
+    S = stretched(rgb)
+    F = opponent(S)
+    dash = stretched(np.asarray(mask, float), 0) > 0.5
+    H, W = dash.shape
+    face = [(g["centre"][0] - 0.5, g["centre"][1] * ASPECT_Y - 0.5, g["radius"]) for g in gauges]
+    found = []
+    for x, y, r in round_seeds(F, dash):
+        if any(math.hypot(x - fx, y - fy) < 1.05 * fr + 0.5 * r for fx, fy, fr in face):
+            continue
+        best = None
+        for k in ROUND_SEEDS:
+            rim, hold, _ = circle_support(F, dash, x, y, r * k)
+            if hold < ROUND_TRY:
+                continue
+            c = refine_circle(F, dash, x, y, r * k)
+            if best is None or c[4] > best[4]:
+                best = c
+        if best is None or best[4] < ROUND_SUPPORT or best[3] < 0.45 or not 4.5 <= best[2] <= 60.0:
+            continue
+        if any(math.hypot(best[0] - fx, best[1] - fy) < fr + best[2] for fx, fy, fr in face):
+            continue
+        found.append(best)
+    found.sort(key=lambda c: -c[4])
+    kept = []
+    for c in found:  # one outline per place and size: the best supported
+        if all(math.hypot(c[0] - k[0], c[1] - k[1]) > 0.5 * max(c[2], k[2]) or abs(c[2] - k[2]) > 0.5 * max(c[2], k[2])
+               for k in kept):
+            kept.append(c)
+    ys, xs = np.mgrid[0:H, 0:W]
+    col = lamp_coloured(S)
+    L = F[..., 0]
+    out = []
+    for cx, cy, r, rim, hold in kept:
+        d = np.hypot(xs - cx, ys - cy)
+        inside = (d <= 0.8 * r) & dash
+        ring = (d >= 1.25 * r) & (d <= 1.25 * r + 3.0) & dash
+        if not inside.any():
+            continue
+        X, Y = to_picture(cx, cy)
+        out.append(dict(c=(X, Y), r=float(r), rim=float(rim), support=float(hold),
+                        colour=float(col[inside].mean()), light=float(L[inside].mean()),
+                        spread=float(L[inside].std()), ring=float(L[ring].mean()) if ring.any() else 0.0))
+    return out
+
+
+def lamp_functions(lamps):
+    """Each lamp's function (lamp function, argument) and name, by the rules above (rows by centre,
+    left to right)."""
+    rows = []
+    for L in sorted(lamps, key=lambda L: L["c"][0]):
+        for row in rows:
+            if abs(row[0]["c"][1] - L["c"][1]) * ASPECT_Y <= LAMP_ROW:
+                row.append(L)
+                break
+        else:
+            rows.append([L])
+    singles = []
+    for row in rows:
+        if len(row) >= GEAR_ROW:
+            for g, L in enumerate(row):
+                L.update(func=(LAMP_GEAR, g), name="gear%d" % g)
+        else:
+            singles += row
+    singles.sort(key=lambda L: L["c"][0])
+    for i, L in enumerate(singles):
+        if i == len(singles) - 1:
+            L.update(func=(LAMP_SHIFT, 0), name="shift")
+        elif i == 0:
+            L.update(func=(LAMP_HIGHBEAM, 0), name="highbeam")
+        else:
+            L.update(func=(LAMP_INSTRUMENT, 0), name="instruments%d" % i)
+    for L in lamps:
+        L["emission"] = LAMP_EMISSION[L["func"][0]]
+    rows.sort(key=lambda row: row[0]["c"][1])
+    return [L for row in rows for L in row]  # rows top to bottom, each left to right
+
+
+def measure_lamps(parts):
+    """The lamps among the round outlines (the rules above), with their functions."""
+    cand = [p for p in parts if p["r"] >= LAMP_RADIUS and p["colour"] >= LAMP_COLOUR and p["rim"] >= ROUND_WHOLE]
+    cand = [p for p in cand if not any(q is not p and q["r"] > p["r"] and
+                                       math.hypot(p["c"][0] - q["c"][0], (p["c"][1] - q["c"][1]) * ASPECT_Y) < q["r"]
+                                       for q in cand)]
+    lamps = [dict(c=p["c"], r=p["r"]) for p in cand
+             if any(q is not p and abs(q["c"][1] - p["c"][1]) * ASPECT_Y <= LAMP_ROW
+                    and abs(q["r"] - p["r"]) <= LAMP_LIKE * max(q["r"], p["r"]) for q in cand)]
+    return lamp_functions(lamps)
+
+
+def measure_small_dials(parts, gauges, inside):
+    """Small plain dials among the round outlines (the rules above)."""
+    if len(gauges) < 2:
+        return []
+    xs = sorted(g["centre"][0] for g in gauges)
+    out = []
+    for p in parts:
+        x, y = p["c"]
+        if not DIAL_RADIUS[0] <= p["r"] < DIAL_RADIUS[1] or p["spread"] >= DIAL_PLAIN or p["colour"] > 0.0:
+            continue
+        if not xs[0] < x < xs[-1] or not inside[min(int(y), inside.shape[0] - 1), min(int(x), inside.shape[1] - 1)]:
+            continue
+        out.append(dict(SMALL_DIAL, name="clock" if not out else "clock%d" % len(out), c=(x, y), r=p["r"]))
+    return out
+
+
+def measure_knobs(parts):
+    """The knobs among the round outlines (the rules above)."""
+    return [dict(c=p["c"], r=p["r"], length=KNOB_LENGTH) for p in parts
+            if KNOB_RADIUS[0] <= p["r"] < KNOB_RADIUS[1] and p["support"] >= KNOB_SUPPORT and p["rim"] >= ROUND_WHOLE
+            and p["colour"] <= KNOB_COLOUR and p["light"] - p["ring"] >= KNOB_LIGHT]
+
+
+def fit_oval(x, y):
+    """An axis-aligned ellipse through points (least squares): (cx, cy, half width, half height) or
+    None."""
+    mx, my = x.mean(), y.mean()
+    u, v = x - mx, y - my
+    p = np.linalg.lstsq(np.stack([u * u, v * v, u, v], 1), np.ones_like(u), rcond=None)[0]
+    if p[0] <= 0.0 or p[1] <= 0.0:
+        return None
+    cu, cv = -p[2] / (2.0 * p[0]), -p[3] / (2.0 * p[1])
+    g = 1.0 + p[0] * cu * cu + p[1] * cv * cv
+    return cu + mx, cv + my, math.sqrt(g / p[0]), math.sqrt(g / p[1])
+
+
+def rim_steps(L, cx, cy, far, floor):
+    """Along ROUND_RAYS rays from (cx, cy) (stretched), out to `far` pixels: the first points where
+    the luminance rises halfway from the floor's (`floor`) to the ray's brightest (a dark floor's lit
+    rim); rays whose brightest is not POD_DEPTH above the floor find none."""
+    H, W = L.shape
+    a = np.linspace(0.0, 2.0 * np.pi, ROUND_RAYS, endpoint=False)
+    t = np.arange(0.0, far, 0.5)
+    X = np.clip(cx + np.cos(a)[:, None] * t, 0.0, W - 1.0)
+    Y = np.clip(cy + np.sin(a)[:, None] * t, 0.0, H - 1.0)
+    P = ndimage.map_coordinates(L, [Y, X], order=1)
+    top = P.max(1)
+    above = P > (0.5 * (floor + top))[:, None]
+    j = np.argmax(above, 1)
+    ok = (top - floor >= POD_DEPTH) & above[np.arange(len(a)), j]
+    return cx + np.cos(a[ok]) * t[j[ok]], cy + np.sin(a[ok]) * t[j[ok]]
+
+
+def measure_pods(rgb, mask, gauges, inside):
+    """The pods beside the cluster (the rules above): dicts c, w, h (picture pixels, the housing's
+    outer size), frame, proud."""
+    rgb = np.asarray(rgb)[..., :3].astype(float)
+    S = stretched(rgb)
+    F = opponent(S)
+    L = F[..., 0]
+    dash = stretched(np.asarray(mask, float), 0) > 0.5
+    H, W = dash.shape
+    ys, xs = np.mgrid[0:H, 0:W]
+    beside = dash & ~(stretched(inside.astype(float), 0) > 0.5)
+    for g in gauges:
+        beside &= np.hypot(xs + 0.5 - g["centre"][0], ys + 0.5 - g["centre"][1] * ASPECT_Y) > HOOD_BEZEL * g["radius"]
+    if not beside.any():
+        return []
+    col = lamp_coloured(S)
+    floor = ((L < POD_DARK * np.median(L[beside])) | col) & beside
+    floor = ndimage.binary_fill_holes(ndimage.binary_opening(floor, np.ones((3, 3), bool)))
+    lab, n = ndimage.label(floor)
+    out = []
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        comp = lab == k
+        if comp.sum() < math.pi * POD_RADIUS ** 2:
+            continue
+        if sl[0].start <= 1 or sl[1].start <= 1 or sl[0].stop >= H - 1 or sl[1].stop >= W - 1:
+            continue
+        cy, cx = ndimage.center_of_mass(comp)
+        r0 = math.sqrt(comp.sum() / math.pi)
+        dark = comp & ~col
+        if not dark.any():
+            continue
+        level = float(np.median(L[dark]))
+        Lf = np.where(col, level, ndimage.gaussian_filter(L, 1.0))  # the display is floor
+        oval = None
+        for _ in range(2):  # rays from the floor's centre, then from the fitted oval's
+            px, py = rim_steps(Lf, cx, cy, 2.0 * r0, level)
+            fit = fit_oval(px, py) if len(px) >= 12 else None
+            for _ in range(2):  # drop the steps far from the oval, fit again
+                if fit is None:
+                    break
+                ox, oy, rx, ry = fit
+                e = np.abs(np.hypot((px - ox) / rx, (py - oy) / ry) - 1.0) * min(rx, ry)
+                keep = e <= max(POD_TOL[0], POD_TOL[1] * min(rx, ry))
+                if keep.sum() < 12:
+                    break
+                fit = fit_oval(px[keep], py[keep]) or fit
+            if fit is None:
+                break
+            oval = fit
+            cx, cy, r0 = fit[0], fit[1], math.sqrt(fit[2] * fit[3])
+        if oval is None:
+            continue
+        ox, oy, rx, ry = oval
+        e = np.abs(np.hypot((px - ox) / rx, (py - oy) / ry) - 1.0) * min(rx, ry)
+        hold = (e <= max(POD_TOL[0], POD_TOL[1] * min(rx, ry))).sum() / ROUND_RAYS
+        inner = ((xs - ox) / rx) ** 2 + ((ys - oy) / ry) ** 2 <= 0.8 ** 2
+        rimband = (((xs - ox) / rx) ** 2 + ((ys - oy) / ry) ** 2 >= 1.1 ** 2) & \
+                  (((xs - ox) / rx) ** 2 + ((ys - oy) / ry) ** 2 <= 1.3 ** 2) & dash
+        if hold < POD_SUPPORT or max(rx, ry) > POD_ASPECT * min(rx, ry) or min(rx, ry) < POD_RADIUS:
+            continue
+        floor_light = L[inner & ~col].mean() if (inner & ~col).any() else L[inner].mean()
+        if col[inner].mean() < POD_DISPLAY or not rimband.any() or L[rimband].mean() - floor_light < POD_DEPTH:
+            continue
+        X, Y = to_picture(ox, oy)
+        out.append(dict(c=(X, Y), w=2.0 * rx + 2 * POD_FRAME, h=2.0 * ry / ASPECT_Y + 2 * POD_FRAME,
+                        frame=POD_FRAME, proud=POD_PROUD))
+    return out
+
+
+def measure_bolts(rgb, mask, gauges, inside, parts):
+    """The bolts inside the cluster's outline (the rules above): picture points (X, Y)."""
+    rgb = np.asarray(rgb)[..., :3].astype(float)
+    F = opponent(stretched(rgb))
+    dash = stretched(np.asarray(mask, float), 0) > 0.5
+    H, W = dash.shape
+    ys, xs = np.mgrid[0:H, 0:W]
+    look = ndimage.binary_erosion(dash, iterations=BOLT_MARGIN) & (stretched(inside.astype(float), 0) > 0.5)
+    for g in gauges:
+        look &= np.hypot(xs + 0.5 - g["centre"][0], ys + 0.5 - g["centre"][1] * ASPECT_Y) > BOLT_CLEAR * g["radius"]
+    for p in parts:
+        look &= np.hypot(xs + 0.5 - p["c"][0], ys + 0.5 - p["c"][1] * ASPECT_Y) > BOLT_AWAY * p["r"]
+    resp = np.sqrt(sum(((1.5 ** 2) * ndimage.gaussian_laplace(F[..., k], 1.5)) ** 2 for k in range(3)))
+    resp[~look] = 0.0
+    py, px = np.nonzero((resp == ndimage.maximum_filter(resp, 7)) & (resp > 6.0))
+    a = np.linspace(0.0, 2.0 * np.pi, 24, endpoint=False)
+    dy, dx = np.mgrid[-3:4, -3:4]
+    disc = np.hypot(dx, dy) <= 3.0
+    out, heads = [], []
+    for y, x in zip(py, px):
+        if y < 7 or x < 7 or y >= H - 7 or x >= W - 7:
+            continue
+        w = resp[y - 2:y + 3, x - 2:x + 3]  # the head's centre: the response's centroid (a slot splits it)
+        y = int(round(y + (w.sum(1) @ np.arange(-2, 3)) / max(w.sum(), 1e-9)))
+        x = int(round(x + (w.sum(0) @ np.arange(-2, 3)) / max(w.sum(), 1e-9)))
+        if any(abs(x - u) <= 3 and abs(y - v) <= 3 for u, v in heads):  # one head, two peaks
+            continue
+        ring = np.concatenate([np.stack([ndimage.map_coordinates(F[..., k], [y + t * np.sin(a), x + t * np.cos(a)], order=1)
+                                         for k in range(3)], 1) for t in (5.0, 6.5)])
+        mean = ring.mean(0)
+        spread = math.sqrt(((ring - mean) ** 2).sum(1).mean())
+        head = np.percentile(np.sqrt(((F[y - 3:y + 4, x - 3:x + 4][disc] - mean) ** 2).sum(1)), 75)
+        if head < BOLT_CONTRAST * (spread + 4.0):
+            continue
+        if np.percentile(np.sqrt(((ring - np.median(ring, 0)) ** 2).sum(1)), 90) > BOLT_EVEN * head:
+            continue
+        near = np.sqrt(((F[y - 5:y + 6, x - 5:x + 6] - mean) ** 2).sum(-1)) > 0.5 * head
+        lab, _ = ndimage.label(near)
+        if lab[5, 5] == 0:
+            continue
+        blob = lab == lab[5, 5]
+        if blob[0].any() or blob[-1].any() or blob[:, 0].any() or blob[:, -1].any() or blob.sum() < 3:
+            continue
+        v, u = np.nonzero(blob)
+        ev = np.linalg.eigvalsh(np.cov(np.stack([u, v]).astype(float)) + 1e-6 * np.eye(2))
+        if math.sqrt(ev[1] / max(ev[0], 1e-3)) > BOLT_LONG:
+            continue
+        heads.append((x, y))
+        out.append(to_picture(x, y))
+    return out
+
+
+def measure_details(rgb, mask, gauges, cluster):
+    """The round details of the picture (the rules above): dict(lamps, dials (small plain dials),
+    knobs, pods, bolts), in the layout's terms."""
+    inside = outline_region(cluster["outline"], cluster["closure"], np.asarray(mask).shape)
+    parts = round_outlines(rgb, mask, gauges)
+    lamps = measure_lamps(parts)
+    dials = measure_small_dials(parts, gauges, inside)
+    knobs = measure_knobs(parts)
+    pods = measure_pods(rgb, mask, gauges, inside)
+    taken = [dict(c=d["c"], r=d["r"]) for d in lamps + dials + knobs] + \
+            [dict(c=p["c"], r=0.5 * max(p["w"], p["h"] * ASPECT_Y)) for p in pods]
+    bolts = measure_bolts(rgb, mask, gauges, inside, taken)
+    return dict(lamps=lamps, dials=dials, knobs=knobs, pods=pods, bolts=bolts)
+
+
+def with_details(spec, details):
+    """A layout with its round details measured on the picture (measure_details): the lamps, knobs,
+    pods and bolts, and the small plain dials after the gauge dials."""
+    return dict(spec, lamps=details["lamps"], knobs=details["knobs"], pods=details["pods"],
+                bolts=[tuple(b) for b in details["bolts"]], dials=list(spec.get("dials", [])) + details["dials"])
+
 
 # ---- textures ---------------------------------------------------------------------------------
 
@@ -2795,7 +3257,9 @@ class DashKit:
 # with panel_tex=True, the panel's texture box), the lip's skipped columns and the bands' rows; a
 # layout gives only each band's material and step, top to bottom. The cluster's depths and profile,
 # and where the lip starts to wrap towards the door (wrap_from, picture columns: a modelling choice,
-# no feature of the picture marks it), are the remaster's design.
+# no feature of the picture marks it), are the remaster's design. The round details (lamps and their
+# functions, a small plain dial, knobs, pods, bolts) are measured as well (with_details); the
+# rectangular and linear ones (insets and displays, blocks, vents, hoses) are still the tables'.
 
 DASH = {
     # 00: a rounded black pod with a dark grey rim, two dials and a small clock, a lamp strip, a row of
@@ -2811,12 +3275,8 @@ DASH = {
             flare=[0.004, 0.004, 0.0, 0.0, 0.004, 0.004], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="dark", tube=0.03),
-               dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03),
-               dict(name="clock", c=(320, 264), r=19, bezel=3, bezel_mat="dark", tube=0.02)],
-        bolts=[(179, 246), (286, 245), (349, 246), (452, 247), (161, 342), (474, 342)],
+               dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03)],
         insets=[dict(box=(281, 336, 359, 349), radius=6, frame=2, glow=True, glow_tex="alpha", glow_cut=40)],
-        lamps=[dict(name="gear%d" % g, c=(181 + 46 * g - (1 if g > 3 else 0), 381), r=15, func=(LAMP_GEAR, g),
-                    emission=2.4) for g in range(7)],
         vents=[dict(kind="oval", c=(570, 290), w=104, h=40, frame=6, slats=5, orient="h", proud=0.014),
                dict(kind="oval", c=(4, 276), w=60, h=48, frame=7, slats=4, orient="v", proud=0.014, mirror=True)],
         door_upper="plastic", door_lower="leather",
@@ -2837,11 +3297,6 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="silver", tube=0.03),
                dict(name="rpm", bezel=3, bezel_mat="silver", tube=0.03)],
-        bolts=[(193, 280), (193, 366), (446, 279), (447, 365)],
-        lamps=[dict(name="headlamp_ind", c=(275, 257), r=8, func=(LAMP_HIGHBEAM, 0), emission=2.0),
-               dict(name="shift", c=(360, 256), r=8, func=(LAMP_SHIFT, 0), emission=2.4)] +
-              [dict(name="gear%d" % g, c=(224 + 32 * g, 387), r=12, func=(LAMP_GEAR, g), emission=2.4)
-               for g in range(7)],
         insets=[dict(box=(0, 350, 122, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120),
                 dict(box=(553, 350, 640, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120)],
         vents=[dict(kind="rect", c=(74, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
@@ -2866,7 +3321,6 @@ DASH = {
             rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=True),
         dials=[dict(name="speed", bezel=6, bezel_mat="black", tube=0.028),
                dict(name="rpm", bezel=6, bezel_mat="black", tube=0.028)],
-        bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
         insets=[dict(box=(300, 250, 320, 362), radius=1, frame=1.5, glow=True, glow_tex="alpha", glow_cut=30),
                 dict(box=(533, 243, 588, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
                      name="display0"),
@@ -2880,7 +3334,6 @@ DASH = {
                 dict(box=(485, 380, 625, 400), radius=1, frame=2, func=(LAMP_ALWAYS, 0), emission=1.2,
                      name="radio")],
         blocks=[dict(box=(505, 207, 648, 398), proud=0.03, mat="plastic")],
-        knobs=[dict(c=(560, 232), r=10, length=0.016), dict(c=(610, 232), r=10, length=0.016)],
         hoses=[dict(pts=[(566, 286), (585, 312), (605, 335), (625, 352), (648, 362)], r=7, coil=True, turns=16,
                     wire=0.0035, colours=[(30, 30, 32), (80, 80, 84)], lift=0.012)],
         vents=[dict(kind="oval", c=(8, 312), w=80, h=50, frame=8, slats=4, orient="h", proud=0.016, mirror=True)],
@@ -2901,13 +3354,9 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
-        bolts=[(152, 378), (267, 293), (267, 378), (327, 293), (327, 378), (450, 378)],
         insets=[dict(box=(283, 283, 312, 387), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=45),
                 dict(box=(558, 333, 592, 348), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.4,
                      name="display")],
-        knobs=[dict(c=(108, 345), r=8, length=0.014), dict(c=(113, 367), r=8, length=0.014),
-               dict(c=(488, 347), r=8, length=0.014), dict(c=(483, 368), r=8, length=0.014)],
-        pods=[dict(c=(575, 337), w=85, h=60, frame=8, proud=0.02)],
         vents=[dict(kind="rect", c=(586, 392), w=108, h=22, frame=4, slats=3, orient="h", proud=0.012)],
     ),
     # 04: a big rounded brow over a flat black instrument area, two dials with thick dark bezels and
@@ -2923,8 +3372,6 @@ DASH = {
             rim="plastic", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
                dict(name="rpm", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
-        bolts=[(177, 278), (258, 278), (149, 325), (289, 325), (177, 371), (258, 371),
-               (380, 278), (462, 278), (352, 325), (491, 325), (380, 371), (463, 371)],
         insets=[dict(box=(302, 297, 337, 352), radius=3, frame=2, proud=0.006, glow=True, glow_tex="alpha",
                      glow_cut=20)],
         vents=[dict(kind="rect", c=(625, 335), w=60, h=50, frame=4, slats=4, orient="h", proud=0.012)],
@@ -2944,15 +3391,12 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
-        bolts=[(295, 295), (178, 388), (295, 388), (343, 295), (343, 388), (460, 388)],
         insets=[dict(box=(310, 293, 330, 385), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=60),
                 dict(box=(492, 314, 575, 368), radius=2, frame=2, glow=True, glow_tex="alpha", glow_cut=150),
                 dict(box=(606, 372, 640, 392), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.5,
                      name="display")],
         blocks=[dict(box=(0, 308, 142, 400), proud=0.02, mat="plastic"),
                 dict(box=(580, 308, 648, 400), proud=0.02, mat="plastic")],
-        knobs=[dict(c=(25, 348), r=12, length=0.016), dict(c=(52, 348), r=12, length=0.016),
-               dict(c=(78, 348), r=12, length=0.016)],
         vents=[dict(kind="rect", c=(90, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012, mirror=True),
                dict(kind="rect", c=(550, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012)],
     ),
@@ -2970,16 +3414,12 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=4, bezel_mat="chrome", tube=0.03),
                dict(name="aux", bezel=4, bezel_mat="chrome", tube=0.025)],
-        bolts=[(202, 283), (313, 282), (202, 367), (313, 367), (360, 276), (436, 276), (360, 332), (436, 332)],
         insets=[dict(box=(370, 362, 477, 383), radius=2, frame=2, func=(LAMP_ALWAYS, 0), emission=1.4,
                      name="display"),
                 dict(box=(0, 338, 108, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha", glow_cut=80),
                 dict(box=(530, 338, 640, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha",
                      glow_cut=80)],
         blocks=[dict(box=(135, 386, 232, 412), proud=0.015, mat="dark")],
-        lamps=[dict(name="lamp_g0", c=(152, 397), r=10, func=(LAMP_HIGHBEAM, 0), emission=2.2),
-               dict(name="lamp_g1", c=(182, 397), r=10, func=(LAMP_INSTRUMENT, 0), emission=2.2),
-               dict(name="lamp_r", c=(213, 397), r=10, func=(LAMP_SHIFT, 0), emission=2.4)],
         hoses=[dict(pts=[(152, 282), (112, 288), (82, 306), (76, 332), (95, 352), (110, 372)], r=5, lift=0.012,
                     colours=[(40, 60, 190), (25, 35, 120)]),
                dict(pts=[(152, 296), (126, 302), (102, 322), (106, 346), (117, 366)], r=5, lift=0.012,

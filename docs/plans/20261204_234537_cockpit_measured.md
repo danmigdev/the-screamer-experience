@@ -46,9 +46,11 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 | `cluster`: `depth`, `rho`, `panel_depth`, `flare`, `back`, `closure_wall`, `recess`, `recess_margin`, `samples`, materials | design | stays |
 | `dials` of the gauges (`speed`, `rpm`, `aux`): `c`, `r` | measured (the same measurement as `CARS` gauges) | **A** |
 | `dials` of the gauges: `bezel` (the 3D ring's width), `bezel_mat`, `tube`, `proud`, `in_panel`, `segments`, `res`, `lift`, `tube_mat` | design (how the remaster models the dial) | stays, documented |
-| `dials`: the small dial without a needle (`c`, `r`) | measured | **C2** |
-| `bolts`, `lamps` (`c`, `r`), `insets` (`box`), `blocks` (`box`), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`), `vents` (`c`, `w`, `h`, `slats`, `orient`), `hoses` (`pts`, `r`) | measured (picture positions and sizes of the details) | **C2** |
-| `lamps`, `insets`: `func`, `emission`, `name`, `frame`, `radius`, `proud`, `glow`, `glow_tex`, `glow_cut`, `mat`; `vents`: `frame`, `proud`, `mirror`, `kind`; `knobs`: `length`; `hoses`: `colours`, `lift`, `coil`, `turns`, `wire`; `pods`: `frame`, `proud`; `blocks`: `proud`, `mat` | design | stays |
+| `dials`: the small dial without a needle (`c`, `r`) | measured | **C2b** (done: `dash3d.measure_details`; below) |
+| `bolts`, `lamps` (`c`, `r`), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`) | measured (picture positions and sizes of the round details) | **C2b** (done: `dash3d.measure_details`; below) |
+| `insets` (`box`), `blocks` (`box`), `vents` (`c`, `w`, `h`, `slats`, `orient`), `hoses` (`pts`, `r`) | measured (picture positions and sizes of the rectangular and linear details) | **C2c** |
+| `lamps`: `func` | what each lamp shows: the remaster's choice, made by a rule on the measured lamps (a row of gear lamps; the other lamps by their order) | **C2b** (rule; below) |
+| `lamps`, `insets`: `emission`, `name`, `frame`, `radius`, `proud`, `glow`, `glow_tex`, `glow_cut`, `mat`; `insets`: `func`; `vents`: `frame`, `proud`, `mirror`, `kind`; `knobs`: `length`; `hoses`: `colours`, `lift`, `coil`, `turns`, `wire`; `pods`: `frame`, `proud`; `blocks`: `proud`, `mat`; the small dial's `bezel`, `bezel_mat`, `tube` | design | stays (C2b: one value per lamp function, knob and pod, and for the small dial, in the code) |
 | `door_upper`, `door_lower`, `stack`, `glovebox`, `doors`, `glovebox_t`, `glovebox_x`, `glovebox_w`, `stack_t`, `stack_mat`, `handle_mat` | design | stays |
 | the per-car comments | descriptions of each picture; one named a real car model | **A** removes the real car (a flat wedge sports car); **C2a** removes the pictures' painted texts and numbers (below) |
 
@@ -68,8 +70,9 @@ dials (`tools/shadow_interior.py`, its design).
   its own pull request, stacked on B (section "Part C1" below).
 - **C2**: the details: the material sample boxes, bolts, lamps, insets, blocks, knobs, pods, vents, hoses and the small
   dial without a needle: blob, colour-class and stripe detection (the analyses `tools/dash_analyse.py` already does).
-  Split in two pull requests: **C2a** the materials' sample boxes and the per-car comments (section "Part C2a" below),
-  **C2b** the details.
+  Split in three pull requests: **C2a** the materials' sample boxes and the per-car comments (section "Part C2a"
+  below), **C2b** the round details (bolts, knobs, lamps with their functions, the small dial, the pod; section "Part
+  C2b" below), **C2c** the rectangular and linear ones (insets and displays, blocks, vents with slats, hoses).
 
 Each stands alone and changes the generic cockpits only where its measurement differs; B, C1 and C2 come one at a time
 after A.
@@ -725,3 +728,171 @@ that is not a band refused; `with_samples`; no layout carries sample boxes or co
   Python: 542 tests, 3 failures, 3 errors, 34 skipped: the six
   tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
 - For the owner's review: car 03's light grey lower dash grain, car 06's standing start, car 01's leather tint (above).
+
+# Part C2b: the round details
+
+Added 2026-12-05. Issue #79, part C2, second of three: **C2b** (this section) the round details: bolts, knobs, lamps with
+their functions, the small dial without a needle, the pod; **C2c** the rectangular and linear ones (insets and displays,
+blocks, vents with slats, hoses). Branch `cleanroom/cockpit-round-details` from `main` (`ba3ba75`, C2a merged as #150),
+worktree `wt/cockpit-c2b`. Evidence, scripts and logs: `sc/work/agent_cockpit_measure/20261205/c2b/` (local only);
+frames for the owner: `sc/work/owner_review/20261205/cockpits_c2/c2b/` (local only).
+
+## The owner's rule: precision first
+
+Decided by the owner for C2b and C2c: detect with precision. Each detector is tuned against false positives: a detail
+that is not found is not built in 3D and stays painted in the picture (still visible, flat); there must never be a 3D
+detail where the picture has none. Reported per car: the hand details found, missed (now flat) and invented (zero).
+
+## What C2b covers
+
+`dash3d.DASH`: `bolts`, `lamps` (`c`, `r`, and which function each shows), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`),
+and the small dial without a needle in `dials` (`c`, `r`). The tables no longer carry any of them; `Art.layout`
+measures them on the picture (`dash3d.measure_details`) and `with_details` puts them into the layout. What the remaster
+builds for each (a bolt's head, a lamp's bezel and lens, a knob's length, the pod's frame and how proud it stands, the
+small dial's bezel and tube, the lamps' emission) stays its design, one value per kind in the code (`LAMP_EMISSION`,
+`KNOB_LENGTH`, `POD_FRAME`, `POD_PROUD`, `SMALL_DIAL`). What a lamp shows was the hand table's choice; it is now a rule
+on the measured lamps (below), which gives every lamp the hand tables had found the same function.
+
+As for C1 and C2a, the generation reads none of this (it builds only the Shadow's own interior); the all-car cockpits
+change.
+
+## Measurement (C2b)
+
+`tools/dash3d.py`, on the stretched picture, on the dash as `cockpit3d.Art` cuts it, the dials' faces left out:
+
+- **Round outlines** (`round_outlines`): the colour-opponent channels' scale-normalised Laplacian at radii 5 to about 45
+  stretched pixels gives blobs (`round_seeds`); each seeds circles of 0.8 to 4 times its radius. Along 48 rays from a
+  circle's centre the strongest colour step is found; the circle is an outline when that step lies at its radius (within
+  1.5 pixels or 12 % of the radius) and is at least 4 opponent levels per pixel on 70 % of the rays whose point on the
+  circle is on the dash. Circles are refined to those steps by least squares; one outline per place and size.
+- **Lamps** (`measure_lamps`, `lamp_functions`): outlines of at least 8 pixels whose inside is at least 20 %
+  lamp-coloured (the brightest channel at least 30 % and 14 levels above the darkest), whose rim lies on the dash (90 %),
+  not inside another lamp, and in a row with at least one like lamp (centres within 3 stretched rows, radii within 15 %).
+  A row of five or more is the gear lamps (neutral, then the gears, left to right); of the other lamps the rightmost is
+  the shift lamp and the others, left to right, the high beam lamp and the instruments' lamps.
+- **Small plain dial** (`measure_small_dials`): an outline of 12 pixels to the smallest gauge's radius whose inside is
+  plain (luminance spread below 3) and not lamp-coloured, inside the cluster's outline, between the gauges.
+- **Knobs** (`measure_knobs`): outlines of 5 to 9 pixels holding on 90 % of the rays, wholly on the dash, unsaturated,
+  the cap at least 100 opponent levels brighter than the ring around it.
+- **Pods** (`measure_pods`): dark floors beside the cluster (outside its outline and the dials' bezel zones): pixels
+  darker than half the dash's median there, or lamp-coloured (a display on the floor), opened and filled, at least 18
+  pixels across (as a disc of the same area) and clear of the picture's edges. Along 48 rays from the floor's centre the
+  rim is where the luminance first rises halfway from the floor's to the ray's brightest (a ray must rise by 40 levels);
+  an axis-aligned oval is fitted (twice, dropping the far points; the rays then start from its centre). It must hold on
+  60 % of the rays (within 2 pixels or 8 %; the rim's lit side fades), be at most 1.67 times wider than tall or taller
+  than wide, and hold a display (5 % of its floor lamp-coloured, the rim 40 levels lighter than the floor). The housing
+  is the floor plus its design frame.
+- **Bolts** (`measure_bolts`): inside the cluster's outline, clear of the dials (1.08 face radii), of the details above
+  (1.3 radii) and 8 pixels inside the dash: the colour Laplacian's peaks (sigma 1.5, centred on the response's
+  centroid, as a slot splits a head) whose 7 x 7 pixel head stands out of the ring 5 to 6.5 pixels around it by at least
+  3 times the ring's spread (plus 4 levels), whose ring is even (90th percentile distance from its median at most 60 % of
+  the head's contrast), and whose head is compact (at most 3 times longer than wide, wholly inside 11 x 11 pixels).
+
+About 5 s per picture.
+
+## Found, missed and invented, per car
+
+Measured on the owner's seven pictures (`scripts/eval_details.py`, `details_eval.json`, `overlays/details_NN.png`: hand
+details yellow, measured cyan) against the hand tables of `main`. Found: a hand detail with a measured one at its place.
+Missed: a hand detail the rules do not find (now flat, painted in the picture). Invented: a measured detail where the
+picture has none, checked on the overlays and close-ups.
+
+| car | lamps | small dial | knobs | pod | bolts | invented |
+|---|---|---|---|---|---|---|
+| 00 | 7 of 7 | 1 of 1 | | | 5 of 6 | 0 |
+| 01 | 9 of 9 | | | | 4 of 4 | 0 |
+| 02 | | | 0 of 2 | | 8 of 8 | 0 |
+| 03 | | | 4 of 4 | 1 of 1 | 6 of 6 | 0 |
+| 04 | | | | | 12 of 12 | 0 |
+| 05 | | | 0 of 3 | | 0 of 6 | 0 |
+| 06 | 0 of 3 | | | | 4 of 8 | 0 |
+| all | 16 of 19 | 1 of 1 | 4 of 9 | 1 of 1 | 39 of 50 | 0 |
+
+61 of the tables' 80 round details are found, 19 missed, none invented. One more bolt is found that the hand table did
+not have: on car 06, a screw at a corner of the lamps' panel (the picture has it: a slotted head; its twin at the other
+corner sits at the panel's edge and is not taken). Car 00 is the Shadow: the cockpits build its own interior, which
+reads none of these; its layout is used only where the Shadow's guard does not hold.
+
+The missed ones: car 06's three lamps (the picture's bottom edge cuts them in half), car 05's three knobs (dark, a
+highlight on one side: no bright cap) and its six bolts (dark crosses, no head), car 02's two knobs (not round in the
+picture), car 06's bolts at the edges of its dial housings and one of car 00's at the hood's rim (their heads touch an
+edge). Every lamp found has the function the hand table gave it.
+
+Differences of the found ones (measured minus hand; `scripts/diff_details.py`, `differences_details.json`): lamp
+centres within 2.1 pixels, radii 0.5 to 1.9 pixels larger (the outline is the lens's edge with its bezel's inner
+shadow); the small dial's centre within 0.4 pixels, its radius 0.3 larger; car 03's knobs about 2 pixels smaller (the
+bright cap; the hand radius took its shadow), centres within 3.2 pixels (one 4); bolts within 3.0 pixels; car 03's pod
+13.5 pixels further left and 3.6 rows higher, its housing 3.6 pixels narrower and 11.4 rows taller (the measured floor
+is the dark recess the picture shows; the hand oval was offset to the right and low, `look/pod_fit.png`).
+
+## Generated payload
+
+CPU v25 from `main`'s pinned sources (`ba3ba75`; the CPU v25 generation of C2a, whose recipe and every pinned source are
+`main`'s) and CPU v26 from this branch, on the owner's originals, pinned environment, BelowNormal, affinity 0xF0, no GPU
+(`scripts/generate_cockpit_c2b.py`, `scripts/compare_payload.py`, `comparison.json`): 184 s; receipts `a3d6a787...` and
+`a450de52...`. All 167 payload files (152 of them the front-end pack, 200,659,517 bytes) byte-identical, none added or
+missing; `generation.json` differs only by the recipe (id, version, SHA256) and the three source hashes (source lock and
+import records; every stage imports the same modules); `content.json` only by the recipe's id, SHA256 and version and the
+row of `generation.json`. Originals (51 files) unchanged.
+
+## Recipes
+
+Pinned sources changed: `cockpit3d.py`, `dash3d.py`, and `s1_generate.py` (its defaults). New revisions Real-ESRGAN v25
+and CPU v26, each its predecessor (v24 / CPU v25, #150's) with 5 lines changed (id, version and those 3 of the 43 pinned
+source hashes; `scripts/pin_cockpit_c2b_recipes.py`); v24 (`fe7dc0bc...`) and CPU v25 (`3172cba4...`) byte-unchanged and
+no longer selectable.
+
+## Tests (invented pictures only)
+
+`tools/test_cockpit_details.py` (in `tools/run_ci_tests.py`): a row of six lamps is the gear lamps, left to right, at
+their places and sizes; three lamps above the dials are the high beam, instruments and shift lamps; a lone coloured disc
+and a pair of small ones are no lamps; a plain face between the dials is the small dial, not one beside the hood nor a
+marked one; bright caps are knobs, not a square button nor a dark disc; a dark floor with a display beside the cluster is
+a pod with its size, not one without a display nor one cut by the picture's edge; slotted heads on the panel are bolts,
+not a highlight on a line, figures on lamps or a head beside the hood; nothing on a plain dash, nothing on clutter (vent
+slats, square switches, lettering, grain); `with_details`; no layout carries round details.
+`tools/test_cockpit_shape.py`: `Art.layout` measures the details too and the cockpit report records how many of each.
+`tools/test_s1_generate.py`, `tools/test_s1_upscaler.py`: the v25 / CPU v26 contract.
+
+## Evidence and frames
+
+- `scripts/eval_details.py`, `details_eval.json`, `scripts/diff_details.py`, `differences_details.json`,
+  `overlays/details_NN.png` (hand yellow, measured cyan), `look/` (the prototypes' overlays and the close-ups of every
+  candidate the rules turned down or kept: `z_*.png`, `pod_fit.png`).
+- All seven cars' round 2 cockpits on the CPU v25 content's `MAP1.scrm` (`allcars/old_r2_`: `main`'s tools;
+  `allcars/new_r2_`): the Shadow's interior unchanged (44,340 triangles, it reads none of this); cars 01, 03 and 04 the
+  same parts (the measured places and sizes); car 02 without its two knobs, car 05 without its three knobs and six bolts,
+  car 06 without its three lamps and four of its bolts and with the screw the table lacked.
+- Frames for the owner (`sc/work/owner_review/20261205/cockpits_c2/c2b/`): the engine built from `main`'s `src/`
+  (`build/main_ba3ba75` in this worktree, `third_party` junctioned to the main checkout's), the CPU v25 content,
+  `--cockpit` the all-car round 2 cockpit before / after, `--player-car N --camera interior`, 1280 x 960, vsync, 4
+  frames, one instance at a time (GPU at most 46 C, at least 10 GB free): per car a standing start (paused) and 12 s
+  into the race (`frames/`), `side_by_side_carNN.png` with the dash at full size, 2x close-ups of the regions that
+  changed and the overlay of the details on the picture (`overlays/`). Pixels that differ (more than 12 levels): car 01
+  0.09 %, car 02 0.24 %, car 03 1.06 % (the pod), car 04 0.05 %, car 05 0.10 %, car 06 0.16 % (`pixels_changed_percent.json`).
+
+## Steps (C2b)
+
+- [x] 1. Measurement (`round_outlines`, `measure_lamps`, `measure_small_dials`, `measure_knobs`, `measure_pods`,
+  `measure_bolts`, `measure_details`, `with_details`), wired into `cockpit3d.py` (`Art.layout`); the tables' round
+  details removed.
+- [x] 2. Found, missed and invented on every car; overlays and close-ups checked.
+- [x] 3. Tests with invented pictures.
+- [x] 4. Recipes Real-ESRGAN v25 / CPU v26, defaults, contract tests, documents.
+- [x] 5. CPU payload comparison.
+- [x] 6. Frames for the owner.
+- [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
+- [ ] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+
+## Results (C2b)
+
+- Base: `main` `ba3ba75` (#150). Recipes Real-ESRGAN v25 / CPU v26.
+- On the owner's seven pictures: 61 of the tables' 80 round details found, 19 missed (now flat), none invented, one
+  screw found that the table lacked; every lamp found shows what the table had it show; about 5 s per picture.
+- CPU payload: all 167 payload files byte-identical (above).
+- `tools/run_ci_tests.py` with `TSE_INSTALL_TEST_EXE` set to the build of `main`'s `src/` (`ba3ba75`): in the pinned
+  environment 559 tests, 0 failures, 0 errors, 34 skipped. With the system Python: 559 tests, 3 failures, 3 errors, 34
+  skipped: the six tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths`
+  passes.
+- For the owner's review: car 03's pod (moved and taller), and the details now flat (car 05's knobs and bolts, car 06's
+  lamps and four bolts, car 02's knobs).

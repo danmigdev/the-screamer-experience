@@ -336,7 +336,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '24'), (generation.CPU_RECIPE_PATH, '25')):
+        for path, version in ((generation.RECIPE_PATH, '25'), (generation.CPU_RECIPE_PATH, '26')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,17 +351,37 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The material-index revisions (v23 / CPU v24) differ from the current ones only by the source hashes of the
+        # The samples revisions (v24 / CPU v25) differ from the current ones only by the source hashes of the cockpit
+        # tools, in which the round details (lamps and their functions, a small plain dial, knobs, pods, bolts) are
+        # found on the user's picture by rules instead of written in per-car tables (tools/cockpit3d.py,
+        # tools/dash3d.py), and of tools/s1_generate.py (its defaults); every output is unchanged. Kept unchanged, no
+        # longer selectable.
+        details = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
+        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v24.json'),
+                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v25.json')):
+            with self.subTest(samples_revision=name):
+                old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
+                new = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(int(new['version']), int(old['version']) + 1)
+                self.assertEqual(set(old['tools']), set(new['tools']))
+                self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, details)
+                for recipe in (old, new):
+                    del recipe['id'], recipe['version']
+                    for tool in details:
+                        del recipe['tools'][tool]
+                self.assertEqual(old, new)
+                with self.assertRaises(ValueError): generation.load_recipe(generation.TOOLS/'recipes'/name)
+        # The material-index revisions (v23 / CPU v24) differ from the samples ones only by the source hashes of the
         # cockpit tools, in which the materials' colours and texture samples are measured on the user's picture instead
         # of sample boxes written in per-car tables, and whose per-car comments describe the pictures without their
         # painted texts (tools/cockpit3d.py, tools/dash3d.py), and of tools/s1_generate.py (its defaults); every output
         # is unchanged. Kept unchanged, no longer selectable.
         samples = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v23.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v24.json')):
+        for samples_name, name in (('s1_map1_realesrgan_v24.json', 's1_map1_realesrgan_v23.json'),
+                                   ('s1_map1_cpu_v25.json', 's1_map1_cpu_v24.json')):
             with self.subTest(material_index_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
-                new = json.loads(path.read_text(encoding='utf-8'))
+                new = json.loads((generation.TOOLS/'recipes'/samples_name).read_text(encoding='utf-8'))
                 self.assertEqual(int(new['version']), int(old['version']) + 1)
                 self.assertEqual(set(old['tools']), set(new['tools']))
                 self.assertEqual({tool for tool in new['tools'] if old['tools'][tool] != new['tools'][tool]}, samples)
