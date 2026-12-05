@@ -825,6 +825,14 @@ bright cap; the hand radius took its shadow), centres within 3.2 pixels (one 4);
 13.5 pixels further left and 3.6 rows higher, its housing 3.6 pixels narrower and 11.4 rows taller (the measured floor
 is the dark recess the picture shows; the hand oval was offset to the right and low, `look/pod_fit.png`).
 
+## What a missed detail looks like in round 2
+
+Checked on the frames: round 2 builds the dash's own surfaces in the sampled materials (C2a), not with the picture on
+them; only the dial faces, the lamps' lenses and the insets carry the picture. So a detail that is not found is not
+painted flat on the dash either: it is not seen at all (car 05's three knobs and car 06's three lamps are plain dash in
+the frames after; the bolts likewise). This is for the owner to weigh against the rule's premise; a flat picture patch
+where no rule finds a detail would need its own rule (where to put it) and is not part of this change.
+
 ## Generated payload
 
 CPU v25 from `main`'s pinned sources (`ba3ba75`; the CPU v25 generation of C2a, whose recipe and every pinned source are
@@ -894,5 +902,6 @@ slats, square switches, lettering, grain); `with_details`; no layout carries rou
   environment 559 tests, 0 failures, 0 errors, 34 skipped. With the system Python: 559 tests, 3 failures, 3 errors, 34
   skipped: the six tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths`
   passes.
-- For the owner's review: car 03's pod (moved and taller), and the details now flat (car 05's knobs and bolts, car 06's
-  lamps and four bolts, car 02's knobs).
+- For the owner's review: car 03's pod (moved and taller), and the missed details, which are not built and, since round
+  2's dash surfaces do not carry the picture, not seen either (car 05's knobs and bolts, car 06's lamps and four bolts,
+  car 02's knobs).
