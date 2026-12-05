@@ -94,28 +94,21 @@ ART_W, ART_H = 640, 400
 
 # Per car, the remaster's own design of the cabin: the driver's seat (the seat's centre across the
 # car) and eye (height and fore-aft position), model space, and the wipers (a tandem pair or one
-# central blade; the original has none). Still measured by hand on the original picture, until they
-# are measured on the user's picture like the gauges (issue #79): the binnacle (round 1's relief
-# only: a rounded rectangle x0, y0, x1, y1, corner radius) and the rows above which the picture is
+# central blade; the original has none). Still measured by hand on the original picture, until it
+# is measured on the user's picture like the gauges (issue #79): the rows above which the picture is
 # not dash (canopy struts and bodywork painted in the picture, as a polyline of (x, row)). The
 # gauges (each dial's pivot, face radius, the angles of its zero and full-scale marks and its full
-# scale) are measured on the user's own picture during the generation (Art.gauges,
-# dash3d.measure_gauges); no gauge value is written here.
+# scale, during the generation) and round 1's binnacle (the instrument hood as a rounded rectangle,
+# when round 1 is built) are measured on the user's own picture (Art.gauges, Art.binnacle;
+# dash3d.measure_gauges, dash3d.measure_hood); no gauge or binnacle value is written here.
 CARS = {
-    0: dict(seat_x=0.55, eye=(1.10, 0.38), wipers=2,
-            binnacle=(145, 226, 500, 420, 60)),
-    1: dict(seat_x=0.50, eye=(1.26, 0.80), wipers=1,
-            binnacle=(145, 222, 505, 420, 80)),
-    2: dict(seat_x=0.52, eye=(1.13, 0.30), wipers=1,
-            binnacle=(128, 246, 458, 362, 24)),
-    3: dict(seat_x=0.52, eye=(1.35, 0.42), wipers=2,
-            binnacle=(80, 240, 518, 420, 90)),
-    4: dict(seat_x=0.45, eye=(1.32, 0.40), wipers=1,
-            binnacle=(140, 268, 505, 385, 34)),
-    5: dict(seat_x=0.55, eye=(1.15, 0.80), wipers=2,
-            binnacle=(165, 278, 462, 420, 40)),
+    0: dict(seat_x=0.55, eye=(1.10, 0.38), wipers=2),
+    1: dict(seat_x=0.50, eye=(1.26, 0.80), wipers=1),
+    2: dict(seat_x=0.52, eye=(1.13, 0.30), wipers=1),
+    3: dict(seat_x=0.52, eye=(1.35, 0.42), wipers=2),
+    4: dict(seat_x=0.45, eye=(1.32, 0.40), wipers=1),
+    5: dict(seat_x=0.55, eye=(1.15, 0.80), wipers=2),
     6: dict(seat_x=0.00, eye=(1.38, 0.72), wipers=1,
-            binnacle=(140, 262, 470, 420, 44),
             dash_top=[(0, 262), (120, 258), (175, 252), (200, 240), (215, 236), (430, 236), (445, 240), (470, 250),
                       (520, 256), (640, 262)]),
 }
@@ -610,9 +603,11 @@ class Art:
         idx, mask = read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
         self.rgb = pal[idx].astype(np.uint8)
         self.mask = mask.copy()
+        self.opaque = mask.copy()
         # The gauges, measured on the whole picture: (name, X, Y, face radius, zero and full-scale
         # angles, full scale), dash3d.gauge_rows.
-        self.gauges = dash3d.gauge_rows(dash3d.measure_gauges(self.rgb, mask))
+        self.measured_gauges = dash3d.measure_gauges(self.rgb, mask)
+        self.gauges = dash3d.gauge_rows(self.measured_gauges)
         # Not dash: rows above the given polyline (canopy struts, bodywork seen through the canopy).
         if "dash_top" in spec:
             xs, ys = zip(*spec["dash_top"])
@@ -634,6 +629,12 @@ class Art:
                 self.cut[y, x] = True
                 y += 1
         self.top = np.array([np.nonzero(self.mask[:, x])[0][0] if self.mask[:, x].any() else ART_H for x in range(ART_W)])
+
+    def binnacle(self):
+        """Round 1's binnacle (a rounded rectangle x0, y0, x1, y1, corner radius): the instrument hood
+        measured on the whole picture around the gauges (dash3d.measure_hood, dash3d.fit_binnacle)."""
+        outline = dash3d.measure_hood(self.rgb, self.opaque, self.measured_gauges)
+        return dash3d.fit_binnacle(outline, self.measured_gauges, ART_H)
 
     def colour_region(self, test):
         hsv = np.array(Image.fromarray(self.rgb).convert("HSV")).astype(float)
@@ -757,13 +758,8 @@ class Cockpit:
         top = np.interp(np.clip(X, 0, ART_W - 1), np.arange(ART_W), self.art.top.astype(float))
         below = np.clip((Y - top) / 150.0, 0.0, 1.6)
         z = 0.70 - 0.11 * below  # facia leaning towards the knees
-        x0, y0, x1, y1, r = sp["binnacle"]
-        # Rounded-rectangle signed distance (pixels, y scaled to x units).
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        hx, hy = (x1 - x0) / 2 - r, (y1 - y0) / 2 * 1.2 - r
-        qx = np.abs(X - cx) - hx
-        qy = np.abs(Y - cy) * 1.2 - hy
-        sd = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
+        # The binnacle (measured: Art.binnacle): rounded-rectangle signed distance (pixels, y scaled to x units).
+        sd = dash3d.rounded_rect_distance(X, Y, sp["binnacle"])
         inside = np.clip(-sd / 14.0, 0.0, 1.0)
         rim = np.exp(-(sd / 9.0) ** 2)
         z = z + 0.04 * inside - 0.018 * rim
@@ -1681,8 +1677,13 @@ def main():
             print("%s: no windscreen glass in this export, no cockpit" % car.name)
             continue
         art = Art(extract, model, pal, CARS[model])
-        ck = Cockpit(car, art, dict(CARS[model], gauges=art.gauges), atlas)
+        spec = dict(CARS[model], gauges=art.gauges)
+        if round1:
+            spec["binnacle"] = art.binnacle()
+        ck = Cockpit(car, art, spec, atlas)
         ck.build(dial_hd, round1)
+        if round1:
+            ck.info["binnacle"] = [round(float(v), 2) for v in spec["binnacle"]]
         cockpits.append(ck)
         print("%s: %d triangles (%s), eye %s, pitch %.1f deg, wipers %s" % (
             car.name, ck.info["tris_total"], ", ".join("%s %d" % kv for kv in ck.info["tris"].items()), ck.info["eye"],

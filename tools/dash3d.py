@@ -32,10 +32,11 @@ instrument light (position, direction, colour, range) for the engine's local lig
 
 Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are wide). The gauges
 (the dials with needles: centre, face radius, scale) are measured on the user's own picture during
-the generation (measure_gauges). The other picture positions of the per-car tables below (outlines,
-boxes, details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to
-be measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
-the dials' bezels and tubes are the remaster's design.
+the generation (measure_gauges), and so is the hood around them (measure_hood; round 1's binnacle).
+The other picture positions of the per-car tables below (outlines, boxes, details) were measured by
+hand with tools/dash_analyse.py (grids, colour classes) and are to be measured on the user's picture
+in the same way (issue #79); depths, materials, colours, tints and the dials' bezels and tubes are
+the remaster's design.
 """
 
 import math
@@ -714,6 +715,166 @@ def with_gauges(spec, rows):
             d = dict(d, c=(r[1], r[2]), r=r[3])
         dials.append(d)
     return dict(spec, dials=dials)
+
+
+# ---- the instrument hood, measured on the picture --------------------------------------------------
+#
+# The hood that frames the dials (a pod, a cowl, a brow, a panel's frame) is found on the user's own
+# picture by rules, as the gauges are (on the stretched picture, results in picture pixels):
+#
+# - Its outline is the strongest smooth arch over the gauges. Rays leave a point centred below the
+#   gauges (level with the lowest dial's bottom), from 100 degrees left of 12 o'clock to 100 degrees
+#   right of it; along each ray the colour edges count (the change of the luminance or of either
+#   colour-opponent channel), outside the dials' bezels (HOOD_BEZEL face radii) and below the dash's
+#   silhouette (the picture's own top edge, where the picture ends, is not the hood). The outline
+#   takes one point per ray, crossing as much edge as possible, and turns no more than about 45
+#   degrees away from the circle around the rays' origin between two rays: it stays on one smooth
+#   contour and bridges the gaps where a dark part (a vent, a panel) touches the hood.
+# - Round 1's binnacle is the rounded rectangle closest to that outline above the gauges' centres
+#   (least absolute distances, rows stretched as on the screen); lower down the hood meets vents and
+#   panels. It runs below the picture (HOOD_BELOW rows, the remaster's design: every hood continues
+#   below the picture's bottom edge).
+
+HOOD_BEZEL = 1.3                  # face radii around a dial: its bezel and the bezel's shadow
+HOOD_SKIP = 4                     # stretched rows below the dash's silhouette
+HOOD_RAYS = (-100.0, 100.0, 0.5)  # degrees clockwise from 12 o'clock: first ray, last ray, step
+HOOD_BELOW = 20                   # picture rows the binnacle runs below the picture (design)
+
+
+def opponent(rgb):
+    """The luminance and the two colour-opponent channels (red-green, yellow-blue) of an RGB picture,
+    on one scale (an orthonormal change of the RGB axes)."""
+    a = np.asarray(rgb, float)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return np.stack([(r + g + b) / math.sqrt(3.0), (r - g) / math.sqrt(2.0), (r + g - 2.0 * b) / math.sqrt(6.0)], -1)
+
+
+def measure_hood(rgb, mask, gauges):
+    """The hood's outline over the gauges (measure_gauges' result) by the rules above: picture points
+    (X, Y), one per ray from the left over the top to the right (a ray whose point lies beyond the
+    picture's sides or bottom gives none). Raises ValueError without gauges or when no outline fits
+    under the picture's transparent part."""
+    if not gauges:
+        raise ValueError("no gauges to find the hood around")
+    C = stretched(opponent(np.asarray(rgb)[..., :3]))
+    C = np.stack([ndimage.gaussian_filter(C[..., k], 1.2) for k in range(3)], -1)
+    valid = stretched(np.asarray(mask, float), 0) > 0.5
+    H, W = valid.shape
+    first = np.where(valid.any(0), np.argmax(valid, 0), H)
+    usable = valid & (np.arange(H)[:, None] >= first[None, :] + HOOD_SKIP)
+    dials = [(g["centre"][0] - 0.5, g["centre"][1] * ASPECT_Y - 0.5, float(g["radius"])) for g in gauges]
+    ys, xs = np.mgrid[0:H, 0:W]
+    for gx, gy, gr in dials:
+        usable &= np.hypot(xs - gx, ys - gy) > HOOD_BEZEL * gr
+    cx = float(np.mean([d[0] for d in dials]))
+    cy = max(d[1] + d[2] for d in dials)
+    angles = np.arange(HOOD_RAYS[0], HOOD_RAYS[1] + HOOD_RAYS[2] / 2.0, HOOD_RAYS[2])
+    radii = np.arange(0.0, math.hypot(W, H))
+    R, T = np.meshgrid(radii, np.radians(angles), indexing="ij")
+    py, px = cy - R * np.cos(T), cx + R * np.sin(T)
+    frame = (px >= 0.0) & (px <= W - 1.0) & (py >= 0.0) & (py <= H - 1.0)
+    sky = frame & (ndimage.map_coordinates(valid.astype(float), [py, px], order=0, mode="constant", cval=0.0) < 0.5)
+    on = ndimage.map_coordinates(usable.astype(float), [py, px], order=0, mode="constant", cval=0.0) > 0.5
+    E = np.abs(np.gradient(polar(C, cx, cy, radii, angles), axis=0)).max(-1)
+    E = np.where(on, E, 0.0)
+    if on.any():
+        E = np.minimum(E / max(float(np.percentile(E[on], 99)), 1e-6), 1.0)  # one very strong mark counts as an edge
+    # Allowed: from outside every bezel along the ray up to the picture's transparent part (the hood may
+    # run on beyond the picture's sides and bottom, where it gives no point).
+    allowed = np.cumprod(~sky, axis=0).astype(bool)
+    for j, a in enumerate(np.radians(angles)):
+        ux, uy = math.sin(a), -math.cos(a)
+        lo = 0.0
+        for gx, gy, gr in dials:
+            fx, fy = cx - gx, cy - gy
+            b = fx * ux + fy * uy
+            disc = b * b - (fx * fx + fy * fy - (HOOD_BEZEL * gr) ** 2)
+            if disc > 0.0:
+                lo = max(lo, -b + math.sqrt(disc))
+        allowed[:int(math.ceil(lo)), j] = False
+    score = np.where(allowed, E, -np.inf)
+    n = len(radii)
+    idx = np.arange(n)
+    reach = np.maximum(1, np.ceil(radii * math.radians(HOOD_RAYS[2]))).astype(int)  # 45 degrees at most
+    total = score[:, 0].copy()
+    back = np.zeros((len(angles), n), int)
+    for j in range(1, len(angles)):
+        best = np.full(n, -np.inf)
+        arg = idx.copy()
+        for d in range(-int(reach.max()), int(reach.max()) + 1):
+            src = idx - d
+            ok = (src >= 0) & (src < n) & (abs(d) <= reach)
+            cand = np.full(n, -np.inf)
+            cand[ok] = total[src[ok]]
+            better = cand > best
+            best[better] = cand[better]
+            arg[better] = src[better]
+        total = best + score[:, j]
+        back[j] = arg
+    if not np.isfinite(total.max()):
+        raise ValueError("no hood outline fits around the gauges in the picture")
+    rho = np.zeros(len(angles), int)
+    rho[-1] = int(np.argmax(total))
+    for j in range(len(angles) - 1, 0, -1):
+        rho[j - 1] = back[j][rho[j]]
+    points = [(cx + r * math.sin(t), cy - r * math.cos(t)) for r, t in zip(rho, np.radians(angles))]
+    return [to_picture(x, y) for x, y in points if 0.0 <= x <= W - 1.0 and 0.0 <= y <= H - 1.0]
+
+
+def rounded_rect_distance(X, Y, rect):
+    """Signed distance (picture columns; rows stretched by ASPECT_Y) of picture points to a rounded
+    rectangle (x0, y0, x1, y1, corner radius), negative inside: the binnacle as round 1's relief
+    reads it (tools/cockpit3d.py, Cockpit.depth)."""
+    x0, y0, x1, y1, r = rect
+    X, Y = np.asarray(X, float), np.asarray(Y, float)
+    hx, hy = (x1 - x0) / 2.0 - r, (y1 - y0) / 2.0 * ASPECT_Y - r
+    qx = np.abs(X - (x0 + x1) / 2.0) - hx
+    qy = np.abs(Y - (y0 + y1) / 2.0) * ASPECT_Y - hy
+    return np.hypot(np.maximum(qx, 0.0), np.maximum(qy, 0.0)) + np.minimum(np.maximum(qx, qy), 0.0) - r
+
+
+def fit_binnacle(outline, gauges, height):
+    """Round 1's binnacle: the rounded rectangle (x0, y0, x1, y1, corner radius) closest to the hood's
+    outline (measure_hood) above the gauges' centres, its bottom HOOD_BELOW rows below a picture
+    `height` rows tall (its corner radius at most half its width and height). Least absolute
+    distances, by a pattern search from the outline's extent."""
+    level = float(np.mean([g["centre"][1] for g in gauges]))
+    P = np.array([p for p in outline if p[1] <= level], float)
+    if len(P) < 8:
+        raise ValueError("the hood's outline does not rise over the gauges")
+    X, Y = P[:, 0], P[:, 1]
+    y1 = float(height + HOOD_BELOW)
+
+    def clamp(p):
+        x0, y0, x1, r = p
+        return x0, y0, x1, y1, min(max(r, 0.0), (x1 - x0) / 2.0, (y1 - y0) * ASPECT_Y / 2.0)
+
+    def cost(p):
+        return float(np.abs(rounded_rect_distance(X, Y, clamp(p))).mean())
+
+    # Pattern search: each side, the corner, and the joint moves an arch needs (wider and rounder at once).
+    moves = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (-1, 0, 1, 0), (1, 0, 1, 0), (-1, 0, 1, 1),
+             (0, 1, 0, 1)]
+    half = (X.max() - X.min()) / 2.0
+    best = None
+    for share in (0.1, 0.4, 0.7, 1.0):
+        p = [float(X.min()), float(Y.min()), float(X.max()), share * half]
+        c = cost(p)
+        for step in (8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125):
+            moved = True
+            while moved:
+                moved = False
+                for move in moves:
+                    for sign in (-1.0, 1.0):
+                        q = [a + sign * step * m for a, m in zip(p, move)]
+                        if q[2] - q[0] < 8.0 or q[3] < 0.0:
+                            continue
+                        cq = cost(q)
+                        if cq < c - 1e-9:
+                            p, c, moved = q, cq, True
+        if best is None or c < best[0] - 1e-9:
+            best = (c, clamp(p))
+    return tuple(float(v) for v in best[1])
 
 
 # ---- textures ---------------------------------------------------------------------------------

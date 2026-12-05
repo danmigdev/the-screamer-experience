@@ -17,6 +17,7 @@ MODULES = [
     'test_s1_front_flow', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
     'test_s1_replay', 'test_s1_attack', 'test_props_rules', 'test_plants_rules',
     'test_cockpit_gauges', 'test_materials_rules',
+    'test_cockpit_hood',
     'content.test_content',  # the contributed-content tools (tools/content/): glTF, the CC0 samples, packs
 ]
 
