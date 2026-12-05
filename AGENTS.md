@@ -57,7 +57,8 @@ looks and runs, never what it is. Screamer 2, Screamer Rally, the "World" mode a
 build.bat release                                   engine -> build\release\bin\tse.exe
 tools\test_classic_driving.bat                      native tests: also test_frontend_pack, test_s1_intro,
                                                     test_s1_attract, test_s1_menu, test_s1_sound,
-                                                    test_s1_replay, test_s1_attack
+                                                    test_s1_replay, test_s1_attack, test_tyre_support,
+                                                    test_engine_units
 set TSE_INSTALL_TEST_EXE=%CD%\build\release\bin\tse.exe
 python tools\run_ci_tests.py                        the Python suite (Python 3.12, numpy, pillow, scipy)
 ```

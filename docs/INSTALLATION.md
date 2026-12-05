@@ -114,7 +114,7 @@ The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transac
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
 
-Remaining integration gates are managed dependency provisioning, the native graphical setup/progress flow, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See [distribution policy](DISTRIBUTION_POLICY.md) and [current-version operation](CURRENT_VERSION.md).
+Remaining integration gates are managed dependency provisioning, the native graphical setup/progress flow, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
 
 ## Tests
 

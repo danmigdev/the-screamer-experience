@@ -83,7 +83,7 @@ jobs:
       - name: Native tests
         shell: cmd
         run: |
-          for %%t in (test_classic_driving test_frontend_pack test_s1_intro test_s1_attract test_s1_menu test_s1_sound test_s1_replay test_s1_attack) do (
+          for %%t in (test_classic_driving test_frontend_pack test_s1_intro test_s1_attract test_s1_menu test_s1_sound test_s1_replay test_s1_attack test_tyre_support test_engine_units) do (
             echo ==== %%t
             call tools\%%t.bat || exit /b 1
           )

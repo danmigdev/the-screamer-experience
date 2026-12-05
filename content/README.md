@@ -1,6 +1,6 @@
 # Contributed content
 
-Packs of new cars and tracks for OpenScreamer RTX: original work under their own licences,
+Packs of new cars and tracks for The Screamer Experience: original work under their own licences,
 kept apart from the game data (which never goes in this folder). How to make one:
 [docs/CONTRIBUTING_CONTENT.md](../docs/CONTRIBUTING_CONTENT.md).
 
