@@ -46,8 +46,11 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 | `cluster`: `depth`, `rho`, `panel_depth`, `flare`, `back`, `closure_wall`, `recess`, `recess_margin`, `samples`, materials | design | stays |
 | `dials` of the gauges (`speed`, `rpm`, `aux`): `c`, `r` | measured (the same measurement as `CARS` gauges) | **A** |
 | `dials` of the gauges: `bezel` (the 3D ring's width), `bezel_mat`, `tube`, `proud`, `in_panel`, `segments`, `res`, `lift`, `tube_mat` | design (how the remaster models the dial) | stays, documented |
-| `dials`: the small dial without a needle (`c`, `r`) | measured | **C2** |
-| `bolts`, `lamps` (`c`, `r`), `insets` (`box`), `blocks` (`box`), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`), `vents` (`c`, `w`, `h`, `slats`, `orient`), `hoses` (`pts`, `r`) | measured (picture positions and sizes of the details) | **C2** |
+| `dials`: the small dial without a needle (`c`, `r`) | measured | **C2b** |
+| `bolts`, `lamps` (`c`, `r`), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`) | measured (picture positions and sizes of the round details) | **C2b** |
+| `insets` (`box`), `vents` (`c`, `w`, `h`, `slats`, `orient`) | measured (picture positions and sizes of the rectangular details) | **C2c** (done: `dash3d.measure_boxes`; below) |
+| `blocks` (`box`), `hoses` (`pts`, `r`) | measured (picture positions of raised panels and of hoses) | **C2c** (no rule finds them: no longer built, they stay painted; below) |
+| `insets`: `func` (a display lit always or a window whose markings glow), `vents`: `mirror` | the remaster's choice, made by a rule on the measured details (below) | **C2c** |
 | `lamps`, `insets`: `func`, `emission`, `name`, `frame`, `radius`, `proud`, `glow`, `glow_tex`, `glow_cut`, `mat`; `vents`: `frame`, `proud`, `mirror`, `kind`; `knobs`: `length`; `hoses`: `colours`, `lift`, `coil`, `turns`, `wire`; `pods`: `frame`, `proud`; `blocks`: `proud`, `mat` | design | stays |
 | `door_upper`, `door_lower`, `stack`, `glovebox`, `doors`, `glovebox_t`, `glovebox_x`, `glovebox_w`, `stack_t`, `stack_mat`, `handle_mat` | design | stays |
 | the per-car comments | descriptions of each picture; one named a real car model | **A** removes the real car (a flat wedge sports car); **C2a** removes the pictures' painted texts and numbers (below) |
@@ -68,8 +71,9 @@ dials (`tools/shadow_interior.py`, its design).
   its own pull request, stacked on B (section "Part C1" below).
 - **C2**: the details: the material sample boxes, bolts, lamps, insets, blocks, knobs, pods, vents, hoses and the small
   dial without a needle: blob, colour-class and stripe detection (the analyses `tools/dash_analyse.py` already does).
-  Split in two pull requests: **C2a** the materials' sample boxes and the per-car comments (section "Part C2a" below),
-  **C2b** the details.
+  Split in three pull requests: **C2a** the materials' sample boxes and the per-car comments (section "Part C2a"
+  below), **C2b** the round details (bolts, knobs, lamps with their functions, the small dial, the pod), **C2c** the
+  rectangular and linear ones (insets and displays, blocks, vents with slats, hoses; section "Part C2c" below).
 
 Each stands alone and changes the generic cockpits only where its measurement differs; B, C1 and C2 come one at a time
 after A.
@@ -725,3 +729,165 @@ that is not a band refused; `with_samples`; no layout carries sample boxes or co
   Python: 542 tests, 3 failures, 3 errors, 34 skipped: the six
   tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
 - For the owner's review: car 03's light grey lower dash grain, car 06's standing start, car 01's leather tint (above).
+
+# Part C2c: the rectangular and linear details
+
+Added 2026-12-05. Issue #79, part C2, third of three: **C2c** (this section) the rectangular and linear details:
+insets (displays and windows), blocks, vents with slats, hoses. **C2b** (the round details) is its own pull request,
+also from `main`; both take the next recipe numbers after `main`'s (Real-ESRGAN v25 / CPU v26), so the one merged second
+is rebased and renumbered (`CONTRIBUTING.md` section 3). Branch `cleanroom/cockpit-box-details` from `main` (`ba3ba75`),
+worktree `wt/cockpit-c2c`. Evidence, scripts and logs: `sc/work/agent_cockpit_measure/20261205/c2c/` (local only);
+frames for the owner: `sc/work/owner_review/20261205/cockpits_c2/c2c/` (local only).
+
+## The owner's rule: precision first
+
+As for C2b: detect with precision. A detail that is not found is not built in 3D and stays painted in the picture
+(still visible, flat); there must never be a 3D detail where the picture has none. Reported per car: the hand details
+found, missed (now flat) and invented (zero).
+
+## What C2c covers
+
+`dash3d.DASH`: `insets` (`box`; which kind: a display lit always or a window whose markings glow at night), `vents`
+(`c`, `w`, `h`, `slats`, `orient`; mirrored to the passenger's side or not), `blocks` (`box`), `hoses` (`pts`, `r`). The
+tables no longer carry any of them; `Art.layout` measures the insets and vents on the picture (`dash3d.measure_boxes`)
+and `with_boxes` puts them into the layout. No rule finds the blocks (raised consoles and panels) and the hoses with the
+precision asked: they are no longer built and stay painted on the dash. What the remaster builds for each detail
+found stays its design, one value per kind in the code (`WINDOW_INSET`: frame and corner radius, `DISPLAY_EMISSION`,
+`WINDOW_GLOW_CUT`, `VENT_FRAME`, `VENT_PROUD`); a vent in the picture's left half is mirrored to the passenger's side
+(the tables did the same).
+
+As for C1 to C2b, the generation reads none of this (it builds only the Shadow's own interior); the all-car cockpits
+change.
+
+## Measurement (C2c)
+
+`tools/dash3d.py`, on the dash as `cockpit3d.Art` cuts it, the dials' faces (1.05 face radii) left out:
+
+- **Displays** (`measure_windows`, `rectangles`): the lamp-coloured pixels (the brightest channel at least 30 % and 14
+  levels above the darkest; not the tan leather, by `cockpit3d`'s rule for it), closed over 5 x 5 pixels and filled; a
+  region of at least 12 columns by 8 rows that fills its box to 85 %, each corner of the box (a fifth of its width and
+  height) to 40 % (a rectangle, not a round lamp), with at most 10 % of the 3 pixels around the box of the same kind.
+  Built as a display lit always.
+- **Light windows**: inside the cluster's outline, the pixels at least 60 levels of luminance above the panel's (its
+  median inside the outline), not lamp-coloured, closed over 3 x 3 pixels and filled; the same rectangle rules. Built
+  as a window whose markings glow at night.
+- **Vents** (`measure_vents`): outside the cluster's outline, wholly on the dash, blocks of 36 pixels across the slats
+  by 16 along (stretched pixels, every 4) whose luminance gradients run across the slats (75 % of their energy) and
+  whose mean profile across them is periodic (autocorrelation at least 0.35 at a period of 4 to 18 pixels, below -0.2
+  before it, an amplitude of at least 6 levels). The union of such blocks (at least 20, 80 % of them agreeing on the
+  period within a pixel) holds a vent where the profile repeats one period on (correlation 0.6; across a break of one
+  period, as a vent's middle tab) and the lines along the slats follow the vent's profile (correlation 0.6 on at least
+  16 pixels, 0.45 between, as across a bar over the slats). The slats are the profile's light lines on a lattice of
+  one period (one slat at a time may be hidden by a tab; lines off the lattice left out), at least 3; the vent spans
+  them half a period beyond the first and the last, its design frame around them.
+
+About 1 s per picture.
+
+## Found, missed and invented, per car
+
+Measured on the owner's seven pictures (`scripts/eval_boxes.py`, `boxes_eval.json`, `overlays/boxes_NN.png`: hand
+details yellow, measured cyan (insets) and magenta (vents)) against the hand tables of `main`. Found: a hand detail
+whose box the measured one covers by half at least. Missed: not found (now flat, painted in the picture). Invented: a
+measured detail where the picture has none, checked on the overlays.
+
+| car | insets (displays, windows) | vents | blocks | hoses | invented |
+|---|---|---|---|---|---|
+| 00 | 0 of 1 | 0 of 2 | | | 0 |
+| 01 | 0 of 2 | 3 of 5 | | | 0 |
+| 02 | 1 of 7 | 0 of 1 | 0 of 1 | 0 of 1 | 0 |
+| 03 | 0 of 2 | 0 of 1 | | | 0 |
+| 04 | 1 of 1 | 0 of 1 | | | 0 |
+| 05 | 2 of 3 | 2 of 2 | 0 of 2 | | 0 |
+| 06 | 1 of 3 | | 0 of 1 | 0 of 5 | 0 |
+| all | 5 of 19 | 5 of 12 | 0 of 4 | 0 of 6 | 0 |
+
+10 of the tables' 41 rectangular and linear details are found, 31 missed, none invented. Car 00 is the Shadow, whose
+own interior reads none of this.
+
+The missed ones: the oval and round vents (cars 00, 01, 02: eyeball vents and round vents with no slats in the
+picture), the vents with too few slats on the dash (car 03's slot at the picture's bottom edge, car 04's vent cut by
+its right edge); the dark windows with symbols or thin digits (car 00's lamp strip, the lamp columns of cars 02 and 03,
+car 02's four displays and radio, car 03's display glowing in its pod, car 01's two side strips, car 05's switch panel,
+car 06's corner panels); every block and hose (no rule).
+
+Differences of the found ones (measured minus hand, picture pixels; `boxes_eval.json`): car 04's window and car 05's bar
+within 2 pixels on every edge; car 06's display within 2; car 05's display starts 16 pixels further right (it is the
+lit green panel; the hand box took in the dark symbol beside it); car 02's orange switch within 3, and now a display lit
+always (the table let it glow at night); car 01's vents within 5 pixels (4, 4 and 5 slats against 5 each; the right one
+reaches 9.5 rows lower, over its frame's lit lower edge); car 05's vents within 4 pixels, 10 slats each as the table.
+
+## What a missed detail looks like in round 2
+
+Checked on the frames: round 2 builds the dash's own surfaces in the sampled materials (C2a), not with the picture on
+them; only the dial faces, the lamps' lenses and the insets carry the picture. So a detail that is not found is not
+painted flat on the dash either: it is not seen at all (car 02's displays and radio, car 06's hoses, car 02's
+console tower are plain dash in the frames after; the same holds for C2b's missed knobs, lamps and bolts). This is for
+the owner to weigh against the rule's premise; a flat picture patch where no rule finds a detail would need its own
+rule (where to put it) and is not part of this change.
+
+## Generated payload
+
+CPU v25 from `main`'s pinned sources (`ba3ba75`; the CPU v25 generation of C2a, whose recipe and every pinned source are
+`main`'s) and CPU v26 from this branch, on the owner's originals, pinned environment, BelowNormal, affinity 0xF0, no GPU
+(`scripts/generate_cockpit_c2c.py`, `scripts/compare_payload.py`, `comparison.json`): 196 s; receipts `a3d6a787...` and
+`c0c560be...`. All 167 payload files (152 of them the front-end pack, 200,659,517 bytes) byte-identical, none added or
+missing; `generation.json` differs only by the recipe (id, version, SHA256) and the three source hashes (source lock and
+import records; every stage imports the same modules); `content.json` only by the recipe's id, SHA256 and version and the
+row of `generation.json`. Originals (51 files) unchanged.
+
+## Recipes
+
+Pinned sources changed: `cockpit3d.py`, `dash3d.py`, and `s1_generate.py` (its defaults). New revisions Real-ESRGAN v25
+and CPU v26, each its predecessor (v24 / CPU v25, #150's) with 5 lines changed (id, version and those 3 of the 43 pinned
+source hashes; `scripts/pin_cockpit_c2c_recipes.py`); v24 (`fe7dc0bc...`) and CPU v25 (`3172cba4...`) byte-unchanged and
+no longer selectable. C2b (#152) takes the same numbers from `main`: the one merged second is renumbered.
+
+## Tests (invented pictures only)
+
+`tools/test_cockpit_boxes.py` (in `tools/run_ci_tests.py`): a red rectangle beside the hood is a display (its box, lit
+always); no display for a round lamp, a ragged region or tan leather; a light rectangle between the dials is a window
+whose markings glow, not one beside the hood nor a light disc; a vent with horizontal slats (its slat count, place, and
+mirrored, in the picture's left half) and one with vertical slats; no vent inside the cluster, on a checkerboard or for
+a single bar; nothing on a plain dash, nothing on clutter (grain, lettering, round knobs); `with_boxes`; no layout
+carries insets, vents, blocks or hoses. `tools/test_cockpit_shape.py`: `Art.layout` measures them too and the cockpit
+report records how many of each. `tools/test_s1_generate.py`, `tools/test_s1_upscaler.py`: the v25 / CPU v26 contract.
+
+## Evidence and frames
+
+- `scripts/eval_boxes.py`, `boxes_eval.json`, `overlays/boxes_NN.png`, `look/` (the prototypes' overlays).
+- All seven cars' round 2 cockpits on the CPU v25 content's `MAP1.scrm` (`allcars/old_r2_`: `main`'s tools;
+  `allcars/new_r2_`): the Shadow's interior unchanged (44,340 triangles, it reads none of this); cars 01 to 06 with the
+  measured insets and vents only (the blocks, hoses and missed insets and vents gone).
+- Frames for the owner (`sc/work/owner_review/20261205/cockpits_c2/c2c/`): the engine built from `main`'s `src/` (the
+  C2b worktree's `build/main_ba3ba75`), the CPU v25 content, `--cockpit` the all-car round 2 cockpit before / after,
+  `--player-car N --camera interior`, 1280 x 960, vsync, 4 frames, one instance at a time (GPU at most 46 C, at least 10
+  GB free): per car a standing start (paused) and 12 s into the race (`frames/`), `side_by_side_carNN.png` with the dash
+  at full size, 2x close-ups of the regions that changed and the overlay of the details on the picture (`overlays/`).
+  Pixels that differ (more than 12 levels): car 01 2.1 %, car 02 3.4 %, car 03 1.0 %, car 04 0.3 %, car 05 1.9 %, car 06
+  5.3 % (`pixels_changed_percent.json`).
+
+## Steps (C2c)
+
+- [x] 1. Measurement (`measure_windows`, `rectangles`, `measure_vents`, `measure_boxes`, `with_boxes`), wired into
+  `cockpit3d.py` (`Art.layout`); the tables' insets, vents, blocks and hoses removed.
+- [x] 2. Found, missed and invented on every car; overlays checked.
+- [x] 3. Tests with invented pictures.
+- [x] 4. Recipes Real-ESRGAN v25 / CPU v26, defaults, contract tests, documents.
+- [x] 5. CPU payload comparison.
+- [x] 6. Frames for the owner.
+- [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
+- [ ] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+
+## Results (C2c)
+
+- Base: `main` `ba3ba75` (#150). Recipes Real-ESRGAN v25 / CPU v26 (the same numbers as C2b's #152: the one merged
+  second is renumbered).
+- On the owner's seven pictures: 10 of the tables' 41 rectangular and linear details found, 31 missed, none invented;
+  about 1 s per picture. The missed ones, blocks and hoses included, are not seen in round 2 (above).
+- CPU payload: all 167 payload files byte-identical (above).
+- `tools/run_ci_tests.py` with `TSE_INSTALL_TEST_EXE` set to the build of `main`'s `src/` (`ba3ba75`): in the pinned
+  environment 555 tests, 0 failures, 0 errors, 34 skipped. With the system Python: 555 tests, 3 failures, 3 errors, 34
+  skipped: the six tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths`
+  passes.
+- For the owner's review: car 06 (its hoses and corner panels gone), car 02 (its console tower, displays and radio gone;
+  its orange switch now a display lit always), car 01's and car 05's vents.

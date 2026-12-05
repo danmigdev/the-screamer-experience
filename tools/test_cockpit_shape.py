@@ -191,8 +191,11 @@ class LayoutTests(unittest.TestCase):
             bands.assert_called_once_with(rgb, mask, 1)
         self.assertEqual(out["cluster"]["outline"], dash3d.measure_cluster(rgb, mask, GAUGES)["outline"])
         self.assertEqual(out["bands"], [("leather", 300.0, 0.008)])
-        self.assertEqual({k: v for k, v in art.shape.items() if k != "samples"},
+        self.assertEqual({k: v for k, v in art.shape.items() if k not in ("samples", "boxes")},
                          dict(brow=False, lip_skip=[], bands=[300.0], canopy=False))
+        # The rectangular details are measured too (dash3d.measure_boxes): none on this plain hood.
+        self.assertEqual(art.shape["boxes"], dict(insets=0, vents=0))
+        self.assertEqual((out["insets"], out["vents"]), ([], []))
 
 
 if __name__ == "__main__":

@@ -34,10 +34,11 @@ Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are 
 (the dials with needles: centre, face radius, scale) are measured on the user's own picture during
 the generation (measure_gauges), and so are the hood around them (measure_hood; round 1's binnacle)
 and the dash's shape (measure_cluster, measure_bands, measure_canopy: the cluster's outline, the lip,
-the material bands, the canopy). The other picture positions of the per-car tables below (boxes,
-details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to be
-measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
-the dials' bezels and tubes are the remaster's design.
+the material bands, the canopy) and its rectangular details (measure_boxes: displays and light
+windows, vents with slats; blocks and hoses are not built). The other picture positions of the
+per-car tables below (the round details) were measured by hand with tools/dash_analyse.py (grids,
+colour classes) and are to be measured on the user's picture in the same way (issue #79); depths,
+materials, colours, tints and the dials' bezels and tubes are the remaster's design.
 """
 
 import math
@@ -1320,6 +1321,250 @@ def with_samples(spec, samples):
     if spec.get("grains"):
         out["grains"] = {name: samples[name]["boxes"] for name in spec["grains"]}
     return out
+
+# ---- the rectangular details, measured on the picture ------------------------------------------------
+#
+# The dash's rectangular details (windows: displays and light windows; vents with slats) are found on the
+# user's picture by rules, as the gauges are, and precision comes first: a detail the rules do not find is
+# not built (it stays painted on the dash, flat, as it is in the picture), and no rule may build a detail
+# where the picture has none. On the dash as cockpit3d.Art cuts it, the dials' faces (1.05 face radii) left
+# out (picture pixels, rows stretched by ASPECT_Y where the rule says so):
+#
+# - displays: the lamp-coloured pixels (the brightest channel at least WINDOW_CHROMA[0] of it and
+#   WINDOW_CHROMA[1] levels above the darkest; not the tan leather, by cockpit3d's rule for it), closed over
+#   5 x 5 pixels and filled; a region at least WINDOW_SIZE (columns, rows) whose box it fills to
+#   WINDOW_FILL, each corner of the box (a fifth of its width and height) to WINDOW_CORNER (a rectangle,
+#   not a round lamp), with at most WINDOW_RING of the 3 pixels around the box of the same kind. The
+#   remaster lights a display always (LAMP_ALWAYS, DISPLAY_EMISSION);
+# - light windows: inside the cluster's outline, the pixels at least WINDOW_LIGHT levels of luminance
+#   above the panel's (its median inside the outline), not lamp-coloured, closed over 3 x 3 pixels and
+#   filled; the same rules for a rectangle. The remaster lets their markings glow at night (glow, from the
+#   picture's brightness above WINDOW_GLOW_CUT);
+# - vents: outside the cluster's outline, wholly on the dash, blocks VENT_BLOCK (across, along the slats;
+#   stretched pixels) every VENT_STEP pixels whose luminance gradients run across the slats (at least
+#   VENT_COHERENCE of their energy) and whose mean profile across the slats is periodic (its
+#   autocorrelation at least VENT_REPEAT at a period of VENT_PERIODS pixels, at least 0.2 below zero
+#   before it, an amplitude of at least 6 levels); the union of such blocks, at least VENT_BLOCKS of them,
+#   VENT_AGREE of which agree on the period (within one pixel); within it the slats run where the profile
+#   repeats one period on (correlation at least 0.6; across a break of at most one period, such as a
+#   vent's middle tab) and the lines along the slats follow the vent's profile (correlation at least
+#   0.6, VENT_BLOCK[1] of them at least; between them, as across a bar over the slats, at least 0.45),
+#   split where they do not; the slats are the profile's light lines (at least half its range above
+#   their neighbourhood's darkest), evenly spaced (the longest lattice of one period through them, within
+#   a fifth of the period, missing at most one slat at a time, as where a tab hides one; lines off the
+#   lattice left out), at least VENT_SLATS of them, and the vent spans them, half a period
+#   beyond the first and the last. The remaster builds a rectangular vent
+#   with that many slats, its frame VENT_FRAME pixels around the slats; a vent in the picture's left half
+#   is mirrored to the passenger's side, which the picture does not show.
+#
+# Blocks (raised consoles and panels) and hoses are not found by these rules: they are not built and
+# stay painted on the dash.
+
+WINDOW_CHROMA = (0.3, 14.0)
+WINDOW_SIZE = (12, 8)
+WINDOW_FILL = 0.85
+WINDOW_CORNER = 0.4
+WINDOW_RING = 0.1
+WINDOW_LIGHT = 60.0
+VENT_BLOCK = (36, 16)
+VENT_STEP = 4
+VENT_COHERENCE = 0.75
+VENT_REPEAT = 0.35
+VENT_PERIODS = (4, 18)
+VENT_BLOCKS = 20
+VENT_AGREE = 0.8
+VENT_SLATS = 3
+
+# The remaster's design for what the rules find (not measured).
+DISPLAY_EMISSION = 1.4
+WINDOW_GLOW_CUT = 40
+WINDOW_INSET = dict(radius=2, frame=1.5)
+VENT_FRAME = 4
+VENT_PROUD = 0.012
+
+
+def window_colour(rgb):
+    """Lamp-coloured pixels that are not the tan leather (WINDOW_CHROMA; cockpit3d's leather rule)."""
+    a = np.asarray(rgb, float)
+    hi, lo = a.max(-1), a.min(-1)
+    hsv = np.asarray(Image.fromarray(np.asarray(rgb, np.uint8)).convert("HSV"), float)
+    leather = (hsv[..., 0] > 12) & (hsv[..., 0] < 32) & (hsv[..., 1] > 70) & (hsv[..., 2] > 90)
+    return (hi - lo >= WINDOW_CHROMA[0] * hi) & (hi - lo >= WINDOW_CHROMA[1]) & ~leather
+
+
+def rectangles(sel, close):
+    """Boxes (x0, y0, x1, y1; picture pixels, exclusive ends) of the regions of `sel` (closed over
+    close x close pixels and filled) that are rectangles by the window rules above."""
+    H, W = sel.shape
+    region = ndimage.binary_fill_holes(ndimage.binary_closing(sel, np.ones((close, close), bool)))
+    lab, _ = ndimage.label(region)
+    out = []
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        comp = lab[sl] == k
+        h, w = comp.shape
+        if w < WINDOW_SIZE[0] or h < WINDOW_SIZE[1] or comp.mean() < WINDOW_FILL:
+            continue
+        cw, ch = max(1, w // 5), max(1, h // 5)
+        if min(comp[:ch, :cw].mean(), comp[:ch, -cw:].mean(), comp[-ch:, :cw].mean(), comp[-ch:, -cw:].mean()) < WINDOW_CORNER:
+            continue
+        y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+        ring = np.zeros((H, W), bool)
+        ring[max(0, y0 - 3):y1 + 3, max(0, x0 - 3):x1 + 3] = True
+        ring[y0:y1, x0:x1] = False
+        if ring.any() and (region & ring).sum() / ring.sum() > WINDOW_RING:
+            continue
+        out.append((x0, y0, x1, y1))
+    return out
+
+
+def measure_windows(rgb, mask, gauges, inside):
+    """The displays and light windows of the picture (the rules above), as insets of a layout."""
+    rgb = np.asarray(rgb)[..., :3]
+    mask = np.asarray(mask, bool)
+    H, W = mask.shape
+    ys, xs = np.mgrid[0:H, 0:W]
+    usable = mask.copy()
+    for g in gauges:
+        usable &= np.hypot(xs + 0.5 - g["centre"][0], (ys + 0.5 - g["centre"][1]) * ASPECT_Y) > 1.05 * g["radius"]
+    colour = window_colour(rgb) & usable
+    L = rgb.astype(float) @ np.array([0.3, 0.59, 0.11])
+    panel = inside & usable
+    out = []
+    for box in rectangles(colour, 5):
+        out.append(dict(WINDOW_INSET, box=box, func=(LAMP_ALWAYS, 0), emission=DISPLAY_EMISSION,
+                        name="display%d" % len(out)))
+    if panel.any():
+        light = (L > np.median(L[panel]) + WINDOW_LIGHT) & ~window_colour(rgb) & usable & inside
+        for box in rectangles(light, 3):
+            out.append(dict(WINDOW_INSET, box=box, glow=True, glow_tex="alpha", glow_cut=WINDOW_GLOW_CUT))
+    return out
+
+
+def repeats(profile, period, i):
+    """How well the profile around i repeats one period on or back (the better correlation)."""
+    best = -1.0
+    lo = max(0, i - period)
+    a = profile[lo:i + period + 1]
+    for shift in (period, -period):
+        j = lo + shift
+        if j < 0 or j + len(a) > len(profile):
+            continue
+        b = profile[j:j + len(a)]
+        a2, b2 = a - a.mean(), b - b.mean()
+        den = math.sqrt((a2 ** 2).sum() * (b2 ** 2).sum())
+        if den > 1e-6 and a2.std() > 4.0:
+            best = max(best, float((a2 * b2).sum() / den))
+    return best
+
+
+def runs(flags, shortest, gap=0):
+    """Runs of True (start, stop) at least `shortest` long, bridging gaps of at most `gap`."""
+    out, start, last = [], None, None
+    for i, f in enumerate(list(flags) + [False] * (gap + 1)):
+        if f:
+            if start is None:
+                start = i
+            last = i
+        elif start is not None and i - last > gap:
+            if last + 1 - start >= shortest:
+                out.append((start, last + 1))
+            start = None
+    return out
+
+
+def measure_vents(rgb, mask, gauges, inside):
+    """The vents with slats beside the cluster (the rules above), as vents of a layout."""
+    L = stretched(np.asarray(rgb)[..., :3].astype(float) @ np.array([0.3, 0.59, 0.11]))
+    ok = (stretched(np.asarray(mask, float), 0) > 0.5) & ~(stretched(inside.astype(float), 0) > 0.5)
+    H, W = L.shape
+    Ls = ndimage.gaussian_filter(L, 0.7)
+    gx, gy = ndimage.sobel(Ls, 1), ndimage.sobel(Ls, 0)
+    out = []
+    for orient in ("h", "v"):
+        bh, bw = VENT_BLOCK if orient == "h" else VENT_BLOCK[::-1]
+        hits = np.zeros((H, W), bool)
+        blocks = []
+        for y in range(0, H - bh + 1, VENT_STEP):
+            for x in range(0, W - bw + 1, VENT_STEP):
+                if not ok[y:y + bh, x:x + bw].all():
+                    continue
+                ex, ey = (gx[y:y + bh, x:x + bw] ** 2).sum(), (gy[y:y + bh, x:x + bw] ** 2).sum()
+                if (ey if orient == "h" else ex) < VENT_COHERENCE * (ex + ey + 1e-9):
+                    continue
+                blk = Ls[y:y + bh, x:x + bw]
+                p = blk.mean(1) if orient == "h" else blk.mean(0)
+                p = p - p.mean()
+                if p.std() < 6.0:
+                    continue
+                ac = np.correlate(p, p, "full")[len(p) - 1:] / max((p * p).sum(), 1e-9)
+                k = VENT_PERIODS[0] + int(np.argmax(ac[VENT_PERIODS[0]:VENT_PERIODS[1] + 1]))
+                if ac[k] >= VENT_REPEAT and ac[1:k].min() <= -0.2 and len(p) // k >= 2:
+                    hits[y:y + bh, x:x + bw] = True
+                    blocks.append((y, x, k))
+        lab, _ = ndimage.label(hits)
+        for n, sl in enumerate(ndimage.find_objects(lab), 1):
+            y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+            ps = np.array([k for y, x, k in blocks if lab[y, x] == n], float)
+            if len(ps) < VENT_BLOCKS:
+                continue
+            period = float(np.median(ps))
+            if (np.abs(ps - period) <= 1.0).mean() < VENT_AGREE:
+                continue
+            sub = Ls[y0:y1, x0:x1] if orient == "h" else Ls[y0:y1, x0:x1].T  # rows across the slats
+            prof = sub.mean(1)
+            step = max(2, int(round(period)))
+            for a0, a1 in runs([repeats(prof, step, i) >= 0.6 for i in range(len(prof))], int(VENT_SLATS * period), step):
+                # the slats: the profile's light lines, at least half its range above their neighbourhood's
+                # darkest; the vent spans them, half a period beyond the first and the last
+                seg = prof[a0:a1]
+                lit = [i for i in range(1, len(seg) - 1) if seg[i] >= seg[i - 1] and seg[i] > seg[i + 1]
+                       and seg[i] - seg[max(0, i - step // 2):i + step // 2 + 1].min() >= 0.5 * np.ptp(seg)]
+                tol = max(1.5, 0.2 * period)
+                best = (0, 0)
+                for first in lit:  # evenly spaced: the longest lattice of one period through the lines, one
+                    last, k, missed = first, 1, 0  # slat at a time missing at most (hidden by a tab); lines
+                    while missed < 2:                 # off the lattice (the tab's own) are left out
+                        if any(abs(q - first - k * period) <= tol for q in lit):
+                            last, missed = first + k * period, 0
+                        else:
+                            missed += 1
+                        k += 1
+                    if last - first > best[1] - best[0]:
+                        best = (first, last)
+                slats = int(round((best[1] - best[0]) / period)) + 1
+                if slats < VENT_SLATS:
+                    continue
+                lit = [int(round(best[0])), int(round(best[1]))]
+                a0, a1 = max(a0, a0 + lit[0] - step // 2), min(a1, a0 + lit[-1] + (step + 1) // 2 + 1)
+                core = sub[a0:a1]
+                ref = core.mean(1) - core.mean()
+                cols = core - core.mean(0)
+                corr = (cols * ref[:, None]).sum(0) / (np.sqrt((cols ** 2).sum(0) * (ref ** 2).sum()) + 1e-9)
+                for b0, b1 in runs(corr >= 0.45, VENT_BLOCK[1]):  # lines that follow at least loosely,
+                    strong = np.nonzero(corr[b0:b1] >= 0.6)[0]           # trimmed to those that follow well
+                    if len(strong) < VENT_BLOCK[1]:
+                        continue
+                    b0, b1 = b0 + strong[0], b0 + strong[-1] + 1
+                    if orient == "h":
+                        X0, X1, Y0, Y1 = x0 + b0, x0 + b1, (y0 + a0) / ASPECT_Y, (y0 + a1) / ASPECT_Y
+                    else:
+                        X0, X1, Y0, Y1 = x0 + a0, x0 + a1, (y0 + b0) / ASPECT_Y, (y0 + b1) / ASPECT_Y
+                    out.append(dict(kind="rect", c=((X0 + X1) / 2.0, (Y0 + Y1) / 2.0), w=X1 - X0 + 2 * VENT_FRAME,
+                                    h=Y1 - Y0 + 2 * VENT_FRAME, frame=VENT_FRAME, slats=slats,
+                                    orient=orient, proud=VENT_PROUD, mirror=(X0 + X1) / 2.0 < W / 2.0))
+    return out
+
+
+def measure_boxes(rgb, mask, gauges, cluster):
+    """The rectangular details of the picture (the rules above): dict(insets, vents), in the layout's terms."""
+    inside = outline_region(cluster["outline"], cluster["closure"], np.asarray(mask).shape)
+    return dict(insets=measure_windows(rgb, mask, gauges, inside), vents=measure_vents(rgb, mask, gauges, inside))
+
+
+def with_boxes(spec, boxes):
+    """A layout with its rectangular details measured on the picture (measure_boxes): its insets and vents."""
+    return dict(spec, insets=boxes["insets"], vents=boxes["vents"])
+
 
 # ---- textures ---------------------------------------------------------------------------------
 
@@ -2795,7 +3040,9 @@ class DashKit:
 # with panel_tex=True, the panel's texture box), the lip's skipped columns and the bands' rows; a
 # layout gives only each band's material and step, top to bottom. The cluster's depths and profile,
 # and where the lip starts to wrap towards the door (wrap_from, picture columns: a modelling choice,
-# no feature of the picture marks it), are the remaster's design.
+# no feature of the picture marks it), are the remaster's design. The rectangular details (displays
+# and light windows as insets, vents with slats) are measured as well (with_boxes); blocks and hoses
+# are not built.
 
 DASH = {
     # 00: a rounded black pod with a dark grey rim, two dials and a small clock, a lamp strip, a row of
@@ -2814,11 +3061,8 @@ DASH = {
                dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03),
                dict(name="clock", c=(320, 264), r=19, bezel=3, bezel_mat="dark", tube=0.02)],
         bolts=[(179, 246), (286, 245), (349, 246), (452, 247), (161, 342), (474, 342)],
-        insets=[dict(box=(281, 336, 359, 349), radius=6, frame=2, glow=True, glow_tex="alpha", glow_cut=40)],
         lamps=[dict(name="gear%d" % g, c=(181 + 46 * g - (1 if g > 3 else 0), 381), r=15, func=(LAMP_GEAR, g),
                     emission=2.4) for g in range(7)],
-        vents=[dict(kind="oval", c=(570, 290), w=104, h=40, frame=6, slats=5, orient="h", proud=0.014),
-               dict(kind="oval", c=(4, 276), w=60, h=48, frame=7, slats=4, orient="v", proud=0.014, mirror=True)],
         door_upper="plastic", door_lower="leather",
     ),
     # 01: a wide hooded binnacle in a light grey glossy dash, two silver-ringed dials, two amber lamps
@@ -2842,13 +3086,6 @@ DASH = {
                dict(name="shift", c=(360, 256), r=8, func=(LAMP_SHIFT, 0), emission=2.4)] +
               [dict(name="gear%d" % g, c=(224 + 32 * g, 387), r=12, func=(LAMP_GEAR, g), emission=2.4)
                for g in range(7)],
-        insets=[dict(box=(0, 350, 122, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120),
-                dict(box=(553, 350, 640, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120)],
-        vents=[dict(kind="rect", c=(74, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
-               dict(kind="rect", c=(10, 328), w=36, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
-               dict(kind="rect", c=(596, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012),
-               dict(kind="oval", c=(565, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014),
-               dict(kind="oval", c=(632, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014)],
         door_upper="plastic", door_lower="leather",
     ),
     # 02: a burr walnut panel under a glossy brow, two chrome-ringed dials with thick black bezels, a
@@ -2867,23 +3104,7 @@ DASH = {
         dials=[dict(name="speed", bezel=6, bezel_mat="black", tube=0.028),
                dict(name="rpm", bezel=6, bezel_mat="black", tube=0.028)],
         bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
-        insets=[dict(box=(300, 250, 320, 362), radius=1, frame=1.5, glow=True, glow_tex="alpha", glow_cut=30),
-                dict(box=(533, 243, 588, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display0"),
-                dict(box=(593, 243, 640, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display1"),
-                dict(box=(533, 261, 588, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display2"),
-                dict(box=(593, 261, 640, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display3"),
-                dict(box=(513, 337, 552, 362), radius=2, frame=2, proud=0.008, glow=True),
-                dict(box=(485, 380, 625, 400), radius=1, frame=2, func=(LAMP_ALWAYS, 0), emission=1.2,
-                     name="radio")],
-        blocks=[dict(box=(505, 207, 648, 398), proud=0.03, mat="plastic")],
         knobs=[dict(c=(560, 232), r=10, length=0.016), dict(c=(610, 232), r=10, length=0.016)],
-        hoses=[dict(pts=[(566, 286), (585, 312), (605, 335), (625, 352), (648, 362)], r=7, coil=True, turns=16,
-                    wire=0.0035, colours=[(30, 30, 32), (80, 80, 84)], lift=0.012)],
-        vents=[dict(kind="oval", c=(8, 312), w=80, h=50, frame=8, slats=4, orient="h", proud=0.016, mirror=True)],
         stack=False, glovebox_t=(0.25, 0.6),
     ),
     # 03: a sweeping hood over the dials (printed on the black panel), a lamp column, two knobs at
@@ -2902,13 +3123,9 @@ DASH = {
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
         bolts=[(152, 378), (267, 293), (267, 378), (327, 293), (327, 378), (450, 378)],
-        insets=[dict(box=(283, 283, 312, 387), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=45),
-                dict(box=(558, 333, 592, 348), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.4,
-                     name="display")],
         knobs=[dict(c=(108, 345), r=8, length=0.014), dict(c=(113, 367), r=8, length=0.014),
                dict(c=(488, 347), r=8, length=0.014), dict(c=(483, 368), r=8, length=0.014)],
         pods=[dict(c=(575, 337), w=85, h=60, frame=8, proud=0.02)],
-        vents=[dict(kind="rect", c=(586, 392), w=108, h=22, frame=4, slats=3, orient="h", proud=0.012)],
     ),
     # 04: a big rounded brow over a flat black instrument area, two dials with thick dark bezels and
     # white ticks, a grey window between them, a slatted vent on the right.
@@ -2925,9 +3142,6 @@ DASH = {
                dict(name="rpm", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
         bolts=[(177, 278), (258, 278), (149, 325), (289, 325), (177, 371), (258, 371),
                (380, 278), (462, 278), (352, 325), (491, 325), (380, 371), (463, 371)],
-        insets=[dict(box=(302, 297, 337, 352), radius=3, frame=2, proud=0.006, glow=True, glow_tex="alpha",
-                     glow_cut=20)],
-        vents=[dict(kind="rect", c=(625, 335), w=60, h=50, frame=4, slats=4, orient="h", proud=0.012)],
     ),
     # 05: long vertically slatted vents across the top, a hood over two dials and a grey bar, round
     # knobs on a lower left panel, a switch panel and a green display on the right.
@@ -2945,16 +3159,8 @@ DASH = {
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
         bolts=[(295, 295), (178, 388), (295, 388), (343, 295), (343, 388), (460, 388)],
-        insets=[dict(box=(310, 293, 330, 385), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=60),
-                dict(box=(492, 314, 575, 368), radius=2, frame=2, glow=True, glow_tex="alpha", glow_cut=150),
-                dict(box=(606, 372, 640, 392), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.5,
-                     name="display")],
-        blocks=[dict(box=(0, 308, 142, 400), proud=0.02, mat="plastic"),
-                dict(box=(580, 308, 648, 400), proud=0.02, mat="plastic")],
         knobs=[dict(c=(25, 348), r=12, length=0.016), dict(c=(52, 348), r=12, length=0.016),
                dict(c=(78, 348), r=12, length=0.016)],
-        vents=[dict(kind="rect", c=(90, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012, mirror=True),
-               dict(kind="rect", c=(550, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012)],
     ),
     # 06: a single seater: a cowl over the chrome-ringed speedometer and an auxiliary gauge, a red
     # display, three lamps, braided hoses (blue, orange), switch panels in both lower corners; the
@@ -2971,25 +3177,9 @@ DASH = {
         dials=[dict(name="speed", bezel=4, bezel_mat="chrome", tube=0.03),
                dict(name="aux", bezel=4, bezel_mat="chrome", tube=0.025)],
         bolts=[(202, 283), (313, 282), (202, 367), (313, 367), (360, 276), (436, 276), (360, 332), (436, 332)],
-        insets=[dict(box=(370, 362, 477, 383), radius=2, frame=2, func=(LAMP_ALWAYS, 0), emission=1.4,
-                     name="display"),
-                dict(box=(0, 338, 108, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha", glow_cut=80),
-                dict(box=(530, 338, 640, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha",
-                     glow_cut=80)],
-        blocks=[dict(box=(135, 386, 232, 412), proud=0.015, mat="dark")],
         lamps=[dict(name="lamp_g0", c=(152, 397), r=10, func=(LAMP_HIGHBEAM, 0), emission=2.2),
                dict(name="lamp_g1", c=(182, 397), r=10, func=(LAMP_INSTRUMENT, 0), emission=2.2),
                dict(name="lamp_r", c=(213, 397), r=10, func=(LAMP_SHIFT, 0), emission=2.4)],
-        hoses=[dict(pts=[(152, 282), (112, 288), (82, 306), (76, 332), (95, 352), (110, 372)], r=5, lift=0.012,
-                    colours=[(40, 60, 190), (25, 35, 120)]),
-               dict(pts=[(152, 296), (126, 302), (102, 322), (106, 346), (117, 366)], r=5, lift=0.012,
-                    colours=[(50, 75, 200), (28, 40, 130)]),
-               dict(pts=[(488, 282), (528, 292), (558, 312), (574, 334)], r=5, lift=0.012,
-                    colours=[(40, 60, 190), (25, 35, 120)]),
-               dict(pts=[(518, 352), (528, 322), (553, 300), (584, 294), (602, 306)], r=5, lift=0.016,
-                    colours=[(170, 105, 45), (110, 60, 25)]),
-               dict(pts=[(538, 362), (553, 332), (574, 316), (600, 310), (616, 322)], r=5, lift=0.016,
-                    colours=[(170, 105, 45), (110, 60, 25)])],
         glovebox=False, stack=False, doors=False,
     ),
 }

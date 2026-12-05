@@ -639,7 +639,9 @@ class Art:
         self.samples = dash3d.measure_samples(self.rgb, self.mask, self.measured_gauges, shaped)
         self.shape["samples"] = {name: None if v["colour"] is None else [int(round(c)) for c in v["colour"]]
                                  for name, v in self.samples.items()}
-        return dash3d.with_samples(shaped, self.samples)
+        self.boxes = dash3d.measure_boxes(self.rgb, self.mask, self.measured_gauges, cluster)
+        self.shape["boxes"] = {name: len(v) for name, v in self.boxes.items()}
+        return dash3d.with_boxes(dash3d.with_samples(shaped, self.samples), self.boxes)
 
     def binnacle(self):
         """Round 1's binnacle (a rounded rectangle x0, y0, x1, y1, corner radius): the instrument hood
