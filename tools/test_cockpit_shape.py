@@ -191,7 +191,8 @@ class LayoutTests(unittest.TestCase):
             bands.assert_called_once_with(rgb, mask, 1)
         self.assertEqual(out["cluster"]["outline"], dash3d.measure_cluster(rgb, mask, GAUGES)["outline"])
         self.assertEqual(out["bands"], [("leather", 300.0, 0.008)])
-        self.assertEqual(art.shape, dict(brow=False, lip_skip=[], bands=[300.0], canopy=False))
+        self.assertEqual({k: v for k, v in art.shape.items() if k != "samples"},
+                         dict(brow=False, lip_skip=[], bands=[300.0], canopy=False))
 
 
 if __name__ == "__main__":

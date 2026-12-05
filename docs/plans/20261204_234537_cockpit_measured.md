@@ -38,7 +38,7 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 |---|---|---|
 | `lip_depth`, `lean`, `drop`, `bulge`, `wrap`, `lip_radius`, `half_width`, `stations`, `facia_rows`, `lip_sigma` | design (depths and the dash body's profile, metres) | stays |
 | `wrap_from`, `lip_skip`, `lip_row_offset` | measured (picture columns and rows where the lip follows the picture) | **C1** (done: `lip_skip` measured; `wrap_from` reclassified as design, `lip_row_offset` unused; below) |
-| `plastic_boxes`, `panel_boxes`, `leather_boxes`, `rim_boxes`, `wood_boxes`, `plastic_grain`, `grains` | measured (picture boxes the materials are sampled from) | **C2** |
+| `plastic_boxes`, `panel_boxes`, `leather_boxes`, `rim_boxes`, `wood_boxes`, `plastic_grain`, `grains` | measured (picture boxes the materials are sampled from) | **C2a** (done: `dash3d.sample_regions`; below) |
 | `plastic_gloss`, `plastic_gain`, `leather_gain`, `colours` (colour, gloss), `tint`, `needle`, `glow`, `light`, `light_range` | design (materials, colours, the needles' look, the night tints) | stays |
 | `bands`: material and step | design | stays |
 | `bands`: row, `band_ref_x` | measured (picture row and column of the material boundary) | **C1** (done: rows measured, the column one design strip; below) |
@@ -50,7 +50,7 @@ written into the generated cockpit report) and in a comment of `tools/dash3d.py`
 | `bolts`, `lamps` (`c`, `r`), `insets` (`box`), `blocks` (`box`), `knobs` (`c`, `r`), `pods` (`c`, `w`, `h`), `vents` (`c`, `w`, `h`, `slats`, `orient`), `hoses` (`pts`, `r`) | measured (picture positions and sizes of the details) | **C2** |
 | `lamps`, `insets`: `func`, `emission`, `name`, `frame`, `radius`, `proud`, `glow`, `glow_tex`, `glow_cut`, `mat`; `vents`: `frame`, `proud`, `mirror`, `kind`; `knobs`: `length`; `hoses`: `colours`, `lift`, `coil`, `turns`, `wire`; `pods`: `frame`, `proud`; `blocks`: `proud`, `mat` | design | stays |
 | `door_upper`, `door_lower`, `stack`, `glovebox`, `doors`, `glovebox_t`, `glovebox_x`, `glovebox_w`, `stack_t`, `stack_mat`, `handle_mat` | design | stays |
-| the per-car comments | descriptions of each picture; one named a real car model | **A** removes the real car (a flat wedge sports car); the rest is reviewed in **C2** |
+| the per-car comments | descriptions of each picture; one named a real car model | **A** removes the real car (a flat wedge sports car); **C2a** removes the pictures' painted texts and numbers (below) |
 
 Outside the two tables, unchanged here: `cockpit3d.REF_VFOV` (the projection of the pictures, measured on the original's
 in-car view in round 1), the record's `redline` (the shift lamp's threshold, one for every car) and the Shadow's own
@@ -68,6 +68,8 @@ dials (`tools/shadow_interior.py`, its design).
   its own pull request, stacked on B (section "Part C1" below).
 - **C2**: the details: the material sample boxes, bolts, lamps, insets, blocks, knobs, pods, vents, hoses and the small
   dial without a needle: blob, colour-class and stripe detection (the analyses `tools/dash_analyse.py` already does).
+  Split in two pull requests: **C2a** the materials' sample boxes and the per-car comments (section "Part C2a" below),
+  **C2b** the details.
 
 Each stands alone and changes the generic cockpits only where its measurement differs; B, C1 and C2 come one at a time
 after A.
@@ -586,3 +588,140 @@ struts with a light body beside the hood cut down to the body's lower edge and n
   tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
 - The owner reviewed the frames and approved this part as it is; car 02's rim bump and its console tower's lip range
   and car 03's narrower cluster are to be looked at again in those cars' cockpit steps (noted on #23 and #24).
+
+# Part C2a: the materials' samples and the per-car comments
+
+Added 2026-12-05. Issue #79, part C2, first half. C2 (the materials' sample boxes and the details) is too large for one
+pull request; it is split: **C2a** (this section) the materials' sample boxes and the per-car comments, **C2b** the
+details (bolts, lamps, insets, blocks, knobs, pods, vents, hoses, the small dial without a needle). Branch
+`cleanroom/cockpit-details` from `main` (`f16c859`, C1 merged as #148), rebased on `815d234` (#149, the material
+indices of #84, which took Real-ESRGAN v23 / CPU v24) and renumbered, worktree `wt/cockpit-c2`. Evidence, scripts and
+logs: `sc/work/agent_cockpit_measure/20261205/c2/` (local only); frames for the owner:
+`sc/work/owner_review/20261205/cockpits_c2/c2a/` (local only).
+
+## What C2a covers
+
+`dash3d.DASH`: `plastic_boxes`, `panel_boxes`, `leather_boxes`, `wood_boxes`, `plastic_grain`, `grains` (`rim_boxes` was
+used by no layout; the rim's colour stays its design, twice the plastic's). The materials' gains, gloss and `colours`
+stay the remaster's design. A layout now says only which sampled materials it has (`leather=True`, `wood=True`,
+`plastic_grain=True`, `grains=[band material]`: design), and the picture gives their colours and texture samples. The
+per-car comments describe the pictures without their painted texts and numbers (car numbers, a name painted on a car, the
+words on a gauge and a window); the real car model part A removed stays out.
+
+As for C1, the generation reads none of this (it builds only the Shadow's own interior); the all-car cockpits change.
+
+## Measurement (C2a)
+
+`tools/dash3d.py`, on the dash as `cockpit3d.Art` cuts it, with the layout's shape measured by C1: each material's
+region by rules (`sample_regions`), its colour the region's median, its texture made from the texels of the largest
+boxes inside it (`measure_samples`, `sample_boxes`, `largest_box`), put into the layout by `with_samples`;
+`DashKit.setup_materials` takes the measured colours (`sample_colours`).
+
+- **Plastic**: the dash's own surface beside and above the hood: at least 8 pixels clear of the cluster's outline (and so
+  of the hood's rim), from 8 to 48 rows below the dash's top, unsaturated (HSV saturation below 60 of 255) and smooth
+  (the luminance's spread in 5 x 5 pixels below 12: a surface, not a vent's slats, a grille or lettering).
+- **Panel**: inside the cluster's outline, outside the dials' bezel zones, the pixels within a colour distance of 20 of
+  the panel's colour: the most common colour (bins of 10 on the luminance and colour-opponent channels) within 20
+  stretched pixels of the bezel zones, where the dials sit. A wood panel is the wood.
+- **Leather**: the tan pixels beside the hood (the hue, saturation and value rule `cockpit3d` already uses for the
+  cabin's leather).
+- **Wood**: inside the cluster's outline, outside the bezel zones, the warm saturated pixels (hue below 32 of 255,
+  saturation above 120; closed over the grain's darker lines).
+- **A band's grain**: below the band's row (C1) and above the next band's, beside the hood, the pixels within 20 of the
+  band's colour in the band strip.
+- **Boxes**: the largest rectangles wholly inside the region (on 2 x 2 cells; at least 12 columns by 6 rows), four
+  (five for the wood), alternating between the picture's halves when both have room, never overlapping. An empty region
+  leaves the material its design colour.
+
+About 1.2 s per picture.
+
+## Comparison with the hand values, per car (differences only)
+
+Measured on the owner's pictures of the six cars with a layout (`scripts/run_samples.py`, `measured_samples.json`,
+`differences_samples.json`): each colour, measured minus the median of the hand boxes (RGB); for the textures, the
+number of boxes measured and by hand.
+
+| car | plastic | panel | leather | textures (measured / hand boxes) |
+|---|---|---|---|---|
+| 01 | -12, -12, -12 | 0 | +16, +12, +8 | plastic grain 2 / 2, leather 4 / 2 |
+| 02 | 0 | 0, -4, 0 (the wood) | | wood 4 / 5 |
+| 03 | -4, -4, -4 | -12, -12, -12 | | band grain 3 / 2 |
+| 04 | -8, -8, -8 | -8, -8, -8 | | |
+| 05 | 0 | 0 | | plastic grain 1 / 2 |
+| 06 | -4, -4, -4 | -12, -12, -12 | | |
+
+Every colour is within 16 units per channel of the hand sample's; the hand boxes sampled a few small patches, the
+measurement the whole region (`overlays/samples_NN.png`: hand boxes thin, measured texture boxes thick, per material).
+The texture boxes lie on the same materials as the hand ones (car 01's leather on its lower dash both sides; car 02's
+wood on the walnut around the dials; car 03's band grain on its light grey lower dash; the plastic grains on the
+dashes' top surfaces), in other places of those surfaces.
+
+## Generated payload
+
+CPU v24 from `main`'s tools (exported from `815d234`) and CPU v25 from this branch, on the owner's originals, pinned
+environment, BelowNormal, affinity 0xF0, no GPU (`scripts/generate_cockpit_c2b.py`, `scripts/compare_payload_renumbered.py`,
+`comparison_renumbered.json`): 272 s each (both at once); receipts `8f9a741c...` and `a3d6a787...`. All 167 payload files
+(152 of them the front-end pack, 200,659,517 bytes) byte-identical, none added or missing; `generation.json` differs only
+by the recipe (id, version, SHA256) and the three source hashes (source lock and import records; every stage imports the
+same modules); `content.json` only by the recipe's id, SHA256 and version and the row of `generation.json`. Originals
+(51 files) unchanged. Before the rebase the same comparison (CPU v23 from `f16c859`, receipt `7c818efe...`, against this
+change numbered CPU v24, receipt `8e70ed2d...`) gave the same result (`comparison_first_numbering.json`).
+
+## Recipes
+
+Pinned sources changed: `cockpit3d.py`, `dash3d.py`, and `s1_generate.py` (its defaults). New revisions Real-ESRGAN v24
+and CPU v25, each its predecessor (v23 / CPU v24, #149's) with 5 lines changed (id, version and those 3 of the 43 pinned
+source hashes; `scripts/pin_cockpit_c2a_recipes.py`): `s1_map1_realesrgan_v24.json` `fe7dc0bc...`,
+`s1_map1_cpu_v25.json` `3172cba4...`; v23 (`67acf48a...`) and CPU v24 (`19468292...`) byte-unchanged and no longer
+selectable. First prepared as v23 / CPU v24 on `f16c859`; #149 took those numbers, so the branch was rebased on
+`815d234` and renumbered (`CONTRIBUTING.md` section 3), and the payload comparison redone against it.
+
+## Tests (invented pictures only)
+
+`tools/test_cockpit_samples.py` (in `tools/run_ci_tests.py`): the largest rectangle in a region; sample boxes alternate
+the halves, never overlap, keep the smallest size and skip too thin regions; on invented dashes: the plastic is the
+dash's surface beside and above the hood, not its vent and not the hood with its rim, its colour that surface's; the
+panel's colour around the dials; leather, wood (with grain lines) and a band's grain, the panel then the wood, a grain
+that is not a band refused; `with_samples`; no layout carries sample boxes or colours; `Art.layout` measures them.
+`tools/test_cockpit_shape.py`: the cockpit report's shape record now also carries the sampled colours.
+`tools/test_s1_generate.py`, `tools/test_s1_upscaler.py`: the v24 / CPU v25 contract.
+
+## Evidence and frames
+
+- `scripts/run_samples.py`, `measured_samples.json`, `differences_samples.json`, `overlays/samples_NN.png`;
+  `look/eye_cmp_c2a.png` (the CPU preview from the eye, before and after, cars 01 to 06).
+- All seven cars' round 2 cockpits on the CPU v20 export (`allcars/old_r2_`: `main`'s tools, the same as C1's after;
+  `allcars/new_r2_`): the Shadow identical; cars 01 to 06 differ only in their materials' colours and grain textures
+  (vertex and triangle counts identical); the report's shape record carries the sampled colours.
+- Frames for the owner (`sc/work/owner_review/20261205/cockpits_c2/c2a/`): the engine built from `main`'s `src/`
+  (`build/main_f16c859` in this worktree, `third_party` junctioned to the main checkout's), the CPU v20 content (its
+  `MAP1.scrm` is the one every later recipe generates), `--cockpit` the all-car round 2 cockpit before / after,
+  `--player-car N --camera interior`, 1280 x 960, vsync, 4 frames, one instance at a time (GPU at most 46 C, at least
+  10 GB free): per car a standing start (paused) and 12 s into the race (`frames/`), `side_by_side_carNN.png` with the
+  dash at full size, the CPU previews from the eye and off axis, and the overlay (`overlays/`). Car 00 identical; cars
+  02 and 04 differ in at most 0.01 % of the pixels, cars 01, 03, 05 and 06 in 0.4 to 3.3 % (the dash's colours, the
+  grain textures).
+
+## Steps (C2a)
+
+- [x] 1. Measurement (`sample_regions`, `measure_samples`, `sample_boxes`, `with_samples`), wired into `cockpit3d.py`
+  (`Art.layout`) and `DashKit.setup_materials`; the per-car comments without painted texts.
+- [x] 2. Comparison with the hand boxes on every car; overlays and the 3D preview checked.
+- [x] 3. Tests with invented pictures.
+- [x] 4. Recipes Real-ESRGAN v24 / CPU v25 (renumbered after #149), defaults, contract tests, documents.
+- [x] 5. CPU payload comparison.
+- [x] 6. Frames for the owner.
+- [x] 7. Python suite (pinned environment and system Python), `test_no_local_paths`.
+- [ ] 8. Signed-off commit, draft pull request, checks; the owner's visual approval.
+
+## Results (C2a)
+
+- Base: `main` `815d234` (#149; first prepared on `f16c859`, #148). Recipes Real-ESRGAN v24 / CPU v25.
+- Measurement on the six pictures with a layout: every material's region found; colours within 16 units per channel of
+  the hand samples; about 1.2 s per picture.
+- CPU payload: all 167 payload files byte-identical (above).
+- `tools/run_ci_tests.py` with `TSE_INSTALL_TEST_EXE` set to the build of `main`'s `src/` (unchanged from `f16c859` to
+  `815d234`), after the rebase: in the pinned environment 542 tests, 0 failures, 0 errors, 34 skipped. With the system
+  Python: 542 tests, 3 failures, 3 errors, 34 skipped: the six
+  tests that run the generation's toolchain check, the same six as on `main`. `test_no_local_paths` passes.
+- For the owner's review: car 03's light grey lower dash grain, car 06's standing start, car 01's leather tint (above).

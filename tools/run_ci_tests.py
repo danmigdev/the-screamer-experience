@@ -19,6 +19,7 @@ MODULES = [
     'test_cockpit_gauges', 'test_materials_rules',
     'test_cockpit_hood',
     'test_cockpit_shape',
+    'test_cockpit_samples',
     'content.test_content',  # the contributed-content tools (tools/content/): glTF, the CC0 samples, packs
 ]
 

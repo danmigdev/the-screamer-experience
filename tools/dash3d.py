@@ -44,7 +44,7 @@ import math
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 PATTERN_FLAT, PATTERN_ATLAS, PATTERN_ALPHA = 0, 5, 6
@@ -1140,6 +1140,187 @@ def with_shape(spec, cluster, bands):
     return out
 
 
+# ---- the materials' samples, measured on the picture ----------------------------------------------
+#
+# A layout's materials take their colours, and their grain or veneer textures, from the picture
+# (DashKit.setup_materials): each material's region is found on the user's picture by rules (picture
+# pixels; the dash as cockpit3d.Art cuts it), its colour is the region's median and its texture is
+# made from the texels of the largest boxes inside it:
+#
+# - plastic: the dash's own surface beside and above the hood: at least SAMPLE_CLEAR pixels clear of
+#   the cluster's outline (and so of the hood's rim), from SAMPLE_ROWS[0] to SAMPLE_ROWS[1] rows below
+#   the dash's top, unsaturated (HSV saturation below SAMPLE_GREY of 255) and smooth (the luminance's
+#   spread in 5 x 5 pixels below SAMPLE_SMOOTH: a surface, not a vent's slats, a grille or lettering);
+# - panel: inside the cluster's outline, outside the dials' bezel zones (HOOD_BEZEL), the pixels within
+#   SAMPLE_NEAR of the panel's colour: the most common colour (in bins of SAMPLE_BIN on the luminance
+#   and colour-opponent channels) within SAMPLE_RING of the bezel zones, where the dials sit;
+# - leather (a layout with leather): the tan pixels beside the hood (hue 12 to 32 of 255, saturation
+#   above 70, value above 90: the rule cockpit3d uses for the cabin's leather);
+# - wood (a layout whose panel is wood): inside the cluster's outline, outside the bezel zones, the
+#   warm saturated pixels (hue below 32 of 255, saturation above 120; closed over the grain's darker
+#   lines); the panel is then the wood;
+# - a band's grain (a layout that names it): below the band's row (above the next band's), beside the
+#   hood, the pixels within SAMPLE_NEAR of the band's colour (its run in the band strip, BAND_STRIP).
+#
+# The boxes are the largest rectangles wholly inside the region (at least SAMPLE_MIN columns by rows),
+# SAMPLE_COUNT of them, alternating between the picture's halves when both have room, never
+# overlapping. An empty region leaves the material its design colour (and no texture).
+
+SAMPLE_CLEAR = 8          # picture pixels between the samples beside the hood and the cluster's outline
+SAMPLE_ROWS = (8, 48)     # picture rows below the dash's top where its own surface is sampled
+SAMPLE_GREY = 60          # HSV saturation (of 255) below which a pixel is unsaturated
+SAMPLE_SMOOTH = 12.0      # luminance spread (5 x 5 pixels) below which a pixel is part of a smooth surface
+SAMPLE_BIN = 10.0         # colour bins for the panel's most common colour
+SAMPLE_RING = 20.0        # stretched pixels around the dials' bezel zones where the panel's colour is read
+SAMPLE_NEAR = 20.0        # colour distance to a region's colour
+SAMPLE_MIN = (12, 6)      # picture columns, rows: the smallest sample box
+SAMPLE_COUNT = 4          # sample boxes per material
+
+
+def largest_box(region):
+    """The largest axis-aligned rectangle (x0, y0, x1, y1, end-exclusive) wholly inside a boolean
+    region, by area (the histogram method, row by row, on 2 x 2 cells all inside it); None for an
+    empty region."""
+    region = np.asarray(region, bool)
+    h2, w2 = region.shape[0] // 2, region.shape[1] // 2
+    cells = region[:2 * h2, :2 * w2].reshape(h2, 2, w2, 2).all(axis=(1, 3))
+    box = _largest_box(cells)
+    return None if box is None else tuple(2 * v for v in box)
+
+
+def _largest_box(region):
+    H, W = region.shape
+    heights = np.zeros(W, int)
+    best = (0, None)
+    for y in range(H):
+        heights = np.where(region[y], heights + 1, 0)
+        stack = []
+        for x in range(W + 1):
+            h = heights[x] if x < W else 0
+            start = x
+            while stack and stack[-1][1] >= h:
+                s, sh = stack.pop()
+                area = sh * (x - s)
+                if area > best[0]:
+                    best = (area, (s, y - sh + 1, x, y + 1))
+                start = s
+            stack.append((start, h))
+    return best[1]
+
+
+def sample_boxes(region, count=SAMPLE_COUNT):
+    """Up to `count` sample boxes in a region by the rule above."""
+    region = np.asarray(region, bool).copy()
+    W = region.shape[1]
+    halves = [np.zeros_like(region), np.zeros_like(region)]
+    halves[0][:, :W // 2] = True
+    halves[1][:, W // 2:] = True
+    boxes = []
+    for k in range(count):
+        found = None
+        for half in (halves[k % 2], halves[(k + 1) % 2]):
+            box = largest_box(region & half)
+            if box and box[2] - box[0] >= SAMPLE_MIN[0] and box[3] - box[1] >= SAMPLE_MIN[1]:
+                found = box
+                break
+        if found is None:
+            break
+        boxes.append(tuple(int(v) for v in found))
+        x0, y0, x1, y1 = found
+        region[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1] = False
+    return boxes
+
+
+def outline_region(outline, closure, shape):
+    """The picture's pixels inside the cluster's outline (and its closure)."""
+    img = Image.new("L", (shape[1], shape[0]), 0)
+    ImageDraw.Draw(img).polygon([(float(x), float(y)) for x, y in list(outline) + list(closure)], fill=1)
+    return np.asarray(img, bool)
+
+
+def sample_regions(rgb, mask, gauges, spec):
+    """The materials' regions of a layout (with its shape measured: with_shape) on the picture, by the
+    rules above: dict(material name -> boolean picture mask) for plastic, panel, and, when the layout
+    asks for them, leather, wood and the bands' grains (spec["grains"], material names)."""
+    rgb = np.asarray(rgb)[..., :3]
+    mask = np.asarray(mask, bool)
+    H, W = mask.shape
+    cl = spec["cluster"]
+    inside = outline_region(cl["outline"], cl["closure"], mask.shape)
+    beside = ~ndimage.binary_dilation(inside, np.ones((2 * SAMPLE_CLEAR + 1, 2 * SAMPLE_CLEAR + 1), bool))  # and its rim
+    hsv = np.asarray(Image.fromarray(rgb.astype(np.uint8)).convert("HSV"), float)
+    F = opponent(rgb)
+    ys, xs = np.mgrid[0:H, 0:W]
+    bezel = np.zeros((H, W), bool)
+    ring = np.zeros((H, W), bool)
+    for g in gauges:
+        d = np.hypot(xs + 0.5 - g["centre"][0], (ys + 0.5 - g["centre"][1]) * ASPECT_Y)
+        bezel |= d <= HOOD_BEZEL * g["radius"]
+        ring |= d <= HOOD_BEZEL * g["radius"] + SAMPLE_RING
+    top = silhouette(mask)
+    band = (ys >= top[None, :] + SAMPLE_ROWS[0]) & (ys < top[None, :] + SAMPLE_ROWS[1])
+    lum = F[..., 0]
+    spread = np.sqrt(np.maximum(ndimage.uniform_filter(lum * lum, 5) - ndimage.uniform_filter(lum, 5) ** 2, 0.0))
+    smooth = spread < SAMPLE_SMOOTH  # a surface, not a vent's slats, a grille or lettering
+    out = {"plastic": mask & beside & band & smooth & (hsv[..., 1] < SAMPLE_GREY)}
+    panel = mask & inside & ~bezel
+    ring &= panel
+    out["panel"] = np.zeros((H, W), bool)
+    if ring.any():
+        q = np.round(F[ring] / SAMPLE_BIN).astype(int)
+        keys, inv, cnt = np.unique(q, axis=0, return_inverse=True, return_counts=True)
+        colour = F[ring][inv.ravel() == int(np.argmax(cnt))].mean(0)
+        out["panel"] = panel & (np.linalg.norm(F - colour, axis=-1) < SAMPLE_NEAR)
+    if spec.get("leather"):
+        out["leather"] = mask & beside & (hsv[..., 0] > 12) & (hsv[..., 0] < 32) & (hsv[..., 1] > 70) & (hsv[..., 2] > 90)
+    if spec.get("wood"):
+        warm = ndimage.binary_closing((hsv[..., 0] < 32) & (hsv[..., 1] > 120), np.ones((3, 3), bool))  # the grain's lines
+        out["wood"] = mask & inside & ~bezel & warm
+        out["panel"] = out["wood"]  # the panel is the wood
+    rows = {name: row for name, row, _ in spec.get("bands", [])}
+    for name in spec.get("grains", []):
+        if name not in rows:
+            raise ValueError("the layout's grain %s is not one of its bands" % name)
+        below = [r for r in rows.values() if r > rows[name]]
+        lo, hi = int(round(rows[name])) + BAND_WINDOW // 2, int(round(min(below))) if below else H
+        x0, x1 = BAND_STRIP
+        strip = mask[lo:hi, x0:x1]
+        out[name] = np.zeros((H, W), bool)
+        if strip.any():
+            colour = np.median(F[lo:hi, x0:x1][strip], 0)
+            out[name] = mask & beside & (ys >= lo) & (ys < hi) & (np.linalg.norm(F - colour, axis=-1) < SAMPLE_NEAR)
+    return out
+
+
+def measure_samples(rgb, mask, gauges, spec):
+    """The materials' samples of a layout on the picture: dict(material name -> dict(colour (the
+    region's median RGB; None for an empty region), boxes (sample_boxes: for the textures))), from
+    sample_regions."""
+    rgb = np.asarray(rgb)[..., :3]
+    out = {}
+    for name, region in sample_regions(rgb, mask, gauges, spec).items():
+        colour = [float(v) for v in np.median(rgb[region], 0)] if region.any() else None
+        out[name] = dict(colour=colour, boxes=sample_boxes(region, count=5 if name == "wood" else SAMPLE_COUNT))
+    return out
+
+
+def with_samples(spec, samples):
+    """A layout with its materials' samples measured on the picture (measure_samples): the colours of
+    plastic, panel and leather (sample_colours) and the boxes the textures are made from
+    (plastic_grain when the layout asks for it, leather_boxes, wood_boxes, the bands' grains); the
+    layout's own entries (gains, gloss, colours) are the remaster's design."""
+    colours = {name: tuple(v["colour"]) for name, v in samples.items() if v["colour"] is not None}
+    out = dict(spec, sample_colours=colours)
+    if spec.get("plastic_grain"):
+        out["plastic_grain"] = samples["plastic"]["boxes"]
+    if spec.get("leather"):
+        out["leather_boxes"] = samples["leather"]["boxes"]
+    if spec.get("wood"):
+        out["wood_boxes"] = samples["wood"]["boxes"]
+    if spec.get("grains"):
+        out["grains"] = {name: samples[name]["boxes"] for name in spec["grains"]}
+    return out
+
 # ---- textures ---------------------------------------------------------------------------------
 
 def bicubic(img, X, Y):
@@ -1168,7 +1349,7 @@ def clean_dial(rgb, mask, cx, cy, r, res=256, hd=None):
         col = bicubic(src, X, Y)
     col = np.clip(col, 0, 255)
     # Face colour: the darker half of the face's texels; markings: whatever stands out from it
-    # (distance in colour: white numbers, red zones, the PRESSURE gauge's coloured arc).
+    # (distance in colour: white numbers, red zones, an auxiliary gauge's coloured arc).
     yy, xx = np.mgrid[0:rgb.shape[0], 0:rgb.shape[1]]
     inside = (((xx + 0.5 - cx) / r) ** 2 + ((yy + 0.5 - cy) * ASPECT_Y / r) ** 2 < 0.92) & mask
     flum = (src @ np.array([0.3, 0.59, 0.11]))[inside]
@@ -1430,33 +1611,27 @@ class DashKit:
         return P
 
     # -- materials --------------------------------------------------------------------------------
-    def pick(self, boxes, default=(40, 40, 44)):
-        art = self.art
-        px = []
-        for X0, Y0, X1, Y1 in boxes:
-            blk = art.rgb[Y0:Y1, X0:X1][art.mask[Y0:Y1, X0:X1]]
-            if len(blk):
-                px.append(blk)
-        if not px:
-            return np.asarray(default, float)
-        return np.median(np.concatenate(px), 0).astype(float)
-
     def tex(self, img):
         return self.ck.atlas.add(img)
 
     def setup_materials(self):
-        """Materials in picture terms: each has the colour it shows in the picture (sampled from
-        the given boxes or set in the layout's `colours`, picture colour and gloss), turned into a
-        vertex colour whose baked look matches it; grain textures (pattern bit 14) from the
-        picture's own texels where the layout names boxes for them."""
+        """Materials in picture terms: each has the colour it shows in the picture (measured on
+        the picture: with_samples, or set in the layout's `colours`, picture colour and gloss),
+        turned into a vertex colour whose baked look matches it; grain textures (pattern bit 14)
+        from the picture's own texels in the measured sample boxes where the layout asks for them."""
         sp, art = self.spec, self.art
-        plastic = self.pick(sp.get("plastic_boxes", []), self.ck.trim) * sp.get("plastic_gain", 1.0)
+        measured = sp.get("sample_colours", {})  # measured on the picture (with_samples)
+
+        def sampled(name, default):
+            return np.asarray(measured[name], float) if name in measured else np.asarray(default, float)
+
+        plastic = sampled("plastic", self.ck.trim) * sp.get("plastic_gain", 1.0)
         pc = {  # picture colour, gloss
             "plastic": (plastic, sp.get("plastic_gloss", 0.35)),
             "dark": (plastic * 0.62, 0.25),
             "black": (np.array([11.0, 11.0, 12.0]), 0.3),
-            "panel": (self.pick(sp.get("panel_boxes", []), (14, 14, 16)) * 0.9, 0.4),
-            "rim": (self.pick(sp.get("rim_boxes", []), plastic * 2.0), 0.9),
+            "panel": (sampled("panel", (14, 14, 16)) * 0.9, 0.4),
+            "rim": (plastic * 2.0, 0.9),
             "chrome": (np.array([150.0, 152.0, 156.0]), 1.0),
             "silver": (np.array([110.0, 111.0, 115.0]), 0.8),
             "bolt": (np.array([86.0, 88.0, 90.0]), 0.6),
@@ -1465,8 +1640,8 @@ class DashKit:
             "seam": (np.array([6.0, 6.0, 7.0]), 0.0),
             "lightgrey": (np.array([93.0, 93.0, 95.0]), 0.5),
         }
-        if sp.get("leather_boxes"):
-            pc["leather"] = (self.pick(sp["leather_boxes"]) * sp.get("leather_gain", 1.0), 0.18)
+        if "leather" in measured:
+            pc["leather"] = (sampled("leather", (0, 0, 0)) * sp.get("leather_gain", 1.0), 0.18)
         for name, c in sp.get("colours", {}).items():
             pc[name] = (np.asarray(c[0], float), c[1] if len(c) > 1 else 0.2)
         grains = dict(sp.get("grains", {}))
@@ -2623,14 +2798,12 @@ class DashKit:
 # no feature of the picture marks it), are the remaster's design.
 
 DASH = {
-    # 00: red "1" (a flat wedge sports car): rounded black pod with a dark grey rim, two dials and a clock,
-    # a lamp strip, seven gear lamps N-6; tan leather lower dash, eyeball vents at both ends.
+    # 00: a rounded black pod with a dark grey rim, two dials and a small clock, a lamp strip, a row of
+    # gear lamps; tan leather lower dash, eyeball vents at both ends.
     0: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.05, wrap_from=110,
-        plastic_boxes=[(540, 250, 630, 270), (60, 290, 100, 305)],
-        panel_boxes=[(300, 300, 340, 330)],
         colours={"rim": ((112, 112, 118), 1.0)},
-        leather_boxes=[(10, 330, 70, 380), (560, 340, 630, 385)],
+        leather=True,
         bands=[("leather", 0.008)],
         tint=(1.0, 0.72, 0.42), needle=(255, 110, 30),
         cluster=dict(
@@ -2648,15 +2821,14 @@ DASH = {
                dict(kind="oval", c=(4, 276), w=60, h=48, frame=7, slats=4, orient="v", proud=0.014, mirror=True)],
         door_upper="plastic", door_lower="leather",
     ),
-    # 01: orange "27": a wide hooded binnacle in a light grey glossy dash, two silver-ringed dials,
-    # two amber lamps above, seven red lamps below, slatted vents, tan leather.
+    # 01: a wide hooded binnacle in a light grey glossy dash, two silver-ringed dials, two amber lamps
+    # above, a row of red lamps below, slatted vents, tan leather.
     1: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=100,
-        plastic_boxes=[(0, 255, 120, 290), (520, 245, 640, 290)], plastic_gloss=0.7, plastic_gain=0.8,
-        plastic_grain=[(10, 260, 110, 290), (530, 250, 630, 285)],
-        panel_boxes=[(300, 290, 330, 320)],
+        plastic_gloss=0.7, plastic_gain=0.8,
+        plastic_grain=True,
         colours={"rim": ((48, 48, 51), 1.0), "dark": ((32, 32, 34), 0.35)},
-        leather_boxes=[(5, 368, 120, 395), (520, 368, 545, 395)],
+        leather=True,
         bands=[("dark", 0.004), ("leather", 0.008)],
         tint=(1.0, 0.66, 0.30), needle=(255, 120, 30),
         cluster=dict(
@@ -2679,16 +2851,14 @@ DASH = {
                dict(kind="oval", c=(632, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014)],
         door_upper="plastic", door_lower="leather",
     ),
-    # 02: black / red "6": a burr walnut panel under a glossy brow, two chrome-ringed dials with
-    # thick black bezels, a column of lamps; a console tower with red displays, two knobs, the
-    # orange hazard switch and a coiled phone cable.
+    # 02: a burr walnut panel under a glossy brow, two chrome-ringed dials with thick black bezels, a
+    # column of lamps; a console tower with red displays, two knobs, an orange switch and a coiled
+    # cable.
     2: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=90, lip_radius=0.035,
-        plastic_boxes=[(0, 240, 100, 280), (200, 215, 300, 240)], plastic_gloss=0.6,
-        panel_boxes=[(140, 330, 160, 360)],
+        plastic_gloss=0.6,
         colours={"rim": ((52, 52, 56), 1.0)},
-        wood_boxes=[(140, 300, 168, 370), (186, 366, 280, 379), (336, 366, 440, 379), (426, 252, 456, 300),
-                    (300, 365, 330, 379)],
+        wood=True,
         tint=(1.0, 0.86, 0.62), needle=(255, 120, 40),
         cluster=dict(
             depth=0.64, rho=0.008, panel_depth=0.03, closure_wall=0.08,
@@ -2716,14 +2886,13 @@ DASH = {
         vents=[dict(kind="oval", c=(8, 312), w=80, h=50, frame=8, slats=4, orient="h", proud=0.016, mirror=True)],
         stack=False, glovebox_t=(0.25, 0.6),
     ),
-    # 03: red "3": a sweeping hood over the dials (printed on the black panel), a lamp column, two
-    # knobs at each end of the hood, a round pod with an orange display, light grey lower dash.
+    # 03: a sweeping hood over the dials (printed on the black panel), a lamp column, two knobs at
+    # each end of the hood, a round pod with an orange display, light grey lower dash.
     3: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80,
-        plastic_boxes=[(0, 240, 80, 300)], plastic_gloss=0.55, plastic_gain=1.3,
-        panel_boxes=[(300, 330, 330, 360)],
+        plastic_gloss=0.55, plastic_gain=1.3,
         colours={"rim": ((60, 60, 63), 1.0), "lightgrey": ((96, 96, 98), 0.45)},
-        grains={"lightgrey": [(0, 340, 50, 390), (600, 375, 640, 400)]},
+        grains=["lightgrey"],
         bands=[("lightgrey", 0.006)],
         tint=(0.55, 1.0, 0.62), needle=(255, 110, 30),
         cluster=dict(
@@ -2741,13 +2910,12 @@ DASH = {
         pods=[dict(c=(575, 337), w=85, h=60, frame=8, proud=0.02)],
         vents=[dict(kind="rect", c=(586, 392), w=108, h=22, frame=4, slats=3, orient="h", proud=0.012)],
     ),
-    # 04: black "67": a big rounded brow over a flat black instrument area, two dials with thick dark
-    # bezels and white ticks, the grey GEAR window, a slatted vent on the right.
+    # 04: a big rounded brow over a flat black instrument area, two dials with thick dark bezels and
+    # white ticks, a grey window between them, a slatted vent on the right.
     4: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.05,
-        plastic_boxes=[(0, 245, 60, 290), (480, 230, 640, 260)], plastic_gloss=0.9,
+        plastic_gloss=0.9,
         colours={"plastic": ((30, 30, 32), 0.9), "dark": ((22, 22, 24), 0.5)},
-        panel_boxes=[(300, 360, 340, 390)],
         tint=(1.0, 0.42, 0.20), needle=(255, 120, 40),
         cluster=dict(
             depth=0.63, rho=0.03, panel_depth=0.06,
@@ -2761,13 +2929,12 @@ DASH = {
                      glow_cut=20)],
         vents=[dict(kind="rect", c=(625, 335), w=60, h=50, frame=4, slats=4, orient="h", proud=0.012)],
     ),
-    # 05: silver "34": long vertically slatted vents across the top, a hood over two dials and a grey
-    # bar, round knobs on a lower left panel, a switch panel and a green display on the right.
+    # 05: long vertically slatted vents across the top, a hood over two dials and a grey bar, round
+    # knobs on a lower left panel, a switch panel and a green display on the right.
     5: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.03,
-        plastic_boxes=[(0, 240, 150, 262), (420, 225, 640, 250)], plastic_gloss=0.55,
-        plastic_grain=[(0, 330, 120, 340), (580, 330, 640, 360)],
-        panel_boxes=[(300, 390, 340, 400)],
+        plastic_gloss=0.55,
+        plastic_grain=True,
         colours={"rim": ((52, 52, 55), 1.0), "plastic": ((30, 30, 32), 0.75), "slat": ((78, 78, 82), 0.35),
                  "dark": ((40, 40, 42), 0.35)},
         tint=(0.5, 1.0, 0.56), needle=(255, 110, 30),
@@ -2789,13 +2956,12 @@ DASH = {
         vents=[dict(kind="rect", c=(90, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012, mirror=True),
                dict(kind="rect", c=(550, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012)],
     ),
-    # 06: silver / blue "BULLET 00", single seater: a cowl over the chrome-ringed speedometer and the
-    # PRESSURE gauge, a red display, three lamps, braided hoses (blue, orange), switch panels in both
-    # lower corners; the canopy struts are the car's body.
+    # 06: a single seater: a cowl over the chrome-ringed speedometer and an auxiliary gauge, a red
+    # display, three lamps, braided hoses (blue, orange), switch panels in both lower corners; the
+    # canopy struts are the car's body.
     6: dict(
         lip_depth=0.72, lean=0.03, drop=0.50, bulge=0.012, wrap=0.0, half_width=0.62,
-        plastic_boxes=[(140, 360, 190, 385), (460, 360, 520, 385)], plastic_gloss=0.4,
-        panel_boxes=[(330, 380, 360, 395)],
+        plastic_gloss=0.4,
         colours={"rim": ((50, 50, 54), 1.0), "chrome": ((150, 152, 156), 1.0)},
         tint=(0.55, 0.85, 1.0), needle=(255, 110, 30),
         cluster=dict(
