@@ -1,5 +1,6 @@
-"""The rules that refine the HD pack's material classes (tools/hd_materials.py refine and structure) and their use by the
-street lamps (tools/street_lamps.py material_classes). Every texture, usage and value here is invented; no original game
+"""The rules that refine the HD pack's material classes (tools/hd_materials.py refine and structure), their use by the
+street lamps (tools/street_lamps.py material_classes), and the materials named by index for the remaster's own classes
+and glazing choices (tools/hd_materials.py, tools/glass_textures.py). Every texture, usage and value here is invented; no original game
 file is needed."""
 
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
+import glass_textures
 import hd_materials as hm
 import street_lamps
 
@@ -280,6 +282,32 @@ class DesignClasses(unittest.TestCase):
                 self.assertEqual(len(indices), len(set(indices)), track)
             every = [n for ns in by_class.values() for n in ns]
             self.assertEqual(len(every), len(set(every)), track)   # one class per material
+
+
+class GlassChoices(unittest.TestCase):
+    """The glass pass's own choices, named by material index in the track's .MLB (all invented)."""
+
+    def test_choices_by_index(self):
+        base = 16 * 3 + 4 * 9
+        mlb = invented_mlb([(16, 31, 15, [base]), (hm.MLB_FLAT, 0, 0, []), (16, 15, 15, [base + 512])])
+        saved = glass_textures.GLASS_CHOICES.get("TEST")
+        glass_textures.GLASS_CHOICES["TEST"] = {0: True, 1: False, 2: False}
+        try:
+            self.assertEqual(glass_textures.glass_choices("TEST", mlb), {(base, 31 | 15 << 16): True,
+                                                                       (base + 512, 15 | 15 << 16): False})
+            self.assertEqual(glass_textures.glass_choices("TEST", None), {})   # no .MLB: the test decides
+            self.assertEqual(glass_textures.glass_choices("OTHER TRACK", mlb), {})
+        finally:
+            if saved is None:
+                del glass_textures.GLASS_CHOICES["TEST"]
+            else:
+                glass_textures.GLASS_CHOICES["TEST"] = saved
+
+    def test_the_choices_name_materials_by_index_only(self):
+        for track, by_index in glass_textures.GLASS_CHOICES.items():
+            self.assertTrue(all(isinstance(n, int) and 0 <= n < 4096 for n in by_index), track)
+            self.assertTrue(all(isinstance(v, bool) for v in by_index.values()), track)
+        self.assertFalse(hasattr(glass_textures, "OVERRIDES"))
 
 
 class StreetLampClasses(unittest.TestCase):
