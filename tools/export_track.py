@@ -1369,7 +1369,7 @@ def main():
         f.write(veg_chunk)
     if surfaces is not None and "--no-surfaces" not in sys.argv[5:]:
         # SURF after VEG1: older loaders stop before it.
-        src = SURFACE_SOURCE or surfaces.Source("S1", track=track)
+        src = SURFACE_SOURCE or surfaces.Source("S1", track=track, mlb=mlb)
         v_inst, v_block = surfaces.vertex_owners(len(vertices), records)
         surfaces.build(out_path, v_inst, v_block, inst, objects, src, parts[0][1], parts[0][2])
 
@@ -1386,7 +1386,7 @@ def main():
     if terrain_blend is not None and "--no-terrain-blend" not in sys.argv[5:]:
         # Last, on the file as written (it re-aligns VEG1 and any SURF chunk after its refinement):
         # the ground near a boundary between materials of different classes gets the blend data.
-        terrain_blend.apply(out_path, out_path, track=track)
+        terrain_blend.apply(out_path, out_path, track=track, mlb=mlb)
         with open(out_path, "rb") as f:
             exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 

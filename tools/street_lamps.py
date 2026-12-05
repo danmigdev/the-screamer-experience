@@ -280,10 +280,12 @@ def point_triangle_distance(pts, tris):
     return out
 
 
-def material_classes(geo, atlas_rgba, track=None, log=None):
+def material_classes(geo, atlas_rgba, track=None, log=None, mlb=None):
     """Class per triangle of the textured upright and upward faces (tools/hd_materials.py
-    classify and refine, from the original texels and how the track uses each material)."""
+    classify and refine, from the original texels and how the track uses each material, or the
+    remaster's own class of the material, named by its index in the track's .MLB, mlb)."""
     import hd_materials as hm
+    fixes = hm.design_classes(track, mlb)
     tex = (geo.pat == 5) | (geo.pat == 6)
     key = (geo.base.astype(np.uint64) << np.uint64(32)) | geo.size.astype(np.uint64)
     keys, inv = np.unique(key[tex], return_inverse=True)
@@ -321,9 +323,8 @@ def material_classes(geo, atlas_rgba, track=None, log=None):
             cls_of[j] = hm.refine(f, usage, hm.classify(f, usage))
         except Exception:  # an odd material: no class
             cls_of[j] = OTHER
-        ov = getattr(hm, "OVERRIDES", {}).get(track, {})
-        if (b, z) in ov:
-            cls_of[j] = ov[(b, z)]
+        if (b, z) in fixes:
+            cls_of[j] = fixes[(b, z)]
     cls = np.full(len(geo.P), OTHER, np.int32)
     cls[ids] = cls_of[inv]
     return cls
@@ -1670,7 +1671,7 @@ def add_street_lamps(objects, inst, mats, out_v, out_i, lines, track, lights_pat
         if lights_path:
             write_lights(lights_path, list(fixture_lights))
         return "no racing lines" if not lines else "no track"
-    geo.cls = material_classes(geo, _atlas_from_mats(mats), (track or "").upper())
+    geo.cls = material_classes(geo, _atlas_from_mats(mats), (track or "").upper(), mlb=mats.mlb)
     pl, built = lamp_set(geo, lines, track, objects, inst, log, mats)
     for _, mesh, _ in built:
         emit(mesh, out_v, out_i)

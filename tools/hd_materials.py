@@ -7,7 +7,9 @@ Three jobs, all driven by the original texels plus how the track uses each mater
    structure (edges, grain, window-like rectangles) and usage (floor / ceiling / wall area,
    car parts, alpha test, texel density); refine() then corrects the kinds of material those
    statistics confuse (rock and concrete, timber, buildings and painted boards, grates) from
-   how the painted structure runs (structure()) and how much of the track it covers.
+   how the painted structure runs (structure()) and how much of the track it covers; for a
+   few materials the remaster's own class (DESIGN_CLASSES, by index in the track's .MLB) is
+   given instead.
 2. regions(): per-texel masks inside a material at the original resolution: window glass,
    road paint, polished metal, and the "protect" mask (edges, lettering, small saturated
    features) where no detail may be added.
@@ -16,6 +18,8 @@ Three jobs, all driven by the original texels plus how the track uses each mater
 
 Everything is deterministic (noise seeded from the material key) and numpy-only.
 """
+
+import struct
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -26,7 +30,9 @@ CLASS_NAMES = ["other", "asphalt", "marking", "grass", "dirt", "concrete", "bric
 METAL_MAX = 0.4  # highest reflectivity written here (the glass pass owns >= 0.6)
 NO_DETAIL = (SIGN, SKY, CAR)  # lettering, painted sky, car liveries: upscaled only
 
-# Classification fixes no rule reproduces yet (OVERRIDES, end of the file).
+# The remaster's own classes for some materials, by index in the track's .MLB (DESIGN_CLASSES,
+# end of the file).
+MLB_FLAT = 128  # .MLB material type of a flat colour (no texture), as tools/export_track.py MAT_FLAT
 
 CLASS_COLOURS = [(160, 160, 160), (90, 90, 255), (255, 255, 255), (40, 220, 40), (200, 140, 60),
                  (190, 190, 150), (230, 90, 60), (120, 220, 255), (60, 160, 255), (0, 140, 0),
@@ -466,10 +472,13 @@ class Material:
     paint    0..1  road paint inside asphalt / marking materials
     refl     0..1  reflectivity (polished metal only; see hd_textures.py for the alpha convention)
     pane_boxes     bounding boxes of the panes, original texels (x0, y0, x1, y1 inclusive)
-    overridden     the class is not classify()'s: refine() or OVERRIDES changed it
+    overridden     the class is not classify()'s: refine() changed it, or it was given (fixed)
+
+    fixed: a class given instead of the rules': the remaster's own class for this material
+    (design_classes()) or, for a later frame of an animated texture, frame 0's class.
     """
 
-    def __init__(self, key, rgba, alpha_tested, usage=None, track=None):
+    def __init__(self, key, rgba, alpha_tested, usage=None, fixed=None):
         self.key = key
         self.alpha_tested = alpha_tested
         self.usage = usage or dict(DEFAULT_USAGE, alpha=alpha_tested)
@@ -477,10 +486,7 @@ class Material:
         self.maps = {}
         self.f = features(rgba, alpha_tested, self.maps)
         base = classify(self.f, self.usage)
-        self.cls = refine(self.f, self.usage, base)
-        forced = OVERRIDES.get(track, {}).get(tuple(key))
-        if forced is not None:
-            self.cls = forced
+        self.cls = refine(self.f, self.usage, base) if fixed is None else fixed
         self.overridden = self.cls != base
         tpm2 = self.usage["texels_per_m2"]
         # Original texels per metre; materials without a usable mapping assume 10 cm texels.
@@ -898,94 +904,93 @@ def contact_sheet(stem, items, thumb=128, cols=12, rows_per_page=7):
 
 
 # ----------------------------------------------------------------------------------------------
-# Classification fixes that no rule reproduces yet (issue #84): decisions taken one by one on the
-# labelled contact sheets of MAP1..MAP6 (tools/hd_textures.py --classes-only), keyed by the
-# material (texBase, texSize) of the exported track. refine() now makes the decisions it can
-# reproduce exactly; these stay so that the generated packs do not change until the maintainers
-# decide how to replace them (docs/plans/20261205_001029_materials_by_rule.md lists them by
-# kind): light fittings, a few lettered or painted signs, buildings whose windows the rules do
+# The remaster's own classes for some materials of the six tracks (issue #84): this project's
+# design choices, made by eye on the labelled contact sheets of MAP1..MAP6 (tools/hd_textures.py
+# --classes-only) for materials whose class classify() and refine() do not give as the remaster
+# wants it: light fittings, a few lettered or painted signs, buildings whose windows the rules do
 # not find, timber houses and structures, carved and painted stone, grates, towers and tanks,
-# cacti, night-time grass.
+# cacti, night-time grass (docs/plans/20261205_001029_materials_by_rule.md describes them by
+# kind). A material is named by its index in the track's material file: n is the n-th 16-byte
+# entry of the material table at the start of <track>.MLB (format knowledge: a face's material
+# offset is 16 n). design_classes() turns them into {(texBase, texSize): class} for an export.
 
-_OVERRIDE_KEYS = {
+DESIGN_CLASSES = {
     "MAP1": {
-        OTHER: [(693077, 1900558), (1086493, 4587528), (2320443, 2621480), (2620725, 3407918)],
-        CONCRETE: [(938823, 3145754)],
-        FACADE: [(2508005, 9437244)],
-        SIGN: [(2537507, 4456508)],
+        OTHER: [37, 96, 158, 161],
+        CONCRETE: [157],
+        FACADE: [88],
+        SIGN: [40],
     },
     "MAP2": {
-        OTHER: [(1096357, 393316), (1785101, 9830550)],
-        CONCRETE: [(637407, 10485794), (2754829, 6029422)],
-        BRICK: [(969125, 3670118), (1118373, 3539042), (1498533, 2752598), (1680549, 917584), (1684901, 917584),
-                 (1689253, 917584), (1790195, 1966104), (2190349, 4587670), (2555281, 917624), (2647425, 5242994),
-                 (2668673, 5242994), (2779209, 6553650), (2841927, 5636146), (2864709, 5636146), (2892409, 5242930)],
-        METAL: [(223485, 8650766), (393959, 4718604)],
-        FACADE: [(819399, 5242948), (947877, 5242982), (984229, 3539046), (1051557, 3407972), (1065637, 2359396),
-                 (1384101, 4325468), (1401765, 4325468), (1427365, 1441884), (1433765, 1441884),
-                 (1440165, 1310812), (1510053, 1572950), (1733107, 6029336), (1757427, 6029336),
-                 (1914277, 1572938), (2532753, 2752632), (2586637, 1835136), (2765437, 2097260),
-                 (2811773, 5242936), (2831373, 5242936), (2831943, 2359348), (2834359, 3276856)],
-        SIGN: [(840647, 1572932)],
-        WOOD: [(342005, 6553622), (368373, 6553622), (432653, 4194506), (792333, 3276952), (1025189, 6553700),
-                 (2544273, 2621560), (2622221, 1048704), (2740863, 2097264), (2929065, 3276850)],
+        OTHER: [71, 115],
+        CONCRETE: [4, 12],
+        BRICK: [58, 59, 60, 62, 69, 81, 83, 89, 112, 135, 136, 138, 139, 140, 141],
+        METAL: [16, 130],
+        FACADE: [22, 23, 24, 26, 27, 35, 36, 42, 44, 57, 65, 67, 68, 72, 79, 85, 86, 87, 88, 113, 146],
+        SIGN: [29],
+        WOOD: [32, 38, 40, 43, 49, 50, 52, 63, 114],
     },
     "MAP3": {
-        OTHER: [(1538261, 5243028), (2387157, 4194368)],
-        MARKING: [(637397, 13107400)],
-        CONCRETE: [(239811, 5636112), (2526421, 10485794), (2531363, 10485794)],
-        BRICK: [(602037, 5242910), (623285, 5242910), (1459053, 3932260), (1802329, 10485840), (1862313, 4980776),
-                 (2346521, 4980776), (2450361, 1703962), (2472365, 3801126), (2526065, 10485794),
-                 (2526613, 10485794), (2531399, 10485794), (2532345, 10485794), (2567787, 9961506),
-                 (2568149, 9961506)],
-        METAL: [(262593, 5505042), (508319, 4718604), (691359, 4456466), (1701479, 1966170), (1755605, 3539078),
-                 (2505069, 1310760), (2507733, 1310760)],
-        FACADE: [(493751, 2883610), (784307, 2621470), (1031837, 4456502), (1084885, 3539124), (1178999, 6684762),
-                 (1421677, 4980836), (1882535, 3932204), (1898663, 3932204), (1935829, 4063356),
-                 (1954129, 2883664), (2204569, 4587576), (2262997, 4456560), (2366745, 4456488),
-                 (2422485, 4063292), (2568335, 4587554)],
-        SIGN: [(928927, 3276850), (975573, 1310920), (1239253, 6422684), (1750715, 5636120), (1760605, 10485840),
-                 (2439125, 1703996)],
+        OTHER: [124],
+        MARKING: [59],
+        CONCRETE: [9, 24, 173],
+        BRICK: [7, 8, 12, 13, 17, 23, 25, 31, 50, 54, 70, 73, 95, 96],
+        METAL: [34, 122, 150, 167, 168, 169, 170],
+        FACADE: [43, 44, 68, 78, 98, 107, 119, 120, 136, 141, 142, 151, 166, 180, 181],
+        SIGN: [32, 80, 123, 125, 131, 178],
     },
     "MAP4": {
-        GRASS: [(1257825, 6160534), (1282657, 6029462)],
-        CONCRETE: [(1830449, 3407918)],
-        BRICK: [(2705059, 3539008)],
-        METAL: [(511841, 2097406), (529761, 2097406), (538721, 2097406), (1223223, 16646176)],
-        FACADE: [(923715, 4980760), (943939, 4980760), (964163, 4980760), (1078881, 9437344), (1086521, 7208996),
-                 (1116513, 6291616), (1238265, 9437244), (1415919, 3670086), (1550945, 8388736), (2495659, 4980808)],
-        FOLIAGE: [(1334265, 6291516)],
-        SIGN: [(212833, 16646398), (476001, 2097406), (493921, 2097406), (502881, 2097406), (695375, 4194320),
-                 (839777, 6553800), (866145, 6553800), (898883, 1441818), (1001529, 6422566), (1048089, 4194320),
-                 (1380705, 1179796), (1590499, 2949240), (1670371, 2359412), (1804235, 2228328),
-                 (2139427, 4456508), (2157603, 4456508), (2243771, 2883672), (2419021, 4980754), (2830587, 1048592)],
-        WOOD: [(1118211, 4587556)],
+        GRASS: [19, 59],
+        CONCRETE: [37],
+        BRICK: [51],
+        METAL: [25, 29, 55, 80],
+        FACADE: [87, 88, 107, 113, 116, 120, 121, 122, 124, 187],
+        FOLIAGE: [128],
+        SIGN: [27, 35, 40, 41, 45, 46, 109, 110, 112, 114, 138, 145, 154, 176, 179, 191, 195, 196],
+        WOOD: [182],
     },
     "MAP5": {
-        OTHER: [(253361, 4587538), (2377977, 1310738)],
-        DIRT: [(1705761, 2621530)],
-        CONCRETE: [(2355037, 10485792)],
-        BRICK: [(625605, 3145890), (676805, 5243040), (760261, 13107350), (1257523, 6946922), (1330629, 6946922),
-                 (1341233, 6946922), (1358533, 6946922), (1847493, 5242964), (1973855, 4849738)],
-        METAL: [(107461, 2097406), (116421, 2097406), (564627, 4849710), (1165509, 4063358), (1210681, 4849776),
-                 (1598077, 1966148), (1849883, 4325460), (2033833, 2359322), (2277885, 6684724),
-                 (2279277, 6684724), (2347241, 1835042)],
-        FACADE: [(1742877, 2490454), (1915927, 1572944), (1919941, 7340108), (1922835, 7340108),
-                 (2312901, 2621490), (2318329, 2490418), (2374959, 2359314), (2383939, 2621464), (2394947, 1835032)],
-        SIGN: [(902085, 3145868), (982605, 786550), (1729821, 3145814), (2072155, 7209032)],
+        OTHER: [52, 181],
+        DIRT: [223],
+        CONCRETE: [4],
+        BRICK: [18, 143, 145, 195, 196, 197, 212, 219, 226],
+        METAL: [22, 23, 51, 58, 59, 63, 65, 69, 187, 204, 206],
+        FACADE: [31, 54, 89, 90, 92, 201, 202, 207, 208],
+        SIGN: [33, 39, 163, 188],
     },
     "MAP6": {
-        BRICK: [(916025, 4587672)],
-        METAL: [(270393, 2097406), (297273, 2097406), (644867, 1179666), (650243, 1179666), (1925177, 2097248),
-                 (2290425, 8126526), (2367801, 6684724)],
-        FACADE: [(1374651, 4325456), (1812225, 6815798), (1839617, 6029366), (1857593, 3276896),
-                 (1867675, 3276896), (2066577, 3801172), (2221369, 6029384)],
-        FOLIAGE: [(1124111, 5505064), (1146383, 5505064), (1715977, 8388654)],
-        SIGN: [(195129, 12321022), (279353, 2097406), (527161, 3408078), (1251259, 5242960), (1449017, 4587648),
-                 (1808697, 8257634), (1809309, 8257634), (1841721, 2621538), (1990039, 7209050),
-                 (2244045, 4587590), (2322933, 1703996)],
-        WOOD: [(704825, 2359480), (1030163, 2490404), (1430329, 4587648), (1654951, 3276908)],
+        BRICK: [16],
+        METAL: [4, 32, 69, 108, 143, 144, 183],
+        FACADE: [41, 51, 57, 58, 80, 92, 93],
+        FOLIAGE: [101, 102],
+        SIGN: [23, 24, 25, 29, 31, 33, 120, 159, 161, 162, 164],
+        WOOD: [85, 96, 116, 160],
     },
 }
 
-OVERRIDES = {track: {key: cls for cls, keys in by.items() for key in keys} for track, by in _OVERRIDE_KEYS.items()}
+
+def material_indices(mlb):
+    """{(texBase, texSize): n} of the textured materials of a .MLB: the table of 16-byte entries
+    (type, record offset, max u, max v) at the start of the file runs up to the first record, and
+    a material's texture is its record's first frame, read as tools/export_track.py's
+    Materials.lookup reads it. Where several entries show one texture, the first one names it."""
+    out, n, end = {}, 0, len(mlb)
+    while 16 * (n + 1) <= end:
+        mtype, rec, w, h = struct.unpack_from("<4i", mlb, 16 * n)
+        if mtype != MLB_FLAT and 0 < rec and rec + 12 <= len(mlb):
+            end = min(end, rec)
+            frames, _colour, base = struct.unpack_from("<3i", mlb, rec)
+            if frames >= 1 and 0 <= base < len(mlb) and w >= 0 and h >= 0:
+                out.setdefault((base, (w & 0xFFFF) | ((h & 0xFFFF) << 16)), n)
+        n += 1
+    return out
+
+
+def design_classes(track, mlb):
+    """{(texBase, texSize): class} of the remaster's own classes (DESIGN_CLASSES) for the track's
+    materials, with mlb the bytes of the track's .MLB; empty for a track without them or when the
+    .MLB is not given (every material then keeps the rules' class)."""
+    by_index = {n: cls for cls, ns in DESIGN_CLASSES.get(track, {}).items() for n in ns}
+    if not by_index or mlb is None:
+        return {}
+    return {key: by_index[n] for key, n in material_indices(mlb).items() if n in by_index}

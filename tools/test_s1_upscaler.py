@@ -136,7 +136,7 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v22.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v23.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')
@@ -153,6 +153,8 @@ class UpscalerTests(unittest.TestCase):
         self.assertNotIn('--base-pack',real_args)
         self.assertNotIn('--cache',real_args)
         self.assertIn('--cpu-upscale',cpu_args)
+        for args in (real_args, cpu_args):  # the track's material file names the materials of the design classes
+            self.assertEqual(args[args.index('--mlb')+1], str(self.root/'MAP1H'/'MAP1.MLB'))
         with self.assertRaises(ValueError): generation.stage_arguments('hd',self.root,self.root,self.root,default)
 
     def test_historical_cpu_lock_is_not_silently_rewritten(self):

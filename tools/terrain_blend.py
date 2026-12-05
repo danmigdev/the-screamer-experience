@@ -5,15 +5,16 @@ writes per-vertex blend data plus a layer table (BLND chunk) into the .scrm. The
 two materials in the scene shader (shaders/Scene.hlsl, TerrainBlend) with a noise- and
 height-modulated mask.
 
-    python tools\terrain_blend.py apply IN.scrm OUT.scrm [--hd-json J] [--track MAPn]
+    python tools\terrain_blend.py apply IN.scrm OUT.scrm [--hd-json J] [--track MAPn] [--mlb FILE]
         [--no-subdivide] [--classify] [--report R.json]   (OUT may be IN: rewritten in place;
-        --classify: classes from tools/hd_materials.py even when an HD sidecar is there)
+        --classify: classes from tools/hd_materials.py even when an HD sidecar is there; --mlb:
+        the track's .MLB, which names the materials that take the remaster's own class)
     python tools\terrain_blend.py report X.scrm  the BLND table and the blended vertices
     python tools\terrain_blend.py check ORIG.scrm BLENDED.scrm  mesh and data checks
     export_track.py runs apply() on every export (--no-terrain-blend leaves it out).
 
 Ground classes (CLASSES): every opaque textured material on floors gets one from its HD class
-(tools/hd_materials.py, the same classification and overrides as the HD packs; or the
+(tools/hd_materials.py, the same classification and design classes as the HD packs; or the
 <track>_hd_materials.json next to the track) refined by its colours: asphalt (road paint too),
 concrete, grass, dirt, sand, gravel, rock, snow, mud; everything else is "none" and never blends.
 Classes blend by group (GROUPS: road, grass, soil, rock, snow), and two materials of one soil or
@@ -414,10 +415,11 @@ def ground_class(hd_class, st):
     return CID["none"]
 
 
-def hd_classes(path, track, hd_json=None, keys=None, sidecar=True):
+def hd_classes(path, track, hd_json=None, keys=None, sidecar=True, mlb=None):
     """{(texBase, texSize): HD class name} from the HD sidecar (hd_json, or <stem>_hd_materials.json
     next to the track) or, without one, from tools/hd_materials.py's classification of the floor
-    materials (the same features, usage and overrides as tools/hd_textures.py)."""
+    materials (the same features, usage and design classes, by index in mlb, the track's .MLB, as
+    tools/hd_textures.py)."""
     stem = os.path.splitext(path)[0]
     for j in ((hd_json, stem + "_hd_materials.json") if sidecar else ()):
         if j and os.path.exists(j):
@@ -426,12 +428,13 @@ def hd_classes(path, track, hd_json=None, keys=None, sidecar=True):
     import hd_materials as hm
     import hd_textures as ht
     mats, atlas, usage, _frames = ht.load_scrm(path)
+    fixes = hm.design_classes(track, mlb)
     out = {}
     for k, alpha in mats.items():
         u = usage.get(k)
         if u is None or alpha or u["floor"] < 0.4 or (keys is not None and k not in keys):
             continue
-        out[k] = hm.CLASS_NAMES[hm.Material(k, ht.cut(atlas, *k), alpha, u, track).cls]
+        out[k] = hm.CLASS_NAMES[hm.Material(k, ht.cut(atlas, *k), alpha, u, fixes.get(k)).cls]
     return out, "hd_materials (%d floor materials)" % len(out)
 
 
@@ -959,8 +962,9 @@ def _cells_with(keys, cells):
     return np.fromiter((k_ in cells for k_ in keys.tolist()), bool, len(keys))
 
 
-def apply(path_in, path_out, track=None, hd_json=None, subdivide=True, sidecar=True, log=print):
-    """Adds the blend data to a .scrm. Returns a report dict."""
+def apply(path_in, path_out, track=None, hd_json=None, subdivide=True, sidecar=True, log=print, mlb=None):
+    """Adds the blend data to a .scrm (mlb: the track's .MLB bytes, for the design classes).
+    Returns a report dict."""
     t0 = time.time()
     if cKDTree is None:
         log("  terrain blend: scipy missing, skipped")
@@ -994,7 +998,7 @@ def apply(path_in, path_out, track=None, hd_json=None, subdivide=True, sidecar=T
     opaque = (kind == 5) & ((pat0 & PATTERN_SHADE) == 0) & ((pat0 & PATTERN_GLASS) == 0) & finite & untagged
     floor_keys = np.unique(key[opaque & (np.abs(gny) >= 0.7)])
     hdc, source = hd_classes(path_in, track, hd_json, {(int(k) >> 32, int(k) & 0xFFFFFFFF) for k in floor_keys},
-                             sidecar)
+                             sidecar, mlb)
     # Texels per metre of each material on the track (its scale: road textures ~20-30, ground 1-10).
     UVt = V["uv"][T].astype(np.float64)
     e1, e2 = UVt[:, 1] - UVt[:, 0], UVt[:, 2] - UVt[:, 0]
@@ -1560,13 +1564,15 @@ def main(argv):
         opts = dict(track=None, hd_json=None)
         args = argv[1:]
         rep_path = None
-        for name in ("--track", "--hd-json", "--report"):
+        for name in ("--track", "--hd-json", "--report", "--mlb"):
             if name in args:
                 k = args.index(name)
                 val = args[k + 1]
                 del args[k:k + 2]
                 if name == "--report":
                     rep_path = val
+                elif name == "--mlb":
+                    opts["mlb"] = open(val, "rb").read()
                 else:
                     opts[name[2:].replace("-", "_")] = val
         sub = "--no-subdivide" not in args

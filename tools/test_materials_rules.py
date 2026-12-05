@@ -3,6 +3,7 @@ street lamps (tools/street_lamps.py material_classes). Every texture, usage and 
 file is needed."""
 
 from pathlib import Path
+import struct
 import sys
 import unittest
 
@@ -208,25 +209,82 @@ class Refine(unittest.TestCase):
 
 class MaterialClass(unittest.TestCase):
     def test_refined_class_is_marked(self):
-        m = hm.Material((1, 2), rgba(planks()), False, usage(), track="TEST")
+        m = hm.Material((1, 2), rgba(planks()), False, usage())
         self.assertEqual((m.cls, m.overridden), (hm.WOOD, True))
 
     def test_plain_class_is_not_marked(self):
-        m = hm.Material((1, 2), rgba(np.full((32, 32, 3), 90.0)), False, usage(wall=0.0, floor=1.0), track="TEST")
+        m = hm.Material((1, 2), rgba(np.full((32, 32, 3), 90.0)), False, usage(wall=0.0, floor=1.0))
         self.assertFalse(m.overridden)
 
-    def test_table_still_wins(self):
-        key = (12345, 678)
-        hm.OVERRIDES.setdefault("TEST", {})[key] = hm.METAL
+    def test_a_given_class_wins_and_is_marked(self):
+        m = hm.Material((12345, 678), rgba(planks()), False, usage(), fixed=hm.METAL)
+        self.assertEqual((m.cls, m.overridden), (hm.METAL, True))
+        same = hm.Material((1, 2), rgba(np.full((32, 32, 3), 90.0)), False, usage(wall=0.0, floor=1.0),
+                           fixed=hm.ASPHALT)
+        self.assertEqual((same.cls, same.overridden), (hm.ASPHALT, False))  # what classify() gives anyway
+
+
+def invented_mlb(entries, texels=4096):
+    """An invented .MLB: the table of 16-byte entries (type, record offset, max u, max v) at the start,
+    then the records (frame count, flat colour, frame texel offsets), then the texels. entries: (type, max u,
+    max v, frame texel offsets); type 128 is a flat colour without a record."""
+    table = 16 * len(entries)
+    records, head = b"", b""
+    for mtype, mu, mv, frames in entries:
+        if mtype == hm.MLB_FLAT:
+            head += struct.pack("<4i", mtype, 0, mu, mv)
+            continue
+        head += struct.pack("<4i", mtype, table + len(records), mu, mv)
+        records += struct.pack("<%di" % (2 + len(frames)), len(frames), 7, *frames)
+    return head + records + bytes(texels)
+
+
+class DesignClasses(unittest.TestCase):
+    """The remaster's own classes, named by material index in the track's .MLB (all invented)."""
+
+    def setUp(self):
+        base = 16 * 6 + 4 * 30          # past the table and the records
+        self.mlb = invented_mlb([(16, 31, 15, [base]),                  # 0: a 32 x 16 texture
+                                 (hm.MLB_FLAT, 0, 0, []),                # 1: a flat colour, no texture
+                                 (64, 15, 15, [base + 512]),             # 2: a see-through 16 x 16 texture
+                                 (16, 31, 15, [base]),                   # 3: the texture of 0 again
+                                 (16, 15, 15, [base + 768, base + 1024]),  # 4: two frames: the first names it
+                                 (160, 7, 7, [base + 2048])])            # 5: a fake reflection
+        self.base = base
+
+    def test_indices_of_the_textured_materials(self):
+        b = self.base
+        self.assertEqual(hm.material_indices(self.mlb), {(b, 31 | 15 << 16): 0, (b + 512, 15 | 15 << 16): 2,
+                                                         (b + 768, 15 | 15 << 16): 4, (b + 2048, 7 | 7 << 16): 5})
+
+    def test_design_classes_by_index(self):
+        saved = hm.DESIGN_CLASSES.get("TEST")
+        hm.DESIGN_CLASSES["TEST"] = {hm.SIGN: [2], hm.WOOD: [0, 1]}
         try:
-            m = hm.Material(key, rgba(planks()), False, usage(), track="TEST")
-            self.assertEqual((m.cls, m.overridden), (hm.METAL, True))
+            b = self.base
+            self.assertEqual(hm.design_classes("TEST", self.mlb), {(b + 512, 15 | 15 << 16): hm.SIGN,
+                                                                   (b, 31 | 15 << 16): hm.WOOD})
+            self.assertEqual(hm.design_classes("TEST", None), {})        # no .MLB: the rules decide
+            self.assertEqual(hm.design_classes("OTHER TRACK", self.mlb), {})
         finally:
-            del hm.OVERRIDES["TEST"][key]
+            if saved is None:
+                del hm.DESIGN_CLASSES["TEST"]
+            else:
+                hm.DESIGN_CLASSES["TEST"] = saved
+
+    def test_the_table_names_materials_by_index_only(self):
+        for track, by_class in hm.DESIGN_CLASSES.items():
+            for cls, indices in by_class.items():
+                self.assertIn(cls, range(len(hm.CLASS_NAMES)))
+                self.assertTrue(all(isinstance(n, int) and 0 <= n < 4096 for n in indices), track)
+                self.assertEqual(len(indices), len(set(indices)), track)
+            every = [n for ns in by_class.values() for n in ns]
+            self.assertEqual(len(every), len(set(every)), track)   # one class per material
 
 
 class StreetLampClasses(unittest.TestCase):
-    """material_classes measures the texel density from the faces' uv as the HD stage does, and refines."""
+    """material_classes measures the texel density from the faces' uv as the HD stage does, refines, and gives the
+    materials of the design classes their class (named by index in the track's .MLB)."""
 
     def geo(self, metres, texels):
         # Two upright triangles making a square wall of `metres` per side, mapped once over the material.
@@ -249,6 +307,21 @@ class StreetLampClasses(unittest.TestCase):
         self.assertTrue((big == hm.FACADE).all())
         small = street_lamps.material_classes(self.geo(5.0, (64, 64)), atlas)  # 25 m2: not a building
         self.assertFalse((small == hm.FACADE).any())
+
+    def test_design_class_by_index(self):
+        tex = rgba(facade())
+        mlb = invented_mlb([(hm.MLB_FLAT, 0, 0, []), (16, 63, 63, [7])])   # material 1: the 64 x 64 texture at 7
+
+        def atlas(b, w, h):
+            return tex
+
+        hm.DESIGN_CLASSES["TEST"] = {hm.METAL: [1]}
+        try:
+            cls = street_lamps.material_classes(self.geo(50.0, (64, 64)), atlas, "TEST", mlb=mlb)
+            self.assertTrue((cls == hm.METAL).all())
+            self.assertTrue((street_lamps.material_classes(self.geo(50.0, (64, 64)), atlas, "TEST") == hm.FACADE).all())
+        finally:
+            del hm.DESIGN_CLASSES["TEST"]
 
 
 if __name__ == "__main__":

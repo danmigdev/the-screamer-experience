@@ -494,12 +494,13 @@ class Source:
     game         "S1", "S2" or "SR"
     kinds        {kind id: ROAD KINDS row dict (tools/physics_decode.parse_track_data)} or None
     default_tyre index into the grip columns
-    track        label for hd_materials.OVERRIDES (Screamer 1 track name, e.g. MAP1)
+    track        label for hd_materials.DESIGN_CLASSES (Screamer 1 track name, e.g. MAP1)
+    mlb          the track's .MLB (bytes), which names the materials of DESIGN_CLASSES by index
     kind_of      function(instance) -> kind id or None (default: MMP field 15 for S2 / SR)
     """
 
-    def __init__(self, game, kinds=None, default_tyre=0, track="", kind_of=None):
-        self.game, self.kinds, self.default_tyre, self.track = game, kinds, default_tyre, track
+    def __init__(self, game, kinds=None, default_tyre=0, track="", kind_of=None, mlb=None):
+        self.game, self.kinds, self.default_tyre, self.track, self.mlb = game, kinds, default_tyre, track, mlb
         self.kind_of = kind_of or (lambda i: i.raw[15] if len(i.raw) > 15 else None)
 
     @staticmethod
@@ -548,13 +549,15 @@ def class_numbers():
     return t
 
 
-def _material_classes(path, track):
+def _material_classes(path, track, mlb=None):
     """{(texBase, texSize): (hd_materials class id, mean rgb)} of the textured materials of the
-    written .scrm (the classifier of the HD packs: classify, refine, the remaining fixes), plus
-    mean colours for the sand / snow test."""
+    written .scrm (the classifier of the HD packs: classify and refine, or the remaster's own
+    class of the material, named by its index in the track's .MLB, mlb), plus mean colours for
+    the sand / snow test."""
     import hd_materials as hm
     import hd_textures as ht
     mats, atlas, usage, _frames = ht.load_scrm(path)
+    fixes = hm.design_classes(track, mlb)
     out = {}
     for key, alpha in mats.items():
         rgba = ht.cut(atlas, *key)
@@ -564,9 +567,8 @@ def _material_classes(path, track):
             cls = hm.refine(f, u, hm.classify(f, u))
         except Exception:
             cls = hm.OTHER
-        forced = hm.OVERRIDES.get(track, {}).get(tuple(key))
-        if forced is not None:
-            cls = forced
+        if tuple(key) in fixes:
+            cls = fixes[tuple(key)]
         rgb = rgba[..., :3].reshape(-1, 3).astype(np.float32)
         a = rgba[..., 3].reshape(-1) > 0
         mean = rgb[a].mean(0) if a.any() else rgb.mean(0)
@@ -647,7 +649,7 @@ def build(path, vert_inst, vert_block, inst, objects, source, track_start, track
     # geometric normal of an upward road face points down; either sign counts as a floor.
     floor = np.abs(ny) > 0.5
 
-    mcls = _material_classes(path, source.track)
+    mcls = _material_classes(path, source.track, getattr(source, "mlb", None))
     numbers = {r["key"]: r for r in (class_numbers() or [])}
 
     entries = [Entry(0, name="none")]
