@@ -282,7 +282,7 @@ def point_triangle_distance(pts, tris):
 
 def material_classes(geo, atlas_rgba, track=None, log=None):
     """Class per triangle of the textured upright and upward faces (tools/hd_materials.py
-    classify, from the original texels and how the track uses each material)."""
+    classify and refine, from the original texels and how the track uses each material)."""
     import hd_materials as hm
     tex = (geo.pat == 5) | (geo.pat == 6)
     key = (geo.base.astype(np.uint64) << np.uint64(32)) | geo.size.astype(np.uint64)
@@ -296,6 +296,12 @@ def material_classes(geo, atlas_rgba, track=None, log=None):
     floor = np.bincount(inv, area * (up > 0.6) * (ny > 0), len(keys))
     ceil = np.bincount(inv, area * (up > 0.6) * (ny < 0), len(keys))
     wall = np.bincount(inv, area * (up < 0.4), len(keys))
+    # Texel density as tools/hd_textures.py measures it (uv 0..256 spans the material).
+    texels = np.zeros(len(keys))
+    uv = getattr(geo, "uv", None)
+    if uv is not None:
+        e1, e2 = uv[ids, 1] - uv[ids, 0], uv[ids, 2] - uv[ids, 0]
+        texels = np.bincount(inv, 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) / 65536.0, len(keys))
     alpha_keys = set(np.unique(key[geo.pat == 6]).tolist())
     opaque_keys = set(np.unique(key[geo.pat == 5]).tolist())
     cls_of = np.zeros(len(keys), np.int32)
@@ -307,10 +313,12 @@ def material_classes(geo, atlas_rgba, track=None, log=None):
             continue
         a = max(float(tot[j]), 1e-9)
         usage = {"floor": float(floor[j] / a), "ceil": float(ceil[j] / a), "wall": float(wall[j] / a), "car": 0.0,
-                 "wheel": 0.0, "area": float(tot[j]), "texels_per_m2": 0.0, "alpha": k in alpha_keys,
-                 "mixed": k in alpha_keys and k in opaque_keys}
+                 "wheel": 0.0, "area": float(tot[j]),
+                 "texels_per_m2": float(texels[j] * w * h / tot[j]) if tot[j] > 0 else 0.0,
+                 "alpha": k in alpha_keys, "mixed": k in alpha_keys and k in opaque_keys}
         try:
-            cls_of[j] = hm.classify(hm.features(rgba, k in alpha_keys), usage)
+            f = hm.features(rgba, k in alpha_keys)
+            cls_of[j] = hm.refine(f, usage, hm.classify(f, usage))
         except Exception:  # an odd material: no class
             cls_of[j] = OTHER
         ov = getattr(hm, "OVERRIDES", {}).get(track, {})
@@ -1588,10 +1596,13 @@ def geo_from_lists(out_v, out_i, extra_i=()):
     pat = np.array([out_v[k][4] for k in used], np.uint64)
     base = np.array([out_v[k][5] & 0xFFFFFFFF for k in used], np.uint64)
     size = np.array([out_v[k][6] & 0xFFFFFFFF for k in used], np.uint64)
+    uv = np.array([out_v[k][2] for k in used], np.float64)
     t = remap[idx]
     v0 = t[:, 0]
-    return TrackGeo(P[t], pat[v0].astype(np.uint32), base[v0].astype(np.uint32), size[v0].astype(np.uint32),
-                    (col[v0] >> np.uint64(24)).astype(np.uint32))
+    geo = TrackGeo(P[t], pat[v0].astype(np.uint32), base[v0].astype(np.uint32), size[v0].astype(np.uint32),
+                   (col[v0] >> np.uint64(24)).astype(np.uint32))
+    geo.uv = uv[t]   # texel coordinates of each triangle's corners (material_classes' density)
+    return geo
 
 
 def lamp_set(geo, lines, track, objects=None, inst=None, log=print, mats=None):

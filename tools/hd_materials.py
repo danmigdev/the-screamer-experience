@@ -3,9 +3,11 @@ r"""Material analysis for the HD texture pack (tools/hd_textures.py).
 Three jobs, all driven by the original texels plus how the track uses each material:
 
 1. classify(): one class per material (asphalt, marking, grass, dirt, concrete, brick/stone,
-   metal, facade, foliage, sky/fake reflection, sign, car, other) from colour statistics,
+   metal, facade, foliage, sky/fake reflection, sign, car, wood, other) from colour statistics,
    structure (edges, grain, window-like rectangles) and usage (floor / ceiling / wall area,
-   car parts, alpha test, texel density).
+   car parts, alpha test, texel density); refine() then corrects the kinds of material those
+   statistics confuse (rock and concrete, timber, buildings and painted boards, grates) from
+   how the painted structure runs (structure()) and how much of the track it covers.
 2. regions(): per-texel masks inside a material at the original resolution: window glass,
    road paint, polished metal, and the "protect" mask (edges, lettering, small saturated
    features) where no detail may be added.
@@ -24,7 +26,7 @@ CLASS_NAMES = ["other", "asphalt", "marking", "grass", "dirt", "concrete", "bric
 METAL_MAX = 0.4  # highest reflectivity written here (the glass pass owns >= 0.6)
 NO_DETAIL = (SIGN, SKY, CAR)  # lettering, painted sky, car liveries: upscaled only
 
-# Classification fixes per track (OVERRIDES, end of the file).
+# Classification fixes no rule reproduces yet (OVERRIDES, end of the file).
 
 CLASS_COLOURS = [(160, 160, 160), (90, 90, 255), (255, 255, 255), (40, 220, 40), (200, 140, 60),
                  (190, 190, 150), (230, 90, 60), (120, 220, 255), (60, 160, 255), (0, 140, 0),
@@ -258,9 +260,41 @@ def features(rgba, alpha_tested, maps=None):
         "opaque": n / o.size,
         "hues": int((hue_hist >= 0.04).sum()),
     }
+    f.update(structure(lum, gx, gy, o, n))
     if maps is not None:
         maps.update(h=h, s=s, v=v, lum=lum, grad=grad, blue=blue, window=win, opaque=o)
     return f
+
+
+def structure(lum, gx, gy, o, n):
+    """How a material's painted structure runs (for refine()): built things are drawn with
+    straight lines along the texture's axes, rock and wood grain are not.
+      axis        share of the strong luminance steps (> 24 levels) that run along an axis
+                  (one gradient component at least three times the other)
+      orient_ent  spread of the gradient directions (steps > 12 levels, 8 sectors of 22.5
+                  degrees, the first centred on an axis): 0 one direction .. 1 every direction
+      axisbins    share of those gradients in the two sectors centred on the axes
+      rect_dark   share of the texels in repeated dark rectangles of any colour (openings,
+                  window holes: _repeated_rects on texels darker than 0.8 x their surroundings)"""
+    mag = np.hypot(gx, gy)
+    strong = (mag > 24) & o
+    if strong.sum() >= 4:
+        along = (np.abs(gx) > 3 * np.abs(gy)) | (np.abs(gy) > 3 * np.abs(gx))
+        axis = float((along & strong).sum() / strong.sum())
+    else:
+        axis = 1.0
+    sel = (mag > 12) & o
+    if sel.sum() >= 8:
+        ang = (np.degrees(np.arctan2(gy[sel], gx[sel])) + 180.0 + 11.25) % 180.0
+        hist = np.bincount((ang // 22.5).astype(int) % 8, minlength=8).astype(float)
+        p = hist / hist.sum()
+        orient_ent = float(-(p[p > 0] * np.log(p[p > 0])).sum() / np.log(8))
+        axisbins = float(p[0] + p[4])
+    else:
+        orient_ent, axisbins = 0.0, 1.0
+    dark, _ = _repeated_rects((lum < 0.8 * box_wrap(lum, 4)) & o)
+    return {"axis": axis, "orient_ent": orient_ent, "axisbins": axisbins,
+            "rect_dark": float((dark & o).sum()) / n}
 
 
 def classify(f, usage):
@@ -335,6 +369,88 @@ def classify(f, usage):
     return OTHER
 
 
+PANEL = 40   # texels on the short side: a painted panel or board, not a trim strip
+SOLID = (CONCRETE, OTHER, BRICK, DIRT, ASPHALT, METAL)
+
+
+def refine(f, usage, cls):
+    """Second look at the class classify() gave, for kinds of material its colour statistics
+    confuse (found on the labelled contact sheets of the six tracks). Each rule reads the
+    material's texels (features(), structure()) and how the track uses it (upright, floor or
+    overhead share, alpha test, area and texel density); the first that applies decides. Car
+    parts and painted sky keep their class. All thresholds are this project's own design
+    values."""
+    if cls in (CAR, SKY):
+        return cls
+    alpha = usage["alpha"]
+    wall, floor, ceil = usage["wall"], usage["floor"], usage["ceil"]
+    area, density = usage["area"], usage["texels_per_m2"]
+    w, h = f["w"], f["h"]
+    panel = min(w, h) >= PANEL
+    strip = w >= 4 * h                      # a long horizontal strip (a banner, a trim)
+    aniso = max(f["aniso"], 1.0 / max(f["aniso"], 1e-6))
+    # Building: a large upright wall painted with coarse texels (a storey in a few texels)
+    # showing panes or repeated dark openings, drawn with straight lines and few colours (a
+    # picture or a lettered sign has many).
+    if cls in (CONCRETE, BRICK, OTHER, SIGN) and wall >= 0.9 and not strip \
+            and not (alpha and f["sat"] >= 0.15) and density < 50 and area >= 500 \
+            and (f["blue"] >= 0.15 or f["rect_dark"] >= 0.05) and f["axis"] >= 0.75 \
+            and f["hues"] <= 2 and f["colours"] <= 46:
+        return FACADE
+    # Grey timber: an unsaturated board whose grain runs along one axis but wavers (its steps
+    # point every way, few of them along the axes).
+    if cls in SOLID and not alpha and wall >= 0.5 and panel and f["gray"] >= 0.9 and aniso >= 1.55 \
+            and f["orient_ent"] >= 0.85 and f["axisbins"] <= 0.5 and f["hf"] >= 5:
+        return WOOD
+    # Rock: a dull, textured, irregular surface (not a floor or a ceiling) without a grain
+    # direction or sharp edges.
+    if cls in SOLID and not alpha and floor <= 0.6 and ceil <= 0.6 and panel and aniso < 1.35 \
+            and f["orient_ent"] >= 0.82 and f["hf"] >= 5 and f["edge"] < 0.15 and f["mean_s"] < 0.25:
+        return BRICK
+    # Rock face: a dull, rough upright surface over a large area with coarse texels, most of
+    # its steps off the axes (strata and cracks, not the courses of a wall).
+    if cls in SOLID and not alpha and wall >= 0.5 and panel and f["mean_s"] < 0.15 and f["axis"] <= 0.7 \
+            and f["std"] >= 20 and area >= 1500 and density < 50:
+        return BRICK
+    # Stone wall with a cut-out top (battlements, pinnacles): a mostly opaque see-through
+    # material, dull, of at most one hue and not whitewashed, on a large upright area with
+    # coarse texels.
+    if alpha and wall >= 0.9 and panel and f["opaque"] >= 0.8 and f["mean_s"] < 0.25 and f["white"] < 0.5 \
+            and density < 50 and area >= 300 and f["hues"] <= 1 and f["axis"] < 0.9:
+        return BRICK
+    # A brown wall of straight panels and seams is built, not rock (rock is irregular).
+    if cls == BRICK and not alpha and wall >= 0.5 and panel and f["brown"] >= 0.4 and f["axis"] >= 0.85 \
+            and f["orient_ent"] <= 0.65:
+        return CONCRETE
+    if cls == FACADE:
+        # A painted board, not a building: fine texels on a small area, not a strip, with some
+        # sharp detail (lettering, a picture).
+        if density >= 60 and area < 300 and max(w, h) < 4 * min(w, h) and f["edge"] >= 0.02:
+            return SIGN
+        # A banner: a high-contrast horizontal strip.
+        if strip and wall >= 0.9 and f["std"] >= 80:
+            return SIGN
+    # A banner on a material the colour rules call plain: an upright horizontal strip with
+    # coloured, sharp-edged lettering.
+    if cls in (OTHER, CONCRETE, BRICK) and wall >= 0.9 and strip and f["sat"] >= 0.15 and f["edge"] >= 0.2:
+        return SIGN
+    # A picture painted in a few greys (a poster): fine texels on a small upright area, high
+    # contrast and few colours.
+    if cls in (OTHER, CONCRETE, BRICK) and wall >= 0.9 and density >= 60 and area < 300 and f["std"] >= 70 \
+            and f["colours"] <= 20:
+        return SIGN
+    # Grate or mesh: a grey see-through panel, mostly upright, at least 45 % transparent,
+    # without lettering contrast or white paint.
+    if alpha and cls in (SIGN, OTHER, CONCRETE, BRICK) and wall >= 0.6 and f["gray"] >= 0.95 \
+            and f["opaque"] <= 0.55 and f["hues"] == 0 and f["std"] < 60 and f["white"] < 0.15:
+        return METAL
+    # Overhead truss or machinery: a dark, detailed ceiling material whose steps point every way.
+    if cls in SOLID and not alpha and ceil >= 0.6 and f["orient_ent"] >= 0.7 and f["hf"] >= 7 \
+            and f["dark"] >= 0.2:
+        return METAL
+    return cls
+
+
 # ----------------------------------------------------------------------------------------------
 # Per-material analysis at the original resolution
 
@@ -350,7 +466,7 @@ class Material:
     paint    0..1  road paint inside asphalt / marking materials
     refl     0..1  reflectivity (polished metal only; see hd_textures.py for the alpha convention)
     pane_boxes     bounding boxes of the panes, original texels (x0, y0, x1, y1 inclusive)
-    overridden     the class comes from OVERRIDES, not from classify()
+    overridden     the class is not classify()'s: refine() or OVERRIDES changed it
     """
 
     def __init__(self, key, rgba, alpha_tested, usage=None, track=None):
@@ -360,11 +476,12 @@ class Material:
         self.rgba = rgba
         self.maps = {}
         self.f = features(rgba, alpha_tested, self.maps)
-        self.cls = classify(self.f, self.usage)
+        base = classify(self.f, self.usage)
+        self.cls = refine(self.f, self.usage, base)
         forced = OVERRIDES.get(track, {}).get(tuple(key))
-        self.overridden = forced is not None and forced != self.cls
         if forced is not None:
             self.cls = forced
+        self.overridden = self.cls != base
         tpm2 = self.usage["texels_per_m2"]
         # Original texels per metre; materials without a usable mapping assume 10 cm texels.
         self.texels_per_m = float(np.sqrt(np.clip(tpm2, 1.0, 1e5))) if tpm2 > 0 else 10.0
@@ -781,117 +898,93 @@ def contact_sheet(stem, items, thumb=128, cols=12, rows_per_page=7):
 
 
 # ----------------------------------------------------------------------------------------------
-# Classification fixes: materials the rules above get wrong, checked one by one on the labelled
-# contact sheets of MAP1..MAP6 (tools/hd_textures.py --classes-only). Keyed by the material
-# (texBase, texSize) of the exported track; a re-export with the same game data keeps the keys.
-# Mostly: rock faces vs concrete, stone towers vs rails, buildings whose windows are not in a
-# regular grid, wood, signs painted on walls and floors, night-time grass (MAP4).
+# Classification fixes that no rule reproduces yet (issue #84): decisions taken one by one on the
+# labelled contact sheets of MAP1..MAP6 (tools/hd_textures.py --classes-only), keyed by the
+# material (texBase, texSize) of the exported track. refine() now makes the decisions it can
+# reproduce exactly; these stay so that the generated packs do not change until the maintainers
+# decide how to replace them (docs/plans/20261205_001029_materials_by_rule.md lists them by
+# kind): light fittings, a few lettered or painted signs, buildings whose windows the rules do
+# not find, timber houses and structures, carved and painted stone, grates, towers and tanks,
+# cacti, night-time grass.
 
 _OVERRIDE_KEYS = {
     "MAP1": {
         OTHER: [(693077, 1900558), (1086493, 4587528), (2320443, 2621480), (2620725, 3407918)],
-        CONCRETE: [(938823, 3145754), (1820107, 6553700), (1844325, 6553700)],
-        BRICK: [(2073361, 5242960), (2094609, 5242960), (2651895, 2621480)],
-        METAL: [(612197, 2097406), (1776857, 1704050), (2131981, 1966160)],
-        FACADE: [(1189989, 6291616), (2185061, 3407948), (2399211, 4194368), (2416361, 4194368),
-                 (2508005, 9437244)],
-        SIGN: [(567397, 2097406), (913253, 6553800), (1431909, 1179796), (2033349, 1048666),
-                 (2116453, 3276884), (2537507, 4456508), (2640023, 2883630)],
-        WOOD: [(965989, 6553800), (992357, 6553800), (1018725, 6553800), (1310717, 13107300),
-                 (1362685, 13107300)],
+        CONCRETE: [(938823, 3145754)],
+        FACADE: [(2508005, 9437244)],
+        SIGN: [(2537507, 4456508)],
     },
     "MAP2": {
         OTHER: [(1096357, 393316), (1785101, 9830550)],
         CONCRETE: [(637407, 10485794), (2754829, 6029422)],
-        BRICK: [(657677, 6553800), (770765, 7340092), (805901, 9830550), (845069, 9830550),
-                 (884237, 9830550), (923405, 9830550), (969125, 3670118), (998821, 6553700),
-                 (1118373, 3539042), (1268645, 6553694), (1295013, 6553694), (1321381, 6553694),
-                 (1347749, 4456542), (1365925, 4456542), (1498533, 2752598), (1680549, 917584),
-                 (1684901, 917584), (1689253, 917584), (1790195, 1966104), (1824269, 9830550),
-                 (1863437, 9830550), (1902605, 9830550), (1941773, 9830550), (1980941, 9830550),
-                 (2020109, 9830550), (2059277, 9830550), (2098445, 9830550), (2190349, 4587670),
-                 (2190501, 7340092), (2248357, 6553660), (2335649, 6553660), (2362017, 6553660),
-                 (2388385, 6553660), (2555281, 917624), (2647425, 5242994), (2668673, 5242994),
-                 (2779209, 6553650), (2841927, 5636146), (2864709, 5636146), (2892409, 5242930)],
+        BRICK: [(969125, 3670118), (1118373, 3539042), (1498533, 2752598), (1680549, 917584), (1684901, 917584),
+                 (1689253, 917584), (1790195, 1966104), (2190349, 4587670), (2555281, 917624), (2647425, 5242994),
+                 (2668673, 5242994), (2779209, 6553650), (2841927, 5636146), (2864709, 5636146), (2892409, 5242930)],
         METAL: [(223485, 8650766), (393959, 4718604)],
-        FACADE: [(819399, 5242948), (947877, 5242982), (984229, 3539046), (1051557, 3407972),
-                 (1065637, 2359396), (1384101, 4325468), (1401765, 4325468), (1427365, 1441884),
-                 (1433765, 1441884), (1440165, 1310812), (1510053, 1572950), (1733107, 6029336),
-                 (1757427, 6029336), (1914277, 1572938), (2532753, 2752632), (2586637, 1835136),
-                 (2765437, 2097260), (2811773, 5242936), (2831373, 5242936), (2831943, 2359348),
-                 (2834359, 3276856)],
+        FACADE: [(819399, 5242948), (947877, 5242982), (984229, 3539046), (1051557, 3407972), (1065637, 2359396),
+                 (1384101, 4325468), (1401765, 4325468), (1427365, 1441884), (1433765, 1441884),
+                 (1440165, 1310812), (1510053, 1572950), (1733107, 6029336), (1757427, 6029336),
+                 (1914277, 1572938), (2532753, 2752632), (2586637, 1835136), (2765437, 2097260),
+                 (2811773, 5242936), (2831373, 5242936), (2831943, 2359348), (2834359, 3276856)],
         SIGN: [(840647, 1572932)],
-        WOOD: [(342005, 6553622), (368373, 6553622), (432653, 4194506), (792333, 3276952),
-                 (1025189, 6553700), (2544273, 2621560), (2622221, 1048704), (2740863, 2097264),
-                 (2929065, 3276850)],
+        WOOD: [(342005, 6553622), (368373, 6553622), (432653, 4194506), (792333, 3276952), (1025189, 6553700),
+                 (2544273, 2621560), (2622221, 1048704), (2740863, 2097264), (2929065, 3276850)],
     },
     "MAP3": {
         OTHER: [(1538261, 5243028), (2387157, 4194368)],
         MARKING: [(637397, 13107400)],
         CONCRETE: [(239811, 5636112), (2526421, 10485794), (2531363, 10485794)],
-        BRICK: [(602037, 5242910), (623285, 5242910), (1053397, 7864500), (1459053, 3932260),
-                 (1569641, 5242984), (1802329, 10485840), (1862313, 4980776), (1952469, 7864442),
-                 (1983957, 7864442), (2015445, 7864442), (2346521, 4980776), (2450361, 1703962),
-                 (2472365, 3801126), (2526065, 10485794), (2526613, 10485794), (2531399, 10485794),
-                 (2532345, 10485794), (2567787, 9961506), (2568149, 9961506)],
-        METAL: [(262593, 5505042), (508319, 4718604), (691359, 4456466), (1701479, 1966170),
-                 (1755605, 3539078), (2505069, 1310760), (2507733, 1310760)],
-        FACADE: [(493751, 2883610), (784307, 2621470), (1031837, 4456502), (1084885, 3539124),
-                 (1178999, 6684762), (1421677, 4980836), (1882535, 3932204), (1898663, 3932204),
-                 (1935829, 4063356), (1954129, 2883664), (2204569, 4587576), (2262997, 4456560),
-                 (2366745, 4456488), (2422485, 4063292), (2568335, 4587554)],
-        SIGN: [(652959, 4718610), (672159, 4718610), (928927, 3276850), (942495, 3276850),
-                 (975573, 1310920), (1239253, 6422684), (1750715, 5636120), (1760605, 10485840),
+        BRICK: [(602037, 5242910), (623285, 5242910), (1459053, 3932260), (1802329, 10485840), (1862313, 4980776),
+                 (2346521, 4980776), (2450361, 1703962), (2472365, 3801126), (2526065, 10485794),
+                 (2526613, 10485794), (2531399, 10485794), (2532345, 10485794), (2567787, 9961506),
+                 (2568149, 9961506)],
+        METAL: [(262593, 5505042), (508319, 4718604), (691359, 4456466), (1701479, 1966170), (1755605, 3539078),
+                 (2505069, 1310760), (2507733, 1310760)],
+        FACADE: [(493751, 2883610), (784307, 2621470), (1031837, 4456502), (1084885, 3539124), (1178999, 6684762),
+                 (1421677, 4980836), (1882535, 3932204), (1898663, 3932204), (1935829, 4063356),
+                 (1954129, 2883664), (2204569, 4587576), (2262997, 4456560), (2366745, 4456488),
+                 (2422485, 4063292), (2568335, 4587554)],
+        SIGN: [(928927, 3276850), (975573, 1310920), (1239253, 6422684), (1750715, 5636120), (1760605, 10485840),
                  (2439125, 1703996)],
     },
     "MAP4": {
         GRASS: [(1257825, 6160534), (1282657, 6029462)],
-        CONCRETE: [(1830449, 3407918), (1892039, 6553700), (1896801, 6553700)],
+        CONCRETE: [(1830449, 3407918)],
         BRICK: [(2705059, 3539008)],
-        METAL: [(511841, 2097406), (529761, 2097406), (538721, 2097406), (1223223, 16646176),
-                 (1741525, 1704050)],
-        FACADE: [(923715, 4980760), (943939, 4980760), (964163, 4980760), (1078881, 9437344),
-                 (1086521, 7208996), (1116513, 6291616), (1217529, 5111854), (1238265, 9437244),
-                 (1415919, 3670086), (1513193, 3407948), (1545187, 4718714), (1550945, 8388736),
-                 (2175767, 10485832), (2457953, 10485832), (2495659, 4980808), (2539311, 5111856)],
+        METAL: [(511841, 2097406), (529761, 2097406), (538721, 2097406), (1223223, 16646176)],
+        FACADE: [(923715, 4980760), (943939, 4980760), (964163, 4980760), (1078881, 9437344), (1086521, 7208996),
+                 (1116513, 6291616), (1238265, 9437244), (1415919, 3670086), (1550945, 8388736), (2495659, 4980808)],
         FOLIAGE: [(1334265, 6291516)],
-        SIGN: [(212833, 16646398), (476001, 2097406), (493921, 2097406), (502881, 2097406),
-                 (695375, 4194320), (839777, 6553800), (866145, 6553800), (898883, 1441818),
-                 (1001529, 6422566), (1048089, 4194320), (1380705, 1179796), (1590499, 2949240),
-                 (1670371, 2359412), (1804235, 2228328), (1844529, 2883630), (2139427, 4456508),
-                 (2157603, 4456508), (2162017, 1048666), (2243771, 2883672), (2317921, 3276884),
-                 (2419021, 4980754), (2830587, 1048592)],
+        SIGN: [(212833, 16646398), (476001, 2097406), (493921, 2097406), (502881, 2097406), (695375, 4194320),
+                 (839777, 6553800), (866145, 6553800), (898883, 1441818), (1001529, 6422566), (1048089, 4194320),
+                 (1380705, 1179796), (1590499, 2949240), (1670371, 2359412), (1804235, 2228328),
+                 (2139427, 4456508), (2157603, 4456508), (2243771, 2883672), (2419021, 4980754), (2830587, 1048592)],
         WOOD: [(1118211, 4587556)],
     },
     "MAP5": {
         OTHER: [(253361, 4587538), (2377977, 1310738)],
         DIRT: [(1705761, 2621530)],
         CONCRETE: [(2355037, 10485792)],
-        BRICK: [(625605, 3145890), (676805, 5243040), (760261, 13107350), (1257523, 6946922),
-                 (1330629, 6946922), (1341233, 6946922), (1358533, 6946922), (1847493, 5242964),
-                 (1973855, 4849738), (1978309, 4849738)],
-        METAL: [(107461, 2097406), (116421, 2097406), (564627, 4849710), (1165509, 4063358),
-                 (1207493, 1704050), (1210681, 4849776), (1598077, 1966148), (1849883, 4325460),
-                 (2033833, 2359322), (2277885, 6684724), (2279277, 6684724), (2347241, 1835042)],
-        FACADE: [(448155, 2621480), (627305, 2621480), (1742877, 2490454), (1915927, 1572944),
-                 (1919941, 7340108), (1922835, 7340108), (2312901, 2621490), (2318329, 2490418),
-                 (2374959, 2359314), (2383939, 2621464), (2394947, 1835032)],
-        SIGN: [(902085, 3145868), (982605, 786550), (986445, 786550), (1418537, 1179746),
-                 (1423045, 1179746), (1729821, 3145814), (2072155, 7209032)],
+        BRICK: [(625605, 3145890), (676805, 5243040), (760261, 13107350), (1257523, 6946922), (1330629, 6946922),
+                 (1341233, 6946922), (1358533, 6946922), (1847493, 5242964), (1973855, 4849738)],
+        METAL: [(107461, 2097406), (116421, 2097406), (564627, 4849710), (1165509, 4063358), (1210681, 4849776),
+                 (1598077, 1966148), (1849883, 4325460), (2033833, 2359322), (2277885, 6684724),
+                 (2279277, 6684724), (2347241, 1835042)],
+        FACADE: [(1742877, 2490454), (1915927, 1572944), (1919941, 7340108), (1922835, 7340108),
+                 (2312901, 2621490), (2318329, 2490418), (2374959, 2359314), (2383939, 2621464), (2394947, 1835032)],
+        SIGN: [(902085, 3145868), (982605, 786550), (1729821, 3145814), (2072155, 7209032)],
     },
     "MAP6": {
-        BRICK: [(916025, 4587672), (1230011, 5242960)],
-        METAL: [(270393, 2097406), (297273, 2097406), (644867, 1179666), (650243, 1179666),
-                 (969495, 1966110), (1172537, 1966216), (1180985, 3539078), (1186831, 2621480),
-                 (1925177, 2097248), (2290425, 8126526), (2366689, 6684724), (2367801, 6684724)],
-        FACADE: [(814553, 7471164), (1374651, 4325456), (1812225, 6815798), (1839617, 6029366),
-                 (1857593, 3276896), (1867675, 3276896), (2066577, 3801172), (2221369, 6029384)],
+        BRICK: [(916025, 4587672)],
+        METAL: [(270393, 2097406), (297273, 2097406), (644867, 1179666), (650243, 1179666), (1925177, 2097248),
+                 (2290425, 8126526), (2367801, 6684724)],
+        FACADE: [(1374651, 4325456), (1812225, 6815798), (1839617, 6029366), (1857593, 3276896),
+                 (1867675, 3276896), (2066577, 3801172), (2221369, 6029384)],
         FOLIAGE: [(1124111, 5505064), (1146383, 5505064), (1715977, 8388654)],
-        SIGN: [(195129, 12321022), (279353, 2097406), (527161, 3408078), (1251259, 5242960),
-                 (1449017, 4587648), (1808697, 8257634), (1809309, 8257634), (1841721, 2621538),
-                 (1990039, 7209050), (2155397, 6684746), (2244045, 4587590), (2322933, 1703996)],
-        WOOD: [(704825, 2359480), (1030163, 2490404), (1430329, 4587648), (1467705, 4587648),
-                 (1654951, 3276908)],
+        SIGN: [(195129, 12321022), (279353, 2097406), (527161, 3408078), (1251259, 5242960), (1449017, 4587648),
+                 (1808697, 8257634), (1809309, 8257634), (1841721, 2621538), (1990039, 7209050),
+                 (2244045, 4587590), (2322933, 1703996)],
+        WOOD: [(704825, 2359480), (1030163, 2490404), (1430329, 4587648), (1654951, 3276908)],
     },
 }
 

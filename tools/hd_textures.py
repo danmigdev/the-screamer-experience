@@ -41,7 +41,9 @@ and the original atlas inside the .scrm, and writes:
                   info bit 10 (0x400) some texel has reflectivity > 0
                   info bit 11 (0x800) procedural detail added
                   info bit 12 (0x1000) facade with window panes found (MAP1_hd_panes.png)
-                  info bit 13 (0x2000) class from the override table (hd_materials.OVERRIDES)
+                  info bit 13 (0x2000) class not hd_materials.classify()'s: changed by its
+                                    refine() rules or its remaining fixes (OVERRIDES), or
+                                    frame 0's class on a later frame
                   info bit 14 (0x4000) an animated texture (tools/flipbook.py): the entries of
                                     its frames 1..n-1 follow in sequence order (n-1 in bits
                                     16..23; the engine adds the frame to the material index)
@@ -74,8 +76,8 @@ smoothed it away (flat areas only, edges stay clean), threshold the mask. Each H
 keeps a gutter of upscaled context around it for mipmapping.
 
 Photoreal detail (tools/hd_materials.py): every material is classified from its texels and its
-usage on the track (floor / wall / ceiling area, car parts, alpha test, texel density; plus a
-checked override table), then relief-shaded periodic height fields per class (road aggregate
+usage on the track (floor / wall / ceiling area, car parts, alpha test, texel density; then
+refinement rules and the fixes no rule reproduces yet), then relief-shaded periodic height fields per class (road aggregate
 and cracks, worn paint, grass clumps, soil pebbles, concrete roughness, air holes and rain
 streaks, rough stone and rock, brushed metal, wood grain, leaf clusters) modulate the upscaled
 colour multiplicatively (hue kept), at the physical scale given by the texel density (fading

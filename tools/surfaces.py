@@ -550,7 +550,8 @@ def class_numbers():
 
 def _material_classes(path, track):
     """{(texBase, texSize): (hd_materials class id, mean rgb)} of the textured materials of the
-    written .scrm (the classifier of the HD packs), plus mean colours for the sand / snow test."""
+    written .scrm (the classifier of the HD packs: classify, refine, the remaining fixes), plus
+    mean colours for the sand / snow test."""
     import hd_materials as hm
     import hd_textures as ht
     mats, atlas, usage, _frames = ht.load_scrm(path)
@@ -559,7 +560,8 @@ def _material_classes(path, track):
         rgba = ht.cut(atlas, *key)
         try:
             f = hm.features(rgba, alpha)
-            cls = hm.classify(f, usage.get(key) or dict(hm.DEFAULT_USAGE, alpha=alpha))
+            u = usage.get(key) or dict(hm.DEFAULT_USAGE, alpha=alpha)
+            cls = hm.refine(f, u, hm.classify(f, u))
         except Exception:
             cls = hm.OTHER
         forced = hm.OVERRIDES.get(track, {}).get(tuple(key))
