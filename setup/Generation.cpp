@@ -186,7 +186,7 @@ void Prepare(const fs::path& work)
 }
 } // namespace
 
-fs::path Run(DWORD parent, const fs::path& originals, bool cpu, const Report& report)
+Result Run(DWORD parent, const fs::path& originals, bool cpu, const fs::path& chosenCue, const Report& report)
 {
     WaitForEngine(parent, report);
     Require(CheckOriginals(originals, [&](size_t n, size_t total) {
@@ -219,16 +219,16 @@ fs::path Run(DWORD parent, const fs::path& originals, bool cpu, const Report& re
     Observer observer(work);
     Python(python, work, command, work / L"generation.log", [&] { report(observer.Read(), false); });
     Require(fs::is_regular_file(work / L"content/content.json"), "The worker did not produce an installation receipt.");
-    InstallGeneratedContent(installation, work / L"content", originals,
+    const bool music = InstallGeneratedContent(installation, work / L"content", originals,
         [&](const std::string& stage, size_t done, size_t total) {
             const bool finalizing = stage == "Activating version";
             const int start = stage == "Checking files" ? 90 : stage == "Copying files" ? 93 : finalizing ? 99 : 96;
             report({stage, finalizing ? "Saving the active version" :
                         std::to_string(done) + " / " + std::to_string(total) + " files",
                     start + (total ? int(3 * done / total) : 0)}, finalizing);
-        });
+        }, chosenCue);
     std::error_code ec;
     fs::remove_all(work, ec);
-    return installation / L"tse.exe";
+    return {installation / L"tse.exe", music};
 }
 } // namespace Generation

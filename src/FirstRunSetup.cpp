@@ -1,6 +1,7 @@
 #include "Common.h"
 #include "FirstRunSetup.h"
 #include "Frontend.h"
+#include "Music.h"
 #include "ToolchainSetup.h"
 
 #include <shobjidl.h>
@@ -50,15 +51,22 @@ std::vector<fs::path> SearchFolders(const std::string& saved)
     return roots;
 }
 
-HRESULT PickFolder(HWND owner, fs::path& path)
+HRESULT PickSource(HWND owner, bool cd, fs::path& path)
 {
     ComPtr<IFileOpenDialog> picker;
     HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker));
     if (FAILED(hr)) return hr;
-    hr = picker->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR |
-                            FOS_DONTADDTORECENT);
+    hr = picker->SetOptions((cd ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM |
+                            FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
     if (FAILED(hr)) return hr;
-    picker->SetTitle(L"Choose the Screamer (1995) folder containing DATA and GFX");
+    if (cd)
+    {
+        const COMDLG_FILTERSPEC filter{L"CD cue sheet (*.cue)", L"*.cue"};
+        hr = picker->SetFileTypes(1, &filter);
+        if (FAILED(hr)) return hr;
+        picker->SetTitle(L"Choose the Screamer (1995) music CUE beside its BIN file");
+    }
+    else picker->SetTitle(L"Choose the Screamer (1995) folder containing DATA and GFX");
     hr = picker->Show(owner);
     if (FAILED(hr)) return hr;
     ComPtr<IShellItem> item;
@@ -111,11 +119,40 @@ SetupReport CheckSetupFolders(const std::vector<fs::path>& folders,
             if (Rank(check.status) <= Rank(best.check.status)) continue;
             best.check = std::move(check);
             best.source = root.make_preferred();
-            if (best.check.status == OriginalStatus::Verified) return best;
+            if (best.check.status == OriginalStatus::Verified)
+            {
+                best.cd = CheckSetupCd(best.destination, best.source);
+                return best;
+            }
         }
     }
     if (folders.size() == 1 && best.source.empty()) best.source = folders.front();
+    if (best.existing) best.cd = CheckSetupCd(best.destination, {});
     return best;
+}
+
+void SetupReport::ChooseCd(const fs::path& file)
+{
+    pickingCd = false;
+    if (file.empty()) return; // Cancel leaves the previous choice intact.
+    if (!LocalDrive(file) || !CanUseSetupCd(file.wstring()))
+    {
+        cdError = "Choose a local CUE with its complete audio BIN in the same folder.";
+        return;
+    }
+    if (cd.installed)
+    {
+        try { SetInstalledMusicCue(destination, file); }
+        catch (const std::exception&)
+        {
+            cdError = "Could not save your CD choice. Check installation folder access and retry.";
+            return;
+        }
+        cd.linked = true;
+    }
+    cd.cue = file;
+    pickedCd = true;
+    cdError.clear();
 }
 
 bool StartGenerationSetup(const SetupReport& report)
@@ -130,6 +167,8 @@ bool StartGenerationSetup(const SetupReport& report)
     if (path.back() == L'\\') path += L'.'; // a final backslash would escape the closing quote
     std::wstring command = L"\"" + host.wstring() + L"\" --parent " + std::to_wstring(GetCurrentProcessId()) +
         L" --quality " + (report.phase == Phase::CpuReady ? L"cpu" : L"realesrgan") + L" --originals \"" + path + L"\"";
+    if (report.pickedCd && !report.cd.linked)
+        command += L" --music-cue \"" + report.cd.cue.wstring() + L"\"";
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process = {};
@@ -173,15 +212,23 @@ void SetupJob::Update(Frontend& fe, HWND owner)
                 return result;
             }
             std::vector<fs::path> folders;
-            if (current.phase == Phase::Browse)
+            if (current.phase == Phase::Browse || current.pickingCd)
             {
                 // The engine uses MTA. Shell dialogs need a separate STA and the engine window as owner.
                 fs::path choice;
                 HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
                 if (SUCCEEDED(hr))
                 {
-                    hr = PickFolder(owner, choice);
+                    hr = PickSource(owner, current.pickingCd, choice);
                     CoUninitialize();
+                }
+                if (current.pickingCd)
+                {
+                    SetupReport result = current;
+                    result.ChooseCd(choice);
+                    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                        result.cdError = "Could not open the CUE picker. Try choosing the disc again.";
+                    return result;
                 }
                 if (FAILED(hr))
                 {
@@ -214,7 +261,7 @@ void SetupJob::Update(Frontend& fe, HWND owner)
             fe.SetSetup(failed);
         }
     }
-    else fe.SetupProgress(checked_.load(), OriginalArchives().size());
+    else if (!current.pickingCd) fe.SetupProgress(checked_.load(), OriginalArchives().size());
 }
 
 size_t SetupReport::DownloadBytes() const
@@ -224,6 +271,7 @@ size_t SetupReport::DownloadBytes() const
 
 std::string SetupReport::Heading() const
 {
+    if (pickingCd) return "Choose the music CD";
     if (Downloading())
     {
         if (cancelDownload) return "Cancelling download";
@@ -256,6 +304,10 @@ std::string SetupReport::Heading() const
 
 std::string SetupReport::Advice() const
 {
+    if (pickingCd) return "Select the CUE file. The music stays on your disc image.";
+    if (!Busy() && phase != Phase::Confirm && !cdError.empty()) return cdError;
+    if (phase == Phase::Result && cd.installed && !cd.linked && check.status == OriginalStatus::Verified)
+        return "Choose a music CUE to link it to your installation now, or continue without CD music.";
     if (phase == Phase::UpscalerDownload) return "Checking the Upscayl backend and Standard 4x model from GitHub.";
     if (phase == Phase::PythonDownload) return "Checking the private runtime and packages. Your system Python stays unchanged.";
     if (phase == Phase::PythonReady) return "Real-ESRGAN needs an available NVIDIA Vulkan GPU. CPU bicubic skips the model download.";

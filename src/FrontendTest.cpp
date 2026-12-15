@@ -148,8 +148,14 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             // Supply a local choice without a shell dialog.
             fe.SetSetup(CheckSetupFolders({std::filesystem::absolute(std::filesystem::u8path(l.arg))}));
         }
+        else if (l.verb == "setup-cue" && fe.Screen() == ScreenId::FirstRun && fe.Setup().pickingCd)
+        {
+            SetupReport report = fe.Setup();
+            report.ChooseCd(l.arg.empty() ? std::filesystem::path{} : std::filesystem::absolute(std::filesystem::u8path(l.arg)));
+            fe.SetSetup(report);
+        }
         else if (l.verb == "setup-wait" && fe.Screen() == ScreenId::FirstRun &&
-                 fe.Setup().phase != SetupReport::Phase::Browse)
+                 fe.Setup().phase != SetupReport::Phase::Browse && !fe.Setup().pickingCd)
         {
             // Drive the asynchronous job without launching a shell dialog.
             SetupJob job;
@@ -165,7 +171,8 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         {
             // Exercise the post-check decision without requiring a copy of the game.
             SetupReport report = CheckSetupFolders({});
-            report.source = L"Sample";
+            report.source = l.arg.empty() ? std::filesystem::path(L"Sample") : std::filesystem::absolute(std::filesystem::u8path(l.arg));
+            if (!l.arg.empty()) report.cd = CheckSetupCd(report.destination, report.source);
             report.check.status = OriginalStatus::Verified;
             if (l.verb == "setup-python-ready") report.phase = SetupReport::Phase::PythonReady;
             fe.SetSetup(report);

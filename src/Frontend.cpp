@@ -304,8 +304,9 @@ bool Frontend::NeedsSetup() const
 void Frontend::SetSetup(const SetupReport& report)
 {
     using Phase = SetupReport::Phase;
+    const bool picked = setup_.pickingCd;
     setup_ = report;
-    if (report.phase == Phase::UpscalerReady || report.phase == Phase::CpuReady)
+    if (!picked && (report.phase == Phase::UpscalerReady || report.phase == Phase::CpuReady))
     {
         FrontendSettings next = *settings_;
         next.generationQuality = report.phase == Phase::CpuReady ? "cpu" : "realesrgan";
@@ -1356,6 +1357,13 @@ std::vector<MenuRow> Frontend::Rows() const
         }
         else if (setup_.check.status == OriginalStatus::Verified)
             rows.push_back(Button("save", "USE THIS FOLDER", ""));
+        if (setup_.cd.installed || setup_.check.status == OriginalStatus::Verified)
+        {
+            const auto& cd = setup_.cd;
+            rows.push_back(Button("cd", cd.installed ? "SET INSTALLED MUSIC CD" : "CHOOSE MUSIC CD",
+                "Choose a CUE file beside its BIN. CD music is optional.", true,
+                cd.linked ? "LINKED" : setup_.pickedCd ? "SELECTED" : cd.cue.empty() ? "NOT FOUND" : "FOUND"));
+        }
         rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
         if (!setup_.source.empty()) rows.push_back(Button("retry", "CHECK AGAIN", ""));
         rows.push_back(Button("search", "SEARCH AGAIN", ""));
@@ -2021,6 +2029,8 @@ void Frontend::Activate(const MenuRow& row)
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
         if (key == "generate" && setup_.CanGenerate()) { Command(FrontendCommand::Kind::Generate); return; }
         if (key == "back") { Pop(); return; }
+        setup_.cdError.clear();
+        if (key == "cd") { setup_.pickingCd = true; return; }
         if (key == "python" || key == "realesrgan")
         {
             setup_.phase = key == "python" ? Phase::PythonDownload : Phase::UpscalerDownload;

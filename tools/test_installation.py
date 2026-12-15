@@ -33,7 +33,7 @@ def record(root, name, **extra):
 
 def make_cd(directory, polarity=1):
     """A two-second square wave at a different level on each invented audio track."""
-    directory.mkdir()
+    directory.mkdir(exist_ok=True)
     cue = directory/'sound.cue'
     lines = ['FILE "sound.bin" BINARY']
     with cue.with_suffix('.bin').open('wb') as audio:
@@ -259,6 +259,95 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(len(pcm), 48000*4)
         self.assertTrue(any(pcm))
         return pcm
+
+    def assert_setup_without_cd(self):
+        result = self.install_generated()
+        self.assertEqual(json.loads(result.stdout), self.state())
+        self.assertNotIn('music_cue', json.loads((self.root/'installation.json').read_text(encoding='utf-8')))
+        for option in ('--install-status', '--install-check'):
+            self.assertEqual(json.loads(self.call(option, exe=self.root/'tse.exe').stdout), self.state())
+
+    def test_setup_finds_sibling_cd_and_plays_attract_menu_and_race_without_copying_media(self):
+        self.originals = self.originals.rename(self.base/'SCREAMER')
+        cue = make_cd(self.base/'cd').rename(self.base/'cd'/'Music album.CUE')
+        media = [cue, cue.parent/'sound.bin']
+        before = {path: digest(path) for path in media}
+        self.install_generated()
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        # Discovery can expand a Windows short name in the temporary directory.
+        self.assertTrue(cue.samefile(check['music_cue']))
+        self.assertTrue(check['music_readable'])
+        attract = self.mix_cd('--music-slot', 'title')
+        menu = self.mix_cd('--music-slot', 'menu')
+        race = self.mix_cd()
+        self.assertEqual(len({attract, menu, race}), 3)
+        self.assertEqual({path: digest(path) for path in media}, before)
+        sizes = {path.stat().st_size for path in media}
+        for path in self.root.rglob('*'):
+            if path.is_file() and path.stat().st_size in sizes:
+                self.assertNotIn(digest(path), before.values(), path)
+
+    def test_setup_keeps_explicit_cd_on_update_and_finds_it_again_after_relocation(self):
+        local = make_cd(self.originals)
+        self.install_generated()
+        exe = self.root/'tse.exe'
+        self.assertTrue(local.samefile(json.loads(self.call('--install-status', exe=exe).stdout)['music_cue']))
+        local_race = self.mix_cd()
+        selected = make_cd(self.base/'selected disc', -1)
+        self.call('--install-music-cue', selected, exe=exe)
+        self.install_generated()
+        self.assertEqual(Path(json.loads(self.call('--install-status', exe=exe).stdout)['music_cue']), selected)
+        selected_race = self.mix_cd()
+        self.assertNotEqual(selected_race, local_race)
+        local.unlink()
+        moved = selected.parent.rename(self.originals/'cd')/selected.name
+        self.assertFalse(json.loads(self.call('--install-check', exe=exe).stdout)['music_readable'])
+        self.install_generated()
+        self.assertTrue(moved.samefile(json.loads(self.call('--install-status', exe=exe).stdout)['music_cue']))
+        self.call('--install-rollback', exe=exe)
+        self.assertEqual(self.mix_cd(), selected_race)
+
+    def test_setup_ignores_unrelated_and_ambiguous_cd_images(self):
+        self.assert_setup_without_cd()
+        # A sibling cd folder only belongs to the supported SCREAMER subfolder layout.
+        make_cd(self.base/'cd')
+        self.assert_setup_without_cd()
+        make_cd(self.originals)
+        make_cd(self.originals/'cd', -1)
+        self.assert_setup_without_cd()
+
+    def test_setup_skips_unusable_cd_images_and_still_activates(self):
+        cue = make_cd(self.originals/'cd')
+        sheet = cue.read_text(encoding='ascii')
+        make_cd(self.base/'outside')
+        for case, text in (
+                ('malformed', 'not a cue sheet'),
+                ('oversized', 'REM ' + 'x'*65536 + '\n' + sheet),
+                ('duplicate track', sheet.replace('TRACK 02', 'TRACK 01')),
+                ('duplicate index', sheet.replace('INDEX 01 00:00:00', 'INDEX 01 00:00:00\nINDEX 01 00:00:00')),
+                ('out of order', sheet.replace('00:04:00', '00:01:00')),
+                ('outside image', sheet.replace('00:16:00', '99:59:74')),
+                ('multiple files', sheet + 'FILE "sound.bin" BINARY\n'),
+                ('data only', sheet.replace('AUDIO', 'MODE1/2352')),
+                ('partial track list', '\n'.join(sheet.splitlines()[:5])),
+                ('missing binary', sheet.replace('sound.bin', 'missing.bin')),
+                ('escaping binary', sheet.replace('sound.bin', '../../outside/sound.bin'))):
+            with self.subTest(case=case):
+                cue.write_text(text, encoding='ascii')
+                self.assert_setup_without_cd()
+        cue.write_text(sheet, encoding='ascii')
+        cue.with_suffix('.bin').write_bytes(b'Truncated binary image.')
+        self.assert_setup_without_cd()
+
+    def test_setup_respects_a_playable_partial_disc_chosen_by_the_player(self):
+        self.install_generated()
+        exe = self.root/'tse.exe'
+        selected = make_cd(self.base/'partial')
+        selected.write_text('\n'.join(selected.read_text().splitlines()[:7])+'\n', encoding='ascii')
+        self.call('--install-music-cue', selected, exe=exe)
+        make_cd(self.originals/'cd')
+        self.install_generated()
+        self.assertEqual(Path(json.loads(self.call('--install-status', exe=exe).stdout)['music_cue']), selected)
 
     def test_installed_music_survives_updates_and_override_is_temporary(self):
         self.stage()

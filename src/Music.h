@@ -41,6 +41,8 @@ bool ParseMusicArg(int argc, wchar_t** argv, int& i, MusicOptions& o);
 
 // Check the cue sheet and the audio extents in its BIN without starting playback.
 bool CanReadCdImage(const std::wstring& cue);
+// Setup links a local CUE/BIN pair only when every required song is readable.
+bool CanUseSetupCd(const std::wstring& cue);
 
 // Usage lines, a string literal so that it joins PrintUsage's list.
 #define MUSIC_USAGE \

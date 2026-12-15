@@ -9,6 +9,7 @@ import time
 import unittest
 
 from s1_generate import RECIPE_PATH
+from test_installation import make_cd
 from test_safe_scrdat import archive
 
 EXE = Path(os.environ.get('TSE_INSTALL_TEST_EXE', '')).resolve()
@@ -237,6 +238,70 @@ class FirstRunTests(unittest.TestCase):
             expect setting menu.generation_quality cpu
         """)
         self.assertFalse(self.destination.parent.exists())
+
+    def test_cd_picker_uses_verified_copy_and_preserves_generation_choice(self):
+        (self.root/'SCREAMER').mkdir()
+        make_cd(self.root/'cd')
+        make_cd(self.root/'Manual disc')
+        self.menu("""
+            setup-folder SCREAMER
+            expect no-key cd
+            setup-verified SCREAMER
+            expect row CHOOSE MUSIC CD = FOUND
+            setup-python-ready SCREAMER
+            select cpu
+            accept
+            select cd
+            accept
+            expect setup Choose the music CD
+            setup-cue Manual disc/sound.cue
+            expect row CHOOSE MUSIC CD = SELECTED
+            select cd
+            accept
+            setup-cue
+            expect row CHOOSE MUSIC CD = SELECTED
+            select cd
+            accept
+            setup-cue absent.cue
+            expect row CHOOSE MUSIC CD = SELECTED
+            expect setup CPU bicubic selected
+            select generate
+            accept
+            expect command generate
+        """)
+        self.assertFalse(self.destination.exists())
+        self.assertNotIn('music_cue', self.settings.read_text())
+
+    def test_relink_installed_cd_without_regeneration_or_original_archives(self):
+        self.destination.mkdir(parents=True)
+        marker = self.destination/'installation.json'
+        original = dict(format='tse-install-root', schema=1, music_cue=str(self.root/'moved.cue'))
+        marker.write_text(json.dumps(original), encoding='utf-8')
+        cue = make_cd(self.root/'Other disc')
+        self.menu("""
+            setup-folder Missing
+            expect row SET INSTALLED MUSIC CD = NOT FOUND
+            select cd
+            accept
+            setup-cue
+            select cd
+            accept
+            setup-cue Other disc/sound.bin
+            expect row SET INSTALLED MUSIC CD = NOT FOUND
+        """)
+        self.assertEqual(json.loads(marker.read_text()), original)
+        self.menu("""
+            setup-folder Missing
+            select cd
+            accept
+            setup-cue Other disc/sound.cue
+            expect row SET INSTALLED MUSIC CD = LINKED
+            setup-folder Missing
+            expect row SET INSTALLED MUSIC CD = LINKED
+        """)
+        self.assertEqual(json.loads(marker.read_text(encoding='utf-8')), dict(original, music_cue=str(cue)))
+        self.assertEqual(list(self.destination.iterdir()), [marker])
+        self.assertFalse(self.settings.exists())
 
     def test_setup_companion_waits_for_parent_and_can_cancel_before_worker(self):
         # A live parent represents the engine while it releases the renderer. Target only

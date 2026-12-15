@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <cwctype>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -125,25 +126,63 @@ struct CueTrack
 {
     int number = 0;
     bool audio = false;
-    int64_t start = 0, end = 0; // sectors, end exclusive
+    int64_t pregap = -1, start = -1, end = 0; // sectors, end exclusive
 };
+
+// A discovered sheet is external and can change between setup and playback.
+// Check both files again on every load. Never follow links out of the selected folder.
+bool LocalCdFile(const std::filesystem::path& file)
+{
+    if (!file.is_absolute() || file.root_name().native().size() != 2) return false;
+    auto part = file.root_path();
+    const UINT drive = GetDriveTypeW(part.c_str());
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_CDROM && drive != DRIVE_RAMDISK) return false;
+    DWORD attr = INVALID_FILE_ATTRIBUTES;
+    for (const auto& component : file.relative_path())
+    {
+        const auto& name = component.native();
+        if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
+            name.find_first_of(L":*?\"<>|") != std::wstring::npos ||
+            std::any_of(name.begin(), name.end(), [](wchar_t c) { return c < 32; })) return false;
+        auto base = Lower(name.substr(0, name.find(L'.')));
+        while (!base.empty() && base.back() == L' ') base.pop_back();
+        if (base == L"con" || base == L"prn" || base == L"aux" || base == L"nul" || base == L"conin$" ||
+            base == L"conout$" || (base.size() == 4 && (base.substr(0, 3) == L"com" || base.substr(0, 3) == L"lpt") &&
+                                    iswdigit(base[3]))) return false;
+        part /= component;
+        attr = GetFileAttributesW(part.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))) return false;
+    }
+    return !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
 
 struct CdImage
 {
-    std::wstring cue, bin;
+    std::wstring bin;
     std::vector<CueTrack> tracks;
 
-    bool Load(const std::wstring& cuePath)
+    bool Load(const std::wstring& cuePath, bool setup = false)
     {
-        std::ifstream f(cuePath);
-        if (!f) return false;
-        cue = cuePath;
-        std::vector<int64_t> idx0, idx1;
+        namespace fs = std::filesystem;
+        const fs::path path(cuePath);
+        if (setup && (!path.is_absolute() || _wcsicmp(path.extension().c_str(), L".cue"))) return false;
+        std::error_code ec;
+        const auto cue = fs::absolute(path, ec).lexically_normal();
+        if (ec || !LocalCdFile(cue)) return false;
+        std::ifstream f(cue, std::ios::binary | std::ios::ate);
+        const int64_t size = f.tellg();
+        if (size <= 0 || size > 64 * 1024) return false;
+        std::string sheet(size_t(size), '\0');
+        if (!f.seekg(0).read(sheet.data(), size) || sheet.find('\0') != std::string::npos) return false;
+        std::istringstream lines(sheet);
+        if (sheet.compare(0, 3, "\xef\xbb\xbf") == 0) lines.seekg(3);
         std::string line;
-        while (std::getline(f, line))
+        int lastIndex = -1;
+        int64_t lastSector = -1;
+        while (std::getline(lines, line))
         {
             std::istringstream ss(line);
-            std::string word;
+            std::string word, extra;
             ss >> word;
             for (auto& c : word) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
             if (word == "FILE")
@@ -159,49 +198,74 @@ struct CdImage
                     std::getline(ss, name, '"');
                 }
                 else ss >> name;
-                if (name.empty() || !(ss >> type) || _stricmp(type.c_str(), "BINARY") != 0) return false;
-                bin = Join(Parent(cuePath), Utf8ToWide(name));
+                if (name.empty() || name.find_first_of("/\\:") != std::string::npos ||
+                    !(ss >> type) || _stricmp(type.c_str(), "BINARY") != 0 || (ss >> extra)) return false;
+                const auto sibling = cue.parent_path() / Utf8ToWide(name);
+                if ((setup && _wcsicmp(sibling.extension().c_str(), L".bin")) || !LocalCdFile(sibling)) return false;
+                bin = sibling.wstring();
             }
             else if (word == "TRACK")
             {
                 CueTrack t;
                 std::string type;
-                if (!(ss >> t.number >> type) || t.number <= 0) return false;
-                t.audio = type == "AUDIO" || type == "audio";
+                if (bin.empty() || !(ss >> t.number >> type) || (ss >> extra) || t.number <= 0 || t.number > 99 ||
+                    (!tracks.empty() && t.number <= tracks.back().number)) return false;
+                t.audio = !_stricmp(type.c_str(), "AUDIO");
+                if (setup && !t.audio && _stricmp(type.c_str(), "MODE1/2352") && _stricmp(type.c_str(), "MODE2/2352"))
+                    return false;
                 tracks.push_back(t);
-                idx0.push_back(-1);
-                idx1.push_back(-1);
+                lastIndex = -1;
             }
-            else if (word == "INDEX" && !tracks.empty())
+            else if (word == "INDEX")
             {
                 int n = 0, m = 0, s = 0, fr = 0;
                 char c1 = 0, c2 = 0;
-                if (!(ss >> n >> m >> c1 >> s >> c2 >> fr) || c1 != ':' || c2 != ':' ||
+                if (tracks.empty() || !(ss >> n >> m >> c1 >> s >> c2 >> fr) || c1 != ':' || c2 != ':' ||
+                    (ss >> extra) || n <= lastIndex || n > 99 || (n > 1 && lastIndex < 1) ||
                     m < 0 || s < 0 || s >= 60 || fr < 0 || fr >= 75) return false;
                 const int64_t sector = (int64_t(m) * 60 + s) * 75 + fr;
-                if (n == 0) idx0.back() = sector;
-                if (n == 1) idx1.back() = sector;
+                if (sector < lastSector) return false;
+                lastSector = sector;
+                lastIndex = n;
+                if (n == 0) tracks.back().pregap = sector;
+                if (n == 1) tracks.back().start = sector;
             }
         }
-        if (f.bad() || bin.empty() || tracks.empty()) return false;
+        if (bin.empty() || tracks.empty()) return false;
         // A directory entry alone does not mean the player can open the audio.
         std::ifstream image(bin, std::ios::binary | std::ios::ate);
         if (!image) return false;
         const int64_t bytes = image.tellg();
         if (bytes <= 0 || bytes % (kCdFramesPerSector * 4) != 0) return false;
         const int64_t total = bytes / (kCdFramesPerSector * 4);
+        if (lastSector >= total) return false;
         for (size_t i = 0; i < tracks.size(); ++i)
         {
-            tracks[i].start = idx1[i] >= 0 ? idx1[i] : idx0[i];
-            if (i + 1 < tracks.size()) tracks[i].end = idx0[i + 1] >= 0 ? idx0[i + 1] : idx1[i + 1];
-            else tracks[i].end = total;
-            const auto& t = tracks[i];
-            if (t.audio && (t.start < 0 || t.start >= t.end || t.end > total)) return false;
+            auto& t = tracks[i];
+            if (!setup && t.start < 0) t.start = t.pregap;
+            t.end = total;
+            if (i + 1 < tracks.size())
+            {
+                const auto& next = tracks[i + 1];
+                t.end = next.pregap >= 0 ? next.pregap : next.start;
+            }
+            if (t.start < 0 || t.start >= t.end || t.end > total) return false;
         }
-        // A data-only CD or one with no playable song is unavailable to the deck.
+        // A manual playback override can still play a partial disc. During setup
+        // probe each mapped track so an unrelated audio disc cannot pass on one song.
+        if (!setup)
+        {
+            for (int number : kCdTrackOfSlot)
+                if (Find(number)) return true;
+            return false;
+        }
         for (int number : kCdTrackOfSlot)
-            if (Find(number)) return true;
-        return false;
+        {
+            const auto* t = Find(number);
+            char sector[kCdFramesPerSector * 4];
+            if (!t || !image.seekg(t->start * kCdFramesPerSector * 4).read(sector, sizeof(sector))) return false;
+        }
+        return true;
     }
 
     const CueTrack* Find(int number) const
@@ -620,6 +684,11 @@ bool CanReadCdImage(const std::wstring& cue)
     return CdImage().Load(cue);
 }
 
+bool CanUseSetupCd(const std::wstring& cue)
+{
+    return CdImage().Load(cue, true);
+}
+
 // ------------------------------------------------------------------------------------- deck
 
 struct Song
@@ -651,13 +720,13 @@ public:
         std::wstring cue = o.cue.empty() ? FindDefault(L"game\\Screamer\\cd\\Screamer.cue", track, false) : o.cue;
         if (!cue.empty() && cd_.Load(cue))
             cdOk_ = true;
-        else if (!o.cue.empty() || o.source == MusicOptions::Source::Original)
+        else if (o.source == MusicOptions::Source::Original ||
+                 (o.source == MusicOptions::Source::Auto && (!scripted || !o.cue.empty())))
         {
             // The front end creates a new deck for each session in the same process.
             static std::once_flag warned;
-            std::call_once(warned, [&] {
-                LogWarn("Music: CD image not found or unreadable (%s)",
-                        cue.empty() ? "game\\Screamer\\cd\\Screamer.cue" : WideToUtf8(cue).c_str());
+            std::call_once(warned, [] {
+                LogWarn("Music: CD image not found or unreadable. Open the downloaded setup to choose a CUE file.");
             });
         }
         const std::wstring dir = o.dir.empty() ? FindDefault(L"work\\agent_music\\new\\selected", track, true) : o.dir;
