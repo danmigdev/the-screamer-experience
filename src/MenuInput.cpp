@@ -27,7 +27,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         case VK_DOWN: push(MenuAction::Down, repeat); break;
         case VK_LEFT: push(MenuAction::Left, repeat); break;
         case VK_RIGHT: push(MenuAction::Right, repeat); break;
-        case VK_RETURN: push(MenuAction::Accept); break;
+        case VK_RETURN: push(MenuAction::Accept, repeat); break;
         case VK_ESCAPE: push(inRace ? MenuAction::Pause : MenuAction::Back); break;
         case VK_BACK: push(MenuAction::Erase); break;
         case VK_PRIOR: push(MenuAction::PagePrev); break;

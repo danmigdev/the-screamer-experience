@@ -92,6 +92,7 @@ std::string FrontendSettings::ToJson() const
     menu.Set("backdrop", backdrop);
     menu.Set("backdrop_track", backdropTrack);
     menu.Set("content_index", contentIndex);
+    if (!originals.empty()) menu.Set("originals", originals);
     j.Set("menu", menu);
     Json last = Json::MakeObject();
     last.Set("game", lastGame);
@@ -139,6 +140,7 @@ bool FrontendSettings::FromJson(const std::string& text)
     Pick(backdrop, j["menu"]["backdrop"], {"track", "static"});
     PickText(backdropTrack, j["menu"]["backdrop_track"], 64);
     PickText(contentIndex, j["menu"]["content_index"], 1024);
+    PickText(originals, j["menu"]["originals"], 32768);
     const Json& last = j["last"];
     Pick(lastGame, last["game"], {"s1", "s2", "rally", "world"});
     for (int k = 0; k < 4; ++k)

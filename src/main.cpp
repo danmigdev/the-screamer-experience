@@ -2572,11 +2572,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     bool showHud = !opt.noHud;
     hud.SetFlat(opt.hudFlat);
     MenuView menuView; // the front end's screens over this session (menus, pause, results)
+    SetupJob setupJob;
     if ((screamer || link || s1MenuScene) && font.Build(64))
     {
         // The route art first: HudArt appends below it and keeps its rows (pixel rectangles).
         if (routeArt.Loaded()) routeArt.MergeInto(font);
-        if (link) menuView.Init(font); // its glyph sets first: HudArt::MergeInto rescales them
+        if (link) menuView.Init(font, link->fe->NeedsSetup()); // HudArt::MergeInto rescales the glyphs
         // The S1 front end's atlas, palette ramps (and the main page's picture): its uv follow the final
         // texture size, so later merges may append below it.
         if (s1ViewOk && !s1View.MergeInto(font)) s1ViewOk = false;
@@ -2868,6 +2869,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (link && !s1Intro)
         {
             Frontend& fe = *link->fe;
+            setupJob.Update(fe, hwnd);
             LARGE_INTEGER nowC;
             QueryPerformanceCounter(&nowC);
             const double tScript = opt.frames > 0 ? frame / 60.0 : double(nowC.QuadPart) / double(freq.QuadPart) - runStart;
@@ -4079,7 +4081,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
     std::string err;
     const bool haveIndex = !indexPath.empty() && index.Load(indexPath, &err);
     if (haveIndex) LogInfo("Front end: content index %s: %s", WideToUtf8(indexPath).c_str(), index.Summary().c_str());
-    else LogWarn("Front end: no content index (%s): run tools\\content_index.py", err.empty() ? "not found" : err.c_str());
+    else LogInfo("Front end: no content index (%s)", err.empty() ? "not found" : err.c_str());
 
     Frontend fe;
     if (!cli.race.records.empty()) fe.recordsFile = cli.race.records;

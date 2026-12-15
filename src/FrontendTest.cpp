@@ -142,6 +142,30 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         const std::vector<std::string> w = Words(l.arg);
         if (l.verb == "print") std::printf("%s", fe.DumpScreen().c_str());
         else if (l.verb == "wait") {}
+        else if (l.verb == "setup-folder" && fe.Screen() == ScreenId::FirstRun)
+        {
+            // Supply a local choice without a shell dialog.
+            fe.SetSetup(CheckSetupFolders({std::filesystem::absolute(std::filesystem::u8path(l.arg))}));
+        }
+        else if (l.verb == "setup-wait" && fe.Screen() == ScreenId::FirstRun &&
+                 fe.Setup().phase != SetupReport::Phase::Browse)
+        {
+            // Drive the real asynchronous search or retry. Headless tests never launch a shell dialog.
+            SetupJob job;
+            while (fe.Setup().Busy())
+            {
+                job.Update(fe, nullptr);
+                Sleep(1);
+            }
+        }
+        else if (l.verb == "setup-verified" && fe.Screen() == ScreenId::FirstRun)
+        {
+            // Exercise the post-check decision without requiring a copy of the game.
+            SetupReport report = CheckSetupFolders({});
+            report.source = L"Sample";
+            report.check.status = OriginalStatus::Verified;
+            fe.SetSetup(report);
+        }
         else if (l.verb == "tick") // the screen's clock runs on for S seconds (1/60 s steps): the S1 page's idle return
         {
             const int steps = int(std::lround(std::atof(l.arg.c_str()) * 60.0));
@@ -386,6 +410,11 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             if (what == "screen")
             {
                 if (fe.Title() != rest) fail(l, "screen is '" + fe.Title() + "'");
+            }
+            else if (what == "setup")
+            {
+                if (fe.Screen() != ScreenId::FirstRun || fe.Setup().Heading() != rest)
+                    fail(l, "setup says '" + fe.Setup().Heading() + "'");
             }
             else if (what == "focus")
             {
@@ -715,6 +744,9 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         {"18_pause", "@pause", false},
         {"19_results", "@results", false},
         {"20_loading", "@loading", false},
+        {"21_setup", "@setup", true},
+        {"22_setup_verified", "@verified", true},
+        {"23_setup_replace", "@replace", true},
     };
     int written = 0;
     for (const Shot& shot : shots)
@@ -722,10 +754,26 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         FrontendSettings settings; // defaults, nothing saved
         Frontend fe;
         fe.recordsFile = RecordBook::DefaultFile();
-        fe.Init(&index, &settings, std::wstring());
-        fe.EnterMenu();
         const std::string script = shot.script;
-        if (script == "@pause")
+        const bool setup = script == "@setup" || script == "@verified" || script == "@replace";
+        fe.Init(setup ? nullptr : &index, &settings, std::wstring());
+        fe.EnterMenu(setup);
+        if (setup)
+        {
+            SetupReport report;
+            report.phase = SetupReport::Phase::Result;
+            report.destination = L"%LOCALAPPDATA%\\The Screamer Experience\\installation";
+            if (script != "@setup")
+            {
+                report.source = L"GOG Games\\Screamer\\SCREAMER";
+                report.check.status = OriginalStatus::Verified;
+                report.check.checked = report.check.total = OriginalArchives().size();
+                report.existing = script == "@replace";
+            }
+            fe.SetSetup(report);
+            if (report.existing) fe.Handle(MenuEvent{MenuAction::Accept});
+        }
+        else if (script == "@pause")
         {
             // A quick race on S1 started from the menu, then Esc.
             for (const char* a : {"accept", "accept", "down 7", "accept"})

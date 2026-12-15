@@ -9,6 +9,7 @@
 // the equivalent command). Tested headless with scripted input (--menu-test, tests\menu\*.txt).
 
 #include "ContentIndex.h"
+#include "FirstRunSetup.h"
 #include "S1Attack.h"
 #include "S1Profile.h"
 #include "S1RaceEnd.h"
@@ -49,6 +50,7 @@ struct MenuEvent
 enum class ScreenId
 {
     Title,      // the game selector
+    FirstRun,   // locate and check the user's originals, before any content is installed
     Game,       // one original game: its race modes (the remaster's page; S1 without its front-end pack)
     S1Main,     // Screamer 1's main page after its intro (the original letter-cube menu, S1-072 inc 3a)
     S1Options,  // Screamer 1's OPTIONS page (DETAIL, DIFFICULTY, LAP NUMBER, SPEECH, MUSIC, VIEW RECORDS)
@@ -154,7 +156,11 @@ public:
     void Init(const ContentIndex* index, FrontendSettings* settings, const std::wstring& settingsPath);
 
     // Menu session: the start menu (or where the last race was started from).
-    void EnterMenu();
+    void EnterMenu(bool firstRun = true);
+    bool NeedsSetup() const;
+    const SetupReport& Setup() const { return setup_; }
+    void SetSetup(const SetupReport& report);
+    void SetupProgress(size_t checked, size_t total) { setup_.check.checked = checked; setup_.check.total = total; }
     // Race session started from the menu: no screen until Pause / results.
     void EnterRace(const LaunchRequest& launched);
     void OpenPause();
@@ -421,6 +427,7 @@ private:
 
     const ContentIndex* index_ = nullptr;
     ContentIndex empty_;
+    SetupReport setup_;
     FrontendSettings* settings_ = nullptr;
     std::wstring settingsPath_;
     std::vector<Frame> stack_;
