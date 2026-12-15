@@ -139,8 +139,14 @@ With content available, the game selector opens. An installation keeps validated
 then activated explicitly, the previous version stays available for a rollback, and the profile is
 kept outside the versions ([installation and updates](docs/INSTALLATION.md)).
 
-**Setup currently stops after the check.** Managed conversion tools and in-menu generation and
-installation are tracked in issues
+**Prepare Python for local generation.** After saving a verified folder, choose **Install Python**
+to download about 68 MB from python.org and PyPI, or choose **Finish and exit** to skip it.
+Setup checks each file and keeps a private copy of Python, NumPy, Pillow and SciPy under
+`%LOCALAPPDATA%\The Screamer Experience\toolchains`. It leaves any system Python alone.
+Press Esc to cancel. A retry starts a fresh download. See [offline setup](docs/INSTALLATION.md#private-python-runtime).
+
+**Game content still needs a separate step.** Real-ESRGAN provisioning and in-menu generation
+and installation are tracked in issues
 [#10](https://github.com/danmigdev/the-screamer-experience/issues/10) and
 [#11](https://github.com/danmigdev/the-screamer-experience/issues/11). Until then, generating and
 installing are developer commands ([local generation](docs/LOCAL_GENERATION.md#developer-integration),

@@ -6,6 +6,7 @@
 #include "Common.h"
 #include "Json.h"
 #include "Music.h"
+#include "PythonSetup.h"
 
 #include <bcrypt.h>
 #include <filesystem>
@@ -907,7 +908,7 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
 
 struct Options
 {
-    std::wstring operation, argument, root, content, originals;
+    std::wstring operation, argument, root, content, originals, archives;
 };
 
 Options Parse(int argc, wchar_t** argv)
@@ -920,18 +921,27 @@ Options Parse(int argc, wchar_t** argv)
         if (a == L"--install-root") out.root = take(i);
         else if (a == L"--local-content") out.content = take(i);
         else if (a == L"--originals") out.originals = take(i);
+        else if (a == L"--python-archives")
+        {
+            out.archives = take(i);
+            Require(!out.archives.empty(), "Choose a directory with the four Python archives");
+        }
         else if (a == L"--install-stage" || a == L"--install-activate" || a == L"--install-music-cue")
         {
             Require(out.operation.empty(), "Choose one installation operation");
             out.operation = a; out.argument = take(i);
         }
-        else if (a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check")
+        else if (a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check" ||
+                 a == L"--install-python")
         {
             Require(out.operation.empty(), "Choose one installation operation"); out.operation = a;
         }
         else throw std::runtime_error("Unknown installation option");
     }
     Require(!out.operation.empty(), "Choose an installation operation");
+    if (out.operation == L"--install-python")
+        Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Python uses its own per-user folder");
+    else Require(out.archives.empty(), "--python-archives needs --install-python");
     return out;
 }
 } // namespace
@@ -953,7 +963,7 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
 {
     bool requested = false;
     for (int i = 1; i < argc; ++i)
-        if (std::wstring(argv[i]).rfind(L"--install-", 0) == 0) requested = true;
+        if (std::wstring(argv[i]).rfind(L"--install-", 0) == 0 || !wcscmp(argv[i], L"--python-archives")) requested = true;
     const auto ownRoot = fs::path(GetExecutableDir());
     const bool installed = fs::exists(ownRoot / "installation.json") || fs::exists(ownRoot / "current.json") ||
                            fs::exists(ownRoot / "versions") || fs::exists(ownRoot / ".installation-pending.json");
@@ -967,6 +977,14 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
         else
         {
             const auto opt = Parse(argc, argv);
+            if (opt.operation == L"--install-python")
+            {
+                const auto python = PythonSetup::Install(opt.archives) / L"python.exe";
+                std::printf("Private Python ready: %s\n", python.u8string().c_str());
+                std::fflush(stdout);
+                exitCode = 0;
+                return true;
+            }
             const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
             if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
             else if (opt.operation == L"--install-activate") Activate(root, ReleaseId(Json(WideToUtf8(opt.argument))), false);

@@ -1,6 +1,7 @@
 #include "Common.h"
 #include "FirstRunSetup.h"
 #include "Frontend.h"
+#include "PythonSetup.h"
 
 #include <shobjidl.h>
 
@@ -115,11 +116,33 @@ void SetupJob::Update(Frontend& fe, HWND owner)
 {
     const SetupReport& current = fe.Setup();
     if (!current.Busy()) return;
+    cancel_ = current.cancelDownload;
     if (!result_.valid())
     {
         if (fe.Screen() != ScreenId::FirstRun) return;
         checked_ = 0;
         result_ = std::async(std::launch::async, [this, owner, current, saved = fe.Settings().originals]() {
+            if (current.Downloading())
+            {
+                SetupReport result = current;
+                try
+                {
+                    PythonSetup::Install({}, [this](size_t bytes) {
+                        if (cancel_) throw std::runtime_error("Download cancelled.");
+                        checked_ = bytes;
+                    });
+                    result.phase = Phase::PythonReady;
+                }
+                catch (const std::exception& e)
+                {
+                    result.phase = cancel_ ? Phase::Saved : Phase::PythonFailed;
+                    result.downloadError = dynamic_cast<const fs::filesystem_error*>(&e)
+                        ? "Check free disk space and access to your local app data folder, then retry." : e.what();
+                    if (!cancel_) LogError("Python setup: %s", e.what());
+                }
+                result.cancelDownload = false;
+                return result;
+            }
             std::vector<fs::path> folders;
             if (current.phase == Phase::Browse)
             {
@@ -160,6 +183,13 @@ void SetupJob::Update(Frontend& fe, HWND owner)
 
 std::string SetupReport::Heading() const
 {
+    if (Downloading())
+    {
+        if (cancelDownload) return "Cancelling download";
+        return downloaded == PythonSetup::DownloadBytes() ? "Checking Python" : "Preparing Python";
+    }
+    if (phase == Phase::PythonReady) return "Python is ready";
+    if (phase == Phase::PythonFailed) return "Python setup failed";
     if (Busy()) return phase == Phase::Browse && !check.checked ? "Choose your game folder"
                        : check.checked ? "Checking archives" : "Looking for Screamer (1995)";
     if (phase == Phase::Confirm) return existing ? "Replace existing content?" : "Change the saved game folder?";
@@ -179,9 +209,12 @@ std::string SetupReport::Heading() const
 
 std::string SetupReport::Advice() const
 {
+    if (Downloading()) return "Checking the private runtime and packages. Your system Python stays unchanged.";
+    if (phase == Phase::PythonReady) return "The generation tools have their own Python. Game content is not installed yet.";
+    if (phase == Phase::PythonFailed) return downloadError;
     if (Busy()) return "Setup checks your local files without changing them.";
     if (phase == Phase::Confirm) return "Save this source for the next install? Your existing files will stay in place.";
-    if (phase == Phase::Saved) return "This release checks files only. Generation and installation are still in development.";
+    if (phase == Phase::Saved) return "Optional download from python.org and PyPI for local generation. No game data is downloaded.";
     if (phase == Phase::SaveFailed) return "Check that you can write to your settings folder, then try again.";
     if (phase == Phase::PickerFailed) return "Try choosing the folder again or search the usual GOG locations.";
     switch (check.status)

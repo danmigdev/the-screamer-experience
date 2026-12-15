@@ -5,6 +5,7 @@
 #include "Frontend.h"
 #include "Json.h"
 #include "MenuView.h"
+#include "PythonSetup.h"
 #include "Records.h"
 #include "S1Attack.h"
 #include "S1Replay.h"
@@ -150,11 +151,13 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         else if (l.verb == "setup-wait" && fe.Screen() == ScreenId::FirstRun &&
                  fe.Setup().phase != SetupReport::Phase::Browse)
         {
-            // Drive the real asynchronous search or retry. Headless tests never launch a shell dialog.
+            // Drive the asynchronous job without launching a shell dialog.
             SetupJob job;
             while (fe.Setup().Busy())
             {
                 job.Update(fe, nullptr);
+                if (l.arg == "cancel" && fe.Setup().Downloading() && fe.Setup().downloaded)
+                    fe.Handle(MenuEvent{MenuAction::Back});
                 Sleep(1);
             }
         }
@@ -747,6 +750,8 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         {"21_setup", "@setup", true},
         {"22_setup_verified", "@verified", true},
         {"23_setup_replace", "@replace", true},
+        {"24_setup_python", "@python", true},
+        {"25_setup_download", "@download", true},
     };
     int written = 0;
     for (const Shot& shot : shots)
@@ -755,7 +760,8 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         Frontend fe;
         fe.recordsFile = RecordBook::DefaultFile();
         const std::string script = shot.script;
-        const bool setup = script == "@setup" || script == "@verified" || script == "@replace";
+        const bool setup = script == "@setup" || script == "@verified" || script == "@replace" ||
+                           script == "@python" || script == "@download";
         fe.Init(setup ? nullptr : &index, &settings, std::wstring());
         fe.EnterMenu(setup);
         if (setup)
@@ -769,9 +775,16 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
                 report.check.status = OriginalStatus::Verified;
                 report.check.checked = report.check.total = OriginalArchives().size();
                 report.existing = script == "@replace";
+                if (script == "@python") report.phase = SetupReport::Phase::Saved;
+                if (script == "@download")
+                {
+                    report.phase = SetupReport::Phase::PythonDownload;
+                    report.downloaded = PythonSetup::DownloadBytes() / 2;
+                }
             }
             fe.SetSetup(report);
             if (report.existing) fe.Handle(MenuEvent{MenuAction::Accept});
+            if (script == "@python") fe.Handle(MenuEvent{MenuAction::Down});
         }
         else if (script == "@pause")
         {

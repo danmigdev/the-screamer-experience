@@ -30,12 +30,36 @@ The generator still performs its own checks, including validation during decodin
 checks it again. The planned destination is
 `%LOCALAPPDATA%\The Screamer Experience\installation\versions\<release>\content`.
 When the installation root already contains files or a different source was saved, setup asks first
-and defaults to keeping the current choice. No permission to overwrite files is saved. This release
-stops at folder selection. It leaves the source, destination and active version unchanged.
+and defaults to keeping the current choice. No permission to overwrite files is saved.
+After saving, choose **Finish and exit** or prepare the private Python runtime. Neither option
+generates game content or changes the source files, installation or active version.
 
 The installed launcher continues to validate its selected version before starting the engine.
 Broken or incomplete installations still fail validation. Use the maintenance commands below to
 check an installation or roll it back.
+
+## Private Python runtime
+
+Choose **Install Python (68 MB)** to fetch the [four pinned Windows AMD64 files](../THIRD_PARTY_NOTICES.md)
+from python.org and PyPI. The progress bar shows bytes received. Esc requests cancellation.
+If the connection drops, check the network and choose **Install Python** again. The next attempt
+starts from scratch. Setup verifies the exact size and SHA-256 of each archive before extracting it
+with Windows `tar.exe`. Setup uses neither pip nor a system Python.
+
+The maintenance command `tse.exe --install-python` does the same work without graphics or game
+files and prints the path to the interpreter. For an offline install, place these four unmodified
+files in one folder and run `tse.exe --install-python --python-archives "folder"`.
+
+- [python-3.12.6-embed-amd64.zip](https://www.python.org/ftp/python/3.12.6/python-3.12.6-embed-amd64.zip)
+- [numpy-2.5.5-cp312-cp312-win_amd64.whl](https://pypi.org/project/numpy/2.5.5/#files)
+- [pillow-13.0.0-cp312-cp312-win_amd64.whl](https://pypi.org/project/pillow/13.0.0/#files)
+- [scipy-1.18.1-cp312-cp312-win_amd64.whl](https://pypi.org/project/scipy/1.18.1/#files)
+
+The runtime lives in `%LOCALAPPDATA%\The Screamer Experience\toolchains\python-3.12.6-b4f3109c`,
+beside the installation. Setup verifies the extracted files and imports the packages before
+publishing this directory. Running setup again checks the existing runtime offline. If the files
+have changed, close the engine, move that runtime folder aside and retry. Leave the other toolchains
+and profiles in place. Real-ESRGAN and local generation still need the [developer workflow](LOCAL_GENERATION.md#developer-integration).
 
 ## Installed layout
 
@@ -165,7 +189,7 @@ The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transac
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
 
-Remaining integration gates are managed dependency provisioning, the native graphical setup/progress flow, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
+Remaining integration gates are Real-ESRGAN provisioning, in-menu generation and installation, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
 
 ## Tests
 

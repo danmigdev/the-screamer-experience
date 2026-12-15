@@ -1329,7 +1329,12 @@ std::vector<MenuRow> Frontend::Rows() const
         if (setup_.phase == Phase::Confirm)
             return {Button("keep", "KEEP EXISTING CONTENT", ""), Button("replace", "USE NEW COPY", "")};
         std::vector<MenuRow> rows;
-        if (setup_.phase == Phase::Saved) rows.push_back(Button("quit", "FINISH AND EXIT", ""));
+        if (setup_.phase == Phase::Saved || setup_.phase == Phase::PythonReady || setup_.phase == Phase::PythonFailed)
+        {
+            rows.push_back(Button("quit", "FINISH AND EXIT", ""));
+            if (setup_.phase != Phase::PythonReady)
+                rows.push_back(Button("python", "INSTALL PYTHON (68 MB)", ""));
+        }
         else if (setup_.check.status == OriginalStatus::Verified)
             rows.push_back(Button("save", "USE THIS FOLDER", ""));
         rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
@@ -1996,7 +2001,13 @@ void Frontend::Activate(const MenuRow& row)
         using Phase = SetupReport::Phase;
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
         if (key == "back") { Pop(); return; }
-        if (key == "browse") setup_.phase = Phase::Browse;
+        if (key == "python")
+        {
+            setup_.phase = Phase::PythonDownload;
+            setup_.downloaded = 0;
+            setup_.cancelDownload = false;
+        }
+        else if (key == "browse") setup_.phase = Phase::Browse;
         else if (key == "search") setup_.phase = Phase::Search;
         else if (key == "retry") setup_.phase = Phase::Retry;
         else if (key == "keep") setup_.phase = Phase::Result;
@@ -2222,6 +2233,11 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (stack_.empty() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading) return;
     if (Screen() == ScreenId::FirstRun && e.repeat && e.action == MenuAction::Accept) return;
+    if (Screen() == ScreenId::FirstRun && setup_.Downloading())
+    {
+        if (e.action == MenuAction::Back) setup_.cancelDownload = true;
+        return;
+    }
     if (Screen() == ScreenId::S1PlayAgain)
     {
         // The original's keys only (measured, all silent): UP / DOWN choose, ENTER leaves with the choice, ESC with NO; no
