@@ -31,6 +31,21 @@ def record(root, name, **extra):
     return dict(path=name, sha256=digest(path), size=path.stat().st_size, **extra)
 
 
+def make_cd(directory, polarity=1):
+    """A two-second square wave at a different level on each invented audio track."""
+    directory.mkdir()
+    cue = directory/'sound.cue'
+    lines = ['FILE "sound.bin" BINARY']
+    with cue.with_suffix('.bin').open('wb') as audio:
+        for n in range(1, 10):
+            lines.extend([f'  TRACK {n:02d} AUDIO', f'    INDEX 01 00:{2*(n-1):02d}:00'])
+            level = n * 1000 * polarity
+            period = struct.pack('<hh', level, level)*49 + struct.pack('<hh', -level, -level)*49
+            audio.write(period * 900)
+    cue.write_text('\n'.join(lines)+'\n', encoding='ascii')
+    return cue
+
+
 def synthetic_track(version=5):
     header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, 1, 1, 1, 1, 0, *([0.0]*6))
     part = b'auto00'.ljust(32,b'\0')+struct.pack('<4I4f',0,3,1,0,0,0,0,-5)
@@ -166,7 +181,82 @@ class InstallationTests(unittest.TestCase):
         keep = source[source.index('std::vector<std::wstring> FrontendBaseArgs'):source.index('bool ParseArgList')]
         self.assertRegex(keep,r'\{L"--records",\s*1\}')
         self.assertRegex(keep,r'\{L"--ghost-dir",\s*1\}')
+        self.assertRegex(keep,r'\{L"--music-cue",\s*1\}')
         self.assertIn('fe.recordsFile = cli.race.records',source)
+
+    def mix_cd(self, *args):
+        wav = self.base/'mix.wav'
+        self.call('--music-test', wav, '--music-test-seconds', '1', '--music-crossfade', '0',
+                  *args, exe=self.root/'tse.exe')
+        pcm = wav.read_bytes()[44:]
+        self.assertEqual(len(pcm), 48000*4)
+        self.assertTrue(any(pcm))
+        return pcm
+
+    def test_installed_music_survives_updates_and_override_is_temporary(self):
+        self.stage()
+        exe = self.root/'tse.exe'
+        cue = make_cd(self.base/'my disc')
+        self.call('--install-music-cue', cue.relative_to(self.base), '--install-root', self.root)
+        self.activate()
+        status = json.loads(self.call('--install-status', exe=exe).stdout)
+        self.assertEqual(Path(status['music_cue']), cue)
+        self.assertTrue(json.loads(self.call('--install-check', exe=exe).stdout)['music_readable'])
+        self.assertFalse(any(self.root.rglob('sound.*')))
+        title = self.mix_cd('--music-slot', 'title')
+        menu = self.mix_cd('--music-slot', 'menu')
+        race = self.mix_cd()
+        self.assertEqual(len({title, menu, race}), 3)
+        override = make_cd(self.base/'other disc', -1)
+        self.assertNotEqual(self.mix_cd('--music-cue', override.relative_to(self.base)), race)
+        self.stage('r2')
+        self.activate('r2')
+        self.assertEqual(self.mix_cd(), race)
+        self.call('--install-rollback', exe=exe)
+        self.assertEqual(self.mix_cd(), race)
+
+    def test_bad_cd_does_not_replace_a_working_setting_or_prevent_launch(self):
+        self.stage(); self.activate()
+        exe = self.root/'tse.exe'
+        cue = make_cd(self.base/'my disc')
+        self.call('--install-music-cue', cue, exe=exe)
+        before = (self.root/'installation.json').read_bytes()
+        self.call('--install-music-cue', self.base/'absent.cue', exe=exe, success=False)
+        self.assertEqual((self.root/'installation.json').read_bytes(), before)
+        script = self.base/'menu.txt'
+        script.write_text('expect screen THE SCREAMER EXPERIENCE\n', encoding='ascii')
+        audio = cue.with_suffix('.bin')
+        original = audio.read_bytes()
+        for case in ('truncated bin', 'malformed cue', 'missing cue'):
+            with self.subTest(case=case):
+                if case == 'truncated bin':
+                    audio.write_bytes(b'truncated')
+                elif case == 'malformed cue':
+                    audio.write_bytes(original)
+                    cue.write_text('not a cue sheet\n', encoding='ascii')
+                else:
+                    cue.unlink()
+                self.assertFalse(json.loads(self.call('--install-check', exe=exe).stdout)['music_readable'])
+                result = self.call('--music-test', self.base/'unused.wav', exe=exe, success=False)
+                self.assertEqual(result.stdout.count('CD image not found or unreadable'), 1)
+                self.assertNotIn('cannot read CD track', result.stdout)
+                self.assertIn('0 failed', self.call('--menu-test', script, exe=exe).stdout)
+        self.mix_cd('--music-cue', make_cd(self.base/'replacement'))
+
+    def test_only_single_raw_images_can_be_recorded(self):
+        self.stage()
+        exe = self.root/'tse.exe'
+        cue = make_cd(self.base/'my disc')
+        sheet = cue.read_text(encoding='ascii')
+        for invalid in (sheet.replace('BINARY', 'WAVE'), sheet + 'FILE "sound.bin" BINARY\n',
+                        sheet.replace('00:00:00', '00:99:00')):
+            cue.write_text(invalid, encoding='ascii')
+            self.call('--install-music-cue', cue, exe=exe, success=False)
+        cue.write_text(sheet, encoding='ascii')
+        with cue.with_suffix('.bin').open('ab') as image:
+            image.write(b'partial sector')
+        self.call('--install-music-cue', cue, exe=exe, success=False)
+        self.assertNotIn('music_cue', json.loads(self.call('--install-status', exe=exe).stdout))
 
     def test_current_pointer_failure_preserves_previous_selection(self):
         self.stage(); self.activate(); self.stage('r2')
@@ -566,6 +656,18 @@ class FrontEndInstallationTests(unittest.TestCase):
         changed = ('frontend/text/CARDAT.TXT', 'frontend/S1_frontend.json')
         self.local['files'] = [row for row in self.local['files'] if row['path'] not in changed]
         self.local['files'] += [record(self.content, path) for path in changed]
+
+    def test_missing_bin_warns_once_across_multiple_music_players(self):
+        self.add_frontend()
+        self.stage(); self.activate()
+        exe = self.root/'tse.exe'
+        cue = make_cd(self.base/'my disc')
+        self.call('--install-music-cue', cue, exe=exe)
+        cue.with_suffix('.bin').unlink()
+        # The offline sound check creates several decks and still plays the menu effects.
+        result = self.call('--s1-sound-test', self.base/'effects.wav', exe=exe)
+        self.assertEqual(result.stdout.count('CD image not found or unreadable'), 1)
+        self.assertIn('0 failed', result.stdout)
 
     def test_frontend_reaches_version_index_and_check(self):
         self.add_frontend()

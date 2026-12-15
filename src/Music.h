@@ -39,13 +39,16 @@ struct MusicOptions
 // Parses the music option at argv[i] (advancing i past its value); false if it is not one.
 bool ParseMusicArg(int argc, wchar_t** argv, int& i, MusicOptions& o);
 
+// Check the cue sheet and the audio extents in its BIN without starting playback.
+bool CanReadCdImage(const std::wstring& cue);
+
 // Usage lines, a string literal so that it joins PrintUsage's list.
 #define MUSIC_USAGE \
     "  --music original|new|off music: the CD tracks straight from game\\Screamer\\cd\\Screamer.cue (default\n" \
     "                           when found, except in --frames / --seconds runs), new songs, or none\n" \
     "  --music-volume V         0..1 or 0..100 (default 0.8)\n" \
     "  --music-dir DIR          new songs (default work\\agent_music\\new\\selected; MAPn plays mapn* first)\n" \
-    "  --music-cue FILE         CD image cue sheet\n" \
+    "  --music-cue FILE         override the installed or default CD image for this run\n" \
     "  --music-slot SLOT        title|menu|map1..map6: that screen's playlist instead of the track's own\n" \
     "  --music-crossfade S      seconds between songs (default 3)\n" \
     "  --music-repeat one|all   one: loop the track's own song like the original (default); all: playlist\n" \

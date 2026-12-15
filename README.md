@@ -113,10 +113,9 @@ game uses it. Today the generation covers the first track and the Shadow. See
 [local generation](docs/LOCAL_GENERATION.md) and the
 [distribution policy](docs/DISTRIBUTION_POLICY.md).
 
-The songs are your copy's CD audio, read straight from its CD image when the engine finds it (see
-[music](#music)). An installed `tse.exe` does not find the CD image yet
-([issue #12](https://github.com/danmigdev/the-screamer-experience/issues/12)), and the original FM
-music, for copies without the CD audio, is still to come.
+The engine plays songs directly from your copy's CD image. You can
+[tell an installed copy where to find it](#music). Automatic discovery during setup
+and FM music for copies without CD audio are still to come.
 
 ## Requirements
 
@@ -381,9 +380,12 @@ Test options: `--autopilot`, `--input-script FILE` (see `tests\wall_reset.txt`),
 
 The music is the user's CD audio, played straight from the CD image of their copy (nothing is
 extracted): the title song in the intro, the menu song on Screamer 1's pages and each track's own
-song in its race, as the original. The engine looks for `game\Screamer\cd\Screamer.cue` in a
-development checkout, or takes `--music-cue FILE`; the installation does not pass one yet (issue
-#12). `--music original|new|off` chooses the source (`new`: songs from a folder, `--music-dir
+song in its race, as the original. From the installation directory, run
+`tse.exe --install-music-cue "path\to\disc.cue"` once with your own CUE file. Keep its BIN
+alongside it. If you move the image, run the command again with the new path.
+`--music-cue FILE` overrides the location for one run. A development checkout still looks
+for `game\Screamer\cd\Screamer.cue` by default. See [installation](docs/INSTALLATION.md#cd-music).
+`--music original|new|off` chooses the source (`new` uses songs from a folder, `--music-dir
 DIR`), `--music-volume V` the level. Without the CD image there is no original music yet: the
 original FM music is still to come (issue #44). `src/Music.*`; plan:
 `docs/plans/20261129_061157_soundtrack.md`.

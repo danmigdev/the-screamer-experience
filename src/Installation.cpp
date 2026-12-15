@@ -5,6 +5,7 @@
 #include "S1Select.h"
 #include "Common.h"
 #include "Json.h"
+#include "Music.h"
 
 #include <bcrypt.h>
 #include <filesystem>
@@ -840,6 +841,7 @@ std::wstring Quote(const std::wstring& value)
 
 int Launch(const fs::path& root, int argc, wchar_t** argv)
 {
+    const auto metadata = Read(Child(root, "installation.json"), "tse-install-root");
     const auto state = Read(Child(root, "current.json"), "tse-active-version");
     const auto version = ValidateVersion(root, state["current"]);
     const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
@@ -868,12 +870,26 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
     std::vector<std::wstring> args = {exe.wstring(), L"--content-index", Child(dir, Relative(version["content_index"])).wstring(),
         L"--settings", (profile / "settings.json").wstring(), L"--records", (profile / "records.json").wstring(),
         L"--ghost-dir", (profile / "ghosts").wstring()};
-    if (argc == 1) args.push_back(L"--menu");
+    // Resolve an explicit override before CreateProcess switches to the version
+    // directory. The recorded path is already absolute, even if the CD moved.
+    std::wstring cue = Utf8ToWide(metadata["music_cue"].String());
+    std::vector<std::wstring> forwarded;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::wstring(argv[i]) == L"--music-cue")
+        {
+            Require(i + 1 < argc, "--music-cue requires a file");
+            cue = fs::absolute(argv[++i]).lexically_normal().wstring();
+        }
+        else forwarded.emplace_back(argv[i]);
+    }
+    if (!cue.empty()) args.insert(args.end(), {L"--music-cue", cue});
+    if (forwarded.empty()) args.push_back(L"--menu");
     else
     {
         args.insert(args.end(), {L"--track", Child(dir, Relative(version["track"])).wstring(),
                                 L"--cockpit", Child(dir, Relative(version["cockpit"])).wstring()});
-        for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+        args.insert(args.end(), forwarded.begin(), forwarded.end());
     }
     std::wstring command;
     for (const auto& arg : args) { if (!command.empty()) command += L' '; command += Quote(arg); }
@@ -904,7 +920,7 @@ Options Parse(int argc, wchar_t** argv)
         if (a == L"--install-root") out.root = take(i);
         else if (a == L"--local-content") out.content = take(i);
         else if (a == L"--originals") out.originals = take(i);
-        else if (a == L"--install-stage" || a == L"--install-activate")
+        else if (a == L"--install-stage" || a == L"--install-activate" || a == L"--install-music-cue")
         {
             Require(out.operation.empty(), "Choose one installation operation");
             out.operation = a; out.argument = take(i);
@@ -920,6 +936,19 @@ Options Parse(int argc, wchar_t** argv)
 }
 } // namespace
 
+void SetInstalledMusicCue(const fs::path& root, const fs::path& file)
+{
+    const auto cue = fs::absolute(file).lexically_normal();
+    Require(Lower(cue.extension().u8string()) == ".cue" && CanReadCdImage(cue.wstring()),
+            "Choose a readable CUE file with its audio BIN");
+    // Keep the setting outside the active version so updates and rollback preserve it.
+    Lock lock(root);
+    const auto marker = Child(root, "installation.json");
+    auto metadata = Read(marker, "tse-install-root");
+    metadata.Set("music_cue", cue.u8string());
+    AtomicWrite(marker, metadata);
+}
+
 bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
 {
     bool requested = false;
@@ -933,9 +962,7 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
     {
         if (!requested)
         {
-            const auto root = Root(ownRoot);
-            Read(Child(root, "installation.json"), "tse-install-root");
-            exitCode = Launch(root, argc, argv);
+            exitCode = Launch(Root(ownRoot), argc, argv);
         }
         else
         {
@@ -943,15 +970,19 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
             const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
             if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
             else if (opt.operation == L"--install-activate") Activate(root, ReleaseId(Json(WideToUtf8(opt.argument))), false);
+            else if (opt.operation == L"--install-music-cue") SetInstalledMusicCue(root, opt.argument);
             else if (opt.operation == L"--install-rollback") Activate(root, "", true);
             else
             {
-                Read(Child(root, "installation.json"), "tse-install-root");
+                const auto metadata = Read(Child(root, "installation.json"), "tse-install-root");
                 const auto statePath = Child(root, "current.json");
                 Json state = fs::exists(statePath) ? Read(statePath, "tse-active-version") : Document("tse-active-version");
+                const auto& cue = metadata["music_cue"].String();
+                if (!cue.empty()) state.Set("music_cue", cue);
                 if (opt.operation == L"--install-check")
                 {
                     const auto version = ValidateVersion(root, state["current"]);
+                    if (!cue.empty()) state.Set("music_readable", CanReadCdImage(Utf8ToWide(cue)));
                     // What the check verified of the original S1 front end (printed only, not stored).
                     if (!FrontEnd(version).empty())
                     {
@@ -981,6 +1012,8 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
                     }
                 }
                 std::printf("%s\n", state.Dump(2).c_str());
+                // Short status queries can exit before a redirected report reaches the caller.
+                std::fflush(stdout);
             }
             exitCode = 0;
         }

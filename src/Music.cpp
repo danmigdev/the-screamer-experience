@@ -148,17 +148,25 @@ struct CdImage
             for (auto& c : word) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
             if (word == "FILE")
             {
-                const size_t a = line.find('"'), b = line.rfind('"');
-                std::string name;
-                if (a != std::string::npos && b > a) name = line.substr(a + 1, b - a - 1);
+                // This reader addresses raw sectors in a single binary image.
+                // A second FILE resets the cue's offsets to a different file.
+                if (!bin.empty()) return false;
+                std::string name, type;
+                ss >> std::ws;
+                if (ss.peek() == '"')
+                {
+                    ss.get();
+                    std::getline(ss, name, '"');
+                }
                 else ss >> name;
+                if (name.empty() || !(ss >> type) || _stricmp(type.c_str(), "BINARY") != 0) return false;
                 bin = Join(Parent(cuePath), Utf8ToWide(name));
             }
             else if (word == "TRACK")
             {
                 CueTrack t;
                 std::string type;
-                ss >> t.number >> type;
+                if (!(ss >> t.number >> type) || t.number <= 0) return false;
                 t.audio = type == "AUDIO" || type == "audio";
                 tracks.push_back(t);
                 idx0.push_back(-1);
@@ -168,23 +176,32 @@ struct CdImage
             {
                 int n = 0, m = 0, s = 0, fr = 0;
                 char c1 = 0, c2 = 0;
-                ss >> n >> m >> c1 >> s >> c2 >> fr;
+                if (!(ss >> n >> m >> c1 >> s >> c2 >> fr) || c1 != ':' || c2 != ':' ||
+                    m < 0 || s < 0 || s >= 60 || fr < 0 || fr >= 75) return false;
                 const int64_t sector = (int64_t(m) * 60 + s) * 75 + fr;
                 if (n == 0) idx0.back() = sector;
                 if (n == 1) idx1.back() = sector;
             }
         }
-        WIN32_FILE_ATTRIBUTE_DATA fa = {};
-        if (bin.empty() || tracks.empty() || !GetFileAttributesExW(bin.c_str(), GetFileExInfoStandard, &fa)) return false;
-        const int64_t bytes = (int64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
+        if (f.bad() || bin.empty() || tracks.empty()) return false;
+        // A directory entry alone does not mean the player can open the audio.
+        std::ifstream image(bin, std::ios::binary | std::ios::ate);
+        if (!image) return false;
+        const int64_t bytes = image.tellg();
+        if (bytes <= 0 || bytes % (kCdFramesPerSector * 4) != 0) return false;
         const int64_t total = bytes / (kCdFramesPerSector * 4);
         for (size_t i = 0; i < tracks.size(); ++i)
         {
             tracks[i].start = idx1[i] >= 0 ? idx1[i] : idx0[i];
             if (i + 1 < tracks.size()) tracks[i].end = idx0[i + 1] >= 0 ? idx0[i + 1] : idx1[i + 1];
             else tracks[i].end = total;
+            const auto& t = tracks[i];
+            if (t.audio && (t.start < 0 || t.start >= t.end || t.end > total)) return false;
         }
-        return true;
+        // A data-only CD or one with no playable song is unavailable to the deck.
+        for (int number : kCdTrackOfSlot)
+            if (Find(number)) return true;
+        return false;
     }
 
     const CueTrack* Find(int number) const
@@ -598,6 +615,11 @@ private:
 
 } // namespace
 
+bool CanReadCdImage(const std::wstring& cue)
+{
+    return CdImage().Load(cue);
+}
+
 // ------------------------------------------------------------------------------------- deck
 
 struct Song
@@ -630,7 +652,14 @@ public:
         if (!cue.empty() && cd_.Load(cue))
             cdOk_ = true;
         else if (!o.cue.empty() || o.source == MusicOptions::Source::Original)
-            LogWarn("Music: CD image not found or unreadable (%s)", cue.empty() ? "game\\Screamer\\cd\\Screamer.cue" : WideToUtf8(cue).c_str());
+        {
+            // The front end creates a new deck for each session in the same process.
+            static std::once_flag warned;
+            std::call_once(warned, [&] {
+                LogWarn("Music: CD image not found or unreadable (%s)",
+                        cue.empty() ? "game\\Screamer\\cd\\Screamer.cue" : WideToUtf8(cue).c_str());
+            });
+        }
         const std::wstring dir = o.dir.empty() ? FindDefault(L"work\\agent_music\\new\\selected", track, true) : o.dir;
         if (!dir.empty()) ListFiles(dir);
         mode_ = o.source;
