@@ -273,6 +273,8 @@ void PrintUsage()
         "tse.exe [options]\n"
         "  --install-stage DIR     stage a reviewed local package; needs --local-content DIR, --originals DIR\n"
         "  --install-root DIR      explicit installation root (developer/maintenance commands)\n"
+        "  --install-python        prepare the isolated Python runtime for local generation\n"
+        "  --python-archives DIR   use local copies of the four pinned files with --install-python\n"
         "  --install-activate ID   validate and activate an already staged version\n"
         "  --install-music-cue FILE  remember an external CD image for this installation\n"
         "  --install-rollback      validate and return to the previous version; keep profiles\n"

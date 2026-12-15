@@ -10,13 +10,18 @@ class Frontend;
 
 struct SetupReport
 {
-    enum class Phase { Search, Browse, Retry, Result, Confirm, Saved, SaveFailed, PickerFailed };
+    enum class Phase { Search, Browse, Retry, Result, Confirm, Saved, SaveFailed, PickerFailed,
+                       PythonDownload, PythonReady, PythonFailed };
     Phase phase = Phase::Search;
     OriginalCheck check;
     std::filesystem::path source, destination;
     bool existing = false;
+    size_t downloaded = 0;
+    bool cancelDownload = false;
+    std::string downloadError;
 
-    bool Busy() const { return phase == Phase::Search || phase == Phase::Browse || phase == Phase::Retry; }
+    bool Downloading() const { return phase == Phase::PythonDownload; }
+    bool Busy() const { return phase == Phase::Search || phase == Phase::Browse || phase == Phase::Retry || Downloading(); }
     std::string Heading() const;
     std::string Advice() const;
 };
@@ -29,9 +34,12 @@ SetupReport CheckSetupFolders(const std::vector<std::filesystem::path>& folders,
 class SetupJob
 {
 public:
+    // Closing the window also cancels a download before the future joins.
+    ~SetupJob() { cancel_ = true; }
     void Update(Frontend& fe, HWND owner);
 
 private:
     std::atomic<size_t> checked_{0};
+    std::atomic<bool> cancel_{false};
     std::future<SetupReport> result_; // joined before the progress counter is destroyed
 };

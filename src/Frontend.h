@@ -160,7 +160,11 @@ public:
     bool NeedsSetup() const;
     const SetupReport& Setup() const { return setup_; }
     void SetSetup(const SetupReport& report);
-    void SetupProgress(size_t checked, size_t total) { setup_.check.checked = checked; setup_.check.total = total; }
+    void SetupProgress(size_t checked, size_t total)
+    {
+        if (setup_.Downloading()) setup_.downloaded = checked;
+        else { setup_.check.checked = checked; setup_.check.total = total; }
+    }
     // Race session started from the menu: no screen until Pause / results.
     void EnterRace(const LaunchRequest& launched);
     void OpenPause();
