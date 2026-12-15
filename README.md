@@ -127,17 +127,21 @@ and FM music for copies without CD audio are still to come.
 
 ## Installing and starting
 
-There is one product, **`tse.exe`**. Players start it directly or through an ordinary shortcut, and
-it opens the game selector. An installation keeps validated versions side by side: the installed
+Start **`tse.exe`** directly or through an ordinary shortcut. If you have no playable Screamer
+content yet, [first-run setup](docs/INSTALLATION.md#first-run-setup) looks for your local copy.
+Use **Choose folder** to select the folder containing `DATA` and `GFX`, or its GOG parent folder.
+Setup checks the archives, shows where generated content will go and can remember a verified folder.
+It never downloads game data.
+
+With content available, the game selector opens. An installation keeps validated versions side by side. The installed
 `tse.exe` checks the active version and its content before starting it, an update is staged and
 then activated explicitly, the previous version stays available for a rollback, and the profile is
 kept outside the versions ([installation and updates](docs/INSTALLATION.md)).
 
-**Not finished yet:** the graphical first-run setup that will find your copy, generate your content
-and install it in one go, and the managed setup of the conversion tools (issues
-[#9](https://github.com/danmigdev/the-screamer-experience/issues/9),
+**Setup currently stops after the check.** Managed conversion tools and in-menu generation and
+installation are tracked in issues
 [#10](https://github.com/danmigdev/the-screamer-experience/issues/10) and
-[#11](https://github.com/danmigdev/the-screamer-experience/issues/11)). Until then, generating and
+[#11](https://github.com/danmigdev/the-screamer-experience/issues/11). Until then, generating and
 installing are developer commands ([local generation](docs/LOCAL_GENERATION.md#developer-integration),
 [installation](docs/INSTALLATION.md#maintenance-interface)). The batch and Python helpers in the
 repository (`tse.bat`, `demo.bat` and the others) are developer tools, not the way to play.

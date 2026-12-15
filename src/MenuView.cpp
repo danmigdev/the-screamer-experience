@@ -46,11 +46,12 @@ struct BuiltSet
         int x, y, cw, ch;
         float advance;
     };
-    std::vector<Cell> cells; // ASCII 32..126
+    std::vector<Cell> cells;
     MenuView::GlyphSet metrics;
 };
 
-bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixelHeight, BuiltSet& out)
+bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixelHeight, BuiltSet& out,
+              bool withPaths = false)
 {
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return false;
@@ -94,9 +95,13 @@ bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixel
     const int atlasW = 2048;
     int x = 0, y = 0;
     out.cells.clear();
-    for (int c = 32; c < 127; ++c)
+    out.metrics.withPaths = withPaths;
+    std::wstring chars;
+    for (wchar_t ch = 32; ch < 127; ++ch) chars += ch;
+    if (withPaths)
+        for (wchar_t ch = 160; ch < 256; ++ch) chars += ch;
+    for (wchar_t ch : chars)
     {
-        wchar_t ch = wchar_t(c);
         SIZE sz = {};
         GetTextExtentPoint32W(dc, &ch, 1, &sz);
         const int cw = sz.cx + 2 * pad;
@@ -127,11 +132,10 @@ bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixel
         std::memset(bits, 0, size_t(out.w) * out.h * 4);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
-        for (int c = 32; c < 127; ++c)
+        for (size_t i = 0; i < chars.size(); ++i)
         {
-            const BuiltSet::Cell& cell = out.cells[size_t(c - 32)];
-            wchar_t ch = wchar_t(c);
-            if (c != ' ') TextOutW(dc, cell.x + pad, cell.y + pad, &ch, 1);
+            const BuiltSet::Cell& cell = out.cells[i];
+            if (chars[i] != ' ') TextOutW(dc, cell.x + pad, cell.y + pad, &chars[i], 1);
         }
         GdiFlush();
         out.rgba.resize(size_t(out.w) * out.h * 4);
@@ -163,7 +167,7 @@ std::string Upper(std::string s)
 }
 } // namespace
 
-bool MenuView::Init(FontAtlas& font)
+bool MenuView::Init(FontAtlas& font, bool withPaths)
 {
     if (font.rgba.empty()) return false;
     BuiltSet disp, body;
@@ -171,7 +175,7 @@ bool MenuView::Init(FontAtlas& font)
                    L"Bahnschrift", L"Segoe UI Black", L"Arial Black"},
                   FW_BOLD, 112, disp) ||
         !BuildSet({L"Bahnschrift SemiBold", L"Bahnschrift", L"Segoe UI Semibold", L"Segoe UI", L"Arial"}, FW_SEMIBOLD, 52,
-                  body))
+                  body, withPaths))
         return false;
     const UINT W = std::max(font.width, std::max(disp.w, body.w));
     const UINT H = font.height + disp.h + body.h;
@@ -310,6 +314,7 @@ struct MenuPainter
     const FontAtlas::Glyph& G(const MenuView::GlyphSet& set, char c) const
     {
         int k = static_cast<unsigned char>(c);
+        if (set.withPaths && k >= 160) return font.extra[set.base + 95 + size_t(k - 160)];
         if (k < 32 || k > 126) k = '?';
         return font.extra[set.base + size_t(k - 32)];
     }
@@ -489,7 +494,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
     // Rows (scrolled so that the focus stays in view).
     const std::vector<MenuRow> rows = fe.Rows();
     const int focus = fe.Focus();
-    const float top = title ? 300 * s : l.rowsTop;
+    const float top = title ? 300 * s : sc == ScreenId::FirstRun ? 606 * s : l.rowsTop;
     const float avail = l.footerTop - 24 * s - top;
     std::vector<float> ry(rows.size() + 1, 0.0f);
     for (size_t i = 0; i < rows.size(); ++i) ry[i + 1] = ry[i] + RowHeight(rows[i], s, title);
@@ -649,12 +654,64 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
 
     switch (sc)
     {
+    case ScreenId::FirstRun:
+    {
+        const SetupReport& setup = fe.Setup();
+        const float left = l.L, right = l.W - l.L, widthAvailable = right - left;
+        const bool ok = setup.check.status == OriginalStatus::Verified && !setup.Busy() &&
+                        (setup.phase == SetupReport::Phase::Result || setup.phase == SetupReport::Phase::Saved);
+        const auto color = A(ok ? kGood : kAccent2, in);
+        p.Text(display_, setup.Heading(), left, 256 * s, 52 * s, color);
+        if (setup.check.total && (setup.Busy() || ok))
+        {
+            const auto& c = setup.check;
+            const std::string count = std::to_string(c.checked) + " / " + std::to_string(c.total) + " ARCHIVES";
+            p.Text(body_, count, right, 271 * s, 26 * s, A(kText, in), 1.0f, 0.06f);
+            p.Rect(left, 320 * s, right, 324 * s, A(kText, 0.12f * in));
+            p.Rect(left, 320 * s, left + widthAvailable * float(c.checked) / float(c.total), 324 * s, color);
+        }
+        float size = 32 * s;
+        const std::string advice = p.Fit(body_, setup.Advice(), size, widthAvailable);
+        p.Text(body_, advice, left, 340 * s, size, A(kText, in));
+        auto folder = [&](const char* label, const std::wstring& name, float y) {
+            p.Text(body_, label, left, y * s, 21 * s, A(kDim, in), 0.0f, 0.12f);
+            // The overlay uses a fixed atlas. Escape unsupported UTF-16 units so different
+            // folders remain distinguishable. The picker and saved paths stay Unicode.
+            std::string path;
+            for (wchar_t ch : name)
+            {
+                if ((ch >= 32 && ch < 127) || (ch >= 160 && ch < 256)) path += char(ch);
+                else
+                {
+                    char code[12];
+                    sprintf_s(code, "[%04X]", unsigned(ch));
+                    path += code;
+                }
+            }
+            // Keep the leaf visible as well as the drive on long paths.
+            const float sizePx = 32 * s;
+            const float fit = widthAvailable / std::max(1.0f, p.Width(body_, path, sizePx));
+            const float fontSize = sizePx * std::clamp(fit, 0.8f, 1.0f);
+            if (fit < 0.8f)
+            {
+                size_t n = std::min<size_t>(128, path.size() / 2);
+                while (n && p.Width(body_, path.substr(0, n) + "..." + path.substr(path.size() - n), fontSize) > widthAvailable)
+                    --n;
+                path = path.substr(0, n) + "..." + path.substr(path.size() - n);
+            }
+            p.Text(body_, path, left, (y + 27) * s, fontSize, A(kText, in));
+        };
+        folder("ORIGINAL GAME", setup.source.empty() ? L"No folder selected" : setup.source.wstring(), 406);
+        folder("GENERATED CONTENT", setup.destination.empty() ? (setup.Busy() ? L"Checking location..." : L"Location unavailable")
+               : (setup.destination / L"versions").wstring(), 494);
+        break;
+    }
     case ScreenId::Title:
     {
         const float x1 = l.W - l.L, yb = l.footerTop - 30 * s;
         // No content counts on the title screen (owner, 2026-12-04); only the missing-content error.
-        if (!ix || ix->tracks.empty())
-            p.Text(body_, "NO CONTENT INDEX: RUN TOOLS/CONTENT_INDEX.PY", x1, yb - 52 * s, 20 * s, A(kDim, in), 1.0f, 0.1f);
+        if (fe.NeedsSetup())
+            p.Text(body_, "NO SCREAMER CONTENT INSTALLED", x1, yb - 52 * s, 20 * s, A(kDim, in), 1.0f, 0.1f);
         p.Text(body_, "A FAN REMAKE RENDERER ON YOUR OWN GAME DATA", x1, yb - 26 * s, 18 * s, A(kFaint, in), 1.0f, 0.1f);
         break;
     }
@@ -907,7 +964,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         const MenuRow* fr = focus >= 0 && size_t(focus) < rows.size() ? &rows[size_t(focus)] : nullptr;
         if (fr && fr->kind == MenuRow::Kind::Choice) keys.push_back({"< >", "CHANGE"});
         if (fr && fr->kind == MenuRow::Kind::Text) keys.push_back({"TYPE", "EDIT"});
-        keys.push_back({"ENTER / A", "SELECT"});
+        if (sc != ScreenId::FirstRun || !fe.Setup().Busy()) keys.push_back({"ENTER / A", "SELECT"});
         keys.push_back({fe.InRace() && sc == ScreenId::Pause ? "ESC / START" : "ESC / B", fe.InRace() && sc == ScreenId::Pause ? "RESUME" : "BACK"});
         float x = l.W - l.L;
         for (auto it = keys.rbegin(); it != keys.rend(); ++it)
@@ -1038,7 +1095,7 @@ bool MenuView::PreviewPng(const Frontend& fe, UINT width, UINT height, const std
     {
         font = std::make_unique<FontAtlas>();
         view = std::make_unique<MenuView>();
-        if (!font->Build(64) || !view->Init(*font)) return false;
+        if (!font->Build(64) || !view->Init(*font, true)) return false;
     }
     std::vector<float> img(size_t(width) * height * 3);
     std::vector<uint8_t> bg;

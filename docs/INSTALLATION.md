@@ -6,7 +6,36 @@ The version manager is native code in `tse.exe`, not a batch/Python product laun
 
 This first increment implements local-directory staging, integrity/header checks, explicit activation, rollback and interrupted-transaction recovery. Maintenance commands are intended for developer/testing integration and a future graphical installer, not as the final end-user setup experience.
 
-**Still unfinished:** a graphical first-run installer, managed conversion-runtime provisioning/native setup orchestration, online delivery/signature verification, bootstrap self-updating, uninstall or a complete release-provenance audit. A separate [safe local-generation worker](LOCAL_GENERATION.md) now implements a pinned MAP1 original-input recipe; that is not yet a complete end-user setup interface. S1-039 remains partial; the runtime/assets currently used by the owner are not automatically migrated or activated.
+Managed conversion tools, in-menu generation and activation, online delivery, signature verification,
+bootstrap updates, uninstall and release-provenance checks remain separate work.
+
+## First-run setup
+
+When a standalone `tse.exe` opens the menus without a usable Screamer track, setup opens in the
+selector window. It checks a previously saved folder first, then the executable folder, the system
+drive's `GOG Games\Screamer` and the usual GOG Galaxy and GOG.com locations under Program Files.
+It checks each folder and its `SCREAMER` child. You can also use **Choose folder** to select a local
+copy with `DATA` and `GFX`. Press Esc to return to the selector and reopen setup there. The menu
+shows characters outside its Latin-1 font as bracketed hexadecimal codes. The folder picker and
+saved path retain the original Unicode spelling.
+
+The check reads only the inputs listed by the default [generation recipe](LOCAL_GENERATION.md).
+The build embeds their relative names, sizes and SHA256 hashes. The engine checks archive bounds,
+member names, flags and ranges before comparing identities. It never runs original programs,
+extracts files or downloads game data. A structurally readable archive with a different identity
+gets an unknown-edition warning. A damaged directory or missing file gets a repair instruction.
+The generator still performs its own checks, including validation during decoding.
+
+**Use this folder** remembers a verified source in the local settings (`menu.originals`). Each setup
+checks it again. The planned destination is
+`%LOCALAPPDATA%\The Screamer Experience\installation\versions\<release>\content`.
+When the installation root already contains files or a different source was saved, setup asks first
+and defaults to keeping the current choice. No permission to overwrite files is saved. This release
+stops at folder selection. It leaves the source, destination and active version unchanged.
+
+The installed launcher continues to validate its selected version before starting the engine.
+Broken or incomplete installations still fail validation. Use the maintenance commands below to
+check an installation or roll it back.
 
 ## Installed layout
 
@@ -93,7 +122,8 @@ tse.exe --install-rollback --install-root INSTALL_ROOT
 
 From the installed root, `tse.exe --install-check` and `tse.exe --install-rollback` infer their own root. Normal installed startup needs no maintenance arguments or scripts. `--install-check` does not start graphics or create a profile. `--install-status` reports selection metadata; use `--install-check` for actual inventory verification.
 
-A source/development runtime without an installation marker retains its existing launch behaviour. This does not bypass validation inside an installed root: pending initialization, active metadata or a versions directory make it an installation context, and incomplete/corrupt state fails closed.
+Direct race and diagnostic launches keep their existing behaviour. Pending initialization, active
+metadata or a versions directory still mark an installed root. Incomplete or corrupt state fails closed.
 
 ## CD music
 

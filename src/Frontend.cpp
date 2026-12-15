@@ -293,13 +293,32 @@ float Frontend::S1PageLevel() const
     return float(std::max(0.0, 1.0 - s1Leave_ / s1menu::kFadeOut));
 }
 
-void Frontend::EnterMenu()
+bool Frontend::NeedsSetup() const
+{
+    const ContentGame* game = index_->Game("s1");
+    return !game || std::none_of(game->tracks.begin(), game->tracks.end(), [this](size_t k) {
+        return index_->tracks[k].game == "s1";
+    });
+}
+
+void Frontend::SetSetup(const SetupReport& report)
+{
+    setup_ = report;
+    if (Screen() == ScreenId::FirstRun) stack_.back().focus = 0;
+}
+
+void Frontend::EnterMenu(bool firstRun)
 {
     inRace_ = false;
     stack_.clear();
     commands_.clear();
     sounds_.clear();
     Push(ScreenId::Title);
+    if (firstRun && launched_.kind.empty() && NeedsSetup())
+    {
+        Push(ScreenId::FirstRun);
+        return;
+    }
     if (s1Exit_) // ESC on Screamer 1's main page: back at the selector, on SCREAMER
     {
         s1Exit_ = false;
@@ -465,6 +484,7 @@ void Frontend::ShowLoading(const std::string& what)
 
 void Frontend::Push(ScreenId id, const std::string& picker)
 {
+    if (id == ScreenId::FirstRun) setup_ = SetupReport(); // recheck on every visit
     Frame f;
     f.id = id;
     f.picker = picker;
@@ -1179,7 +1199,7 @@ LaunchRequest Frontend::BackdropRequest() const
                 break;
             }
     if (!t && !index_->tracks.empty()) t = &index_->tracks[0];
-    if (s.backdrop == "static" || !t)
+    if (s.backdrop == "static" || !t || NeedsSetup())
     {
         r.args = {L"--test-scene", L"--no-hud"};
         r.summary = "STATIC BACKDROP";
@@ -1207,6 +1227,7 @@ std::string Frontend::Title() const
     switch (Screen())
     {
     case ScreenId::Title: return "THE SCREAMER EXPERIENCE";
+    case ScreenId::FirstRun: return "FIRST-RUN SETUP";
     case ScreenId::Game: return GameTitle(draft_.section);
     case ScreenId::S1Main: return "S1 MAIN PAGE";
     case ScreenId::S1Options: return "S1 OPTIONS PAGE";
@@ -1242,6 +1263,7 @@ std::string Frontend::Subtitle() const
     switch (Screen())
     {
     case ScreenId::Title: return {};
+    case ScreenId::FirstRun: return "Screamer (1995)";
     case ScreenId::S1Main:
     case ScreenId::S1Options:
     case ScreenId::S1Champ:
@@ -1300,6 +1322,22 @@ std::vector<MenuRow> Frontend::Rows() const
     switch (Screen())
     {
     case ScreenId::Title: return TitleRows();
+    case ScreenId::FirstRun:
+    {
+        using Phase = SetupReport::Phase;
+        if (setup_.Busy()) return {};
+        if (setup_.phase == Phase::Confirm)
+            return {Button("keep", "KEEP EXISTING CONTENT", ""), Button("replace", "USE NEW COPY", "")};
+        std::vector<MenuRow> rows;
+        if (setup_.phase == Phase::Saved) rows.push_back(Button("quit", "FINISH AND EXIT", ""));
+        else if (setup_.check.status == OriginalStatus::Verified)
+            rows.push_back(Button("save", "USE THIS FOLDER", ""));
+        rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
+        if (!setup_.source.empty()) rows.push_back(Button("retry", "CHECK AGAIN", ""));
+        rows.push_back(Button("search", "SEARCH AGAIN", ""));
+        rows.push_back(Button("back", "GAME SELECTOR", ""));
+        return rows;
+    }
     case ScreenId::Game: return GameRows();
     case ScreenId::S1Main: return S1MainRows();
     case ScreenId::S1Options: return S1OptionsRows();
@@ -1334,14 +1372,12 @@ std::vector<MenuRow> Frontend::Rows() const
 std::vector<MenuRow> Frontend::TitleRows() const
 {
     std::vector<MenuRow> rows;
-    const char* missing = "Original game data required. Export your copy, then run tools/content_index.py.";
+    const char* missing = "Original game data required.";
     {
-        const ContentGame* g = index_->Game("s1");
-        const size_t tracks = g ? g->tracks.size() : 0;
-        const char* hint = !tracks ? missing
-                         : S1Original() ? "The original game: its intro over the attract race, then its own menus"
+        const char* hint = S1Original() ? "The original game: its intro over the attract race, then its own menus"
                                         : "The remaster's S1 races (this content has no original front end: regenerate it)";
-        rows.push_back(Button("s1", "SCREAMER", hint, tracks > 0, "1995"));
+        if (!NeedsSetup()) rows.push_back(Button("s1", "SCREAMER", hint, true, "1995"));
+        else rows.push_back(Button("setup", "FIRST-RUN SETUP", "Find and check your copy of Screamer (1995)"));
     }
     for (const char* id : {"s2", "rally"})
     {
@@ -1936,7 +1972,8 @@ void Frontend::Activate(const MenuRow& row)
     {
     case ScreenId::Title:
         fromS1Main_ = false;
-        if (key == "s1" && S1Original())
+        if (key == "setup") Push(ScreenId::FirstRun);
+        else if (key == "s1" && S1Original())
         {
             // Screamer 1 boots like the original: its intro over the rotation's attract race, then its main page.
             LaunchS1Attract();
@@ -1954,6 +1991,32 @@ void Frontend::Activate(const MenuRow& row)
         else if (key == "settings" || key == "options") Push(ScreenId::Options);
         else if (key == "quit") Command(FrontendCommand::Kind::Quit);
         return;
+    case ScreenId::FirstRun:
+    {
+        using Phase = SetupReport::Phase;
+        if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
+        if (key == "back") { Pop(); return; }
+        if (key == "browse") setup_.phase = Phase::Browse;
+        else if (key == "search") setup_.phase = Phase::Search;
+        else if (key == "retry") setup_.phase = Phase::Retry;
+        else if (key == "keep") setup_.phase = Phase::Result;
+        else if (key == "save" && (setup_.existing || (!settings_->originals.empty() &&
+                 settings_->originals != setup_.source.u8string()))) setup_.phase = Phase::Confirm;
+        else if ((key == "save" || key == "replace") && setup_.check.status == OriginalStatus::Verified)
+        {
+            // Save a search preference only. Never persist consent for a later installation.
+            FrontendSettings next = *settings_;
+            next.originals = setup_.source.u8string();
+            if (!settingsPath_.empty() && next.Save(settingsPath_))
+            {
+                settings_->originals = next.originals;
+                setup_.phase = Phase::Saved;
+            }
+            else setup_.phase = Phase::SaveFailed;
+        }
+        stack_.back().focus = 0;
+        return;
+    }
     case ScreenId::S1Main:
         if (key == "normal")
         {
@@ -2158,6 +2221,7 @@ void Frontend::Handle(const MenuEvent& e)
         return;
     }
     if (stack_.empty() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading) return;
+    if (Screen() == ScreenId::FirstRun && e.repeat && e.action == MenuAction::Accept) return;
     if (Screen() == ScreenId::S1PlayAgain)
     {
         // The original's keys only (measured, all silent): UP / DOWN choose, ENTER leaves with the choice, ESC with NO; no
@@ -2295,7 +2359,12 @@ void Frontend::Handle(const MenuEvent& e)
         }
         [[fallthrough]];
     case MenuAction::Back:
-        if (Screen() == ScreenId::Pause)
+        if (Screen() == ScreenId::FirstRun && setup_.phase == SetupReport::Phase::Confirm)
+        {
+            setup_.phase = SetupReport::Phase::Result;
+            focus = 0;
+        }
+        else if (Screen() == ScreenId::Pause)
         {
             stack_.clear();
             Command(FrontendCommand::Kind::Resume);

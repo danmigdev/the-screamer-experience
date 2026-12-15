@@ -106,13 +106,14 @@ call :shader EnvDamage.hlsl vs_6_0 VSDecal EnvDecalVS g_EnvDecalVS || exit /b 1
 call :shader EnvDamage.hlsl ps_6_0 PSDecal EnvDecalPS g_EnvDecalPS || exit /b 1
 
 echo [2/3] C++ (%CONFIG%)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\build_s1_originals.ps1" -OutputFile "%OBJ%\S1Originals.inc" || exit /b 1
 set CFLAGS=/nologo /std:c++17 /EHsc /W4 /permissive- /MP /Zi /DUNICODE /D_UNICODE
 if /i "%CONFIG%"=="debug" (
     set CFLAGS=!CFLAGS! /Od /MDd /D_DEBUG
 ) else (
     set CFLAGS=!CFLAGS! /O2 /MD /DNDEBUG
 )
-cl %CFLAGS% /I"%ROOT%src" /I"%SH%" /I"%ROOT%third_party\streamline\include" ^
+cl %CFLAGS% /I"%ROOT%src" /I"%OBJ%" /I"%SH%" /I"%ROOT%third_party\streamline\include" ^
    /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "%ROOT%src\*.cpp" /Fe"%OUT%\bin\tse.exe" ^
    /link /SUBSYSTEM:CONSOLE /DEBUG ^
    d3d12.lib dxgi.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib uuid.lib ws2_32.lib xinput.lib || exit /b 1

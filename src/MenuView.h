@@ -20,7 +20,7 @@ class MenuView
 public:
     // Builds the menu glyph sets and appends them to the font texture: after FontAtlas::Build,
     // before HudArt::MergeInto and Renderer::InitOverlay.
-    bool Init(FontAtlas& font);
+    bool Init(FontAtlas& font, bool withPaths = false);
     bool Ready() const { return ready_; }
 
     // The menu of this frame. staticBackdrop: no 3D scene behind (draws its own background).
@@ -40,6 +40,7 @@ public:
     struct GlyphSet
     {
         size_t base = 0;        // first glyph in FontAtlas::extra (ASCII 32..126)
+        bool withPaths = false; // followed by Latin-1 160..255 for local folder names
         float lineHeight = 0.0f; // atlas pixels
         float pad = 0.0f;
         float ascent = 0.0f, cap = 0.0f; // atlas pixels: baseline from the top, capital height

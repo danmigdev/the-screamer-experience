@@ -1,0 +1,196 @@
+#include "Common.h"
+#include "FirstRunSetup.h"
+#include "Frontend.h"
+
+#include <shobjidl.h>
+
+namespace fs = std::filesystem;
+
+namespace
+{
+using Phase = SetupReport::Phase;
+
+bool LocalDrive(const fs::path& path)
+{
+    if (!path.is_absolute() || path.root_name().native().size() != 2) return false;
+    const UINT type = GetDriveTypeW(path.root_path().c_str());
+    return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM || type == DRIVE_RAMDISK;
+}
+
+fs::path LocalFolder(const wchar_t* name)
+{
+    wchar_t value[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(name, value, MAX_PATH);
+    if (!n || n >= MAX_PATH || !LocalDrive(value)) return {};
+    return value;
+}
+
+std::vector<fs::path> SearchFolders(const std::string& saved)
+{
+    std::vector<fs::path> roots;
+    if (!saved.empty()) roots.push_back(fs::u8path(saved));
+    const fs::path exe(GetExecutableDir());
+    roots.push_back(exe);
+    const fs::path windows = LocalFolder(L"SystemRoot");
+    if (!windows.empty()) roots.push_back(windows.root_path() / L"GOG Games/Screamer");
+    for (const wchar_t* name : {L"ProgramFiles(x86)", L"ProgramFiles"})
+    {
+        const fs::path base = LocalFolder(name);
+        if (base.empty()) continue;
+        roots.push_back(base / L"GOG Galaxy/Games/Screamer");
+        roots.push_back(base / L"GOG.com/Screamer");
+    }
+    return roots;
+}
+
+HRESULT PickFolder(HWND owner, fs::path& path)
+{
+    ComPtr<IFileOpenDialog> picker;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker));
+    if (FAILED(hr)) return hr;
+    hr = picker->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR |
+                            FOS_DONTADDTORECENT);
+    if (FAILED(hr)) return hr;
+    picker->SetTitle(L"Choose the Screamer (1995) folder containing DATA and GFX");
+    hr = picker->Show(owner);
+    if (FAILED(hr)) return hr;
+    ComPtr<IShellItem> item;
+    hr = picker->GetResult(&item);
+    if (FAILED(hr)) return hr;
+    PWSTR name = nullptr;
+    hr = item->GetDisplayName(SIGDN_FILESYSPATH, &name);
+    if (SUCCEEDED(hr)) path = name;
+    CoTaskMemFree(name);
+    return hr;
+}
+
+int Rank(OriginalStatus status)
+{
+    switch (status)
+    {
+    case OriginalStatus::Verified: return 4;
+    case OriginalStatus::UnknownEdition: return 3;
+    case OriginalStatus::Damaged:
+    case OriginalStatus::Unreadable: return 2;
+    case OriginalStatus::Missing: return 1;
+    default: return 0;
+    }
+}
+} // namespace
+
+SetupReport CheckSetupFolders(const std::vector<fs::path>& folders,
+                              const std::function<void(size_t, size_t)>& progress)
+{
+    SetupReport best;
+    best.phase = Phase::Result;
+    const fs::path local = LocalFolder(L"LOCALAPPDATA");
+    if (!local.empty())
+    {
+        best.destination = local / L"The Screamer Experience" / L"installation";
+        std::error_code ec;
+        best.existing = fs::exists(best.destination, ec) && !fs::is_empty(best.destination, ec);
+        if (ec) best.existing = true;
+    }
+    for (const fs::path& folder : folders)
+    {
+        if (!LocalDrive(folder))
+        {
+            if (folders.size() == 1) best.check.status = OriginalStatus::Unreadable;
+            continue;
+        }
+        for (fs::path root : {folder, folder / L"SCREAMER"})
+        {
+            OriginalCheck check = CheckOriginals(root, progress);
+            if (Rank(check.status) <= Rank(best.check.status)) continue;
+            best.check = std::move(check);
+            best.source = root.make_preferred();
+            if (best.check.status == OriginalStatus::Verified) return best;
+        }
+    }
+    if (folders.size() == 1 && best.source.empty()) best.source = folders.front();
+    return best;
+}
+
+void SetupJob::Update(Frontend& fe, HWND owner)
+{
+    const SetupReport& current = fe.Setup();
+    if (!current.Busy()) return;
+    if (!result_.valid())
+    {
+        if (fe.Screen() != ScreenId::FirstRun) return;
+        checked_ = 0;
+        result_ = std::async(std::launch::async, [this, owner, current, saved = fe.Settings().originals]() {
+            std::vector<fs::path> folders;
+            if (current.phase == Phase::Browse)
+            {
+                // The engine uses MTA. Shell dialogs need a separate STA and the engine window as owner.
+                fs::path choice;
+                HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                if (SUCCEEDED(hr))
+                {
+                    hr = PickFolder(owner, choice);
+                    CoUninitialize();
+                }
+                if (FAILED(hr))
+                {
+                    SetupReport previous = current;
+                    previous.phase = hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? Phase::Result : Phase::PickerFailed;
+                    return previous;
+                }
+                folders.push_back(choice);
+            }
+            else if (current.phase == Phase::Retry) folders.push_back(current.source);
+            else folders = SearchFolders(saved);
+            return CheckSetupFolders(folders, [this](size_t done, size_t) { checked_ = done; });
+        });
+    }
+    if (result_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        try { fe.SetSetup(result_.get()); }
+        catch (const std::exception&)
+        {
+            SetupReport failed;
+            failed.phase = Phase::Result;
+            failed.check.status = OriginalStatus::Unreadable;
+            fe.SetSetup(failed);
+        }
+    }
+    else fe.SetupProgress(checked_.load(), OriginalArchives().size());
+}
+
+std::string SetupReport::Heading() const
+{
+    if (Busy()) return phase == Phase::Browse && !check.checked ? "Choose your game folder"
+                       : check.checked ? "Checking archives" : "Looking for Screamer (1995)";
+    if (phase == Phase::Confirm) return existing ? "Replace existing content?" : "Change the saved game folder?";
+    if (phase == Phase::Saved) return "Game folder saved";
+    if (phase == Phase::SaveFailed) return "Could not save your choice";
+    if (phase == Phase::PickerFailed) return "Could not open the folder picker";
+    switch (check.status)
+    {
+    case OriginalStatus::Verified: return "All archives verified";
+    case OriginalStatus::Missing: return "Missing archive";
+    case OriginalStatus::Damaged: return "Damaged archive";
+    case OriginalStatus::UnknownEdition: return "Unknown or modified edition";
+    case OriginalStatus::Unreadable: return "Cannot read game files";
+    default: return "Game folder not found";
+    }
+}
+
+std::string SetupReport::Advice() const
+{
+    if (Busy()) return "Setup checks your local files without changing them.";
+    if (phase == Phase::Confirm) return "Save this source for the next install? Your existing files will stay in place.";
+    if (phase == Phase::Saved) return "This release checks files only. Generation and installation are still in development.";
+    if (phase == Phase::SaveFailed) return "Check that you can write to your settings folder, then try again.";
+    if (phase == Phase::PickerFailed) return "Try choosing the folder again or search the usual GOG locations.";
+    switch (check.status)
+    {
+    case OriginalStatus::Verified: return "Save this folder for future setup. This release does not install content yet.";
+    case OriginalStatus::Missing: return check.file + " is missing. Choose a complete copy or repair the game and retry.";
+    case OriginalStatus::Damaged: return check.file + " is damaged. Repair the game from your original media and retry.";
+    case OriginalStatus::UnknownEdition: return check.file + " differs from the known release. Check for changes or try another copy.";
+    case OriginalStatus::Unreadable: return "Check access to " + (check.file.empty() ? "the folder" : check.file) + " or choose a local copy.";
+    default: return "Choose your Screamer (1995) folder. Look for the DATA and GFX subfolders.";
+    }
+}
