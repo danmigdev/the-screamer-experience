@@ -6,8 +6,8 @@ downloads or uses them on your machine.
 
 | Component | How it is used | Licence and terms |
 |---|---|---|
-| NVIDIA Streamline SDK (v2.14.16) | Downloaded from NVIDIA's GitHub release by `tools/fetch_streamline.ps1` on the first build; its runtime DLLs are copied next to `tse.exe`. | MIT-style licence in the SDK's `license.txt`; the SDK's bundled components carry their own notices (`3rd-party-licenses.md`). |
-| NVIDIA DLSS (`nvngx_dlss.dll`, delivered with Streamline) | Upscaling and anti-aliasing at run time. | NVIDIA RTX SDKs License (`nvngx_dlss.license.txt`). Applications that use DLSS must attribute it and show the NVIDIA marks on splash screens, in the about box (if present) and in the credits. |
+| NVIDIA Streamline SDK (v2.14.16) | Source builds fetch the SDK from NVIDIA. The Windows ZIP includes the integration and offers a separate [runtime installation](README.md#optional-dlss-on-windows). | The ZIP includes the SDK licence at `licenses/nvidia-streamline/license.txt` and component notices at `licenses/nvidia-streamline/3rd-party-licenses.md`. |
+| NVIDIA DLSS (`nvngx_dlss.dll`, delivered with Streamline) | Optional upscaling and anti-aliasing at run time. | NVIDIA RTX SDKs License (`bin/nvngx_dlss.license.txt`). Applications that use DLSS must attribute it and show the NVIDIA marks on splash screens, in the about box (if present) and in the credits. |
 | Microsoft DirectX Shader Compiler (`dxc`) | Compiles the shaders at build time; part of the Windows SDK. | Microsoft Windows SDK licence terms. |
 | Python, NumPy, Pillow, SciPy | The tools and the local content generation, installed by the user (versions pinned in `tools/recipes/`). | PSF License; BSD-3-Clause; MIT-CMU (HPND); BSD-3-Clause. |
 | Real-ESRGAN and its models | Optional HD upscaling during the local generation, provisioned by the user (see [docs/REALESRGAN.md](docs/REALESRGAN.md)). | BSD-3-Clause (Real-ESRGAN); see the tool's and the models' own licence files. |

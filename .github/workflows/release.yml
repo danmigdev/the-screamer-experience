@@ -37,24 +37,19 @@ jobs:
         shell: cmd
         run: build.bat release
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12.6'
+
       - name: Package
         shell: pwsh
-        run: |
-          $out = "dist\the-screamer-experience-$env:VERSION"
-          New-Item -ItemType Directory -Force "$out\bin" | Out-Null
-          foreach ($f in 'tse.exe', 'sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'nvngx_dlss.dll', 'nvngx_dlss.license.txt') {
-            Copy-Item "build\release\bin\$f" "$out\bin\$f"
-          }
-          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md, CONTRIBUTING.md $out
-          Compress-Archive -Path "$out\*" -DestinationPath "dist\the-screamer-experience-$env:VERSION-win64.zip"
-          Get-FileHash "dist\*.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Set-Content "dist\SHA256SUMS.txt"
+        run: python tools/package_release.py $env:VERSION
 
       - name: Draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:VERSION dist\*.zip dist\SHA256SUMS.txt --draft --verify-tag `
+          gh release create $env:VERSION "dist\the-screamer-experience-$env:VERSION-win64.zip" dist\SHA256SUMS.txt --draft --verify-tag `
             --title "The Screamer Experience $env:VERSION" `
             --notes "Engine build $env:VERSION. You need your own copy of Screamer (1995); the game content is generated locally from it. See README.md."

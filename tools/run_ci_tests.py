@@ -9,7 +9,7 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 MODULES = [
-    'test_no_local_paths',
+    'test_no_local_paths', 'test_package_release',
     'test_installation', 'test_run_s1_demo', 'test_s1_upscaler', 'test_safe_scrdat', 'test_s1_generate',
     'test_repair_shadow', 'test_shadow_bonnet', 'test_shadow_glazing',
     'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_surfaces',
