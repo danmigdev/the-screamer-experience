@@ -1024,10 +1024,66 @@ Options Parse(int argc, wchar_t** argv)
                 "--install-generated needs --install-root, --local-content and --originals");
     return out;
 }
+// A GOG installation can have DATA and GFX under SCREAMER with a sibling cd folder.
+// Never scan a whole drive, descend recursively or choose between two playable discs.
+fs::path FindSetupCd(const fs::path& source)
+{
+    if (source.empty()) return {};
+    const auto originals = Root(source);
+    std::vector<fs::path> folders{originals / L"cd"};
+    if (originals != originals.root_path()) folders.push_back(originals);
+    if (!_wcsicmp(originals.filename().c_str(), L"SCREAMER"))
+        folders.push_back(originals.parent_path() / L"cd");
+    fs::path match;
+    for (const auto& dir : folders)
+    {
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) continue;
+        NoReparse(dir);
+        size_t entries = 0;
+        for (const auto& entry : fs::directory_iterator(dir))
+        {
+            if (++entries > 512) return {};
+            const auto& file = entry.path();
+            if (_wcsicmp(file.extension().c_str(), L".cue") || !CanUseSetupCd(file.wstring())) continue;
+            if (!match.empty()) return {};
+            match = file;
+        }
+    }
+    return match;
+}
+
+void StoreCue(const fs::path& root, const fs::path& cue)
+{
+    // The caller holds the installation lock. Updates and rollback retain this setting.
+    const auto marker = Child(root, "installation.json");
+    auto metadata = Read(marker, "tse-install-root");
+    metadata.Set("music_cue", cue.u8string());
+    AtomicWrite(marker, metadata);
+}
 } // namespace
 
-void InstallGeneratedContent(const fs::path& destination, const fs::path& generated, const fs::path& source,
-                             const InstallProgress& progress)
+SetupCd CheckSetupCd(const fs::path& root, const fs::path& originals)
+{
+    SetupCd cd;
+    try
+    {
+        if (!root.empty() && fs::is_regular_file(Child(root, "installation.json")))
+        {
+            const auto metadata = Read(Child(root, "installation.json"), "tse-install-root");
+            cd.installed = true;
+            const auto saved = Utf8ToWide(metadata["music_cue"].String());
+            // An existing manual choice may be a partial disc accepted by the playback deck.
+            if (!saved.empty() && CanReadCdImage(saved)) return {saved, true, true};
+        }
+        cd.cue = FindSetupCd(originals);
+    }
+    catch (const std::exception&) {} // Optional media must not block source verification.
+    return cd;
+}
+
+bool InstallGeneratedContent(const fs::path& destination, const fs::path& generated, const fs::path& source,
+                             const InstallProgress& progress, const fs::path& chosenCue)
 {
     const auto root = Root(destination), content = Root(generated), originals = Root(source);
     const auto bin = Root(Executable().parent_path());
@@ -1081,6 +1137,24 @@ void InstallGeneratedContent(const fs::path& destination, const fs::path& genera
     AtomicWrite(Child(package, "package.json"), manifest);
     SetupInstall setup{progress, Child(work, "version")};
     Stage(root, package, content, originals, &setup);
+
+    // Generation can take minutes. Recheck the disc and the saved preference under
+    // the writer lock. Losing optional audio cannot turn activation into a failure.
+    try
+    {
+        Lock lock(root);
+        const auto cd = CheckSetupCd(root, chosenCue.empty() ? originals : fs::path{});
+        if (cd.linked) return true;
+        const auto& cue = chosenCue.empty() ? cd.cue : chosenCue;
+        if (cue.empty() || !CanUseSetupCd(cue.wstring())) return false;
+        StoreCue(root, cue);
+        return true;
+    }
+    catch (const std::exception&)
+    {
+        std::fprintf(stderr, "CD music could not be linked. Choose the CUE file again in setup.\n");
+        return false;
+    }
 }
 
 void SetInstalledMusicCue(const fs::path& root, const fs::path& file)
@@ -1090,10 +1164,7 @@ void SetInstalledMusicCue(const fs::path& root, const fs::path& file)
             "Choose a readable CUE file with its audio BIN");
     // Keep the setting outside the active version so updates and rollback preserve it.
     Lock lock(root);
-    const auto marker = Child(root, "installation.json");
-    auto metadata = Read(marker, "tse-install-root");
-    metadata.Set("music_cue", cue.u8string());
-    AtomicWrite(marker, metadata);
+    StoreCue(root, cue);
 }
 
 bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)

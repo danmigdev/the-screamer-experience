@@ -17,7 +17,7 @@ struct Setup
     HWND window = nullptr;
     DWORD parent = 0;
     bool cpu = false;
-    fs::path originals, launcher;
+    fs::path originals, cue, launcher;
     std::thread worker;
     std::mutex mutex;
     Generation::Progress progress;
@@ -35,7 +35,7 @@ struct Setup
         worker = std::thread([this] {
             try
             {
-                auto installed = Generation::Run(parent, originals, cpu, [this](const Generation::Progress& step, bool finalizing) {
+                auto installed = Generation::Run(parent, originals, cpu, cue, [this](const Generation::Progress& step, bool finalizing) {
                     std::lock_guard<std::mutex> guard(mutex);
                     if (cancel) throw std::runtime_error("Cancelled");
                     if (finalizing) status = Status::Activating;
@@ -44,9 +44,10 @@ struct Setup
                     PostMessageW(window, kUpdate, 0, 0);
                 });
                 std::lock_guard<std::mutex> guard(mutex);
-                launcher = installed;
+                launcher = installed.launcher;
                 status = Status::Complete;
-                progress = {"Ready to play", "Your installation is verified and active.", 100};
+                progress = {"Ready to play", installed.music ? "Installation verified. CD music is linked." :
+                    "Installation verified. To add music later, reopen setup and choose Set installed music CD.", 100};
             }
             catch (const std::exception& e)
             {
@@ -207,12 +208,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     Setup setup;
-    if (argv && argc == 7 && !wcscmp(argv[1], L"--parent") && !wcscmp(argv[3], L"--quality") &&
+    if (argv && (argc == 7 || (argc == 9 && !wcscmp(argv[7], L"--music-cue"))) &&
+        !wcscmp(argv[1], L"--parent") && !wcscmp(argv[3], L"--quality") &&
         (!wcscmp(argv[4], L"cpu") || !wcscmp(argv[4], L"realesrgan")) && !wcscmp(argv[5], L"--originals"))
     {
         setup.parent = wcstoul(argv[2], nullptr, 10);
         setup.cpu = !wcscmp(argv[4], L"cpu");
         setup.originals = fs::path(argv[6]).lexically_normal();
+        if (argc == 9) setup.cue = argv[8];
     }
     LocalFree(argv);
     if (!setup.parent || !setup.originals.is_absolute() || setup.originals.root_name().native().size() != 2)

@@ -113,9 +113,8 @@ game uses it. Today the generation covers the first track and the Shadow. See
 [local generation](docs/LOCAL_GENERATION.md) and the
 [distribution policy](docs/DISTRIBUTION_POLICY.md).
 
-The engine plays songs directly from your copy's CD image. You can
-[tell an installed copy where to find it](#music). Automatic discovery during setup
-and FM music for copies without CD audio are still to come.
+Setup looks for your copy's CD image. The engine [plays songs directly from it](#music).
+FM music for copies without CD audio is still to come.
 
 ## Requirements
 
@@ -133,6 +132,11 @@ content yet, [first-run setup](docs/INSTALLATION.md#first-run-setup) looks for y
 Use **Choose folder** to select the folder containing `DATA` and `GFX`, or its GOG parent folder.
 Setup checks the archives, shows where generated content will go and can remember a verified folder.
 It never downloads game data.
+
+**CD music is optional.** When setup shows **Found**, installation links your disc automatically.
+You can also select **Choose music CD** and open the `.cue` file beside its `.bin` file.
+If you move the files later, reopen the downloaded `bin\tse.exe` and select
+**Set installed music CD**. This updates the link immediately without regenerating content.
 
 With content available, the game selector opens. An installation keeps validated versions side by side. The installed
 `tse.exe` checks the active version and its content before starting it, an update is staged and
@@ -419,11 +423,10 @@ Test options: `--autopilot`, `--input-script FILE` (see `tests\wall_reset.txt`),
 
 ### Music
 
-The music is the user's CD audio, played straight from the CD image of their copy (nothing is
-extracted): the title song in the intro, the menu song on Screamer 1's pages and each track's own
-song in its race, as the original. From the installation directory, run
-`tse.exe --install-music-cue "path\to\disc.cue"` once with your own CUE file. Keep its BIN
-alongside it. If you move the image, run the command again with the new path.
+The engine reads CD audio from your external image for the attract race, menus and races.
+Setup saves only the location of the CUE file. Keep the matching BIN alongside it.
+You can also set the location from the installation directory with
+`tse.exe --install-music-cue "path\to\disc.cue"`.
 `--music-cue FILE` overrides the location for one run. A development checkout still looks
 for `game\Screamer\cd\Screamer.cue` by default. See [installation](docs/INSTALLATION.md#cd-music).
 `--music original|new|off` chooses the source (`new` uses songs from a folder, `--music-dir

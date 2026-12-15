@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include "Installation.h"
 #include "S1Originals.h"
 
 #include <atomic>
@@ -16,6 +17,10 @@ struct SetupReport
     Phase phase = Phase::Search;
     OriginalCheck check;
     std::filesystem::path source, destination;
+    SetupCd cd;
+    bool pickingCd = false, pickedCd = false;
+    std::string cdError;
+    void ChooseCd(const std::filesystem::path& file);
     bool existing = false;
     size_t downloaded = 0;
     bool cancelDownload = false;
@@ -29,7 +34,7 @@ struct SetupReport
         return phase == Phase::PythonReady || phase == Phase::UpscalerReady || phase == Phase::UpscalerFailed ||
                phase == Phase::CpuReady || phase == Phase::QualitySaveFailed;
     }
-    bool Busy() const { return phase == Phase::Search || phase == Phase::Browse || phase == Phase::Retry || Downloading(); }
+    bool Busy() const { return pickingCd || phase == Phase::Search || phase == Phase::Browse || phase == Phase::Retry || Downloading(); }
     std::string Heading() const;
     std::string Advice() const;
 };

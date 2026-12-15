@@ -32,7 +32,8 @@ checks it again. The planned destination is
 `%LOCALAPPDATA%\The Screamer Experience\installation\versions\<release>\content`.
 When the installation root already contains files or a different source was saved, setup asks first
 and defaults to keeping the current choice. No permission to overwrite files is saved.
-After saving, choose **Finish and exit** or prepare the private Python runtime. Neither option
+Setup also looks for [CD music](#cd-music). After saving, choose **Finish and exit** or
+prepare the private Python runtime. Neither option
 generates game content or changes the source files, installation or active version.
 
 The installed launcher continues to validate its selected version before starting the engine.
@@ -210,7 +211,24 @@ metadata or a versions directory still mark an installed root. Incomplete or cor
 
 ## CD music
 
-After staging, use `--install-music-cue` to select the player's CUE file. The
+Setup checks the verified game folder and its `cd` subfolder. For a folder named
+`SCREAMER` it also checks the sibling `cd` folder. The search stays in these folders.
+It prefers a working link saved in the installation. Otherwise, when exactly one usable
+image is **Found**, setup links it automatically after activation. You can use
+**Choose music CD** to pick a different file or resolve multiple matches. **Selected**
+means the choice will be checked again when installation finishes.
+
+Choose a local `.cue` sheet with a single raw `.bin` file in the same folder and audio
+for every music slot. Setup checks the track positions and reads a sector of each
+required song. It stores only the location and leaves the audio on your drive.
+Missing or damaged media never blocks installation.
+
+For an existing installation, reopen the downloaded `bin\tse.exe` and choose
+**Set installed music CD**. Choose the CUE at its new location. **Linked** confirms
+the change is saved immediately, even if you no longer have the original archives
+on this computer. Cancelling leaves the previous setting intact.
+
+From the command line, use `--install-music-cue` after staging. The
 installed root executable infers its own installation directory. The command
 checks the cue sheet and its audio ranges against the readable BIN, then saves
 the absolute CUE path as `music_cue` in `installation.json` under the installer
