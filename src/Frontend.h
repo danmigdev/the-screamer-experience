@@ -108,6 +108,7 @@ struct FrontendCommand
         Restart,    // the same session again
         QuitToMenu, // back to the menu session
         Quit,       // exit the program
+          Generate,   // release the renderer and hand off to first-run generation
         Camera,     // pause menu: camera mode changed (value = chase|interior|trackside|orbit)
         Settings,   // settings changed (apply what can be applied live: HUD, vsync, music volume)
     };

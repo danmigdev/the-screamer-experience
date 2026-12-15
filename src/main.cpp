@@ -272,6 +272,8 @@ void PrintUsage()
     std::printf(
         "tse.exe [options]\n"
         "  --install-stage DIR     stage a reviewed local package; needs --local-content DIR, --originals DIR\n"
+        "  --install-generated     validate and activate local content with this engine; requires --install-root,\n"
+        "                          --local-content and --originals directories\n"
         "  --install-root DIR      explicit installation root (developer/maintenance commands)\n"
         "  --install-python        prepare the isolated Python runtime for local generation\n"
         "  --python-archives DIR   use local copies of the four pinned files with --install-python\n"
@@ -2911,6 +2913,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         fe.ShowLoading(c.kind == K::Launch ? fe.Launch().summary
                                        : c.kind == K::Restart ? link->launched.summary : std::string("BACK TO THE MENU"));
                     endAfterFrame = true; // this frame draws the loading screen
+                }
+                else if (c.kind == K::Generate)
+                {
+                    if (StartGenerationSetup(fe.Setup()))
+                    {
+                        link->end = SessionLink::End::Quit;
+                        running = false;
+                    }
+                    else MessageBoxW(hwnd, L"Could not start setup. Extract the complete Windows ZIP and try again.",
+                                     L"The Screamer Experience", MB_ICONERROR);
                 }
                 else if (c.kind == K::Quit)
                 {

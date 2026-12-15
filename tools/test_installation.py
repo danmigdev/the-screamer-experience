@@ -109,6 +109,73 @@ class InstallationTests(unittest.TestCase):
     def state(self):
         return json.loads((self.root/'current.json').read_text())
 
+    def install_generated(self, *, exe=None, root=None, success=True):
+        return self.call('--install-generated', '--local-content', self.content, '--originals', self.originals,
+                         '--install-root', root or self.root, exe=exe or self.package/'bin/tse.exe', success=success)
+
+    def test_setup_installs_the_engine_and_not_the_host_or_sibling_dlls(self):
+        host = self.package/'bin/tse-setup.exe'
+        shutil.copyfile(EXE, host)
+        (self.package/'bin/unlisted.dll').write_bytes(b'Not a runtime dependency.')
+        (self.package/'THIRD_PARTY_NOTICES.md').write_bytes(b'Example release notices.')
+        # A renamed setup host cannot substitute for a missing release engine.
+        (self.package/'bin/tse.exe').unlink()
+        self.install_generated(exe=host, success=False)
+        self.assertFalse(self.root.exists())
+        shutil.copyfile(EXE, self.package/'bin/tse.exe')
+        result = self.install_generated(exe=host)
+        self.assertEqual(json.loads(result.stdout), self.state())
+        stages = ['Checking files', 'Copying files', 'Verifying installation', 'Activating version']
+        positions = [result.stderr.index(stage + ' 0/') for stage in stages]
+        self.assertEqual(positions, sorted(positions))
+        version = self.root/'versions'/self.state()['current']['id']
+        self.assertEqual(digest(self.root/'tse.exe'), digest(EXE))
+        self.assertEqual(digest(version/'runtime/bin/tse.exe'), digest(EXE))
+        self.assertEqual((version/'runtime/THIRD_PARTY_NOTICES.md').read_bytes(), b'Example release notices.')
+        self.assertEqual([p.name for p in (version/'runtime/bin').iterdir()], ['tse.exe'])
+        self.assertFalse((self.root/'profiles').exists())
+        self.assertEqual(list(self.base.glob('.tse-setup-*')), [])
+        self.call('--install-check', exe=self.root/'tse.exe')
+
+    def test_setup_retry_after_interrupted_publication_preserves_rollback_and_profile(self):
+        self.stage(); self.activate()
+        before = self.state()
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True)
+        (profile/'settings.json').write_bytes(b'{"example": 1}')
+        receipts = self.root/'staged'
+        saved = self.root/'saved-receipts'
+        receipts.rename(saved)
+        receipts.write_bytes(b'Obstruct publication after the validated directory rename.')
+        self.install_generated(success=False)
+        self.assertEqual(self.state(), before)
+        receipts.unlink()
+        saved.rename(receipts)
+        self.install_generated()
+        self.assertEqual(self.state()['previous'], before['current'])
+        self.call('--install-check', exe=self.root/'tse.exe')
+        self.call('--install-rollback', exe=self.root/'tse.exe')
+        self.assertEqual(self.state()['current'], before['current'])
+        self.assertEqual((profile/'settings.json').read_bytes(), b'{"example": 1}')
+        self.assertEqual(list(self.base.glob('.tse-setup-*')), [])
+
+    def test_setup_rejects_changed_generation_and_overlapping_or_unrelated_paths(self):
+        for folder in (self.originals, self.content, self.package/'bin'):
+            self.install_generated(root=folder/'new-install', success=False)
+            self.assertFalse((folder/'new-install').exists())
+        changed = self.content/'MAP1.scrm'
+        changed.write_bytes(b'Changed after generation.')
+        self.install_generated(success=False)
+        self.assertFalse(self.root.exists())
+        changed.write_bytes(synthetic_track())
+        self.root.mkdir()
+        unrelated = self.root/'other-file.txt'
+        unrelated.write_bytes(b'Keep this folder.')
+        self.install_generated(success=False)
+        self.assertEqual(list(self.root.iterdir()), [unrelated])
+        self.assertEqual(unrelated.read_bytes(), b'Keep this folder.')
+        self.assertEqual(list(self.base.glob('.tse-setup-*')), [])
+
     def test_stage_does_not_activate_or_create_profile(self):
         result = json.loads(self.stage().stdout)
         self.assertFalse(result['activated'])

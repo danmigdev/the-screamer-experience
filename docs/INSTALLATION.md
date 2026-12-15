@@ -4,9 +4,10 @@
 
 The version manager is native code in `tse.exe`, not a batch/Python product launcher. An installed root executable validates the selected version and starts its runtime with explicit content-index and persistent-profile paths. Normal startup opens the existing menu. No game-derived files are fetched or distributed.
 
-This first increment implements local-directory staging, integrity/header checks, explicit activation, rollback and interrupted-transaction recovery. Maintenance commands are intended for developer/testing integration and a future graphical installer, not as the final end-user setup experience.
+First-run setup prepares the private tools, runs the local worker and installs a validated
+version. The maintenance commands also support staging and activation as separate operations.
 
-Managed conversion tools, in-menu generation and activation, online delivery, signature verification,
+Online delivery, signature verification,
 bootstrap updates, uninstall and release-provenance checks remain separate work.
 
 ## First-run setup
@@ -84,8 +85,35 @@ in a single folder and run `tse.exe --install-realesrgan --realesrgan-files "fol
 Use `upscayl-bin.exe`, `vcomp140.dll`, `upscayl-standard-4x.param` and `upscayl-standard-4x.bin`.
 This command leaves menu preferences alone.
 
-These steps prepare the tools only. GPU inference needs a compatible Vulkan device.
-Generating content still uses the [developer workflow](LOCAL_GENERATION.md#developer-integration).
+## Generate and install
+
+After selecting CPU bicubic or successfully preparing Real-ESRGAN, choose **Generate and install**.
+The engine starts the native `bin\tse-setup.exe` companion and closes. The companion waits for
+the engine to exit, so rendering and GPU inference cannot overlap. It rechecks your source and
+the selected tools. It unpacks only the two active recipes and their source-locked scripts into
+a private directory and checks every file before starting the isolated interpreter.
+
+The window shows archive and stage completion, image counts during GPU batches, then file
+counts during installation. A single track export can take minutes. The estimate initially
+uses a measured first run and adjusts to your machine after export. Waiting alone never advances
+the bar. CPU workers retain the recipe's thread limits. Real-ESRGAN requires an available
+monitored NVIDIA GPU. If another application holds the GPU, retry later or return to
+`bin\tse.exe` to choose CPU bicubic explicitly.
+
+Press Esc or **Cancel** to stop before activation. Setup stops the worker and its children and
+leaves the active installation alone. **Retry** or a later run starts from scratch. Setup
+replaces only its marked temporary workspace at
+`%LOCALAPPDATA%\The Screamer Experience\generation`. After a worker error, inspect
+`generation.log` there and the stage logs under `.content.generate-*\logs` before retrying.
+The successful run removes this temporary workspace.
+
+The installer checks the originals, generated receipt, asset headers and copied files in
+private staging. **Activating version** starts a short, non-cancellable update under the
+installation lock. The previous version stays available for rollback and profiles remain
+outside version folders. Choose **Start game** when setup finishes. Later, run
+`%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe`. To install another version,
+start the downloaded `bin\tse.exe` again. The installed version contains the base engine
+and notices. Setup leaves optional DLSS DLLs in the downloaded folder.
 
 ## Installed layout
 
@@ -163,12 +191,17 @@ Examples use explicit local directories and a previously reviewed package/receip
 
 ```text
 tse.exe --install-stage PACKAGE --local-content LOCAL_CONTENT --originals ORIGINALS --install-root INSTALL_ROOT
+tse.exe --install-generated --local-content LOCAL_CONTENT --originals ORIGINALS --install-root INSTALL_ROOT
 tse.exe --install-activate RELEASE_ID --install-root INSTALL_ROOT
 tse.exe --install-music-cue DISC.cue --install-root INSTALL_ROOT
 tse.exe --install-status --install-root INSTALL_ROOT
 tse.exe --install-check --install-root INSTALL_ROOT
 tse.exe --install-rollback --install-root INSTALL_ROOT
 ```
+
+`--install-generated` runs the same stage, validation and activation as the setup window.
+It uses the release's `bin/tse.exe` and listed notices, with a new version ID per attempt.
+It reports file counts on standard error and the new active state on standard output.
 
 From the installed root, `tse.exe --install-check` and `tse.exe --install-rollback` infer their own root. Normal installed startup needs no maintenance arguments or scripts. `--install-check` does not start graphics or create a profile. `--install-status` reports selection metadata; use `--install-check` for actual inventory verification.
 
@@ -215,7 +248,9 @@ The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transac
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
 
-Remaining integration gates are in-menu generation and installation, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
+Broader input and track support and visual acceptance of the generated assets remain open.
+Legacy low-level archive APIs and frozen-game wrappers are outside the S1 extraction boundary.
+See the [distribution policy](DISTRIBUTION_POLICY.md).
 
 ## Tests
 

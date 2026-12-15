@@ -1341,6 +1341,8 @@ std::vector<MenuRow> Frontend::Rows() const
         if (setup_.phase == Phase::Saved || setup_.phase == Phase::PythonFailed || setup_.CanChooseQuality())
         {
             rows.push_back(Button("quit", "FINISH AND EXIT", ""));
+            if (setup_.CanGenerate() && !setup_.destination.empty())
+                rows.push_back(Button("generate", "GENERATE AND INSTALL", ""));
             if (setup_.CanChooseQuality())
             {
                 if (setup_.phase != Phase::UpscalerReady)
@@ -2017,6 +2019,7 @@ void Frontend::Activate(const MenuRow& row)
     {
         using Phase = SetupReport::Phase;
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
+        if (key == "generate" && setup_.CanGenerate()) { Command(FrontendCommand::Kind::Generate); return; }
         if (key == "back") { Pop(); return; }
         if (key == "python" || key == "realesrgan")
         {

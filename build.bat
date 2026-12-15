@@ -107,6 +107,7 @@ call :shader EnvDamage.hlsl ps_6_0 PSDecal EnvDecalPS g_EnvDecalPS || exit /b 1
 
 echo [2/3] C++ (%CONFIG%)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\build_s1_originals.ps1" -OutputFile "%OBJ%\S1Originals.inc" || exit /b 1
+python -I -B "%ROOT%tools\build_generation_payload.py" "%OBJ%\GenerationPayload.inc" || exit /b 1
 set CFLAGS=/nologo /std:c++17 /EHsc /W4 /permissive- /MP /Zi /DUNICODE /D_UNICODE
 if /i "%CONFIG%"=="debug" (
     set CFLAGS=!CFLAGS! /Od /MDd /D_DEBUG
@@ -117,6 +118,13 @@ cl %CFLAGS% /I"%ROOT%src" /I"%OBJ%" /I"%SH%" /I"%ROOT%third_party\streamline\inc
    /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "%ROOT%src\*.cpp" /Fe"%OUT%\bin\tse.exe" ^
    /link /SUBSYSTEM:CONSOLE /DEBUG ^
    d3d12.lib dxgi.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib uuid.lib ws2_32.lib xinput.lib || exit /b 1
+
+rem The CPU progress window shares the installer and tool checks. Link only the modules it uses.
+(for %%f in ("%ROOT%src\*.cpp") do if /i not "%%~nf"=="main" echo "%OBJ%\%%~nf.obj") > "%OBJ%\setup-inputs.rsp"
+lib /nologo /out:"%OBJ%\setup.lib" @"%OBJ%\setup-inputs.rsp" || exit /b 1
+cl %CFLAGS% /I"%ROOT%src" /I"%OBJ%" /Fo"%OBJ%\\" /Fd"%OBJ%\setup.pdb" "%ROOT%setup\*.cpp" ^
+   "%OBJ%\setup.lib" /Fe"%OUT%\bin\tse-setup.exe" /link /SUBSYSTEM:WINDOWS /DEBUG /OPT:REF ^
+   user32.lib gdi32.lib ole32.lib shell32.lib windowscodecs.lib uuid.lib || exit /b 1
 
 echo [3/3] Streamline runtime (%SLBIN%)
 for %%f in (sl.interposer.dll sl.common.dll sl.dlss.dll nvngx_dlss.dll) do (

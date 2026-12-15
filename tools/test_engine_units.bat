@@ -20,4 +20,8 @@ for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend toolc
     "%OUT%\%%a_test.exe" || exit /b 1
   )
 )
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\setup" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\generation_progress_test.cpp" "%ROOT%\setup\GenerationProgress.cpp" ^
+   /Fe"%OUT%\generation_progress_test.exe" || exit /b 1
+"%OUT%\generation_progress_test.exe" || exit /b 1
 exit /b 0

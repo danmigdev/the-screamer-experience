@@ -1,0 +1,243 @@
+// A CPU-only progress window. No Direct3D device lives alongside the GPU worker.
+#include "Common.h"
+#include "Generation.h"
+
+#include <shellapi.h>
+#include <mutex>
+#include <thread>
+
+namespace
+{
+namespace fs = std::filesystem;
+constexpr UINT kUpdate = WM_APP + 1;
+enum class Status { Running, Activating, Cancelled, Failed, Complete };
+
+struct Setup
+{
+    HWND window = nullptr;
+    DWORD parent = 0;
+    bool cpu = false;
+    fs::path originals, launcher;
+    std::thread worker;
+    std::mutex mutex;
+    Generation::Progress progress;
+    Status status = Status::Running;
+    bool cancel = false, closing = false;
+
+    bool Busy() const { return status == Status::Running || status == Status::Activating; }
+
+    void Start()
+    {
+        if (worker.joinable()) worker.join();
+        status = Status::Running;
+        cancel = closing = false;
+        progress = {"Preparing setup", "Checking the installation location", 0};
+        worker = std::thread([this] {
+            try
+            {
+                auto installed = Generation::Run(parent, originals, cpu, [this](const Generation::Progress& step, bool finalizing) {
+                    std::lock_guard<std::mutex> guard(mutex);
+                    if (cancel) throw std::runtime_error("Cancelled");
+                    if (finalizing) status = Status::Activating;
+                    if (progress.stage == step.stage && progress.detail == step.detail && progress.percent == step.percent) return;
+                    progress = step;
+                    PostMessageW(window, kUpdate, 0, 0);
+                });
+                std::lock_guard<std::mutex> guard(mutex);
+                launcher = installed;
+                status = Status::Complete;
+                progress = {"Ready to play", "Your installation is verified and active.", 100};
+            }
+            catch (const std::exception& e)
+            {
+                std::lock_guard<std::mutex> guard(mutex);
+                status = cancel ? Status::Cancelled : Status::Failed;
+                progress.stage = cancel ? "Setup cancelled" : "Setup stopped";
+                progress.detail = cancel ? "Your active version is unchanged. Retry to start again." :
+                    dynamic_cast<const fs::filesystem_error*>(&e) ? "Check free space and access to local app data, then retry." : e.what();
+            }
+            PostMessageW(window, kUpdate, 0, 0);
+        });
+    }
+};
+
+constexpr int kWidth = 800, kHeight = 440;
+constexpr RECT kPrimary{542, 350, 750, 400}, kClose{396, 350, 526, 400};
+constexpr COLORREF kPaper = RGB(245, 241, 229), kMuted = RGB(171, 183, 199), kInk = RGB(13, 18, 30);
+
+void Paint(HDC dc, const Setup& setup)
+{
+    auto fill = [&](RECT rect, COLORREF color) {
+        HBRUSH brush = CreateSolidBrush(color);
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+    };
+    auto text = [&](RECT rect, const std::wstring& line, int size, COLORREF color, bool heading = false, UINT align = DT_LEFT) {
+        HFONT font = CreateFontW(-size, 0, 0, 0, heading ? FW_BLACK : FW_SEMIBOLD, heading, FALSE, FALSE,
+                                 DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, heading ? L"Arial" : L"Segoe UI");
+        auto old = SelectObject(dc, font);
+        SetTextColor(dc, color);
+        DrawTextW(dc, line.c_str(), -1, &rect, align | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
+        DeleteObject(font);
+    };
+    const auto& p = setup.progress;
+    const bool success = setup.status == Status::Complete;
+    const auto accent = success ? RGB(110, 228, 143) : RGB(255, 170, 61);
+    fill({0, 0, kWidth, kHeight}, kInk);
+    SetBkMode(dc, TRANSPARENT);
+    text({50, 37, 740, 65}, L"THE SCREAMER EXPERIENCE     /     FIRST-RUN SETUP", 16, accent);
+    text({50, 85, 680, 151}, setup.cancel && setup.Busy() ? L"Cancelling..." : Utf8ToWide(p.stage), 39, kPaper, true);
+    text({660, 88, 750, 148}, std::to_wstring(p.percent) + L"%", 32, accent, true, DT_RIGHT);
+    fill({50, 162, 750, 170}, RGB(50, 59, 74));
+    fill({50, 162, 50 + 7 * p.percent, 170}, accent);
+    text({50, 193, 750, 265}, Utf8ToWide(p.detail), 20, kPaper, false, DT_WORDBREAK);
+    text({50, 273, 750, 321}, success ? L"%LOCALAPPDATA%\\The Screamer Experience\\installation\\tse.exe" :
+        setup.cpu ? L"CPU BICUBIC    /    LOCAL GENERATION" : L"REAL-ESRGAN    /    LOCAL GENERATION", 16, kMuted);
+    fill({50, 322, 750, 323}, RGB(50, 59, 74));
+    if (setup.status == Status::Activating || (setup.cancel && setup.Busy()))
+    {
+        text({50, 364, 750, 410}, L"Please wait while setup finishes.", 17, kMuted);
+        return;
+    }
+    text({50, 364, 380, 410}, setup.Busy() ? L"ESC   Cancel setup" : L"ESC   Close", 16, kMuted);
+    if (!setup.Busy())
+    {
+        fill(kClose, RGB(41, 52, 73));
+        text(kClose, L"CLOSE", 16, kPaper, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    fill(kPrimary, accent);
+    text(kPrimary, success ? L"START GAME" : setup.Busy() ? L"CANCEL" : L"RETRY", 17, kInk, false,
+         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
+{
+    if (msg == WM_NCCREATE)
+    {
+        auto setup = static_cast<Setup*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(setup));
+    }
+    auto setup = reinterpret_cast<Setup*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!setup) return DefWindowProcW(hwnd, msg, w, l);
+    if (msg == WM_DESTROY) { PostQuitMessage(0); return 0; }
+    if (msg == WM_PRINTCLIENT)
+    {
+        std::lock_guard<std::mutex> guard(setup->mutex);
+        Paint(reinterpret_cast<HDC>(w), *setup);
+        return 0;
+    }
+    if (msg == WM_PAINT)
+    {
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(hwnd, &paint);
+        HDC buffer = CreateCompatibleDC(dc);
+        auto bitmap = CreateCompatibleBitmap(dc, kWidth, kHeight);
+        auto old = SelectObject(buffer, bitmap);
+        {
+            std::lock_guard<std::mutex> guard(setup->mutex);
+            Paint(buffer, *setup);
+        }
+        BitBlt(dc, 0, 0, kWidth, kHeight, buffer, 0, 0, SRCCOPY);
+        SelectObject(buffer, old);
+        DeleteObject(bitmap);
+        DeleteDC(buffer);
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    if (msg == kUpdate)
+    {
+        std::lock_guard<std::mutex> guard(setup->mutex);
+        if (setup->closing && !setup->Busy()) DestroyWindow(hwnd);
+        else
+        {
+            const auto& p = setup->progress;
+            const auto title = L"The Screamer Experience - " + Utf8ToWide(p.stage) + L" (" + std::to_wstring(p.percent) + L"%)";
+            SetWindowTextW(hwnd, title.c_str());
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    if (msg == WM_CLOSE || msg == WM_LBUTTONUP || msg == WM_KEYDOWN)
+    {
+        std::unique_lock<std::mutex> guard(setup->mutex);
+        POINT point{short(LOWORD(l)), short(HIWORD(l))};
+        const bool close = msg == WM_CLOSE || (msg == WM_KEYDOWN && w == VK_ESCAPE) ||
+                           (!setup->Busy() && msg == WM_LBUTTONUP && PtInRect(&kClose, point));
+        const bool primary = (msg == WM_LBUTTONUP && PtInRect(&kPrimary, point)) ||
+                             (!setup->Busy() && msg == WM_KEYDOWN && w == VK_RETURN && !(l & (1 << 30)));
+        if (!close && !primary) return 0;
+        if (setup->Busy())
+        {
+            if (setup->status != Status::Activating) setup->cancel = true;
+            if (msg == WM_CLOSE) setup->closing = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        else if (close) DestroyWindow(hwnd);
+        else if (setup->status != Status::Complete)
+        {
+            setup->Start();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        else
+        {
+            const auto exe = setup->launcher;
+            guard.unlock();
+            STARTUPINFOW startup = {};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process = {};
+            std::wstring command = L"\"" + exe.wstring() + L"\"";
+            if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                               exe.parent_path().c_str(), &startup, &process))
+            {
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+                DestroyWindow(hwnd);
+            }
+            else MessageBoxW(hwnd, L"Could not open the installation. Check your local files.", L"Setup", MB_ICONERROR);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, w, l);
+}
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    Setup setup;
+    if (argv && argc == 7 && !wcscmp(argv[1], L"--parent") && !wcscmp(argv[3], L"--quality") &&
+        (!wcscmp(argv[4], L"cpu") || !wcscmp(argv[4], L"realesrgan")) && !wcscmp(argv[5], L"--originals"))
+    {
+        setup.parent = wcstoul(argv[2], nullptr, 10);
+        setup.cpu = !wcscmp(argv[4], L"cpu");
+        setup.originals = fs::path(argv[6]).lexically_normal();
+    }
+    LocalFree(argv);
+    if (!setup.parent || !setup.originals.is_absolute() || setup.originals.root_name().native().size() != 2)
+    {
+        MessageBoxW(nullptr, L"Open bin\\tse.exe and choose Generate and install in first-run setup.", L"Setup", MB_OK);
+        return 1;
+    }
+
+    WNDCLASSW cls = {};
+    cls.hInstance = instance;
+    cls.lpszClassName = L"TSEGenerationProgress";
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.lpfnWndProc = WindowProc;
+    if (!RegisterClassW(&cls)) return 1;
+    constexpr DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT rect{0, 0, kWidth, kHeight};
+    AdjustWindowRect(&rect, style, FALSE);
+    setup.window = CreateWindowW(cls.lpszClassName, L"The Screamer Experience - Setup", style,
+        (GetSystemMetrics(SM_CXSCREEN) - kWidth) / 2, (GetSystemMetrics(SM_CYSCREEN) - kHeight) / 2,
+        rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance, &setup);
+    if (!setup.window) return 1;
+    ShowWindow(setup.window, show);
+    setup.Start();
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    if (setup.worker.joinable()) setup.worker.join();
+    return setup.status == Status::Complete ? 0 : 1;
+}

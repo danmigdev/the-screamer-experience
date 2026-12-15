@@ -118,6 +118,28 @@ SetupReport CheckSetupFolders(const std::vector<fs::path>& folders,
     return best;
 }
 
+bool StartGenerationSetup(const SetupReport& report)
+{
+    if (!report.CanGenerate() || report.check.status != OriginalStatus::Verified || report.source.empty() ||
+        report.destination.empty()) return false;
+    const fs::path dir(GetExecutableDir());
+    const auto host = dir / L"tse-setup.exe";
+    const auto source = report.source.lexically_normal();
+    if (!LocalDrive(source)) return false;
+    std::wstring path = source.wstring();
+    if (path.back() == L'\\') path += L'.'; // a final backslash would escape the closing quote
+    std::wstring command = L"\"" + host.wstring() + L"\" --parent " + std::to_wstring(GetCurrentProcessId()) +
+        L" --quality " + (report.phase == Phase::CpuReady ? L"cpu" : L"realesrgan") + L" --originals \"" + path + L"\"";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(host.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, dir.c_str(), &startup, &process)) return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
 void SetupJob::Update(Frontend& fe, HWND owner)
 {
     const SetupReport& current = fe.Setup();
@@ -236,10 +258,11 @@ std::string SetupReport::Advice() const
 {
     if (phase == Phase::UpscalerDownload) return "Checking the Upscayl backend and Standard 4x model from GitHub.";
     if (phase == Phase::PythonDownload) return "Checking the private runtime and packages. Your system Python stays unchanged.";
-    if (phase == Phase::PythonReady) return "Real-ESRGAN uses a Vulkan GPU. CPU bicubic skips the model download.";
+    if (phase == Phase::PythonReady) return "Real-ESRGAN needs an available NVIDIA Vulkan GPU. CPU bicubic skips the model download.";
     if (phase == Phase::PythonFailed || phase == Phase::UpscalerFailed) return downloadError;
-    if (phase == Phase::UpscalerReady) return "The backend and model are verified. Game content still needs to be generated.";
-    if (phase == Phase::CpuReady) return "Bicubic scaling uses the CPU. Game content still needs to be generated.";
+    if (CanGenerate() && destination.empty()) return "Check your local app data folder before installing.";
+    if (CanGenerate() && existing) return "Install a new version and keep the current one for rollback.";
+    if (CanGenerate()) return "Build content from your copy and install it. You can cancel during generation.";
     if (phase == Phase::QualitySaveFailed) return "Check access to your settings folder and choose a quality again.";
     if (Busy()) return "Setup checks your local files without changing them.";
     if (phase == Phase::Confirm) return "Save this source for the next install? Your existing files will stay in place.";
@@ -248,7 +271,7 @@ std::string SetupReport::Advice() const
     if (phase == Phase::PickerFailed) return "Try choosing the folder again or search the usual GOG locations.";
     switch (check.status)
     {
-    case OriginalStatus::Verified: return "Save this folder for future setup. This release does not install content yet.";
+    case OriginalStatus::Verified: return "Save this folder, then choose the tools for local generation.";
     case OriginalStatus::Missing: return check.file + " is missing. Choose a complete copy or repair the game and retry.";
     case OriginalStatus::Damaged: return check.file + " is damaged. Repair the game from your original media and retry.";
     case OriginalStatus::UnknownEdition: return check.file + " differs from the known release. Check for changes or try another copy.";

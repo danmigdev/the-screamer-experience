@@ -1,5 +1,7 @@
 """Exercise the actual Windows ZIP and the optional installer without any network requests."""
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -7,6 +9,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
+from build_generation_payload import generation_files, generation_zip
 import package_release
 
 EXE = Path(os.environ.get('TSE_INSTALL_TEST_EXE', '')).resolve()
@@ -15,6 +18,50 @@ NOTICES = {
     'licenses/nvidia-streamline/3rd-party-licenses.md': 'cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca',
     'bin/nvngx_dlss.license.txt': '3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294',
 }
+
+
+class GenerationPayloadTests(unittest.TestCase):
+    def test_exact_locked_sources_and_recipes(self):
+        payload = generation_zip(generation_files())
+        self.assertEqual(payload, generation_zip(generation_files()))
+        with ZipFile(io.BytesIO(payload)) as archive:
+            recipes = [name for name in archive.namelist() if name.startswith('tools/recipes/')]
+            self.assertEqual(len(recipes), 2)
+            for name in recipes:
+                lock = json.loads(archive.read(name))['tools']
+                self.assertCountEqual(archive.namelist(), [*recipes, *('tools/' + key for key in lock)])
+                for script, digest in lock.items():
+                    self.assertEqual(hashlib.sha256(archive.read('tools/' + script)).hexdigest(), digest)
+            for name in archive.namelist():
+                self.assertEqual(archive.read(name), (package_release.ROOT / name).read_bytes())
+
+    def test_build_rejects_changed_source_and_conflicting_locks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tools = Path(temp) / 'tools'
+            with ZipFile(io.BytesIO(generation_zip(generation_files()))) as archive:
+                archive.extractall(temp)
+            worker = tools / 's1_generation_worker.py'
+            worker.write_bytes(b'changed source\n')
+            with self.assertRaisesRegex(ValueError, 's1_generation_worker.py'):
+                generation_files(tools)
+            path = next((tools / 'recipes').glob('*.json'))
+            recipe = json.loads(path.read_bytes())
+            recipe['tools'][worker.name] = hashlib.sha256(worker.read_bytes()).hexdigest()
+            path.write_text(json.dumps(recipe), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'disagree'):
+                generation_files(tools)
+
+    def test_release_requires_the_current_companion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            engine = Path(temp) / 'tse.exe'
+            engine.write_bytes(b'engine')
+            output = Path(temp) / 'dist'
+            with self.assertRaisesRegex(ValueError, 'tse-setup.exe'):
+                package_release.package('v0.0.1', output, engine)
+            engine.with_name('tse-setup.exe').write_bytes(b'old setup')
+            with self.assertRaisesRegex(ValueError, 'generation payload'):
+                package_release.package('v0.0.1', output, engine)
+            self.assertFalse(output.exists())
 
 
 @unittest.skipUnless(os.name == 'nt' and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to the native build')
@@ -28,11 +75,14 @@ class PackageTests(unittest.TestCase):
 
     def test_exact_members_notices_and_checksum(self):
         expected = {'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md',
-                    'bin/tse.exe', 'Install-DLSS.ps1', *NOTICES}
+                    'bin/tse.exe', 'bin/tse-setup.exe', 'Install-DLSS.ps1', *NOTICES}
         with ZipFile(self.path) as archive:
             self.assertCountEqual(archive.namelist(), expected)
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read('bin/tse.exe'), EXE.read_bytes())
+            setup = archive.read('bin/tse-setup.exe')
+            self.assertEqual(setup, EXE.with_name('tse-setup.exe').read_bytes())
+            self.assertIn(generation_zip(generation_files()), setup)
             for name, digest in NOTICES.items():
                 self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
         sha = hashlib.sha256(self.path.read_bytes()).hexdigest()
