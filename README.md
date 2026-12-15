@@ -121,13 +121,14 @@ and FM music for copies without CD audio are still to come.
 
 - **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of free
   disk space.
-- **Recommended:** an NVIDIA RTX card: ray tracing and DLSS are used where the card supports them.
+- **Recommended:** an NVIDIA RTX card for ray tracing and [optional DLSS](#optional-dlss-on-windows).
 - **Your own copy of Screamer (1995).** Any edition is the goal, on a best-effort basis; today the generator
   recognises the GOG release, and support for the others is being added.
 
 ## Installing and starting
 
-Start **`tse.exe`** directly or through an ordinary shortcut. If you have no playable Screamer
+Extract the Windows ZIP into a fresh folder. Start **`bin\tse.exe`** directly or through an
+ordinary shortcut. If you have no playable Screamer
 content yet, [first-run setup](docs/INSTALLATION.md#first-run-setup) looks for your local copy.
 Use **Choose folder** to select the folder containing `DATA` and `GFX`, or its GOG parent folder.
 Setup checks the archives, shows where generated content will go and can remember a verified folder.
@@ -152,6 +153,27 @@ Screamer 1's profile (with its kept replays and TIME ATTACK ghosts) in the insta
 installation uses `%APPDATA%\OpenScreamerRTX\` instead: an older name of the project, which
 [issue #14](https://github.com/danmigdev/the-screamer-experience/issues/14) changes to the
 product's name.
+
+### Optional DLSS on Windows
+
+The Windows ZIP runs at native resolution without NVIDIA runtime DLLs. On a compatible RTX card,
+you can install DLSS and DLAA separately. The engine never downloads these files. Close the engine
+and review `bin\nvngx_dlss.license.txt` and the notices in `licenses\nvidia-streamline` first.
+
+Open PowerShell in the extracted folder and run `.\Install-DLSS.ps1`. This downloads the
+[Streamline 2.14.16 SDK from NVIDIA](https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip)
+(276 MB), verifies its SHA-256, installs only the four runtime DLLs below and removes the temporary
+download. For an offline install, use `.\Install-DLSS.ps1 -Archive .\streamline-sdk-v2.14.16.zip`
+with a copy of that archive.
+
+If PowerShell blocks scripts, download the same ZIP and run
+`Get-FileHash .\streamline-sdk-v2.14.16.zip -Algorithm SHA256`. Continue only if the hash matches
+`32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`.
+From the SDK's `bin\x64` folder copy only `nvngx_dlss.dll`, `sl.common.dll`, `sl.dlss.dll`
+and `sl.interposer.dll` into the release's `bin` folder beside `tse.exe`. Never mix versions.
+
+Start `bin\tse.exe` as usual and select an upscaling mode in graphics settings.
+To uninstall, close the engine and remove those four DLLs from `bin`.
 
 ## Contributing
 
@@ -969,4 +991,4 @@ Older states of the product that this README described before:
 - Screamer by Graffiti (later Milestone), published by Virgin Interactive Entertainment.
 - File-format cross-checks: the documentation of [OpenScreamer](https://github.com/ItsDanik/openscreamer)
   by Danik (`CLAUDE.md`, `docs/NOTES.md`), in particular the spline curve and the material types.
-- NVIDIA Streamline / DLSS: see `third_party/streamline` and `nvngx_dlss.license.txt`.
+- NVIDIA Streamline / DLSS covered by [third-party notices](THIRD_PARTY_NOTICES.md).
