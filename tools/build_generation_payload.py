@@ -9,6 +9,17 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 TOOLS = Path(__file__).resolve().parent
 
+# The recipe verifies sources for reproducibility. Packaging separately limits which
+# modules may ship, so a new recipe cannot silently add developer utilities.
+SETUP_SOURCES = frozenset(name + '.py' for name in (
+    'cockpit3d crowd3d dash3d export_track flipbook ground_fill hd_materials hd_textures '
+    'hud_assets lzw mirror_optics props3d repair_shadow '
+    's1_cameras s1_drive_data s1_frontend s1_generate s1_generation_worker s1_upscaler '
+    'safe_scrdat scr3d scrm_io scrmap scrspl scrspr scrtrack shadow_bonnet '
+    'shadow_glazing shadow_interior shadow_mesh shadow_mirrors street_lamps surfaces '
+    'terrain_blend trees veg_export veg_textures vegetation3d waterfalls'
+).split())
+
 
 def generation_files(tools=TOOLS):
     # Read the active recipe selection without importing the worker or any third-party packages.
@@ -31,11 +42,9 @@ def generation_files(tools=TOOLS):
         lock = recipe['tools']
         files['tools/' + paths[0]] = data
 
-    if len({name.lower() for name in lock}) != len(lock):
-        raise ValueError('Duplicate Windows generation source name')
+    if lock.keys() != SETUP_SOURCES:
+        raise ValueError('Unreviewed setup source list: ' + ', '.join(sorted(lock.keys() ^ SETUP_SOURCES)))
     for name, digest in lock.items():
-        if not re.fullmatch(r'[a-zA-Z0-9_]+\.py', name):
-            raise ValueError(f'Unsafe generation source name: {name}')
         data = generator if name == 's1_generate.py' else (tools / name).read_bytes()
         if not data or hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f'Generation source differs from its versioned recipe: {name}')
