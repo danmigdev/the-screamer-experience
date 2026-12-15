@@ -5,7 +5,6 @@
 #include "Frontend.h"
 #include "Json.h"
 #include "MenuView.h"
-#include "PythonSetup.h"
 #include "Records.h"
 #include "S1Attack.h"
 #include "S1Replay.h"
@@ -161,12 +160,13 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 Sleep(1);
             }
         }
-        else if (l.verb == "setup-verified" && fe.Screen() == ScreenId::FirstRun)
+        else if ((l.verb == "setup-verified" || l.verb == "setup-python-ready") && fe.Screen() == ScreenId::FirstRun)
         {
             // Exercise the post-check decision without requiring a copy of the game.
             SetupReport report = CheckSetupFolders({});
             report.source = L"Sample";
             report.check.status = OriginalStatus::Verified;
+            if (l.verb == "setup-python-ready") report.phase = SetupReport::Phase::PythonReady;
             fe.SetSetup(report);
         }
         else if (l.verb == "tick") // the screen's clock runs on for S seconds (1/60 s steps): the S1 page's idle return
@@ -752,6 +752,8 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         {"23_setup_replace", "@replace", true},
         {"24_setup_python", "@python", true},
         {"25_setup_download", "@download", true},
+        {"26_setup_quality", "@quality", true},
+        {"27_setup_upscaler", "@upscaler", true},
     };
     int written = 0;
     for (const Shot& shot : shots)
@@ -761,7 +763,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         fe.recordsFile = RecordBook::DefaultFile();
         const std::string script = shot.script;
         const bool setup = script == "@setup" || script == "@verified" || script == "@replace" ||
-                           script == "@python" || script == "@download";
+                           script == "@python" || script == "@download" || script == "@quality" || script == "@upscaler";
         fe.Init(setup ? nullptr : &index, &settings, std::wstring());
         fe.EnterMenu(setup);
         if (setup)
@@ -776,15 +778,16 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
                 report.check.checked = report.check.total = OriginalArchives().size();
                 report.existing = script == "@replace";
                 if (script == "@python") report.phase = SetupReport::Phase::Saved;
-                if (script == "@download")
+                if (script == "@quality") report.phase = SetupReport::Phase::PythonReady;
+                if (script == "@download" || script == "@upscaler")
                 {
-                    report.phase = SetupReport::Phase::PythonDownload;
-                    report.downloaded = PythonSetup::DownloadBytes() / 2;
+                    report.phase = script == "@download" ? SetupReport::Phase::PythonDownload : SetupReport::Phase::UpscalerDownload;
+                    report.downloaded = report.DownloadBytes() / 2;
                 }
             }
             fe.SetSetup(report);
             if (report.existing) fe.Handle(MenuEvent{MenuAction::Accept});
-            if (script == "@python") fe.Handle(MenuEvent{MenuAction::Down});
+            if (script == "@python" || script == "@quality") fe.Handle(MenuEvent{MenuAction::Down});
         }
         else if (script == "@pause")
         {

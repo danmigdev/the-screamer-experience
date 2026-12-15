@@ -163,7 +163,7 @@ class FirstRunTests(unittest.TestCase):
             self.assertEqual(list(home.iterdir()), [])
             self.assertFalse(self.destination.exists())
 
-        rejected('Missing local archive')
+        rejected('Missing local file')
         (archives/'python-3.12.6-embed-amd64.zip').write_bytes(b'truncated')
         rejected('size mismatch')
 
@@ -185,6 +185,141 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), b'changed')
         self.assertFalse(self.destination.exists())
 
+    def test_quality_defaults_to_realesrgan_and_cpu_is_explicit(self):
+        self.menu("""
+            setup-verified
+            accept
+            expect no-key cpu
+            expect setting menu.generation_quality realesrgan
+            setup-python-ready
+            expect key quit
+            select realesrgan
+            expect key realesrgan
+            select cpu
+            expect setting menu.generation_quality realesrgan
+            accept
+            expect setup CPU bicubic selected
+            expect no-key cpu
+            expect setting menu.generation_quality cpu
+            select realesrgan
+            accept
+            expect setup Preparing Real-ESRGAN
+            back
+            expect setup Cancelling download
+            setup-wait
+            expect setup Python is ready
+            select realesrgan
+            expect key realesrgan
+            expect setting menu.generation_quality cpu
+        """)
+        saved = json.loads(self.settings.read_text())['menu']
+        self.assertEqual(saved['generation_quality'], 'cpu')
+        self.assertEqual(saved['originals'], 'Sample')
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_quality_save_error_does_not_change_default(self):
+        self.settings.mkdir()
+        self.menu("""
+            setup-python-ready
+            select cpu
+            accept
+            expect setup Could not save quality
+            expect setting menu.generation_quality realesrgan
+            select realesrgan
+            expect key realesrgan
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_missing_upscaler_preserves_quality_and_allows_retry(self):
+        root = self.destination.parent/'toolchains'/'realesrgan-2.15.0-4f39acfc'
+        root.mkdir(parents=True)
+        sentinel = root/'other'
+        sentinel.write_bytes(b'keep')
+        self.menu("""
+            setup-python-ready
+            select realesrgan
+            accept
+            setup-wait
+            expect setup Real-ESRGAN setup failed
+            expect setting menu.generation_quality realesrgan
+            select cpu
+            expect key cpu
+            select realesrgan
+            accept
+            setup-wait
+            expect setup Real-ESRGAN setup failed
+            select cpu
+            accept
+            expect setting menu.generation_quality cpu
+        """)
+        self.assertEqual(sentinel.read_bytes(), b'keep')
+        self.assertFalse(self.destination.exists())
+
+    def install_upscaler(self, files, error=None):
+        result = subprocess.run([EXE, '--install-realesrgan', '--realesrgan-files', files], cwd=self.root,
+                                env=dict(os.environ, LOCALAPPDATA=str(self.root)), capture_output=True,
+                                text=True, errors='replace', timeout=30)
+        output = result.stdout + result.stderr
+        if error:
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn(error, output)
+        else:
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn('Real-ESRGAN ready', output)
+
+    def test_offline_upscaler_rejects_missing_and_changed_files(self):
+        files = self.root/'offline files'
+        files.mkdir()
+        self.install_upscaler(files, 'Missing local file for bin/upscayl-bin.exe')
+        spec = json.loads(RECIPE_PATH.read_text(encoding='utf-8'))['upscaler']
+        size = next(f['size'] for f in spec['files'] if f['path'] == 'bin/upscayl-bin.exe')
+        (files/'upscayl-bin.exe').write_bytes(b'x' * size)
+        self.install_upscaler(files, 'SHA-256 mismatch')
+        self.assertEqual(list((self.destination.parent/'toolchains').iterdir()), [])
+        self.assertFalse(self.destination.exists())
+
+    def test_offline_options_require_the_matching_tool(self):
+        for args in (['--install-python', '--realesrgan-files', self.root],
+                     ['--install-realesrgan', '--python-archives', self.root],
+                     ['--install-realesrgan', '--realesrgan-files'],
+                     ['--install-realesrgan', '--install-python']):
+            result = subprocess.run([EXE, *args], cwd=self.root, env=dict(os.environ, LOCALAPPDATA=str(self.root)),
+                                    capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0, args)
+        self.assertFalse(self.destination.parent.exists())
+
+    @unittest.skipUnless(os.environ.get('TSE_UPSCAYL_FILES'), 'Provide the four official Upscayl files')
+    def test_offline_upscaler_matches_recipe_and_rechecks_cache(self):
+        from s1_upscaler import verify_resources
+        files = Path(os.environ['TSE_UPSCAYL_FILES']).resolve()
+        self.install_upscaler(files)
+        root, = (self.destination.parent/'toolchains').glob('realesrgan-*')
+        spec = json.loads(RECIPE_PATH.read_text(encoding='utf-8'))['upscaler']
+        verify_resources(root, spec)
+        self.assertEqual({p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()},
+                         {f['path'] for f in spec['files']})
+        self.install_upscaler(self.root/'missing')
+        self.menu("""
+            setup-python-ready
+            select cpu
+            accept
+            select realesrgan
+            accept
+            setup-wait
+            expect setup Real-ESRGAN is ready
+            expect setting menu.generation_quality realesrgan
+            expect no-key realesrgan
+        """)
+        self.assertEqual(json.loads(self.settings.read_text())['menu']['generation_quality'], 'realesrgan')
+        model = root/'models/upscayl-standard-4x.param'
+        data = model.read_bytes()
+        model.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        self.install_upscaler(files, 'upscayl-standard-4x.param changed')
+        self.assertNotEqual(model.read_bytes(), data)
+        model.unlink()
+        self.install_upscaler(files, 'Missing models/upscayl-standard-4x.param')
+        self.assertFalse(self.destination.exists())
+
     def test_interrupted_python_setup_only_cleans_its_own_staging_folder(self):
         home = self.destination.parent/'toolchains'
         stage = home/'.python-3.12.6-b4f3109c.partial'
@@ -199,7 +334,7 @@ class FirstRunTests(unittest.TestCase):
         (stage/'.tse-staging').write_text('b4f3109cde5108527cfcf457c83ccbac4b37ff51892a653adf7015275857e1fb')
         result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b'Missing local archive', result.stdout + result.stderr)
+        self.assertIn(b'Missing local file', result.stdout + result.stderr)
         self.assertFalse(stage.exists())
         self.assertFalse(self.destination.exists())
 

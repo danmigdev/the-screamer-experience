@@ -145,9 +145,13 @@ Setup checks each file and keeps a private copy of Python, NumPy, Pillow and Sci
 `%LOCALAPPDATA%\The Screamer Experience\toolchains`. It leaves any system Python alone.
 Press Esc to cancel. A retry starts a fresh download. See [offline setup](docs/INSTALLATION.md#private-python-runtime).
 
-**Game content still needs a separate step.** Real-ESRGAN provisioning and in-menu generation
-and installation are tracked in issues
-[#10](https://github.com/danmigdev/the-screamer-experience/issues/10) and
+**Choose how to upscale textures.** After Python setup, choose **Install Real-ESRGAN (40 MB)**
+to download the default Vulkan backend and Standard 4× model from Upscayl on GitHub.
+Setup verifies all four files before use. **Use CPU bicubic** skips this download and saves
+your choice. A failed download leaves your previous choice in place.
+See [Real-ESRGAN setup](docs/INSTALLATION.md#real-esrgan-and-cpu-bicubic).
+
+**Game content still needs a separate step.** In-menu generation and installation are tracked in
 [#11](https://github.com/danmigdev/the-screamer-experience/issues/11). Until then, generating and
 installing are developer commands ([local generation](docs/LOCAL_GENERATION.md#developer-integration),
 [installation](docs/INSTALLATION.md#maintenance-interface)). The batch and Python helpers in the

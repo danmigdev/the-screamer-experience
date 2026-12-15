@@ -59,7 +59,33 @@ The runtime lives in `%LOCALAPPDATA%\The Screamer Experience\toolchains\python-3
 beside the installation. Setup verifies the extracted files and imports the packages before
 publishing this directory. Running setup again checks the existing runtime offline. If the files
 have changed, close the engine, move that runtime folder aside and retry. Leave the other toolchains
-and profiles in place. Real-ESRGAN and local generation still need the [developer workflow](LOCAL_GENERATION.md#developer-integration).
+and profiles in place.
+
+## Real-ESRGAN and CPU bicubic
+
+When Python is ready, choose **Install Real-ESRGAN (40 MB)** for the default quality.
+Setup gets the NCNN/Vulkan backend, OpenMP runtime and Standard 4× model from
+[Upscayl 2.15.0](https://github.com/upscayl/upscayl/tree/4f39acfc6f88260d105920a64deff8431d5e1544/resources).
+It checks each size and SHA-256, then verifies the complete folder before making it available.
+The [third-party notices](../THIRD_PARTY_NOTICES.md) cover each download.
+
+Press Esc to cancel or choose **Install Real-ESRGAN** again to retry. Setup checks an existing
+copy offline. If any file is missing, changed or unexpected, close the engine, move only
+`%LOCALAPPDATA%\The Screamer Experience\toolchains\realesrgan-2.15.0-4f39acfc` aside and retry.
+Choosing **Use CPU bicubic** skips these downloads. Setup saves `menu.generation_quality`
+as `cpu` only on that explicit choice. Successful verification selects `realesrgan`.
+Cancellation and errors leave the previous preference in place.
+
+For maintenance, `tse.exe --install-realesrgan` prints the verified resource directory.
+For offline setup, put the four unmodified files from
+[win/bin](https://github.com/upscayl/upscayl/tree/4f39acfc6f88260d105920a64deff8431d5e1544/resources/win/bin)
+and [models](https://github.com/upscayl/upscayl/tree/4f39acfc6f88260d105920a64deff8431d5e1544/resources/models)
+in a single folder and run `tse.exe --install-realesrgan --realesrgan-files "folder"`.
+Use `upscayl-bin.exe`, `vcomp140.dll`, `upscayl-standard-4x.param` and `upscayl-standard-4x.bin`.
+This command leaves menu preferences alone.
+
+These steps prepare the tools only. GPU inference needs a compatible Vulkan device.
+Generating content still uses the [developer workflow](LOCAL_GENERATION.md#developer-integration).
 
 ## Installed layout
 
@@ -189,7 +215,7 @@ The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transac
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
 
-Remaining integration gates are Real-ESRGAN provisioning, in-menu generation and installation, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
+Remaining integration gates are in-menu generation and installation, broader supported input/track profiles and acceptance of the newly generated assets before activation of the working version. Legacy low-level archive APIs/frozen-game wrappers are not certified by the new S1 extraction boundary. See the [distribution policy](DISTRIBUTION_POLICY.md).
 
 ## Tests
 

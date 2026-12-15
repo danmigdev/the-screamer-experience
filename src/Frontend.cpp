@@ -303,7 +303,16 @@ bool Frontend::NeedsSetup() const
 
 void Frontend::SetSetup(const SetupReport& report)
 {
+    using Phase = SetupReport::Phase;
     setup_ = report;
+    if (report.phase == Phase::UpscalerReady || report.phase == Phase::CpuReady)
+    {
+        FrontendSettings next = *settings_;
+        next.generationQuality = report.phase == Phase::CpuReady ? "cpu" : "realesrgan";
+        if (!settingsPath_.empty() && next.Save(settingsPath_))
+            settings_->generationQuality = next.generationQuality;
+        else setup_.phase = Phase::QualitySaveFailed;
+    }
     if (Screen() == ScreenId::FirstRun) stack_.back().focus = 0;
 }
 
@@ -1329,10 +1338,18 @@ std::vector<MenuRow> Frontend::Rows() const
         if (setup_.phase == Phase::Confirm)
             return {Button("keep", "KEEP EXISTING CONTENT", ""), Button("replace", "USE NEW COPY", "")};
         std::vector<MenuRow> rows;
-        if (setup_.phase == Phase::Saved || setup_.phase == Phase::PythonReady || setup_.phase == Phase::PythonFailed)
+        if (setup_.phase == Phase::Saved || setup_.phase == Phase::PythonFailed || setup_.CanChooseQuality())
         {
             rows.push_back(Button("quit", "FINISH AND EXIT", ""));
-            if (setup_.phase != Phase::PythonReady)
+            if (setup_.CanChooseQuality())
+            {
+                if (setup_.phase != Phase::UpscalerReady)
+                    rows.push_back(Button("realesrgan", "INSTALL REAL-ESRGAN (40 MB)", ""));
+                if (setup_.phase != Phase::CpuReady)
+                    rows.push_back(Button("cpu", settings_->generationQuality == "cpu"
+                                               ? "CPU BICUBIC (SELECTED)" : "USE CPU BICUBIC", ""));
+            }
+            else
                 rows.push_back(Button("python", "INSTALL PYTHON (68 MB)", ""));
         }
         else if (setup_.check.status == OriginalStatus::Verified)
@@ -2001,11 +2018,18 @@ void Frontend::Activate(const MenuRow& row)
         using Phase = SetupReport::Phase;
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
         if (key == "back") { Pop(); return; }
-        if (key == "python")
+        if (key == "python" || key == "realesrgan")
         {
-            setup_.phase = Phase::PythonDownload;
+            setup_.phase = key == "python" ? Phase::PythonDownload : Phase::UpscalerDownload;
             setup_.downloaded = 0;
             setup_.cancelDownload = false;
+            setup_.downloadError.clear();
+        }
+        else if (key == "cpu")
+        {
+            SetupReport report = setup_;
+            report.phase = Phase::CpuReady;
+            SetSetup(report);
         }
         else if (key == "browse") setup_.phase = Phase::Browse;
         else if (key == "search") setup_.phase = Phase::Search;

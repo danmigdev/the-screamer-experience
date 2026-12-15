@@ -21,7 +21,11 @@ PE import inspection identified the release OpenMP DLL as the required local dep
 
 Settings are explicit: model/output scale 4, tile 128, load/process/save threads `1:1:1`, Vulkan device 0, PNG compression setting 0, TTA disabled. Outputs record model/backend identities, settings and the monitored device/driver. Reproducibility is measured on the validated host; different drivers/devices must not be assumed bit-identical without testing.
 
-The resource directory is explicitly selected or provided at the managed default `work/toolchains/realesrgan`. There is no implicit Downloads search and no automatic download. Before execution, only the four inventoried files are copied to a fresh private directory and reverified, excluding unexpected sibling DLLs or scripts.
+[First-run setup](INSTALLATION.md#real-esrgan-and-cpu-bicubic) downloads these four files on request.
+For developer commands, pass the directory printed by `tse.exe --install-realesrgan` to
+`--upscaler-dir`. The worker itself still defaults to `work/toolchains/realesrgan` and performs
+no search or downloads. Before execution it stages and reverifies only the four inventoried files,
+excluding unexpected sibling DLLs and scripts.
 
 ## Safety and failure behaviour
 

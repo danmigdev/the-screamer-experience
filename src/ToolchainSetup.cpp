@@ -1,4 +1,4 @@
-#include "PythonSetup.h"
+#include "ToolchainSetup.h"
 #include "Common.h"
 
 #include <bcrypt.h>
@@ -10,13 +10,13 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "winhttp.lib")
 
-namespace PythonSetup
+namespace ToolchainSetup
 {
 namespace fs = std::filesystem;
 namespace
 {
 // Keep the original CPython archive and the Windows AMD64 wheels in sync with both current recipes.
-constexpr Resource kFiles[] = {
+const std::vector<Resource> kPython = {
     {"Python", L"https://www.python.org/ftp/python/3.12.6/python-3.12.6-embed-amd64.zip",
      11061146, "a86a2e28870967745d255cc597d1e4d19ae79e65e927cdc324baa0256202231c"},
     {"NumPy", L"https://files.pythonhosted.org/packages/d1/71/b1ce51834c21020d189332979d38ba7350eb6cd7ca8c8ec424a663b0ca6f/numpy-2.5.5-cp312-cp312-win_amd64.whl",
@@ -26,6 +26,20 @@ constexpr Resource kFiles[] = {
     {"SciPy", L"https://files.pythonhosted.org/packages/39/e7/979fd14e75008623df31ba70d6bb144700f68feadcea042021c06a05bf82/scipy-1.18.1-cp312-cp312-win_amd64.whl",
      36658278, "5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2"},
 };
+
+// The four files from the official v2.15.0 tag match the Windows portable release. Resource
+// names here are also the relative paths expected by the pinned generation recipe.
+const std::vector<Resource> kUpscaler = {
+    {"bin/upscayl-bin.exe", L"https://raw.githubusercontent.com/upscayl/upscayl/4f39acfc6f88260d105920a64deff8431d5e1544/resources/win/bin/upscayl-bin.exe",
+     6467072, "704fd622984220c8c646a8dff4c7eba1cc62fbb8c47383996f38571f76b73fbf"},
+    {"bin/vcomp140.dll", L"https://raw.githubusercontent.com/upscayl/upscayl/4f39acfc6f88260d105920a64deff8431d5e1544/resources/win/bin/vcomp140.dll",
+     196688, "d49b394de1154176b39611c37c669ebff50aa5a818dbd5ff3d2214a299368ddd"},
+    {"models/upscayl-standard-4x.param", L"https://raw.githubusercontent.com/upscayl/upscayl/4f39acfc6f88260d105920a64deff8431d5e1544/resources/models/upscayl-standard-4x.param",
+     116029, "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86"},
+    {"models/upscayl-standard-4x.bin", L"https://raw.githubusercontent.com/upscayl/upscayl/4f39acfc6f88260d105920a64deff8431d5e1544/resources/models/upscayl-standard-4x.bin",
+     33424520, "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf"},
+};
+constexpr char kUpscaylCommit[] = "4f39acfc6f88260d105920a64deff8431d5e1544";
 
 // Hash of all extracted paths and bytes, including our isolated search path. Never execute an
 // existing interpreter based on a writable "installed" flag or package metadata alone.
@@ -101,7 +115,7 @@ void NoLinks(const fs::path& path)
         part /= component;
         DWORD attributes = GetFileAttributesW(part.c_str());
         Check(attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT),
-              "Python setup needs a local folder without links.");
+              "Setup needs a local folder without links.");
     }
 }
 
@@ -112,10 +126,10 @@ fs::path Extended(fs::path path)
     return L"\\\\?\\" + path.make_preferred().wstring();
 }
 
-void VerifyTree(const fs::path& root)
+std::map<std::string, std::string> FileHashes(const fs::path& root, const char* changed)
 {
     std::map<std::string, std::string> files;
-    const char* changed = "Python files changed. Move the private runtime aside and retry.";
+    Check(fs::is_directory(root), changed);
     for (const auto& entry : fs::recursive_directory_iterator(root))
     {
         const auto& file = entry.path();
@@ -132,9 +146,7 @@ void VerifyTree(const fs::path& root)
         const fs::path name(file.native().substr(root.native().size() + 1));
         Check(files.emplace(name.generic_u8string(), Digest(bytes.data(), bytes.size())).second, changed);
     }
-    std::string inventory;
-    for (const auto& item : files) inventory += item.first + "\t" + item.second + "\n";
-    Check(Digest(inventory.data(), inventory.size()) == kTree, changed);
+    return files;
 }
 
 // Use absolute executable paths and fixed arguments. No shell, system Python or pip.
@@ -155,18 +167,28 @@ void Run(const fs::path& exe, const fs::path& cwd, const std::wstring& args, con
     Check(finished && code == 0, error);
 }
 
-void CheckRuntime(const fs::path& root, const Progress& progress)
+void CheckRuntime(Tool tool, const fs::path& root, const Progress& progress)
 {
-    if (progress) progress(DownloadBytes());
-    VerifyTree(Extended(root));
-    if (progress) progress(DownloadBytes());
+    if (progress) progress(DownloadBytes(tool));
+    if (tool == Tool::RealEsrgan)
+    {
+        VerifyResources(root, kUpscaler);
+        if (progress) progress(DownloadBytes(tool));
+        return;
+    }
+    const char* changed = "Python files changed. Move the private runtime aside and retry.";
+    std::string inventory;
+    for (const auto& item : FileHashes(Extended(root), changed))
+        inventory += item.first + "\t" + item.second + "\n";
+    Check(Digest(inventory.data(), inventory.size()) == kTree, changed);
+    if (progress) progress(DownloadBytes(tool));
     Run(root / L"python.exe", root,
         L"-I -B -c \"import sys,platform,numpy,PIL.Image,scipy.ndimage,scipy.spatial; "
         L"from importlib.metadata import version; "
         L"assert sys.flags.isolated and platform.python_version()=='3.12.6' and platform.machine()=='AMD64'; "
         L"assert list(map(version,('numpy','Pillow','scipy')))==['2.5.5','13.0.0','1.18.1']\"",
         "Private Python could not load its packages. Check Windows runtime support and retry.");
-    if (progress) progress(DownloadBytes());
+    if (progress) progress(DownloadBytes(tool));
 }
 } // namespace
 
@@ -178,9 +200,9 @@ std::vector<unsigned char> FetchVerified(const Resource& resource, const fs::pat
     {
         const auto file = archives / fs::path(resource.url).filename();
         std::ifstream input(file, std::ios::binary);
-        Check(bool(input), std::string("Missing local archive for ") + resource.name + ".");
+        Check(bool(input), std::string("Missing local file for ") + resource.name + ".");
         input.read(reinterpret_cast<char*>(data.data()), data.size());
-        Check(!input.bad(), "Cannot read local archive.");
+        Check(!input.bad(), "Cannot read local file.");
         data.resize(size_t(input.gcount()));
     }
     Check(data.size() == resource.bytes, std::string(resource.name) + " size mismatch. Retry with the complete file.");
@@ -188,26 +210,43 @@ std::vector<unsigned char> FetchVerified(const Resource& resource, const fs::pat
     return data;
 }
 
-size_t DownloadBytes()
+void VerifyResources(const fs::path& root, const std::vector<Resource>& expected)
+{
+    NoLinks(root);
+    const char* changed = "Real-ESRGAN files changed. Move the tool folder aside and retry.";
+    const auto files = FileHashes(Extended(root), changed);
+    for (const auto& resource : expected)
+    {
+        auto file = files.find(resource.name);
+        Check(file != files.end(), std::string("Missing ") + resource.name + ". Move the tool folder aside and retry.");
+        Check(file->second == resource.sha256 && fs::file_size(Extended(root / resource.name)) == resource.bytes,
+              std::string(resource.name) + " changed. Move the tool folder aside and retry.");
+    }
+    Check(files.size() == expected.size(), changed);
+}
+
+size_t DownloadBytes(Tool tool)
 {
     size_t total = 0;
-    for (const auto& file : kFiles) total += file.bytes;
+    for (const auto& file : tool == Tool::Python ? kPython : kUpscaler) total += file.bytes;
     return total;
 }
 
-fs::path Install(const fs::path& archives, const Progress& progress)
+fs::path Install(Tool tool, const fs::path& archives, const Progress& progress)
 {
     if (progress) progress(0);
+    const bool python = tool == Tool::Python;
+    const std::string id = python ? kTree : kUpscaylCommit;
     wchar_t local[MAX_PATH];
     const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
     Check(n && n < MAX_PATH && fs::path(local).is_absolute() && fs::path(local).root_name().native().size() == 2,
-          "Set a local Windows app data folder before installing Python.");
+          "Set a local Windows app data folder before installing tools.");
     const auto home = fs::path(local).lexically_normal() / L"The Screamer Experience/toolchains";
-    const auto target = home / ("python-3.12.6-" + std::string(kTree, 8));
+    const auto target = home / ((python ? "python-3.12.6-" : "realesrgan-2.15.0-") + id.substr(0, 8));
     NoLinks(target);
     if (fs::exists(target))
     {
-        CheckRuntime(target, progress);
+        CheckRuntime(tool, target, progress);
         return target;
     }
 
@@ -220,53 +259,63 @@ fs::path Install(const fs::path& archives, const Progress& progress)
     {
         HANDLE file;
         ~Lock() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
-    } lock{CreateFileW((home / L".python.lock").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+    } lock{CreateFileW((home / (python ? L".python.lock" : L".realesrgan.lock")).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                        FILE_FLAG_DELETE_ON_CLOSE, nullptr)};
-    Check(lock.file != INVALID_HANDLE_VALUE, "Another Python setup is active or the folder is not writable.");
+    Check(lock.file != INVALID_HANDLE_VALUE, "Another setup is active or the folder is not writable.");
     if (fs::exists(stage))
     {
         // A killed process may have left an incomplete download or unpack. Never resume from it.
         std::string owner;
         NoLinks(stage / L".tse-staging");
         std::ifstream(stage / L".tse-staging") >> owner;
-        Check(owner == kTree, "The Python staging path is already in use.");
+        Check(owner == id, "The tool staging path is already in use.");
         fs::remove_all(Extended(stage));
     }
-    Check(fs::create_directory(stage), "Cannot create a private Python staging folder.");
+    Check(fs::create_directory(stage), "Cannot create a private tool staging folder.");
     struct Cleanup
     {
         fs::path path;
         ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
     } cleanup{Extended(stage)};
     std::ofstream marker(stage / L".tse-staging");
-    marker << kTree;
+    marker << id;
     marker.close();
-    Check(bool(marker), "Cannot mark the private Python staging folder.");
+    Check(bool(marker), "Cannot mark the private tool staging folder.");
     const auto runtime = stage / L"runtime";
-    fs::create_directories(runtime / L"Lib/site-packages");
-    wchar_t system[MAX_PATH];
-    const UINT length = GetSystemDirectoryW(system, MAX_PATH);
-    Check(length && length < MAX_PATH, "Cannot find the Windows system directory.");
-    const auto tar = fs::path(system) / L"tar.exe";
+    fs::path tar;
+    if (python)
+    {
+        fs::create_directories(runtime / L"Lib/site-packages");
+        wchar_t system[MAX_PATH];
+        const UINT length = GetSystemDirectoryW(system, MAX_PATH);
+        Check(length && length < MAX_PATH, "Cannot find the Windows system directory.");
+        tar = fs::path(system) / L"tar.exe";
+    }
     size_t done = 0;
-    for (const auto& file : kFiles)
+    for (const auto& file : python ? kPython : kUpscaler)
     {
         const auto data = FetchVerified(file, archives, [&](size_t bytes) { if (progress) progress(done + bytes); });
-        std::ofstream output(stage / L"archive.zip", std::ios::binary);
+        const auto path = python ? stage / L"archive.zip" : runtime / file.name;
+        if (!python) fs::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::binary);
         output.write(reinterpret_cast<const char*>(data.data()), data.size());
         output.close();
-        Check(bool(output), "Cannot save Python files. Check free disk space.");
-        Run(tar, stage, &file == &kFiles[0] ? L"-xf archive.zip -C runtime" : L"-xf archive.zip -C runtime/Lib/site-packages",
-            "Cannot unpack Python files. Check Windows tar.exe and free disk space.");
+        Check(bool(output), "Cannot save tool files. Check free disk space.");
+        if (python)
+            Run(tar, stage, &file == &kPython[0] ? L"-xf archive.zip -C runtime" : L"-xf archive.zip -C runtime/Lib/site-packages",
+                "Cannot unpack Python files. Check Windows tar.exe and free disk space.");
         done += data.size();
         if (progress) progress(done);
     }
-    std::ofstream paths(runtime / L"python312._pth", std::ios::binary);
-    paths << kSearchPath;
-    paths.close();
-    Check(bool(paths), "Cannot set the private Python search path.");
-    CheckRuntime(runtime, progress);
+    if (python)
+    {
+        std::ofstream paths(runtime / L"python312._pth", std::ios::binary);
+        paths << kSearchPath;
+        paths.close();
+        Check(bool(paths), "Cannot set the private Python search path.");
+    }
+    CheckRuntime(tool, runtime, progress);
     fs::rename(runtime, target);
     return target;
 }
-} // namespace PythonSetup
+} // namespace ToolchainSetup
