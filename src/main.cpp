@@ -274,6 +274,7 @@ void PrintUsage()
         "  --install-stage DIR     stage a reviewed local package; needs --local-content DIR, --originals DIR\n"
         "  --install-root DIR      explicit installation root (developer/maintenance commands)\n"
         "  --install-activate ID   validate and activate an already staged version\n"
+        "  --install-music-cue FILE  remember an external CD image for this installation\n"
         "  --install-rollback      validate and return to the previous version; keep profiles\n"
         "  --install-check         verify the selected installed version without starting graphics\n"
         "  --install-status        report installation selection without starting graphics\n"
@@ -4028,7 +4029,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 {L"--frames", 1},       {L"--record", 1},    {L"--ffmpeg", 1},     {L"--verbose", 0},   {L"--debug-layer", 0},
                 {L"--gbv", 0},          {L"--debug", 0},     {L"--no-streamline", 0}, {L"--waitable", 0}, {L"--frame-log", 1},
                 {L"--seconds", 1},      {L"--no-vsync", 0},  {L"--screenshot", 1}, {L"--look", 1},      {L"--look-file", 1},
-                {L"--records", 1},      {L"--ghost-dir", 1},
+                {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1},
                 {L"--no-waterfalls", 0}, {L"--waterfall-flow", 1}, {L"--waterfall-foam", 1},
                 {L"--waterfall-ripple", 1}, {L"--waterfall-mist", 1}, {L"--no-rainbow", 0},
                 {L"--no-anim", 0}, {L"--original-anim", 0}, {L"--camera-fix", 1}, {L"--audio-capture", 1}};

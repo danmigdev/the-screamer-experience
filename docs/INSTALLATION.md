@@ -13,7 +13,7 @@ This first increment implements local-directory staging, integrity/header checks
 ```text
 installation/
   tse.exe                       stable native entry point
-  installation.json             root/initial bootstrap identity
+  installation.json             bootstrap identity and optional external CD path
   current.json                  current + previous version references
   staged/<release>.json         expected immutable version-manifest hash
   versions/<release>/
@@ -85,6 +85,7 @@ Examples use explicit local directories and a previously reviewed package/receip
 ```text
 tse.exe --install-stage PACKAGE --local-content LOCAL_CONTENT --originals ORIGINALS --install-root INSTALL_ROOT
 tse.exe --install-activate RELEASE_ID --install-root INSTALL_ROOT
+tse.exe --install-music-cue DISC.cue --install-root INSTALL_ROOT
 tse.exe --install-status --install-root INSTALL_ROOT
 tse.exe --install-check --install-root INSTALL_ROOT
 tse.exe --install-rollback --install-root INSTALL_ROOT
@@ -93,6 +94,26 @@ tse.exe --install-rollback --install-root INSTALL_ROOT
 From the installed root, `tse.exe --install-check` and `tse.exe --install-rollback` infer their own root. Normal installed startup needs no maintenance arguments or scripts. `--install-check` does not start graphics or create a profile. `--install-status` reports selection metadata; use `--install-check` for actual inventory verification.
 
 A source/development runtime without an installation marker retains its existing launch behaviour. This does not bypass validation inside an installed root: pending initialization, active metadata or a versions directory make it an installation context, and incomplete/corrupt state fails closed.
+
+## CD music
+
+After staging, use `--install-music-cue` to select the player's CUE file. The
+installed root executable infers its own installation directory. The command
+checks the cue sheet and its audio ranges against the readable BIN, then saves
+the absolute CUE path as `music_cue` in `installation.json` under the installer
+lock. A failed selection leaves the previous setting intact. The image stays
+where it is and the setting survives activation and rollback.
+
+`--install-status` reports the configured path. `--install-check` also reports
+`music_readable` when a path is configured. A missing image does not invalidate
+the installed version. At playback the engine warns once per run and continues
+without CD music. Select the new location after moving the files.
+
+The root passes the path through the intro, menus and races. An explicit
+`--music-cue FILE` takes precedence for one run and resolves relative to the
+caller's working directory. Both the root executable and the active runtime
+need this support for menu playback. Activating a new version on its own
+leaves an older root executable in place.
 
 ## Transactions and recovery
 
