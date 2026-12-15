@@ -210,17 +210,17 @@ std::vector<unsigned char> FetchVerified(const Resource& resource, const fs::pat
     return data;
 }
 
-void VerifyResources(const fs::path& root, const std::vector<Resource>& expected)
+void VerifyResources(const fs::path& root, const std::vector<Resource>& expected, const char* changed)
 {
     NoLinks(root);
-    const char* changed = "Real-ESRGAN files changed. Move the tool folder aside and retry.";
     const auto files = FileHashes(Extended(root), changed);
     for (const auto& resource : expected)
     {
         auto file = files.find(resource.name);
-        Check(file != files.end(), std::string("Missing ") + resource.name + ". Move the tool folder aside and retry.");
+        const auto retry = resource.url ? std::string(". Move the tool folder aside and retry.") : ". Extract the Windows ZIP again.";
+        Check(file != files.end(), std::string("Missing ") + resource.name + retry);
         Check(file->second == resource.sha256 && fs::file_size(Extended(root / resource.name)) == resource.bytes,
-              std::string(resource.name) + " changed. Move the tool folder aside and retry.");
+              std::string(resource.name) + " changed" + retry);
     }
     Check(files.size() == expected.size(), changed);
 }
@@ -232,9 +232,8 @@ size_t DownloadBytes(Tool tool)
     return total;
 }
 
-fs::path Install(Tool tool, const fs::path& archives, const Progress& progress)
+static fs::path ToolFolder(Tool tool)
 {
-    if (progress) progress(0);
     const bool python = tool == Tool::Python;
     const std::string id = python ? kTree : kUpscaylCommit;
     wchar_t local[MAX_PATH];
@@ -244,6 +243,24 @@ fs::path Install(Tool tool, const fs::path& archives, const Progress& progress)
     const auto home = fs::path(local).lexically_normal() / L"The Screamer Experience/toolchains";
     const auto target = home / ((python ? "python-3.12.6-" : "realesrgan-2.15.0-") + id.substr(0, 8));
     NoLinks(target);
+    return target;
+}
+
+fs::path Verified(Tool tool)
+{
+    const auto target = ToolFolder(tool);
+    Check(fs::is_directory(target), "A required tool is missing. Run setup again.");
+    CheckRuntime(tool, target, {});
+    return target;
+}
+
+fs::path Install(Tool tool, const fs::path& archives, const Progress& progress)
+{
+    if (progress) progress(0);
+    const bool python = tool == Tool::Python;
+    const std::string id = python ? kTree : kUpscaylCommit;
+    const auto target = ToolFolder(tool);
+    const auto home = target.parent_path();
     if (fs::exists(target))
     {
         CheckRuntime(tool, target, progress);

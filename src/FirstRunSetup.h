@@ -22,6 +22,7 @@ struct SetupReport
     std::string downloadError;
 
     bool Downloading() const { return phase == Phase::PythonDownload || phase == Phase::UpscalerDownload; }
+    bool CanGenerate() const { return phase == Phase::CpuReady || phase == Phase::UpscalerReady; }
     size_t DownloadBytes() const;
     bool CanChooseQuality() const
     {
@@ -36,6 +37,9 @@ struct SetupReport
 // Each candidate can be the game folder itself or the parent used by a GOG installation.
 SetupReport CheckSetupFolders(const std::vector<std::filesystem::path>& folders,
                               const std::function<void(size_t, size_t)>& progress = {});
+
+// The CPU-only progress process waits for this engine to release the GPU before starting work.
+bool StartGenerationSetup(const SetupReport& report);
 
 // The menu thread keeps pumping messages while the shell picker or the file check runs.
 class SetupJob

@@ -33,13 +33,13 @@ jobs:
         with:
           ref: ${{ github.event.inputs.version || github.ref }}
 
-      - name: Build the engine
-        shell: cmd
-        run: build.bat release
-
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12.6'
+
+      - name: Build the engine
+        shell: cmd
+        run: build.bat release
 
       - name: Package
         shell: pwsh

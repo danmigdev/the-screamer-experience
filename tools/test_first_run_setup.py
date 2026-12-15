@@ -1,9 +1,11 @@
 """First-run screens, folder selection and install boundaries on the native menu state machine."""
+import ctypes
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 from s1_generate import RECIPE_PATH
@@ -217,6 +219,64 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(saved['originals'], 'Sample')
         self.assertFalse(self.destination.parent.exists())
 
+    def test_generation_requires_user_action_after_successful_tool_selection(self):
+        self.menu("""
+            setup-verified
+            expect no-key generate
+            accept
+            expect no-key generate
+            setup-python-ready
+            expect no-key generate
+            select cpu
+            accept
+            expect key quit
+            select generate
+            expect command none
+            accept
+            expect command generate
+            expect setting menu.generation_quality cpu
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_setup_companion_waits_for_parent_and_can_cancel_before_worker(self):
+        # A live parent represents the engine while it releases the renderer. Target only
+        # this test's hidden progress window and verify that no tools or files were created.
+        native = ctypes.windll.user32
+        info = subprocess.STARTUPINFO()
+        info.dwFlags = subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = subprocess.SW_HIDE
+        with subprocess.Popen([EXE.with_name('tse-setup.exe'), '--parent', str(os.getpid()),
+                               '--quality', 'cpu', '--originals', self.root], startupinfo=info, cwd=self.root,
+                              env=dict(os.environ, LOCALAPPDATA=str(self.root), APPDATA=str(self.root))) as host:
+            try:
+                def wait_for(heading):
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline and host.poll() is None:
+                        window = 0
+                        while True:
+                            window = native.FindWindowExW(0, window, 'TSEGenerationProgress', None)
+                            if not window:
+                                break
+                            owner = ctypes.c_ulong()
+                            native.GetWindowThreadProcessId(window, ctypes.byref(owner))
+                            if owner.value == host.pid:
+                                title = ctypes.create_unicode_buffer(256)
+                                native.GetWindowTextW(window, title, len(title))
+                                if heading in title.value:
+                                    return window
+                        time.sleep(0.05)
+                    self.fail('Setup did not reach ' + heading)
+
+                window = wait_for('Closing the engine')
+                self.assertTrue(native.PostMessageW(window, 0x100, 27, 0))  # Esc
+                self.assertEqual(wait_for('Setup cancelled'), window)
+                self.assertTrue(native.PostMessageW(window, 0x10, 0, 0))  # close
+                self.assertNotEqual(host.wait(timeout=10), 0)
+            finally:
+                if host.poll() is None:
+                    host.terminate()
+        self.assertFalse(self.destination.parent.exists())
+
     def test_quality_save_error_does_not_change_default(self):
         self.settings.mkdir()
         self.menu("""
@@ -224,6 +284,7 @@ class FirstRunTests(unittest.TestCase):
             select cpu
             accept
             expect setup Could not save quality
+            expect no-key generate
             expect setting menu.generation_quality realesrgan
             select realesrgan
             expect key realesrgan
@@ -241,6 +302,7 @@ class FirstRunTests(unittest.TestCase):
             accept
             setup-wait
             expect setup Real-ESRGAN setup failed
+            expect no-key generate
             expect setting menu.generation_quality realesrgan
             select cpu
             expect key cpu
@@ -309,6 +371,9 @@ class FirstRunTests(unittest.TestCase):
             expect setup Real-ESRGAN is ready
             expect setting menu.generation_quality realesrgan
             expect no-key realesrgan
+            select generate
+            accept
+            expect command generate
         """)
         self.assertEqual(json.loads(self.settings.read_text())['menu']['generation_quality'], 'realesrgan')
         model = root/'models/upscayl-standard-4x.param'

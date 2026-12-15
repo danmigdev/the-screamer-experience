@@ -41,6 +41,7 @@ const char* CommandName(FrontendCommand::Kind k)
     case FrontendCommand::Kind::Restart: return "restart";
     case FrontendCommand::Kind::QuitToMenu: return "menu";
     case FrontendCommand::Kind::Quit: return "quit";
+    case FrontendCommand::Kind::Generate: return "generate";
     case FrontendCommand::Kind::Camera: return "camera";
     case FrontendCommand::Kind::Settings: return "settings";
     }

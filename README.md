@@ -151,11 +151,16 @@ Setup verifies all four files before use. **Use CPU bicubic** skips this downloa
 your choice. A failed download leaves your previous choice in place.
 See [Real-ESRGAN setup](docs/INSTALLATION.md#real-esrgan-and-cpu-bicubic).
 
-**Game content still needs a separate step.** In-menu generation and installation are tracked in
-[#11](https://github.com/danmigdev/the-screamer-experience/issues/11). Until then, generating and
-installing are developer commands ([local generation](docs/LOCAL_GENERATION.md#developer-integration),
-[installation](docs/INSTALLATION.md#maintenance-interface)). The batch and Python helpers in the
-repository (`tse.bat`, `demo.bat` and the others) are developer tools, not the way to play.
+**Choose Generate and install.** The game closes to free the GPU. A progress window shows
+the current stage and a time estimate. Keep `bin\tse-setup.exe` next to `bin\tse.exe` in the
+extracted ZIP so setup can open that window. Generating the first supported track and car
+takes several minutes. Press Esc to cancel before activation. **Retry** starts a fresh attempt.
+Real-ESRGAN requires an available, monitored NVIDIA GPU. If the GPU is busy you can retry
+later or reopen setup and choose CPU bicubic.
+
+**Choose Start game** after validation. For subsequent launches, open
+`%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe` or make a shortcut to it.
+See [generation and recovery](docs/INSTALLATION.md#generate-and-install) for details.
 
 **Where your saves are.** An installed `tse.exe` keeps the settings, the records, the ghosts and
 Screamer 1's profile (with its kept replays and TIME ATTACK ghosts) in the installation's

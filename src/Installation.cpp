@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <cmath>
@@ -193,10 +194,10 @@ Json Document(const char* format)
 struct Lock
 {
     HANDLE handle = INVALID_HANDLE_VALUE;
-    explicit Lock(const fs::path& root)
+    explicit Lock(const fs::path& root, DWORD disposition = OPEN_ALWAYS)
     {
         const auto path = Child(root, ".install.lock");
-        handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+        handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, disposition,
                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
         Require(handle != INVALID_HANDLE_VALUE, "Another installation operation is active, or the root is not writable");
     }
@@ -243,13 +244,35 @@ std::vector<File> Files(const Json& list, bool package)
     return result;
 }
 
-void Verify(const fs::path& root, const std::vector<File>& files)
+struct SetupInstall
+{
+    const InstallProgress& progress;
+    fs::path staging;
+    const char* stage = nullptr;
+    size_t done = 0, total = 0;
+
+    void Start(const char* name, size_t count)
+    {
+        stage = name;
+        done = 0;
+        total = count;
+        if (progress) progress(stage, done, total);
+    }
+
+    void Next()
+    {
+        if (progress) progress(stage, ++done, total);
+    }
+};
+
+void Verify(const fs::path& root, const std::vector<File>& files, SetupInstall* setup = nullptr)
 {
     for (const auto& file : files)
     {
         const auto path = Child(root, file.path);
         Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path) == file.hash,
                 "Missing, changed or incompatible file: " + file.path);
+        if (setup) setup->Next();
     }
 }
 
@@ -523,7 +546,15 @@ void ContentHeaders(const fs::path& root, const Json& content)
     HudContent(root, content);
 }
 
-void Init(const fs::path& root)
+fs::path Executable()
+{
+    wchar_t exe[32768];
+    DWORD length = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+    Require(length > 0 && length < std::size(exe), "Cannot locate native bootstrap");
+    return fs::path(exe);
+}
+
+void Init(const fs::path& root, const fs::path& exe)
 {
     const auto marker = Child(root, "installation.json");
     const auto bootstrap = Child(root, "tse.exe");
@@ -545,10 +576,7 @@ void Init(const fs::path& root)
                 "Refusing to initialise a non-empty unrelated directory");
         NoReparse(item.path());
     }
-    wchar_t exe[32768];
-    DWORD length = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
-    Require(length > 0 && length < std::size(exe), "Cannot locate native bootstrap");
-    const auto ownHash = Hash(fs::path(exe));
+    const auto ownHash = Hash(exe);
     if (!recovering)
     {
         transaction.Set("bootstrap_sha256", ownHash);
@@ -561,7 +589,7 @@ void Init(const fs::path& root)
     {
         Require(ownHash == expected, "Resume initialisation with the original bootstrap build");
         const auto copy = Child(root, ".bootstrap-" + Unique());
-        fs::copy_file(fs::path(exe), copy, fs::copy_options::none);
+        fs::copy_file(exe, copy, fs::copy_options::none);
         Require(Hash(copy) == expected, "Bootstrap copy failed validation");
         Require(MoveFileExW(copy.c_str(), bootstrap.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
                 "Cannot finish bootstrap copy; retry this initialisation");
@@ -579,11 +607,10 @@ Json Ref(const fs::path& root, const std::string& id)
     return receipt["version"];
 }
 
-Json ValidateVersion(const fs::path& root, const Json& ref)
+Json ValidateVersionAt(const fs::path& dir, const Json& ref, SetupInstall* setup = nullptr)
 {
     Require(ref.IsObject(), "No version is active");
     const auto id = ReleaseId(ref["id"]);
-    const auto dir = Child(root, "versions/" + id);
     const auto path = Child(dir, "version.json");
     Require(Hash(path) == ref["sha256"].String(), "Installed version manifest changed");
     const auto version = Read(path, "tse-installed-version");
@@ -594,14 +621,20 @@ Json ValidateVersion(const fs::path& root, const Json& ref)
     ContentContract(version, files);
     const auto index = Relative(version["content_index"]);
     Require(Contains(files, index), "Installed content index is not inventoried");
-    Verify(dir, files);
+    Verify(dir, files, setup);
     ContentHeaders(dir, version);
     FrontEndContent(dir, version, files);
     return version;
 }
 
+Json ValidateVersion(const fs::path& root, const Json& ref)
+{
+    Require(ref.IsObject(), "No version is active");
+    return ValidateVersionAt(Child(root, "versions/" + ReleaseId(ref["id"])), ref);
+}
+
 void CopyFiles(const fs::path& source, const fs::path& destination, const std::vector<File>& files,
-               const std::string& prefix, Json& inventory)
+               const std::string& prefix, Json& inventory, SetupInstall* setup)
 {
     for (const auto& f : files)
     {
@@ -615,6 +648,7 @@ void CopyFiles(const fs::path& source, const fs::path& destination, const std::v
         row.Set("size", double(f.size));
         if (!f.role.empty()) { row.Set("role", f.role); row.Set("license", f.license); }
         inventory.Push(row);
+        if (setup) setup->Next();
     }
 }
 
@@ -692,7 +726,10 @@ void PublishReceipt(const fs::path& root, const Json& ref)
     AtomicWrite(Child(root, "staged/" + ReleaseId(ref["id"]) + ".json"), receipt);
 }
 
-void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& contentRoot, const fs::path& originalsRoot)
+void ActivateLocked(const fs::path& root, const std::string& id, bool rollback, const Json* verified);
+
+void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& contentRoot,
+           const fs::path& originalsRoot, SetupInstall* setup = nullptr)
 {
     const auto packageHash = Hash(Child(packageRoot, "package.json"));
     const auto contentHash = Hash(Child(contentRoot, "content.json"));
@@ -709,22 +746,29 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     Require(Contains(runtimeFiles, "bin/tse.exe"), "Package engine is not inventoried");
     Require(!Contains(contentFiles, "_tse_index.json"), "Reserved generated index path");
     ContentContract(content, contentFiles);
-    Verify(packageRoot, runtimeFiles);
-    Verify(contentRoot, contentFiles);
+    if (setup) setup->Start("Checking files", runtimeFiles.size() + contentFiles.size() + originals.size());
+    Verify(packageRoot, runtimeFiles, setup);
+    Verify(contentRoot, contentFiles, setup);
     ContentHeaders(contentRoot, content);
     FrontEndContent(contentRoot, content, contentFiles);
-    Verify(originalsRoot, originals);
+    Verify(originalsRoot, originals, setup);
     // Input trees must never be targets, including through ancestor relationships.
     for (const auto& source : {packageRoot, contentRoot, originalsRoot})
     {
         Require(!Within(root, source) && !Within(source, root), "Installation root must be separate from input trees");
     }
-    fs::create_directories(root);
-    Lock lock(root);
-    Init(root);
+    // Setup can build and validate the entire version in its private workspace before
+    // it touches the destination. Maintenance staging retains its resumable transaction.
+    std::optional<Lock> lock;
+    if (!setup)
+    {
+        fs::create_directories(root);
+        lock.emplace(root);
+        Init(root, Executable());
+    }
     const auto target = Child(root, "versions/" + id);
     const bool receipted = fs::exists(Child(root, "staged/" + id + ".json"));
-    if (fs::exists(target) && !receipted)
+    if (!setup && fs::exists(target) && !receipted)
     {
         const auto pending = Read(Child(target, ".stage-receipt.json"), "tse-staged-version");
         const auto ref = pending["version"];
@@ -754,11 +798,12 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
         return;
     }
     Require(!fs::exists(target) && !receipted, "Version IDs are immutable; stage a new release ID");
-    const auto staging = Child(root, ".staging/" + id + "-" + Unique());
+    const auto staging = setup ? setup->staging : Child(root, ".staging/" + id + "-" + Unique());
     Require(fs::create_directories(staging), "Cannot create unique staging directory");
     Json inventory = Json::MakeArray();
-    CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory);
-    CopyFiles(contentRoot, staging, contentFiles, "content/", inventory);
+    if (setup) setup->Start("Copying files", runtimeFiles.size() + contentFiles.size());
+    CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory, setup);
+    CopyFiles(contentRoot, staging, contentFiles, "content/", inventory, setup);
     const auto indexPath = Child(staging, "content/_tse_index.json");
     AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), Relative(content["track"]),
                                      DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)));
@@ -783,35 +828,54 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     version.Set("originals", content["originals"]);
     Require(Hash(Child(packageRoot, "package.json")) == packageHash &&
             Hash(Child(contentRoot, "content.json")) == contentHash, "Input manifest changed during staging");
-    Verify(originalsRoot, originals);
+    if (setup) setup->Start("Verifying installation", originals.size() + inventory.Size());
+    Verify(originalsRoot, originals, setup);
     version.Set("package_manifest_sha256", packageHash);
     version.Set("content_manifest_sha256", contentHash);
     AtomicWrite(Child(staging, "version.json"), version);
-    Verify(staging, Files(inventory, false));
+    if (!setup) Verify(staging, Files(inventory, false));
     Json ref = Json::MakeObject();
     ref.Set("id", id);
     ref.Set("sha256", Hash(Child(staging, "version.json")));
     Json receipt = Document("tse-staged-version");
     receipt.Set("version", ref);
     AtomicWrite(Child(staging, ".stage-receipt.json"), receipt);
+    if (setup)
+    {
+        ValidateVersionAt(staging, ref, setup);
+        // After this last cancellation point only the bootstrap, a same-volume directory
+        // rename and the two small metadata publications remain, under one writer lock.
+        setup->Start("Activating version", 1);
+        fs::create_directories(root);
+        lock.emplace(root, CREATE_NEW);
+        Init(root, Child(staging, "runtime/bin/tse.exe"));
+        Require(!fs::exists(Child(root, "staged/" + id + ".json")), "Version ID already staged");
+    }
     fs::create_directories(target.parent_path());
     Require(MoveFileExW(staging.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0, "Cannot finalise staged version");
-    ValidateVersion(root, ref);
+    if (!setup) ValidateVersion(root, ref);
     PublishReceipt(root, ref);
+    if (setup)
+    {
+        ActivateLocked(root, id, false, &ref);
+        return;
+    }
     Json result = Document("tse-install-result");
     result.Set("staged", id);
     result.Set("activated", false);
     std::printf("%s\n", result.Dump(2).c_str());
 }
 
-void Activate(const fs::path& root, const std::string& id, bool rollback)
+void ActivateLocked(const fs::path& root, const std::string& id, bool rollback, const Json* verified)
 {
-    Read(Child(root, "installation.json"), "tse-install-root");
-    Lock lock(root);
     const auto statePath = Child(root, "current.json");
     Json old = fs::exists(statePath) ? Read(statePath, "tse-active-version") : Document("tse-active-version");
     const auto next = rollback ? old["previous"] : Ref(root, id);
-    ValidateVersion(root, next);
+    if (verified)
+        Require(next["sha256"].String() == (*verified)["sha256"].String() &&
+                Hash(Child(root, "versions/" + id + "/version.json")) == next["sha256"].String(),
+                "The installed version changed before activation");
+    else ValidateVersion(root, next);
     const bool sameId = old["current"].IsObject() && old["current"]["id"].String() == next["id"].String();
     if (sameId && old["current"]["sha256"].String() == next["sha256"].String())
     {
@@ -823,6 +887,13 @@ void Activate(const fs::path& root, const std::string& id, bool rollback)
     state.Set("previous", sameId ? old["previous"] : old["current"]);
     AtomicWrite(statePath, state);
     std::printf("%s\n", state.Dump(2).c_str());
+}
+
+void Activate(const fs::path& root, const std::string& id, bool rollback)
+{
+    Read(Child(root, "installation.json"), "tse-install-root");
+    Lock lock(root);
+    ActivateLocked(root, id, rollback, nullptr);
 }
 
 std::wstring Quote(const std::wstring& value)
@@ -936,7 +1007,7 @@ Options Parse(int argc, wchar_t** argv)
             Require(out.operation.empty(), "Choose one installation operation");
             out.operation = a; out.argument = take(i);
         }
-        else if (a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check" ||
+        else if (a == L"--install-generated" || a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check" ||
                  a == L"--install-python" || a == L"--install-realesrgan")
         {
             Require(out.operation.empty(), "Choose one installation operation"); out.operation = a;
@@ -948,9 +1019,69 @@ Options Parse(int argc, wchar_t** argv)
     Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
     if (out.operation == L"--install-python" || out.operation == L"--install-realesrgan")
         Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Tools use their own per-user folder");
+    if (out.operation == L"--install-generated")
+        Require(!out.root.empty() && !out.content.empty() && !out.originals.empty(),
+                "--install-generated needs --install-root, --local-content and --originals");
     return out;
 }
 } // namespace
+
+void InstallGeneratedContent(const fs::path& destination, const fs::path& generated, const fs::path& source,
+                             const InstallProgress& progress)
+{
+    const auto root = Root(destination), content = Root(generated), originals = Root(source);
+    const auto bin = Root(Executable().parent_path());
+    Require(fs::is_directory(content) && fs::is_directory(originals), "Missing generated content or original files");
+    const auto id = "setup-" + Unique();
+    // Keep cancellation and interruption private to this generation attempt. On a
+    // different source drive build beside the destination so publication is a rename.
+    const auto parent = content.root_name() == root.root_name() ? content.parent_path() : root.parent_path();
+    const auto work = Child(parent, ".tse-" + id);
+    for (const auto& input : {content, originals, bin})
+    {
+        Require(!Within(root, input) && !Within(input, root), "Installation root must be separate from input trees");
+        Require(!Within(work, input) && !Within(input, work), "Installation workspace overlaps an input tree");
+    }
+    Require(!Within(work, root) && !Within(root, work), "Installation workspace overlaps the destination");
+    Require(fs::create_directories(work), "Cannot create a private installation workspace");
+    struct Cleanup
+    {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{work};
+
+    // A setup host can share the release's bin directory. The sole executable in
+    // this local package is always tse.exe, never the host or arbitrary sibling DLLs.
+    const auto package = Child(work, "package");
+    Json files = Json::MakeArray();
+    for (const char* name : {"bin/tse.exe", "LICENSE", "THIRD_PARTY_NOTICES.md", "bin/nvngx_dlss.license.txt",
+                             "licenses/nvidia-streamline/license.txt", "licenses/nvidia-streamline/3rd-party-licenses.md"})
+    {
+        const std::string path(name);
+        const bool engine = path == "bin/tse.exe";
+        const auto from = path.rfind("bin/", 0) == 0 ? Child(bin, path.substr(4)) : Child(bin.parent_path(), path);
+        if (!engine && !fs::exists(from)) continue;
+        const auto to = Child(package, path);
+        fs::create_directories(to.parent_path());
+        const auto hash = Hash(from);
+        fs::copy_file(from, to, fs::copy_options::none);
+        Json row = Json::MakeObject();
+        row.Set("path", path);
+        row.Set("role", engine ? "runtime" : "independent");
+        row.Set("license", engine ? "PolyForm Noncommercial 1.0.0" : "Release licence and notices");
+        row.Set("sha256", hash);
+        row.Set("size", double(fs::file_size(from)));
+        files.Push(row);
+    }
+    Json manifest = Document("tse-package");
+    manifest.Set("release", id);
+    manifest.Set("profile_schema", 1);
+    manifest.Set("engine", "bin/tse.exe");
+    manifest.Set("files", files);
+    AtomicWrite(Child(package, "package.json"), manifest);
+    SetupInstall setup{progress, Child(work, "version")};
+    Stage(root, package, content, originals, &setup);
+}
 
 void SetInstalledMusicCue(const fs::path& root, const fs::path& file)
 {
@@ -1002,6 +1133,13 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
             }
             const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
             if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
+            else if (opt.operation == L"--install-generated")
+            {
+                InstallGeneratedContent(root, opt.content, opt.originals, [](const char* stage, size_t done, size_t total) {
+                    std::fprintf(stderr, "%s %zu/%zu\n", stage, done, total);
+                });
+                std::fflush(stdout);
+            }
             else if (opt.operation == L"--install-activate") Activate(root, ReleaseId(Json(WideToUtf8(opt.argument))), false);
             else if (opt.operation == L"--install-music-cue") SetInstalledMusicCue(root, opt.argument);
             else if (opt.operation == L"--install-rollback") Activate(root, "", true);

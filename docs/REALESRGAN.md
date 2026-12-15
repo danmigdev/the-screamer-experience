@@ -4,7 +4,9 @@
 
 Real-ESRGAN is the default local-generation method. Missing resources, unavailable GPU capacity, altered models, inference errors or invalid output must stop the operation; none permits an automatic switch to bicubic or an old generated pack. CPU bicubic is available only through explicit selection.
 
-This is one TSE product with successive accepted increments. Native `tse.exe` remains the user-facing entry point. The conversion worker and maintenance commands are internal integration tools; managed runtime provisioning and native graphical setup remain separate work.
+Native `tse.exe` remains the user-facing entry point. [First-run setup](INSTALLATION.md#generate-and-install)
+closes the rendering engine before the CPU-only progress window starts the generation worker.
+The worker retains its GPU checks and stops if another engine or GPU job is active.
 
 ## Pinned local backend
 
