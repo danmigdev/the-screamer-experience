@@ -335,8 +335,24 @@ class GenerationTests(unittest.TestCase):
         import s1_generation_worker as worker
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
+    def test_setup_recipes_only_drop_unused_sources_and_update_the_generator(self):
+        for path, historical in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v24.json'),
+                                 (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v25.json')):
+            with self.subTest(recipe=path.name):
+                old_path = path.with_name(historical)
+                previous = json.loads(old_path.read_bytes())
+                current = generation.load_recipe(path)
+                self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
+                self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
+                for name in ('veg_preview.py', 'scrdat.py', 'physics_data.py', 'physics_decode.py'):
+                    del previous['tools'][name]
+                self.assertNotEqual(previous['tools'].pop('s1_generate.py'), current['tools'].pop('s1_generate.py'))
+                self.assertEqual(previous, current)
+                with self.assertRaises(ValueError):
+                    generation.load_recipe(old_path)
+
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '24'), (generation.CPU_RECIPE_PATH, '25')):
+        for path, version in ((generation.RECIPE_PATH, '25'), (generation.CPU_RECIPE_PATH, '26')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -351,14 +367,14 @@ class GenerationTests(unittest.TestCase):
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
                 self.assertEqual(recipe['frontend_methods'], {'menu_letter_marks': 'scale4x', 'race_screen': 'gameh'})
-        # The material-index revisions (v23 / CPU v24) differ from the current ones only by the source hashes of the
+        # The material-index revisions (v23 / CPU v24) differ from v24 / CPU v25 only by the source hashes of the
         # cockpit tools, in which the materials' colours and texture samples are measured on the user's picture instead
         # of sample boxes written in per-car tables, and whose per-car comments describe the pictures without their
         # painted texts (tools/cockpit3d.py, tools/dash3d.py), and of tools/s1_generate.py (its defaults); every output
         # is unchanged. Kept unchanged, no longer selectable.
         samples = {'cockpit3d.py', 'dash3d.py', 's1_generate.py'}
-        for path, name in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v23.json'),
-                           (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v24.json')):
+        for path, name in ((generation.TOOLS/'recipes/s1_map1_realesrgan_v24.json', 's1_map1_realesrgan_v23.json'),
+                           (generation.TOOLS/'recipes/s1_map1_cpu_v25.json', 's1_map1_cpu_v24.json')):
             with self.subTest(material_index_revision=name):
                 old = json.loads((generation.TOOLS/'recipes'/name).read_text(encoding='utf-8'))
                 new = json.loads(path.read_text(encoding='utf-8'))

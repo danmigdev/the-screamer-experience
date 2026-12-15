@@ -27,6 +27,8 @@ class GenerationPayloadTests(unittest.TestCase):
         with ZipFile(io.BytesIO(payload)) as archive:
             recipes = [name for name in archive.namelist() if name.startswith('tools/recipes/')]
             self.assertEqual(len(recipes), 2)
+            for name in ('veg_preview.py', 'scrdat.py', 'physics_data.py', 'physics_decode.py'):
+                self.assertNotIn('tools/' + name, archive.namelist())
             for name in recipes:
                 lock = json.loads(archive.read(name))['tools']
                 self.assertCountEqual(archive.namelist(), [*recipes, *('tools/' + key for key in lock)])
@@ -34,6 +36,20 @@ class GenerationPayloadTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(archive.read('tools/' + script)).hexdigest(), digest)
             for name in archive.namelist():
                 self.assertEqual(archive.read(name), (package_release.ROOT / name).read_bytes())
+
+    def test_build_rejects_a_development_preview_even_if_both_recipes_pin_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tools = Path(temp) / 'tools'
+            with ZipFile(io.BytesIO(generation_zip(generation_files()))) as archive:
+                archive.extractall(temp)
+            preview = tools / 'veg_preview.py'
+            preview.write_bytes(b'# invented preview script\n')
+            for path in (tools / 'recipes').glob('*.json'):
+                recipe = json.loads(path.read_bytes())
+                recipe['tools'][preview.name] = hashlib.sha256(preview.read_bytes()).hexdigest()
+                path.write_text(json.dumps(recipe), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'Unreviewed setup source list: veg_preview'):
+                generation_files(tools)
 
     def test_build_rejects_changed_source_and_conflicting_locks(self):
         with tempfile.TemporaryDirectory() as temp:
