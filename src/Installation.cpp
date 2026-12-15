@@ -6,7 +6,7 @@
 #include "Common.h"
 #include "Json.h"
 #include "Music.h"
-#include "PythonSetup.h"
+#include "ToolchainSetup.h"
 
 #include <bcrypt.h>
 #include <filesystem>
@@ -908,7 +908,7 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
 
 struct Options
 {
-    std::wstring operation, argument, root, content, originals, archives;
+    std::wstring operation, argument, root, content, originals, archives, resources;
 };
 
 Options Parse(int argc, wchar_t** argv)
@@ -926,22 +926,28 @@ Options Parse(int argc, wchar_t** argv)
             out.archives = take(i);
             Require(!out.archives.empty(), "Choose a directory with the four Python archives");
         }
+        else if (a == L"--realesrgan-files")
+        {
+            out.resources = take(i);
+            Require(!out.resources.empty(), "Choose a directory with the four Upscayl files");
+        }
         else if (a == L"--install-stage" || a == L"--install-activate" || a == L"--install-music-cue")
         {
             Require(out.operation.empty(), "Choose one installation operation");
             out.operation = a; out.argument = take(i);
         }
         else if (a == L"--install-rollback" || a == L"--install-status" || a == L"--install-check" ||
-                 a == L"--install-python")
+                 a == L"--install-python" || a == L"--install-realesrgan")
         {
             Require(out.operation.empty(), "Choose one installation operation"); out.operation = a;
         }
         else throw std::runtime_error("Unknown installation option");
     }
     Require(!out.operation.empty(), "Choose an installation operation");
-    if (out.operation == L"--install-python")
-        Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Python uses its own per-user folder");
-    else Require(out.archives.empty(), "--python-archives needs --install-python");
+    Require(out.archives.empty() || out.operation == L"--install-python", "--python-archives needs --install-python");
+    Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
+    if (out.operation == L"--install-python" || out.operation == L"--install-realesrgan")
+        Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Tools use their own per-user folder");
     return out;
 }
 } // namespace
@@ -963,7 +969,8 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
 {
     bool requested = false;
     for (int i = 1; i < argc; ++i)
-        if (std::wstring(argv[i]).rfind(L"--install-", 0) == 0 || !wcscmp(argv[i], L"--python-archives")) requested = true;
+        if (std::wstring(argv[i]).rfind(L"--install-", 0) == 0 || !wcscmp(argv[i], L"--python-archives") ||
+            !wcscmp(argv[i], L"--realesrgan-files")) requested = true;
     const auto ownRoot = fs::path(GetExecutableDir());
     const bool installed = fs::exists(ownRoot / "installation.json") || fs::exists(ownRoot / "current.json") ||
                            fs::exists(ownRoot / "versions") || fs::exists(ownRoot / ".installation-pending.json");
@@ -977,10 +984,18 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
         else
         {
             const auto opt = Parse(argc, argv);
-            if (opt.operation == L"--install-python")
+            if (opt.operation == L"--install-python" || opt.operation == L"--install-realesrgan")
             {
-                const auto python = PythonSetup::Install(opt.archives) / L"python.exe";
-                std::printf("Private Python ready: %s\n", python.u8string().c_str());
+                if (opt.operation == L"--install-python")
+                {
+                    const auto python = ToolchainSetup::Install(ToolchainSetup::Tool::Python, opt.archives) / L"python.exe";
+                    std::printf("Private Python ready: %s\n", python.u8string().c_str());
+                }
+                else
+                {
+                    const auto root = ToolchainSetup::Install(ToolchainSetup::Tool::RealEsrgan, opt.resources);
+                    std::printf("Real-ESRGAN ready: %s\n", root.u8string().c_str());
+                }
                 std::fflush(stdout);
                 exitCode = 0;
                 return true;

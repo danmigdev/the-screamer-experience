@@ -11,7 +11,8 @@ class Frontend;
 struct SetupReport
 {
     enum class Phase { Search, Browse, Retry, Result, Confirm, Saved, SaveFailed, PickerFailed,
-                       PythonDownload, PythonReady, PythonFailed };
+                       PythonDownload, PythonReady, PythonFailed, UpscalerDownload, UpscalerReady,
+                       UpscalerFailed, CpuReady, QualitySaveFailed };
     Phase phase = Phase::Search;
     OriginalCheck check;
     std::filesystem::path source, destination;
@@ -20,7 +21,13 @@ struct SetupReport
     bool cancelDownload = false;
     std::string downloadError;
 
-    bool Downloading() const { return phase == Phase::PythonDownload; }
+    bool Downloading() const { return phase == Phase::PythonDownload || phase == Phase::UpscalerDownload; }
+    size_t DownloadBytes() const;
+    bool CanChooseQuality() const
+    {
+        return phase == Phase::PythonReady || phase == Phase::UpscalerReady || phase == Phase::UpscalerFailed ||
+               phase == Phase::CpuReady || phase == Phase::QualitySaveFailed;
+    }
     bool Busy() const { return phase == Phase::Search || phase == Phase::Browse || phase == Phase::Retry || Downloading(); }
     std::string Heading() const;
     std::string Advice() const;

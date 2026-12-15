@@ -36,6 +36,7 @@ struct FrontendSettings
     std::string backdropTrack;      // content index track id; empty = the first track of Screamer
     std::string contentIndex;       // content index file; empty = default search
     std::string originals;          // user-selected S1 folder, rechecked on every setup
+    std::string generationQuality = "realesrgan"; // CPU bicubic requires explicit selection
     // Last choices (restored when the menus open).
     std::string lastGame = "s1";
     std::string lastTrack[4];       // per section: s1, s2, rally, world

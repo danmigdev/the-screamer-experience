@@ -1,6 +1,6 @@
 @echo off
 rem Builds and runs the engine's small unit tests in tests\ (no game assets, no GPU): the animation
-rem tables, surface metadata, terrain blend descriptors and Python setup archives.
+rem tables, surface metadata, terrain blend descriptors and toolchain setup.
 rem Each test links only the module it checks.
 setlocal
 set "ROOT=%~dp0.."
@@ -12,7 +12,7 @@ set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set "OUT=%ROOT%\build\unit-tests"
 if not exist "%OUT%" mkdir "%OUT%"
-for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend python_setup:PythonSetup) do (
+for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend toolchain_setup:ToolchainSetup) do (
   for /f "tokens=1,2 delims=:" %%a in ("%%t") do (
     cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
        /Fo"%OUT%\\" "%ROOT%\tests\%%a_test.cpp" "%ROOT%\src\%%b.cpp" ^

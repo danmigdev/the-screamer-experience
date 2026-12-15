@@ -1,5 +1,4 @@
 #include "MenuView.h"
-#include "PythonSetup.h"
 
 #include "Records.h"
 #include "Renderer.h"
@@ -661,13 +660,14 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         const float left = l.L, right = l.W - l.L, widthAvailable = right - left;
         const bool ok = setup.check.status == OriginalStatus::Verified && !setup.Busy() &&
                         (setup.phase == SetupReport::Phase::Result || setup.phase == SetupReport::Phase::Saved ||
-                         setup.phase == SetupReport::Phase::PythonReady);
+                         setup.phase == SetupReport::Phase::PythonReady || setup.phase == SetupReport::Phase::UpscalerReady ||
+                         setup.phase == SetupReport::Phase::CpuReady);
         const auto color = A(ok ? kGood : kAccent2, in);
         p.Text(display_, setup.Heading(), left, 256 * s, 52 * s, color);
         if (setup.Downloading() || (setup.check.total && (setup.Busy() || ok)))
         {
             const auto& c = setup.check;
-            const float fraction = setup.Downloading() ? float(setup.downloaded) / float(PythonSetup::DownloadBytes())
+            const float fraction = setup.Downloading() ? float(setup.downloaded) / float(setup.DownloadBytes())
                                                        : float(c.checked) / float(c.total);
             const std::string count = setup.Downloading() ? std::to_string(int(fraction * 100)) + "% DOWNLOADED"
                 : std::to_string(c.checked) + " / " + std::to_string(c.total) + " ARCHIVES";

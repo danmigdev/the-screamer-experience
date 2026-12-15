@@ -1,7 +1,7 @@
 #include "Common.h"
 #include "FirstRunSetup.h"
 #include "Frontend.h"
-#include "PythonSetup.h"
+#include "ToolchainSetup.h"
 
 #include <shobjidl.h>
 
@@ -10,6 +10,12 @@ namespace fs = std::filesystem;
 namespace
 {
 using Phase = SetupReport::Phase;
+using ToolchainSetup::Tool;
+
+Tool DownloadTool(Phase phase)
+{
+    return phase == Phase::UpscalerDownload ? Tool::RealEsrgan : Tool::Python;
+}
 
 bool LocalDrive(const fs::path& path)
 {
@@ -125,20 +131,21 @@ void SetupJob::Update(Frontend& fe, HWND owner)
             if (current.Downloading())
             {
                 SetupReport result = current;
+                const Tool tool = DownloadTool(current.phase);
                 try
                 {
-                    PythonSetup::Install({}, [this](size_t bytes) {
+                    ToolchainSetup::Install(tool, {}, [this](size_t bytes) {
                         if (cancel_) throw std::runtime_error("Download cancelled.");
                         checked_ = bytes;
                     });
-                    result.phase = Phase::PythonReady;
+                    result.phase = tool == Tool::Python ? Phase::PythonReady : Phase::UpscalerReady;
                 }
                 catch (const std::exception& e)
                 {
-                    result.phase = cancel_ ? Phase::Saved : Phase::PythonFailed;
+                    result.phase = tool == Tool::Python ? Phase::PythonFailed : Phase::UpscalerFailed;
                     result.downloadError = dynamic_cast<const fs::filesystem_error*>(&e)
                         ? "Check free disk space and access to your local app data folder, then retry." : e.what();
-                    if (!cancel_) LogError("Python setup: %s", e.what());
+                    if (!cancel_) LogError("Tool setup: %s", e.what());
                 }
                 result.cancelDownload = false;
                 return result;
@@ -169,7 +176,14 @@ void SetupJob::Update(Frontend& fe, HWND owner)
     }
     if (result_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
-        try { fe.SetSetup(result_.get()); }
+        try
+        {
+            SetupReport result = result_.get();
+            // Esc may arrive after the last progress callback. Preserve the previous choice.
+            if (current.cancelDownload)
+                result.phase = current.phase == Phase::UpscalerDownload ? Phase::PythonReady : Phase::Saved;
+            fe.SetSetup(result);
+        }
         catch (const std::exception&)
         {
             SetupReport failed;
@@ -181,15 +195,26 @@ void SetupJob::Update(Frontend& fe, HWND owner)
     else fe.SetupProgress(checked_.load(), OriginalArchives().size());
 }
 
+size_t SetupReport::DownloadBytes() const
+{
+    return ToolchainSetup::DownloadBytes(DownloadTool(phase));
+}
+
 std::string SetupReport::Heading() const
 {
     if (Downloading())
     {
         if (cancelDownload) return "Cancelling download";
-        return downloaded == PythonSetup::DownloadBytes() ? "Checking Python" : "Preparing Python";
+        const bool verifying = downloaded == DownloadBytes();
+        if (phase == Phase::UpscalerDownload) return verifying ? "Checking Real-ESRGAN" : "Preparing Real-ESRGAN";
+        return verifying ? "Checking Python" : "Preparing Python";
     }
     if (phase == Phase::PythonReady) return "Python is ready";
     if (phase == Phase::PythonFailed) return "Python setup failed";
+    if (phase == Phase::UpscalerReady) return "Real-ESRGAN is ready";
+    if (phase == Phase::UpscalerFailed) return "Real-ESRGAN setup failed";
+    if (phase == Phase::CpuReady) return "CPU bicubic selected";
+    if (phase == Phase::QualitySaveFailed) return "Could not save quality";
     if (Busy()) return phase == Phase::Browse && !check.checked ? "Choose your game folder"
                        : check.checked ? "Checking archives" : "Looking for Screamer (1995)";
     if (phase == Phase::Confirm) return existing ? "Replace existing content?" : "Change the saved game folder?";
@@ -209,9 +234,13 @@ std::string SetupReport::Heading() const
 
 std::string SetupReport::Advice() const
 {
-    if (Downloading()) return "Checking the private runtime and packages. Your system Python stays unchanged.";
-    if (phase == Phase::PythonReady) return "The generation tools have their own Python. Game content is not installed yet.";
-    if (phase == Phase::PythonFailed) return downloadError;
+    if (phase == Phase::UpscalerDownload) return "Checking the Upscayl backend and Standard 4x model from GitHub.";
+    if (phase == Phase::PythonDownload) return "Checking the private runtime and packages. Your system Python stays unchanged.";
+    if (phase == Phase::PythonReady) return "Real-ESRGAN uses a Vulkan GPU. CPU bicubic skips the model download.";
+    if (phase == Phase::PythonFailed || phase == Phase::UpscalerFailed) return downloadError;
+    if (phase == Phase::UpscalerReady) return "The backend and model are verified. Game content still needs to be generated.";
+    if (phase == Phase::CpuReady) return "Bicubic scaling uses the CPU. Game content still needs to be generated.";
+    if (phase == Phase::QualitySaveFailed) return "Check access to your settings folder and choose a quality again.";
     if (Busy()) return "Setup checks your local files without changing them.";
     if (phase == Phase::Confirm) return "Save this source for the next install? Your existing files will stay in place.";
     if (phase == Phase::Saved) return "Optional download from python.org and PyPI for local generation. No game data is downloaded.";

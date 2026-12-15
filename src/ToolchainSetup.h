@@ -5,8 +5,10 @@
 #include <string>
 #include <vector>
 
-namespace PythonSetup
+namespace ToolchainSetup
 {
+enum class Tool { Python, RealEsrgan };
+
 struct Resource
 {
     const char* name;
@@ -19,6 +21,7 @@ struct Resource
 using Progress = std::function<void(size_t)>;
 std::vector<unsigned char> FetchVerified(const Resource& resource, const std::filesystem::path& archives,
                                          const Progress& progress = {});
-size_t DownloadBytes();
-std::filesystem::path Install(const std::filesystem::path& archives = {}, const Progress& progress = {});
-} // namespace PythonSetup
+void VerifyResources(const std::filesystem::path& root, const std::vector<Resource>& expected);
+size_t DownloadBytes(Tool tool);
+std::filesystem::path Install(Tool tool, const std::filesystem::path& archives = {}, const Progress& progress = {});
+} // namespace ToolchainSetup
