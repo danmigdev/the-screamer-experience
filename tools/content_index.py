@@ -1,13 +1,16 @@
-"""Content index of the front end: scans the export folders and writes one JSON file listing
-the three games' tracks (with the cars each .scrm carries), the cars, and the world routes.
+"""Development tool for indexing local exports. Use the installer for the product.
 
     python tools/content_index.py                                   default folders under work/
+    python tools/content_index.py --work DIR --out work/dev-index.json    generated S1 content or stage outputs
     python tools/content_index.py --out work/agent_frontend/content_index.json
     python tools/content_index.py --s2 work/agent_s2/tracks --rally work/agent_rally/scrm
     python tools/content_index.py --check work/content_index.json   validate tracks and every leg of every indexed route
 
-Only .scrm metadata, racing-line lengths, and each track's first racing line are read; nothing of
-the game data is copied: the index holds file paths, car part names from the headers, a
+S1 looks beside each .scrm for matching _drive.json and _cameras.json files and GAME_hud.bin
+with its atlas. The optional front-end pack is WORK/frontend/S1_frontend.json. A mismatched
+sidecar stops the write. Keep --out outside generated content.
+
+The index holds file paths, car part names from the headers, a
 simplified outline of racing line 0 for the menu's track map, and our own titles. Missing or
 malformed exports are skipped. Each route requires all its legs and each game can be indexed
 independently. Paths are written relative to the index file. The engine reads it with
@@ -32,6 +35,7 @@ import os
 import re
 import struct
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -194,7 +198,8 @@ class Index:
             ids.append(cid)
         return ids
 
-    def add_track(self, game, tid, title, subtitle, files, base=None, variant="original", extra=None):
+    def add_track(self, game, tid, title, subtitle, files, base=None, variant="original", extra=None,
+                  first_model_only=False):
         """files: list of .scrm paths of the same track (the first is the main one; others carry
         other car sets)."""
         sets = []
@@ -210,7 +215,7 @@ class Index:
             stem = os.path.splitext(path)[0]
             sets.append({
                 "file": rel(path, self.base),
-                "cars": self.add_cars(game, h["models"]),
+                "cars": self.add_cars(game, h["models"][:1] if first_model_only else h["models"]),
                 "hd": os.path.exists(stem + "_hd.png") and os.path.exists(stem + "_hd.bin"),
             })
         if not sets:
@@ -226,11 +231,114 @@ class Index:
         return True
 
 
+def s1_metadata(path, kind, versions, track=None):
+    """Check identity here. The engine reads the full driving, camera and front-end records."""
+    try:
+        if path.stat().st_size > 64 * 1024 * 1024:
+            raise ValueError("oversized metadata")
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from e
+    version = "schema" if kind in ("tse-local-content", "tse-generation-evidence") else "version"
+    if (not isinstance(data, dict) or data.get("format") != kind
+            or type(data.get(version)) is not int or data[version] not in versions):
+        raise ValueError(f"{path}: unsupported {kind} metadata")
+    if track is not None and data.get("track") != track:
+        raise ValueError(f"{path}: expected track {track}, found {data.get('track')!r}")
+    return data
+
+
+def hud_tracks(path):
+    """The stage table can cover several tracks. The generated HUD describes one."""
+    try:
+        if path.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError("oversized HUD table")
+        data = path.read_bytes()
+        magic, version, scale, width, height, count = struct.unpack_from("<4s5I", data)
+        if (magic, version, scale) != (b"SHUD", 2, 4) or not 1 <= count <= 4096:
+            raise ValueError("invalid HUD table")
+        offset = 24 + count * 56
+        ntracks, = struct.unpack_from("<I", data, offset)
+        offset += 4
+        walls = {}
+        for _ in range(ntracks):
+            name, segments = struct.unpack_from("<8sI", data, offset)
+            track = name.split(b"\0", 1)[0].decode("ascii")
+            if not track or track in walls or not segments:
+                raise ValueError("invalid HUD radar entry")
+            walls[track] = segments
+            offset += 12 + segments * 16
+        if not walls or offset != len(data):
+            raise ValueError("invalid HUD radar data")
+        atlas = path.with_suffix(".png")
+        with atlas.open("rb") as f:
+            header = f.read(24)
+        if header != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", width, height):
+            raise ValueError(f"{atlas.name} does not match the HUD table")
+    except (ValueError, struct.error) as e:
+        raise ValueError(f"{path}: {e}") from e
+    manifest = path.with_suffix(".json")
+    if manifest.exists():
+        meta = s1_metadata(manifest, "tse-s1-hud", (1,))
+        expected = [{"track": name, "segments": count} for name, count in walls.items()]
+        if (meta.get("table") != path.name or len(walls) != 1
+                or meta.get("track") != expected[0]["track"] or meta.get("radar_walls") != expected):
+            raise ValueError(f"{manifest}: HUD track or radar data differs from {path.name}")
+    return walls
+
+
+def s1_sidecars(asset, base, listed=None):
+    """Discover siblings, or validate just the paths in a receipt or existing index."""
+    track = asset.stem.upper()
+    files = {
+        "driving_data": (asset.stem + "_drive.json", "tse-s1-drive-data", (3, 4)),
+        "cameras": (asset.stem + "_cameras.json", "tse-s1-cameras", (1,)),
+        "hud": ("GAME_hud.bin", None, None),
+    }
+    found = {}
+    for key, (name, kind, versions) in files.items():
+        path = asset.with_name(name)
+        if listed is not None:
+            if key not in listed:
+                continue
+            ref = listed[key]
+            if not isinstance(ref, str) or os.path.isabs(ref) or Path(os.path.abspath(os.path.join(base, ref))) != path:
+                raise ValueError(f"{asset}: expected {key} beside the track as {name}")
+        elif not path.exists():
+            continue
+        if key == "hud":
+            walls = hud_tracks(path)
+            if track not in walls:
+                # Another original in the same folder can own a shared table.
+                if listed is None and any(p.stem.upper() in walls for p in path.parent.glob("MAP*.scrm")):
+                    continue
+                raise ValueError(f"{path}: no radar data for {track}")
+        else:
+            s1_metadata(path, kind, versions, track)
+        found[key] = path
+    return found
+
+
 def scan_s1(ix, work, variant_dirs):
+    root = Path(work)
+    receipt = root / "content.json"
+    content = s1_metadata(receipt, "tse-local-content", (1,)) if receipt.exists() else {}
+    generated = content.get("track")
+    if content and (generated not in [f"MAP{n}.scrm" for n in S1_NOTES] or not (root / generated).is_file()):
+        raise ValueError(f"{receipt}: missing or unsupported S1 track")
+    # Installed copies retain the generation evidence but omit content.json.
+    evidence = root / "generation.json"
+    installed_drive = None
+    if not content and evidence.is_file():
+        generation = s1_metadata(evidence, "tse-generation-evidence", (1,))
+        if isinstance(generation.get("driving_data"), dict):
+            installed_drive = generation["driving_data"].get("path")
     for n in range(1, 7):
         path = os.path.join(work, "MAP%d.scrm" % n)
         if os.path.exists(path):
+            # Generated SCRM files also carry opponents. Expose the first model as in MakeIndex.
             ix.add_track("s1", "s1_map%d" % n, "TRACK %d" % n, S1_NOTES[n], [path], base="MAP%d" % n,
+                         first_model_only=generated == f"MAP{n}.scrm" or installed_drive == f"MAP{n}_drive.json",
                          extra={"sky": {4: "night", 5: "sunset", 6: "sunrise", 2: "dynamic"}.get(n, "day")})
     seen = set()
     for d in variant_dirs:
@@ -249,6 +357,24 @@ def scan_s1(ix, work, variant_dirs):
             if ix.add_track("s1", "s1_%s" % stem.lower(), "TRACK %d %s" % (n, label), note, [path],
                             base="MAP%d" % n, variant=kind):
                 seen.add(stem)
+
+    for track in ix.tracks:
+        if track["game"] != "s1":
+            continue
+        for car_set in track["sets"]:
+            asset = Path(os.path.abspath(os.path.join(ix.base, car_set["file"])))
+            listed = content if content and asset == root / generated else None
+            if listed and "hud" in listed and not (root / "GAME_hud.json").is_file():
+                raise ValueError(f"{receipt}: missing GAME_hud.json")
+            files = s1_sidecars(asset, root, listed)
+            car_set.update({key: rel(path, ix.base) for key, path in files.items()})
+
+    frontend = root / "frontend" / "S1_frontend.json"
+    if "frontend" in content and content["frontend"] != frontend.relative_to(root).as_posix():
+        raise ValueError(f"{receipt}: expected frontend/S1_frontend.json")
+    if "frontend" in content or frontend.exists():
+        s1_metadata(frontend, "tse-s1-frontend", (1,))
+        return rel(frontend, ix.base)
 
 
 def scan_s2(ix, dirs):
@@ -388,11 +514,21 @@ def check(path):
     base = os.path.dirname(os.path.abspath(path))
     problems = []
     cars = {c["id"] for c in data.get("cars", [])}
+    if "s1_frontend" in data:
+        try:
+            front = data["s1_frontend"]
+            if not isinstance(front, str) or os.path.isabs(front):
+                raise ValueError("expected a relative s1_frontend path")
+            s1_metadata(Path(base) / front, "tse-s1-frontend", (1,))
+        except (OSError, ValueError) as e:
+            problems.append(str(e))
     for track in data.get("tracks", []):
         for car_set in track["sets"]:
             asset = os.path.join(base, car_set["file"])
             try:
                 read_header(asset, outline=False)
+                if track.get("game") == "s1":
+                    s1_sidecars(Path(os.path.abspath(asset)), base, car_set)
             except (OSError, ValueError, struct.error) as e:
                 problems.append("%s: %s" % (asset, e))
             for car in car_set["cars"]:
@@ -409,7 +545,7 @@ def check(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--work", default=os.path.join(ROOT, "work"))
+    ap.add_argument("--work", default=os.path.join(ROOT, "work"), help="export or generated content directory")
     ap.add_argument("--out", default=None, help="default WORK/content_index.json")
     ap.add_argument("--s1-variants", action="append", default=None)
     ap.add_argument("--s2", action="append", default=None)
@@ -424,7 +560,11 @@ def main():
     out = os.path.abspath(a.out or os.path.join(work, "content_index.json"))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     ix = Index(os.path.dirname(out))
-    scan_s1(ix, work, a.s1_variants or [os.path.join(work, "agent_tracks"), work])
+    try:
+        frontend = scan_s1(ix, work, a.s1_variants or [os.path.join(work, "agent_tracks"), work])
+    except (OSError, ValueError) as e:
+        print("problem:", e, file=sys.stderr)
+        return 1
     scan_s2(ix, a.s2 or [os.path.join(work, "agent_s2", "tracks"), os.path.join(work, "agent_s2", "tracks_v2")])
     scan_rally(ix, a.rally or [os.path.join(work, "agent_rally", "scrm")])
     routes, world = scan_routes(ix, a.routes or os.path.join(work, "agent_routes", "routes.txt"),
@@ -449,6 +589,8 @@ def main():
         "world_map": world,
         "problems": ix.problems,
     }
+    if frontend:
+        data["s1_frontend"] = frontend
     with open(out + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(out + ".tmp", out)

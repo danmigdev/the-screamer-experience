@@ -320,11 +320,19 @@ tse.exe --s1-intro-preview DIR --height 1080           CPU previews of the S1 in
 tools\test_s1_intro.bat                                headless test of the S1 intro's timeline
 ```
 
-Screamer 1's screens (`src/S1*.*`) are built on the front-end pack of the local generation
-(`frontend/S1_frontend.json` in the content). The installer's index of a version names it
-(`s1_frontend`, with the driving data and the camera posts); an index written by
-`tools/content_index.py` does not, so a development run that should show the original flow passes
-an installed version's index with `--content-index`. Without the pack, SCREAMER opens the
+For development, point `--work` at the directory containing the generated `.scrm` files
+and write the index outside it. Players still use the installer.
+
+```
+python tools/content_index.py --work work/generated/content --out work/dev-index.json
+python tools/content_index.py --check work/dev-index.json
+build\release\bin\tse.exe --content-index work/dev-index.json
+```
+
+The tool lists the S1 front-end pack (`frontend/S1_frontend.json`) when present. It looks
+beside each track for matching `_drive.json` and `_cameras.json` files and the HUD table
+(`GAME_hud.bin` with its atlas). Standalone exports can omit these files. A track mismatch
+stops the write and leaves the previous index intact. Without the pack, SCREAMER opens the
 remaster's own page: QUICK RACE (track, car, laps, opponents, time of day, weather) and TIME TRIAL
 (laps, lap records and the ghost of the best lap). These races, unlike Screamer 1's, have a pause
 menu on Esc (pad Start: resume, restart, camera, settings, quit to menu, quit game) and a results
