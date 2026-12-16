@@ -224,6 +224,7 @@ expect s1-ghost 1 no
 s1-ghost-made 1 9 58.5
 s1-ghost-spoil 1 version
 expect s1-ghost 1 no
+s1-ghost-spoil 1 missing                        # remove the protected test file before the next fixture
 s1-ghost-made 1 9 58.5 other-track
 expect s1-ghost 1 no
 s1-ghost-made 1 9 58.5 other-car

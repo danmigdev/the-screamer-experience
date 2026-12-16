@@ -27,6 +27,17 @@ constexpr uint32_t kMaxFrames = 60u * 60u * 60u; // an hour at 60 per second
 constexpr uint32_t kMaxCars = 64;
 constexpr uint32_t kMaxEvents = 4000000;
 
+savefile::State ReplayState(const std::wstring& path)
+{
+    return savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1replay::kVersion,
+                                 [&] { return S1Replay{}.LoadChecked(path, nullptr); });
+}
+
+bool WriteReplay(const std::wstring& path, const std::vector<uint8_t>& bytes)
+{
+    return savefile::WriteBytes(path, bytes.data(), bytes.size(), [&] { return ReplayState(path); });
+}
+
 // The parts of a file: the header and the counts, and where the payload starts.
 struct Parsed
 {
@@ -332,19 +343,8 @@ bool S1Replay::Save(const std::wstring& path, std::string* error) const
     file.U32(crc);
     file.Raw(packed.data(), packed.size());
 
-    const std::wstring tmp = path + L".tmp";
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f)
+    if (!WriteReplay(path, file.b))
     {
-        Fail(error, "cannot write the replay file");
-        return false;
-    }
-    bool written = std::fwrite(file.b.data(), 1, file.b.size(), f) == file.b.size();
-    written = std::fclose(f) == 0 && written;
-    written = written && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!written)
-    {
-        DeleteFileW(tmp.c_str());
         Fail(error, "cannot write the replay file");
         return false;
     }
@@ -376,30 +376,27 @@ bool S1Replay::ReadHeader(const std::wstring& path, S1ReplayHeader& out, std::st
 
 bool S1Replay::Load(const std::wstring& path, std::string* error)
 {
+    return LoadChecked(path, error) == State::Valid;
+}
+
+savefile::State S1Replay::LoadChecked(const std::wstring& path, std::string* error, std::vector<uint8_t>* encoded) try
+{
     Clear();
     bool ok = false;
-    const std::vector<uint8_t> data = ReadAll(path, ok);
+    auto data = ReadAll(path, ok);
     if (!ok)
     {
         Fail(error, "no replay file");
-        return false;
+        return State::Unreadable;
     }
     Parsed p;
-    if (!ParseFile(data, p, error)) return false;
-    std::vector<uint8_t> raw(size_t(p.raw));
-    DECOMPRESSOR_HANDLE d = nullptr;
-    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &d))
+    if (!ParseFile(data, p, error)) return State::Damaged;
+    std::vector<uint8_t> raw;
+    const State result = Inflate(data.data() + p.payload, size_t(p.packed), size_t(p.raw), raw);
+    if (result != State::Valid)
     {
-        Fail(error, "no decompressor");
-        return false;
-    }
-    SIZE_T got = 0;
-    const BOOL unpacked = Decompress(d, data.data() + p.payload, size_t(p.packed), raw.data(), raw.size(), &got);
-    CloseDecompressor(d);
-    if (!unpacked || got != raw.size())
-    {
-        Fail(error, "damaged replay file (data)");
-        return false;
+        Fail(error, result == State::Damaged ? "damaged replay file (data)" : "cannot decompress replay file");
+        return result;
     }
     const size_t frameBytes = size_t(p.frames) * sizeof(S1ReplayFrame), carBytes = size_t(p.frames) * p.cars * sizeof(S1ReplayCar);
     Unpack(raw.data(), frameBytes, sizeof(S1ReplayFrame) / 4);
@@ -407,7 +404,7 @@ bool S1Replay::Load(const std::wstring& path, std::string* error)
     if (Crc32(raw.data(), raw.size()) != p.crc)
     {
         Fail(error, "damaged replay file (checksum)");
-        return false;
+        return State::Damaged;
     }
     frames_.resize(p.frames);
     cars_.resize(size_t(p.frames) * p.cars);
@@ -439,11 +436,18 @@ bool S1Replay::Load(const std::wstring& path, std::string* error)
     {
         Clear();
         Fail(error, "damaged replay file (frames)");
-        return false;
+        return State::Damaged;
     }
     header = p.header;
     savedBytes = data.size();
-    return true;
+    if (encoded) *encoded = std::move(data);
+    return State::Valid;
+}
+catch (const std::bad_alloc&)
+{
+    Clear();
+    Fail(error, "not enough memory to check the replay");
+    return State::Unreadable;
 }
 
 // ---- the timeline --------------------------------------------------------------------------------------------------
@@ -555,34 +559,40 @@ int s1kept::FreeNumber(const int (&used)[5])
 int s1kept::Keep(const std::wstring& folder, int track, S1TrackRecords& records, int totalRow, const int (&before)[5],
                  const std::wstring& last)
 {
-    int kept = 0;
-    if (totalRow >= 0 && totalRow < s1records::kRows && !last.empty() && GetFileAttributesW(last.c_str()) != INVALID_FILE_ATTRIBUTES)
+    if (totalRow < 0 || totalRow >= s1records::kRows) return 0;
+    records.totals[totalRow].replay = 0;
+    if (last.empty()) return 0;
+    std::vector<uint8_t> bytes;
+    if (S1Replay{}.LoadChecked(last, nullptr, &bytes) != State::Valid) return 0;
+
+    // A replay can outlive its row, for example after recovery of a damaged profile.
+    // Leave those recordings in place and bound the search in a crowded folder.
+    for (int n = 1; n <= 1000; ++n)
     {
-        // A number neither the rows before the entry nor the rows now use (the row that dropped out keeps its file until
-        // the end: a copy that fails leaves the table as it was before the replay's link).
-        int used[5] = {};
-        for (int i = 0; i < s1records::kRows; ++i) used[i] = records.totals[i].replay;
-        int n = 1;
-        while (std::find(std::begin(used), std::end(used), n) != std::end(used) ||
-               std::find(std::begin(before), std::end(before), n) != std::end(before))
-            ++n;
+        bool used = false;
+        for (int i = 0; i < s1records::kRows; ++i) used = used || before[i] == n || records.totals[i].replay == n;
+        if (used) continue;
         const std::wstring file = FileName(folder, track, n);
-        if (CopyFileW(last.c_str(), file.c_str(), FALSE))
-        {
-            records.totals[totalRow].replay = n;
-            kept = n;
-        }
-        else records.totals[totalRow].replay = 0;
+        const auto state = ReplayState(file);
+        if (state != savefile::State::Missing && state != savefile::State::Damaged) continue;
+        if (!WriteReplay(file, bytes)) return 0;
+        records.totals[totalRow].replay = n;
+        return n;
     }
-    else if (totalRow >= 0 && totalRow < s1records::kRows)
-        records.totals[totalRow].replay = 0;
-    // The rows that left the table take their replays with them.
+    return 0;
+}
+
+void s1kept::Prune(const std::wstring& folder, int track, const S1TrackRecords& records, const int (&before)[5])
+{
     for (int old : before)
     {
         if (old <= 0) continue;
         bool still = false;
         for (int i = 0; i < s1records::kRows; ++i) still = still || records.totals[i].replay == old;
-        if (!still) DeleteFileW(FileName(folder, track, old).c_str());
+        if (!still)
+        {
+            const std::wstring file = FileName(folder, track, old);
+            savefile::Remove(file, [&] { return ReplayState(file); });
+        }
     }
-    return kept;
 }

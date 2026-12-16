@@ -4,20 +4,22 @@
 // ghosts of increment 7a (src/S1Attack.*). A CRC-32 of the raw data, the packing that makes small frame-to-frame changes
 // compress well, little-endian header fields, and the whole file read at once. The formats themselves are the files'.
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "SaveFile.h"
+#include <compressapi.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace s1file
 {
+using savefile::State;
+
 inline uint32_t Crc32(const uint8_t* p, size_t n)
 {
     static uint32_t table[256];
@@ -126,28 +128,32 @@ inline std::vector<uint8_t> ReadAll(const std::wstring& path, bool& ok)
     ok = false;
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return data;
-    std::fseek(f, 0, SEEK_END);
-    const long size = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    if (size > 0 && size < (1L << 30))
+    const long size = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+    if (size > 0 && size < (1L << 30) && std::fseek(f, 0, SEEK_SET) == 0)
     {
-        data.resize(size_t(size));
+        try { data.resize(size_t(size)); }
+        catch (const std::bad_alloc&) { std::fclose(f); return {}; }
         ok = std::fread(data.data(), 1, data.size(), f) == data.size();
     }
-    std::fclose(f);
+    if (std::fclose(f) != 0) ok = false;
     return data;
 }
 
-// The whole file written to a temporary file next to it, then renamed over it (a reader never sees half a file).
-inline bool WriteAll(const std::wstring& path, const std::vector<uint8_t>& bytes)
+// Check the compressed block's own length against the bounded frame counts before allocating.
+// Resource failures must leave the player's file in place, even when checking it before a save.
+inline State Inflate(const uint8_t* block, size_t size, size_t expected, std::vector<uint8_t>& raw)
 {
-    const std::wstring tmp = path + L".tmp";
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) return false;
-    bool written = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    written = std::fclose(f) == 0 && written;
-    written = written && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!written) DeleteFileW(tmp.c_str());
-    return written;
+    DECOMPRESSOR_HANDLE d = nullptr;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &d)) return State::Unreadable;
+    std::unique_ptr<std::remove_pointer_t<DECOMPRESSOR_HANDLE>, decltype(&CloseDecompressor)> closer(d, CloseDecompressor);
+    SIZE_T got = 0;
+    if (Decompress(d, block, size, nullptr, 0, &got)) return State::Damaged;
+    const DWORD error = GetLastError();
+    if (error != ERROR_INSUFFICIENT_BUFFER) return error == ERROR_BAD_COMPRESSION_BUFFER ? State::Damaged : State::Unreadable;
+    if (got != expected) return State::Damaged;
+    raw.resize(expected);
+    if (!Decompress(d, block, size, raw.data(), raw.size(), &got))
+        return GetLastError() == ERROR_BAD_COMPRESSION_BUFFER ? State::Damaged : State::Unreadable;
+    return got == expected ? State::Valid : State::Damaged;
 }
 } // namespace s1file

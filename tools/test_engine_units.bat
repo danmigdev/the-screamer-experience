@@ -1,7 +1,6 @@
 @echo off
 rem Builds and runs the engine's small unit tests in tests\ (no game assets, no GPU): the animation
-rem tables, surface metadata, terrain blend descriptors and toolchain setup.
-rem Each test links only the module it checks.
+rem tables, surface metadata, terrain blend descriptors, toolchain setup and player saves.
 setlocal
 set "ROOT=%~dp0.."
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -24,4 +23,10 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\setup" ^
    /Fo"%OUT%\\" "%ROOT%\tests\generation_progress_test.cpp" "%ROOT%\setup\GenerationProgress.cpp" ^
    /Fe"%OUT%\generation_progress_test.exe" || exit /b 1
 "%OUT%\generation_progress_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\player_saves_test.cpp" "%ROOT%\src\Ghost.cpp" "%ROOT%\src\Settings.cpp" ^
+   "%ROOT%\src\Records.cpp" "%ROOT%\src\S1Profile.cpp" "%ROOT%\src\S1Records.cpp" ^
+   "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
+   /Fe"%OUT%\player_saves_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\player_saves_test.exe" || exit /b 1
 exit /b 0

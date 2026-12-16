@@ -2,7 +2,7 @@
 
 // Front-end settings, saved as JSON in %APPDATA%\OpenScreamerRTX\settings.json (next to the
 // executable when APPDATA is not set; --settings FILE for another file). Unknown or bad values
-// fall back to the defaults; the file is rewritten whole on every save (temporary file + rename).
+// fall back to the defaults. Saving preserves damaged files and refuses newer versions.
 // Lap records and ghost laps live in the same folder (records.json, ghosts\).
 
 #include <string>
@@ -58,6 +58,9 @@ struct FrontendSettings
     // %APPDATA%\OpenScreamerRTX\ (created), else the executable's folder; ends with '\'.
     static std::wstring Folder();
     static std::wstring DefaultFile() { return Folder() + L"settings.json"; }
+
+private:
+    void Apply(const class Json& j);
 };
 
 // Section index of the "last choices" arrays.

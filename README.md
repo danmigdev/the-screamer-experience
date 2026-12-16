@@ -173,6 +173,11 @@ installation uses `%APPDATA%\OpenScreamerRTX\` instead: an older name of the pro
 [issue #14](https://github.com/danmigdev/the-screamer-experience/issues/14) changes to the
 product's name.
 
+Missing saves start fresh. Before replacing a damaged or empty save, the game keeps
+the original beside it with a `.bak` suffix and logs the backup location. If that
+name is taken, it uses `.bak.1`, `.bak.2` and so on. The game leaves files from
+newer versions untouched. Use a compatible version to update those files.
+
 ### Optional DLSS on Windows
 
 The Windows ZIP runs at native resolution without NVIDIA runtime DLLs. On a compatible RTX card,

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <sstream>
 
 namespace
@@ -98,23 +99,17 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
     const std::wstring ip = indexPath.empty() ? ContentIndex::FindDefault() : indexPath;
     if (ip.empty() || !index.Load(ip, &err)) LogWarn("Menu test: no content index (%s)", err.c_str());
     else LogInfo("Menu test: content index %s: %s", WideToUtf8(ip).c_str(), index.Summary().c_str());
-    // The tests never touch the user's settings: a file of their own (or the one given).
-    wchar_t tmp[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmp);
-    const std::wstring file = settingsPath.empty() ? std::wstring(tmp) + L"openscreamer_menu_test_settings.json" : settingsPath;
-    DeleteFileW(file.c_str());
-    DeleteFileW(S1Profile::PathFor(file).c_str()); // a fresh Screamer 1 profile too (next to the settings)
-    {
-        // ... and none of its TIME ATTACK ghosts (increment 7a: they live in the profile's folder).
-        const std::wstring profile = S1Profile::PathFor(file);
-        const size_t slash = profile.find_last_of(L"/\\");
-        const std::wstring folder = slash == std::wstring::npos ? std::wstring(L".") : profile.substr(0, slash);
-        for (int t = 1; t <= S1Profile::kTracks; ++t) DeleteFileW(s1attack::GhostFile(folder, t).c_str());
-    }
+    // Scripts deliberately damage recordings. Never use the player's files next to --settings.
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / (L"tse-menu-" + std::to_wstring(GetCurrentProcessId()) +
+                                                   L"-" + std::to_wstring(GetTickCount64()));
+    if (!fs::create_directory(dir)) return 1;
+    const std::wstring file = settingsPath.empty() ? (dir / "settings.json").wstring() : settingsPath;
+    const std::wstring profile = (dir / "s1_profile.json").wstring();
     FrontendSettings settings;
     Frontend fe;
-    fe.recordsFile = std::wstring(tmp) + L"openscreamer_menu_test_records.json";
-    fe.Init(&index, &settings, file);
+    fe.recordsFile = (dir / "records.json").wstring();
+    fe.Init(&index, &settings, file, profile);
     fe.EnterMenu();
     int failures = 0, checks = 0;
     FrontendCommand last;
@@ -187,7 +182,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             const std::wstring records = fe.recordsFile;
             fe = Frontend();
             fe.recordsFile = records;
-            fe.Init(&index, &settings, file);
+            fe.Init(&index, &settings, file, profile);
             fe.EnterMenu();
         }
         else if (l.verb == "drain") // forget the commands and the S1 menu sounds not checked (e.g. settings changes)
@@ -721,6 +716,8 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             ++failures;
         }
     }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
     LogInfo("Menu test %s: %d checks, %d failed", WideToUtf8(scriptPath).c_str(), checks, failures);
     return failures ? 1 : 0;
 }

@@ -176,14 +176,15 @@ void Frontend::CommonArgs(std::vector<std::wstring>& a) const
 
 // ---- Setup ------------------------------------------------------------------------------------
 
-void Frontend::Init(const ContentIndex* index, FrontendSettings* settings, const std::wstring& settingsPath)
+void Frontend::Init(const ContentIndex* index, FrontendSettings* settings, const std::wstring& settingsPath,
+                    const std::wstring& profilePath)
 {
     index_ = index ? index : &empty_;
     settings_ = settings;
     settingsPath_ = settingsPath;
     if (recordsFile.empty()) recordsFile = RecordBook::DefaultFile();
     // Screamer 1's own profile: a fresh one when there is none yet (owner decision 5).
-    s1ProfilePath_ = S1Profile::PathFor(settingsPath);
+    s1ProfilePath_ = profilePath.empty() ? S1Profile::PathFor(settingsPath) : profilePath;
     s1Profile_ = S1Profile();
     if (!s1ProfilePath_.empty() && s1Profile_.Load(s1ProfilePath_))
         LogInfo("Front end: S1 profile %s (next attract on track %d)", WideToUtf8(s1ProfilePath_).c_str(), s1Profile_.attractTrack);
@@ -1511,7 +1512,8 @@ void Frontend::EnterS1Result()
     for (int i = 0; i < s1records::kRows; ++i) before[i] = records.totals[i].replay;
     S1EnterResult(records, s1Result_, s1Profile_.name, &lapRow, &totalRow);
     // Its replay (increment 6, measured: the total's row keeps it, the "R"), a row that left the table takes its file along.
-    const int kept = S1ReplayFolder().empty() ? 0 : s1kept::Keep(S1ReplayFolder(), launched_.s1Track, records, totalRow, before, s1RaceReplay_);
+    const std::wstring folder = S1ReplayFolder();
+    const int kept = folder.empty() ? 0 : s1kept::Keep(folder, launched_.s1Track, records, totalRow, before, s1RaceReplay_);
     if (totalRow >= 0)
         LogInfo("[s1] the total's replay %s", kept > 0 ? ("is kept as number " + std::to_string(kept)).c_str()
                                                         : s1RaceReplay_.empty() ? "was not recorded" : "could not be kept");
@@ -1520,7 +1522,8 @@ void Frontend::EnterS1Result()
             s1Result_.total,
             s1Result_.laps != s1records::kTotalLaps ? "(not a 3-lap race)"
             : totalRow >= 0 ? ("row " + std::to_string(totalRow + 1)).c_str() : "(not a record)");
-    if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+    // The old table still owns all its recordings until the new profile is on disk.
+    if (!folder.empty() && s1Profile_.Save(s1ProfilePath_)) s1kept::Prune(folder, launched_.s1Track, records, before);
 }
 
 std::wstring Frontend::S1ReplayFolder() const

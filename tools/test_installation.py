@@ -205,6 +205,20 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(digest(self.originals/'MAP1.DAT'), before)
         self.call('--install-check', exe=self.root/'tse.exe')
 
+    def test_installed_menu_tests_leave_the_player_profile_alone(self):
+        self.stage(); self.activate()
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True)
+        saves = {name: b'Player data for ' + name.encode('ascii') for name in
+                 ('settings.json', 'records.json', 's1_profile.json', 's1_ghost_t1.s1gh', 's1_replay_t1_1.s1rp')}
+        for name, data in saves.items():
+            (profile/name).write_bytes(data)
+        script = self.base/'menu.txt'
+        script.write_text('roundtrip\ns1-ghost-spoil 1 missing\ns1-replay-spoil 1 1 missing\n', encoding='utf-8')
+        for _ in range(2):
+            self.call('--menu-test', script, exe=self.root/'tse.exe')
+            self.assertEqual({p.name: p.read_bytes() for p in profile.iterdir() if p.is_file()}, saves)
+
     def test_native_root_dispatches_menu_with_generated_index(self):
         self.stage(); self.activate()
         script = self.base/'menu.txt'
