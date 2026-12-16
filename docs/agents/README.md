@@ -7,6 +7,7 @@ assistant (Claude Code, Cursor, Copilot and similar) or a human can follow them.
 
 | Procedure | Use it for |
 |---|---|
+| [Measure the original](../MEASURING_THE_ORIGINAL.md) | Observe pictures, sound and timing in DOSBox and report a repeatable result |
 | [car-rebuild.md](car-rebuild.md) | One car: its bodywork, glazing, wheels and contacts, then its 3D cockpit |
 | [car-mirrors.md](car-mirrors.md) | One car: both exterior mirrors and the interior rear-view mirror |
 

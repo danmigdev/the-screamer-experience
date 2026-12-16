@@ -42,11 +42,25 @@ first game is complete.
 - Visual Studio 2022 with "Desktop development with C++" and a current Windows SDK (it provides `dxc`).
 - **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of
   free disk space. **Recommended:** an NVIDIA RTX card: ray tracing and DLSS are used where the card supports them.
-- Python 3.12 for the tools and the tests (`numpy`, `pillow`, `scipy`; the exact versions are pinned
-  in `tools/recipes/`).
+- CPython 3.12.6 for Windows x64. Both generation recipes and CI use the packages in
+  [tools/requirements.txt](tools/requirements.txt).
 - For the full game: **your own copy of Screamer (1995)**. The goal is to accept any edition on a best-effort basis,
   with clear warnings when something does not match; today the generator recognises the GOG release, and support
   for the others is being added.
+
+### Python environment
+
+From the repository root in PowerShell, check that the launcher selects Python 3.12.6.
+Create a virtual environment under the ignored `work/` directory and keep it out of commits.
+
+```powershell
+py -3.12 --version
+py -3.12 -m venv work/venv
+work/venv/Scripts/python.exe -m pip install -r tools/requirements.txt
+```
+
+Use `work/venv/Scripts/python.exe` for the Python commands below. If you have several 3.12
+installs, invoke the 3.12.6 interpreter directly in place of `py -3.12`.
 
 ### Build
 
@@ -57,6 +71,11 @@ build.bat release
 The first build downloads the pinned NVIDIA Streamline SDK into `third_party/` by itself.
 
 ### Generate your content (needs your copy)
+
+- [Develop tracks and cars with your copy](docs/DEVELOPING_WITH_YOUR_COPY.md) covers extraction,
+  CPU generation, individual stages, menus and a race.
+- [Measure the original](docs/MEASURING_THE_ORIGINAL.md) explains how to capture picture and
+  sound in DOSBox and report a repeatable observation.
 
 The local generation reads your original archives and writes the HD content (Real-ESRGAN on the GPU
 by default; the CPU path must be chosen explicitly). The installer checks the result and `tse.exe`
