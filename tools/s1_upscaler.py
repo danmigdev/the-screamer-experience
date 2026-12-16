@@ -11,11 +11,12 @@ import subprocess
 import time
 
 import safe_scrdat
+import s1_gpu
 
 RESOURCE_FILES = {'bin/upscayl-bin.exe', 'bin/vcomp140.dll',
                   'models/upscayl-standard-4x.param', 'models/upscayl-standard-4x.bin'}
 SETTINGS = {'model_scale': 4, 'output_scale': 4, 'tile': 128, 'threads': '1:1:1',
-            'gpu': 0, 'format': 'png', 'compression': 0, 'tta': False}
+            'gpu': 'renderer', 'format': 'png', 'compression': 0, 'tta': False}
 DESKTOP_PROCESSES = {'windowsterminal.exe', 'searchhost.exe', 'textinputhost.exe', 'startmenuexperiencehost.exe',
                      'explorer.exe', 'firefox.exe', 'shellexperiencehost.exe', 'snippingtool.exe',
                      'applicationframehost.exe', 'systemsettings.exe', 'dwm.exe',
@@ -57,7 +58,7 @@ def validate_spec(spec):
         raise ValueError('Incomplete upscaler file inventory')
     if any(not isinstance(item, dict) or not isinstance(item.get('path'), str) for item in files):
         raise ValueError('Invalid upscaler resource record')
-    if any(type(spec['settings'][key]) is not int for key in ('model_scale','output_scale','tile','gpu','compression')) or type(spec['settings']['tta']) is not bool:
+    if any(type(spec['settings'][key]) is not int for key in ('model_scale','output_scale','tile','compression')) or type(spec['settings']['tta']) is not bool:
         raise ValueError('Invalid inference setting types')
     if {item.get('path') for item in files} != RESOURCE_FILES:
         raise ValueError('Unexpected or duplicated upscaler resource')
@@ -100,19 +101,23 @@ def stage_resources(source, target, spec):
 def identity(spec, device=None):
     result = {key: spec[key] for key in ('backend', 'distribution', 'model', 'files', 'settings')}
     if device is not None:
-        result['device'] = {key: device[key] for key in ('name', 'driver_version')}
+        result['device'] = {key: device[key] for key in ('name', 'driver_version', 'gpu_index')}
     return result
 
 
-def probe():
+def probe(uuid):
     if os.name != 'nt':
         raise RuntimeError('This pinned GPU profile currently supports monitored NVIDIA Windows hosts only')
-    text = subprocess.check_output(['nvidia-smi', '--id=0',
-        '--query-gpu=memory.used,temperature.gpu,power.draw,name,driver_version',
-        '--format=csv,noheader,nounits'], text=True, timeout=10)
+    try:
+        text = subprocess.check_output(['nvidia-smi', '--id='+uuid,
+            '--query-gpu=memory.used,temperature.gpu,power.draw,name,driver_version,uuid',
+            '--format=csv,noheader,nounits'], stderr=subprocess.DEVNULL, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        # A subprocess exception includes the command line and the hardware UUID.
+        raise RuntimeError('GPU selection failed: no measurements for the selected adapter') from None
     rows = list(csv.reader(io.StringIO(text)))
-    if len(rows) != 1 or len(rows[0]) != 5:
-        raise RuntimeError('GPU resource measurement is unavailable')
+    if len(rows) != 1 or len(rows[0]) != 6 or rows[0][5].strip().lower() != uuid.lower():
+        raise RuntimeError('GPU selection failed: the monitor returned a different adapter')
     values = [value.strip() for value in rows[0]]
     class Memory(ctypes.Structure):
         _fields_ = [('length',ctypes.c_ulong),('load',ctypes.c_ulong),('total',ctypes.c_ulonglong),
@@ -180,7 +185,9 @@ def check_exclusive():
 
 class GpuSession:
     """Cooperative GPU slot, plus real process/resource checks; no changes to other jobs."""
-    def __init__(self):
+    def __init__(self, resources, luid):
+        self.resources = resources
+        self.luid = luid
         self.kernel = None
         self.handle = None
         self.gate = ResourceGate()
@@ -201,9 +208,17 @@ class GpuSession:
             self.kernel.CloseHandle(self.handle); self.handle = None
             raise RuntimeError('Another TSE GPU operation owns the resource slot')
         try:
+            try:
+                self.adapter = s1_gpu.select(s1_gpu.vulkan_adapters(), self.luid)
+                self.device = probe(self.adapter.uuid)
+            except (OSError, AttributeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                raise RuntimeError('GPU selection failed: '+str(error)) from error
             check_exclusive()
-            self.device = probe()
             self.gate.check(self.device,time.monotonic(),starting=True)
+            try:
+                self.device['gpu_index'] = s1_gpu.inspect_backend(self.resources, self.adapter.name)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                raise RuntimeError('GPU selection failed: '+str(error)) from error
             return self
         except BaseException:
             self.__exit__(None,None,None)
@@ -254,12 +269,14 @@ class OwnedJob:
         return False
 
 
-def command(root, spec, source, destination):
+def command(root, spec, source, destination, gpu_index):
     validate_spec(spec)
+    if type(gpu_index) is not int or gpu_index < 0:
+        raise ValueError('Missing upscaler GPU index')
     s = spec['settings']
     return [str(root/'bin/upscayl-bin.exe'), '-i',str(source),'-o',str(destination),
             '-z',str(s['model_scale']),'-s',str(s['output_scale']),'-t',str(s['tile']),
-            '-j',s['threads'],'-g',str(s['gpu']),'-f',s['format'],'-c',str(s['compression']),
+            '-j',s['threads'],'-g',str(gpu_index),'-f',s['format'],'-c',str(s['compression']),
             '-m',str(root/'models'),'-n',spec['model']]
 
 
@@ -273,19 +290,33 @@ def run(root, spec, source, destination, session, report_path):
     if not inputs or any(p.suffix != '.png' or not p.is_file() for p in inputs):
         raise ValueError('Inference expects only prepared PNG inputs')
     for path in inputs: safe_scrdat.checked_path(path)
-    args = command(root,spec,source,destination)
+    index = session.device['gpu_index']
+    args = command(root,spec,source,destination,index)
     report = {'command':args,'status':'running','resource_samples':[]}
     process = None
     try:
-        session.gate.check(probe(),time.monotonic(),starting=True)
+        session.gate.check(probe(session.adapter.uuid),time.monotonic(),starting=True)
         with OwnedJob() as job, report_path.with_suffix('.log').open('x',encoding='utf-8') as log:
             log.write('Pinned Real-ESRGAN inference; backend output follows.\n'); log.flush()
             process = subprocess.Popen(args,cwd=report_path.parent,stdout=log,stderr=subprocess.STDOUT,
                                        creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
             job.assign(process)
             start = time.monotonic()
+            checked = False
             while process.poll() is None:
-                sample = probe(); report['resource_samples'].append(sample)
+                # The driver may have reordered adapters since preflight. Check the first
+                # complete device line for this index while the job is still cancellable.
+                if not checked:
+                    with report_path.with_suffix('.log').open(encoding='utf-8', errors='replace') as output:
+                        for line in output.read(65536).splitlines(keepends=True):
+                            if line.startswith(f'[{index} ') and 'queueC=' in line and line.endswith('\n'):
+                                if not line.startswith(f'[{index} {session.adapter.name}]'):
+                                    raise ValueError('GPU selection failed: the upscaler device order changed during inference')
+                                checked = True
+                                break
+                    if not checked and time.monotonic()-start > 20:
+                        raise RuntimeError('GPU selection failed: missing device list during inference')
+                sample = probe(session.adapter.uuid); report['resource_samples'].append(sample)
                 session.gate.check(sample,time.monotonic())
                 if time.monotonic()-start > 600:
                     raise RuntimeError('Upscaler exceeded the bounded inference timeout')
@@ -303,6 +334,9 @@ def run(root, spec, source, destination, session, report_path):
                 if upscaled.size != (original.width*4,original.height*4):
                     raise ValueError('Upscaler output dimensions do not match the pinned scale')
                 upscaled.verify()
+        with report_path.with_suffix('.log').open(encoding='utf-8', errors='replace') as log:
+            if s1_gpu.backend_index(log.read(65536), session.adapter.name) != index:
+                raise ValueError('GPU selection failed: the upscaler device order changed during inference')
         verify_resources(root,spec)
         report['status'] = 'PASS'
     except BaseException as error:

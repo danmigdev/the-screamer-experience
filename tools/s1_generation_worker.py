@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--report', required=True, type=Path)
     parser.add_argument('--recipe', type=Path, default=generation.RECIPE_PATH)
     parser.add_argument('--upscaler-dir', type=Path)
+    parser.add_argument('--gpu-luid')
     parser.add_argument('stage', choices=STAGES)
     parser.add_argument('arguments', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -31,7 +32,7 @@ def main():
     real = recipe['hd_mode'] == 'realesrgan-x4'
     resources = generation.s1_upscaler.verify_resources(args.upscaler_dir or generation.DEFAULT_UPSCALER_ROOT,
                                                        recipe['upscaler']) if real else None
-    if not real and args.upscaler_dir is not None:
+    if not real and (args.upscaler_dir is not None or args.gpu_luid is not None):
         raise ValueError('CPU recipe cannot ignore an upscaler resource selection')
     upscaler_identity = None
     inference_calls = 0
@@ -45,7 +46,9 @@ def main():
     try:
         if args.stage in INFERENCE_STAGES and real:
             hd = importlib.import_module(INFERENCE_STAGES[args.stage])
-            with generation.s1_upscaler.GpuSession() as session:
+            if not args.gpu_luid:
+                raise ValueError('GPU selection failed: missing preflight adapter')
+            with generation.s1_upscaler.GpuSession(resources, args.gpu_luid) as session:
                 upscaler_identity = generation.s1_upscaler.identity(recipe['upscaler'], session.device)
                 def infer(root, model, source, destination):
                     nonlocal inference_calls

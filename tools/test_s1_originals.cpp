@@ -67,6 +67,9 @@ int main()
         if (total == inputs.size()) progress.push_back(n);
     }, inputs);
     Check(complete.status == OriginalStatus::Verified && complete.file.empty(), "exact identities verified");
+    Check(complete.hashes == std::string(hash) + hash && complete.differences == 0 &&
+          complete.MatchesSelection({}) && complete.MatchesSelection(complete.hashes),
+          "verified copies can be rechecked with or without a prior selection");
     Check(complete.checked == 2 && complete.total == 2 && progress == std::vector<size_t>{0, 1, 2}, "check progress");
 
     auto changed = valid;
@@ -74,10 +77,22 @@ int main()
     Write(first, changed);
     const auto other = inspect();
     Check(other.status == OriginalStatus::UnknownEdition && other.file == inputs[0].path, "same size, different contents");
+    Check(other.differences == 1 && other.hashes.size() == 128 && other.hashes.substr(64) == hash &&
+          !other.MatchesSelection({}) && !other.MatchesSelection(complete.hashes) && other.MatchesSelection(other.hashes),
+          "unknown edition requires the selected hashes in recipe order");
     Write(first, Archive(Entry("ITEM.TXT") + Entry("")));
-    Check(inspect().status == OriginalStatus::UnknownEdition, "different size, valid structure");
+    const auto resized = inspect();
+    Check(resized.status == OriginalStatus::UnknownEdition && resized.hashes.size() == 128 &&
+          !resized.MatchesSelection(other.hashes), "valid replacement of a different size requires a fresh selection");
+    Write(second, changed);
+    const auto both = inspect();
+    Check(both.differences == 2 && both.hashes == resized.hashes.substr(0, 64) + other.hashes.substr(0, 64) &&
+          !both.MatchesSelection(resized.hashes), "a change after the first difference also invalidates the selection");
     fs::remove(second);
-    Check(inspect().status == OriginalStatus::Missing, "a missing file takes priority over an edition warning");
+    const auto incomplete = inspect();
+    Check(incomplete.status == OriginalStatus::Missing && incomplete.hashes.empty() &&
+          !incomplete.MatchesSelection({}) && !incomplete.MatchesSelection(both.hashes),
+          "a missing file takes priority over an edition warning");
     Write(second, "abc");
     Check(inspect().status == OriginalStatus::Damaged, "a truncated file takes priority over an edition warning");
     Write(first, valid);

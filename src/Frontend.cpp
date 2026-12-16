@@ -1338,6 +1338,8 @@ std::vector<MenuRow> Frontend::Rows() const
     {
         using Phase = SetupReport::Phase;
         if (setup_.Busy()) return {};
+        if (setup_.phase == Phase::Confirm && setup_.check.status == OriginalStatus::UnknownEdition)
+            return {Button("keep", "CANCEL", ""), Button("replace", "TRY THIS COPY ANYWAY", "")};
         if (setup_.phase == Phase::Confirm)
             return {Button("keep", "KEEP EXISTING CONTENT", ""), Button("replace", "USE NEW COPY", "")};
         std::vector<MenuRow> rows;
@@ -1359,7 +1361,9 @@ std::vector<MenuRow> Frontend::Rows() const
         }
         else if (setup_.check.status == OriginalStatus::Verified)
             rows.push_back(Button("save", "USE THIS FOLDER", ""));
-        if (setup_.cd.installed || setup_.check.status == OriginalStatus::Verified)
+        else if (setup_.check.status == OriginalStatus::UnknownEdition)
+            rows.push_back(Button("try", "TRY UNVERIFIED COPY", ""));
+        if (setup_.cd.installed || setup_.check.CanTry())
         {
             const auto& cd = setup_.cd;
             rows.push_back(Button("cd", cd.installed ? "SET INSTALLED MUSIC CD" : "CHOOSE MUSIC CD",
@@ -2047,9 +2051,10 @@ void Frontend::Activate(const MenuRow& row)
         else if (key == "search") setup_.phase = Phase::Search;
         else if (key == "retry") setup_.phase = Phase::Retry;
         else if (key == "keep") setup_.phase = Phase::Result;
+        else if (key == "try") setup_.phase = Phase::Confirm;
         else if (key == "save" && (setup_.existing || (!settings_->originals.empty() &&
                  settings_->originals != setup_.source.u8string()))) setup_.phase = Phase::Confirm;
-        else if ((key == "save" || key == "replace") && setup_.check.status == OriginalStatus::Verified)
+        else if ((key == "save" || key == "replace") && setup_.check.CanTry())
         {
             // Save a search preference only. Never persist consent for a later installation.
             FrontendSettings next = *settings_;

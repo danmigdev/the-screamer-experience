@@ -14,6 +14,15 @@ struct OriginalCheck
     OriginalStatus status = OriginalStatus::NotFound;
     std::string file; // Relative path of the problem archive, empty for NotFound and Verified.
     size_t checked = 0, total = 0;
+    std::string hashes; // SHA-256 digests in recipe order, only for a complete readable set.
+    size_t differences = 0;
+
+    bool CanTry() const { return status == OriginalStatus::Verified || status == OriginalStatus::UnknownEdition; }
+    // Older direct setup calls have no selection to compare. Only the reference copy is safe then.
+    bool MatchesSelection(const std::string& selected) const
+    {
+        return selected.empty() ? status == OriginalStatus::Verified : CanTry() && hashes == selected;
+    }
 };
 
 struct OriginalArchive

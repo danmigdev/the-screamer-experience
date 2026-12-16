@@ -1,4 +1,5 @@
 """Synthetic tests for the pinned local recipe and explicit CPU HD mode."""
+import io
 import json
 import os
 from pathlib import Path
@@ -31,17 +32,17 @@ class GenerationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.originals = self.root/'originals'
         self.originals.mkdir()
-        groups = {name: [] for name in generation.INPUT_LAYOUT.values()}
+        self.groups = {name: [] for name in generation.INPUT_LAYOUT.values()}
         for required in generation.REQUIRED_MEMBERS:
             folder, name = required.split('/')
             value = ('Synthetic '+name+' fixture.\n').encode()
-            groups[folder].append((name, value, len(value), 0))
+            self.groups[folder].append((name, value, len(value), 0))
         self.recipe = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.recipe['inputs'] = []
         for relative, group in generation.INPUT_LAYOUT.items():
             path = self.originals/relative
             path.parent.mkdir(exist_ok=True)
-            path.write_bytes(archive(groups[group]))
+            path.write_bytes(archive(self.groups[group]))
             self.recipe['inputs'].append(dict(path=relative, sha256=generation.digest(path), size=path.stat().st_size))
         self.recipe_file = self.root/'recipe.json'
         self.write_recipe()
@@ -101,8 +102,9 @@ class GenerationTests(unittest.TestCase):
         data.update(changes)
         return data
 
-    def generate(self, output=None):
-        return generation.generate(self.originals, output or self.output, recipe_path=self.recipe_file)
+    def generate(self, output=None, source_hashes=None):
+        return generation.generate(self.originals, output or self.output, recipe_path=self.recipe_file,
+                                   source_hashes=source_hashes)
 
     def test_publishes_native_receipt_and_complete_sidecar_inventory(self):
         before = {item['path']: generation.digest(self.originals/item['path']) for item in self.recipe['inputs']}
@@ -115,6 +117,8 @@ class GenerationTests(unittest.TestCase):
         receipt = json.loads((self.output/'content.json').read_text())
         self.assertEqual(receipt['format'], 'tse-local-content')
         self.assertTrue(receipt['recipe']['generation_executed'])
+        self.assertEqual(receipt['originals'], self.recipe['inputs'])
+        self.assertNotIn('edition', receipt['recipe'])
         names = {row['path'] for row in receipt['files']}
         self.assertIn('MAP1_lights.bin', names)
         self.assertIn('generation.json', names)
@@ -125,6 +129,8 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(receipt['driving_data'], 'MAP1_drive.json')
         self.assertIn('MAP1_drive.json', names)
         evidence = json.loads((self.output/'generation.json').read_text())
+        self.assertEqual(evidence['inputs'], self.recipe['inputs'])
+        self.assertNotIn('edition', evidence)
         record = evidence['driving_data']
         self.assertEqual(record['sha256'], generation.digest(self.output/'MAP1_drive.json'))
         self.assertEqual((record['format'], record['version'], record['track']), ('tse-s1-drive-data', 4, 'MAP1'))
@@ -336,12 +342,12 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(worker.STAGES['drive'], 's1_drive_data.py')
 
     def test_setup_recipes_only_drop_unused_sources_and_update_the_generator(self):
-        for path, historical in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v24.json'),
-                                 (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v25.json')):
+        for path, historical in ((generation.TOOLS/'recipes/s1_map1_realesrgan_v25.json', 's1_map1_realesrgan_v24.json'),
+                                 (generation.TOOLS/'recipes/s1_map1_cpu_v26.json', 's1_map1_cpu_v25.json')):
             with self.subTest(recipe=path.name):
                 old_path = path.with_name(historical)
                 previous = json.loads(old_path.read_bytes())
-                current = generation.load_recipe(path)
+                current = json.loads(path.read_bytes())
                 self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
                 self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
                 for name in ('veg_preview.py', 'scrdat.py', 'physics_data.py', 'physics_decode.py'):
@@ -351,8 +357,26 @@ class GenerationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     generation.load_recipe(old_path)
 
+    def test_edition_and_gpu_rollover_preserves_conversion_and_reference_inputs(self):
+        for path, old in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v25.json'),
+                          (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v26.json')):
+            previous = json.loads(path.with_name(old).read_bytes())
+            current = generation.load_recipe(path)
+            self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
+            self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
+            if 'upscaler' in previous:
+                self.assertEqual(previous['upscaler']['settings'].pop('gpu'), 0)
+                self.assertEqual(current['upscaler']['settings'].pop('gpu'), 'renderer')
+            self.assertIn('s1_gpu.py', current['tools'])
+            del current['tools']['s1_gpu.py']
+            for name in ('s1_generate.py', 's1_generation_worker.py', 's1_upscaler.py'):
+                self.assertNotEqual(previous['tools'].pop(name), current['tools'].pop(name))
+            self.assertEqual(previous, current)
+            with self.assertRaises(ValueError):
+                generation.load_recipe(path.with_name(old))
+
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '25'), (generation.CPU_RECIPE_PATH, '26')):
+        for path, version in ((generation.RECIPE_PATH, '26'), (generation.CPU_RECIPE_PATH, '27')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -713,11 +737,78 @@ class GenerationTests(unittest.TestCase):
             stage.assert_not_called()
         self.assertEqual(list(self.output.iterdir()), [])
 
-    def test_unsupported_original_fails_before_output_creation(self):
-        (self.originals/self.recipe['inputs'][0]['path']).write_bytes(b'Wrong edition or altered input.\n')
-        with mock.patch.object(generation, 'run_stage') as stage, self.assertRaises(ValueError):
+    def test_readable_edition_uses_measured_sources_in_recipe_order(self):
+        first = self.originals/'DATA/MAP1.DAT'
+        first.write_bytes(first.read_bytes().replace(b'Synthetic', b'Different', 1))
+        (self.originals/'DATA/MUSIC.DAT').write_bytes(archive(self.groups['MUSIC'] + [('BONUS.BIN', b'extra', 5, 0)]))
+        measured = [dict(path=p, size=(self.originals/p).stat().st_size, sha256=generation.digest(self.originals/p))
+                    for p in generation.INPUT_LAYOUT]
+        hashes = ''.join(row['sha256'] for row in measured)
+        with mock.patch.object(generation, 'run_stage', side_effect=self.stage), \
+             mock.patch.object(sys, 'stderr', new_callable=io.StringIO) as errors:
+            self.generate(source_hashes=hashes)
+        warnings = [line for line in errors.getvalue().splitlines() if line.startswith('Edition warning:')]
+        self.assertEqual(len(warnings), 2)
+        self.assertIn('Edition warning: DATA/MAP1.DAT: SHA256 '+measured[0]['sha256'], warnings[0])
+        self.assertIn('Edition warning: DATA/MUSIC.DAT: size ', warnings[1])
+        self.assertIn(measured[-1]['sha256'], warnings[1])
+        self.assertNotIn(str(self.originals), '\n'.join(warnings))
+        receipt = json.loads((self.output/'content.json').read_text())
+        evidence = json.loads((self.output/'generation.json').read_text())
+        edition = {'status': 'unverified', 'differing_archives': ['DATA/MAP1.DAT', 'DATA/MUSIC.DAT']}
+        self.assertEqual(receipt['recipe']['edition'], edition)
+        self.assertEqual(evidence['edition'], edition)
+        self.assertEqual(receipt['originals'], measured)
+        self.assertEqual(evidence['inputs'], measured)
+        for row in measured:
+            self.assertEqual(evidence['extraction'][row['path']]['archive_sha256'], row['sha256'])
+
+    def test_source_hashes_reject_malformed_or_changed_selections_before_extraction(self):
+        selected = ''.join(row['sha256'] for row in self.recipe['inputs'])
+        with mock.patch.object(generation.archives, 'extract') as extract:
+            for hashes in ('', selected.upper(), selected+'0', selected[64:]+selected[:64]):
+                with self.subTest(length=len(hashes)), self.assertRaisesRegex(ValueError, 'Edition check failed'):
+                    self.generate(source_hashes=hashes)
+            source = self.originals/'DATA/MAP1.DAT'
+            source.write_bytes(source.read_bytes().replace(b'Synthetic', b'Different', 1))
+            with self.assertRaisesRegex(ValueError, 'DATA/MAP1.DAT changed since selection'):
+                self.generate(source_hashes=selected)
+            extract.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_unreadable_or_incomplete_edition_fails_before_extraction(self):
+        path = self.originals/'DATA/MAP1.DAT'
+        entries = self.groups['MAP1']
+        with mock.patch.object(generation.archives, 'extract') as extract:
+            for data, reason in ((b'Broken archive.', 'directory'),
+                                 (archive(entries[1:]), entries[0][0]),
+                                 (archive(entries + [('BAD.BIN', b'x', 1 << 27, 2)]), 'oversized member')):
+                path.write_bytes(data)
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, 'Edition check failed: DATA/MAP1.DAT.*'+reason):
+                    self.generate()
+            extract.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_unreadable_compressed_member_names_its_archive_and_stops_before_conversion(self):
+        data = archive(self.groups['MAP1'] + [('BAD.BIN', b'x', 5, 2)])
+        (self.originals/'DATA/MAP1.DAT').write_bytes(data)
+        with mock.patch.object(generation, 'run_stage') as stage, mock.patch.object(sys, 'stderr', io.StringIO()), \
+             self.assertRaisesRegex(ValueError, 'Edition check failed: DATA/MAP1.DAT.*BAD.BIN'):
             self.generate()
         stage.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_unverified_source_cannot_change_between_preflight_and_extraction(self):
+        source = self.originals/'DATA/MAP1.DAT'
+        previous = source.read_bytes()
+        source.write_bytes(previous.replace(b'Synthetic', b'Different', 1))
+        extract = generation.archives.extract
+        def replace(path, *args, **kwargs):
+            source.write_bytes(previous)
+            return extract(path, *args, **kwargs)
+        with mock.patch.object(generation.archives, 'extract', side_effect=replace), \
+             mock.patch.object(sys, 'stderr', io.StringIO()), self.assertRaisesRegex(ValueError, 'DATA/MAP1.DAT.*identity'):
+            self.generate()
         self.assertFalse(self.output.exists())
 
     def test_pinned_dependency_mismatch_fails_before_extraction(self):
@@ -775,6 +866,20 @@ class GenerationTests(unittest.TestCase):
         with mock.patch.object(generation, 'run_stage', side_effect=unexpected), self.assertRaises(ValueError):
             self.generate()
         self.assertFalse(self.output.exists())
+
+    def test_gpu_workers_receive_adapter_and_preserve_safe_setup_diagnostics(self):
+        work = self.root/'work'
+        (work/'logs').mkdir(parents=True)
+        luid = '0102030405060708'
+        def changed(command, **kwargs):
+            self.assertEqual(command[command.index('--gpu-luid')+1], luid)
+            kwargs['stdout'].write('GPU selection failed: private driver details\n')
+            return mock.Mock(returncode=1)
+        with mock.patch.object(generation.subprocess, 'run', side_effect=changed):
+            for stage in ('hd','frontend','hud'):
+                with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, '^GPU selection failed during '+stage+'$'):
+                    generation.run_stage(stage, self.originals, work/'content', work,
+                                         upscaler_root=work/'upscaler', gpu_luid=luid)
 
     def test_worker_command_is_isolated_and_ambient_overrides_removed(self):
         work = self.root/'work'; work.mkdir(); (work/'logs').mkdir(); (work/'empty-fullres').mkdir()

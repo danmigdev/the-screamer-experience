@@ -14,7 +14,7 @@ TOOLS = Path(__file__).resolve().parent
 SETUP_SOURCES = frozenset(name + '.py' for name in (
     'cockpit3d crowd3d dash3d export_track flipbook ground_fill hd_materials hd_textures '
     'hud_assets lzw mirror_optics props3d repair_shadow '
-    's1_cameras s1_drive_data s1_frontend s1_generate s1_generation_worker s1_upscaler '
+    's1_cameras s1_drive_data s1_frontend s1_generate s1_generation_worker s1_gpu s1_upscaler '
     'safe_scrdat scr3d scrm_io scrmap scrspl scrspr scrtrack shadow_bonnet '
     'shadow_glazing shadow_interior shadow_mesh shadow_mirrors street_lamps surfaces '
     'terrain_blend trees veg_export veg_textures vegetation3d waterfalls'
@@ -26,6 +26,7 @@ def generation_files(tools=TOOLS):
     generator = (tools / 's1_generate.py').read_bytes()
     files = {}
     lock = None
+    inputs = None
     for key, mode in (('RECIPE_PATH', 'realesrgan-x4'), ('CPU_RECIPE_PATH', 'cpu-bicubic-x4')):
         paths = re.findall(rf"^{key}\s*=\s*TOOLS/'(recipes/[a-zA-Z0-9_]+\.json)'\s*$",
                            generator.decode('utf-8'), re.MULTILINE)
@@ -39,7 +40,10 @@ def generation_files(tools=TOOLS):
             raise ValueError(f'Invalid generation recipe: {paths[0]}')
         if lock is not None and lock != recipe['tools']:
             raise ValueError('The active generation recipes disagree on their source lock')
+        if inputs is not None and inputs != recipe['inputs']:
+            raise ValueError('The active generation recipes disagree on their input identities or order')
         lock = recipe['tools']
+        inputs = recipe['inputs']
         files['tools/' + paths[0]] = data
 
     if lock.keys() != SETUP_SOURCES:

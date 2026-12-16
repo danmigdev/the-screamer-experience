@@ -12,12 +12,32 @@ namespace fs = std::filesystem;
 constexpr UINT kUpdate = WM_APP + 1;
 enum class Status { Running, Activating, Cancelled, Failed, Complete };
 
+bool ReadRequest(int argc, wchar_t** argv, Generation::Request& request)
+{
+    if (!argv || argc < 7 || argc % 2 == 0 || wcscmp(argv[1], L"--parent") || wcscmp(argv[3], L"--quality") ||
+        (wcscmp(argv[4], L"cpu") && wcscmp(argv[4], L"realesrgan")) || wcscmp(argv[5], L"--originals")) return false;
+    request.parent = wcstoul(argv[2], nullptr, 10);
+    request.cpu = !wcscmp(argv[4], L"cpu");
+    request.originals = fs::path(argv[6]).lexically_normal();
+    for (int i = 7; i < argc; i += 2)
+    {
+        const auto value = argv[i + 1];
+        if (!*value) return false;
+        if (!wcscmp(argv[i], L"--music-cue") && request.cue.empty()) request.cue = value;
+        else if (!wcscmp(argv[i], L"--source-hashes") && request.sourceHashes.empty()) request.sourceHashes = WideToUtf8(value);
+        else if (!wcscmp(argv[i], L"--gpu-luid") && request.gpuLuid.empty() &&
+                 wcslen(value) == 16 && wcsspn(value, L"0123456789abcdef") == 16) request.gpuLuid = WideToUtf8(value);
+        else return false;
+    }
+    return request.parent && request.originals.is_absolute() && request.originals.root_name().native().size() == 2 &&
+           (request.cpu == request.gpuLuid.empty());
+}
+
 struct Setup
 {
     HWND window = nullptr;
-    DWORD parent = 0;
-    bool cpu = false;
-    fs::path originals, cue, launcher;
+    Generation::Request request;
+    fs::path launcher;
     std::thread worker;
     std::mutex mutex;
     Generation::Progress progress;
@@ -35,11 +55,12 @@ struct Setup
         worker = std::thread([this] {
             try
             {
-                auto installed = Generation::Run(parent, originals, cpu, cue, [this](const Generation::Progress& step, bool finalizing) {
+                auto installed = Generation::Run(request, [this](const Generation::Progress& step, bool finalizing) {
                     std::lock_guard<std::mutex> guard(mutex);
                     if (cancel) throw std::runtime_error("Cancelled");
                     if (finalizing) status = Status::Activating;
-                    if (progress.stage == step.stage && progress.detail == step.detail && progress.percent == step.percent) return;
+                    if (progress.stage == step.stage && progress.detail == step.detail &&
+                        progress.percent == step.percent && progress.gpu == step.gpu) return;
                     progress = step;
                     PostMessageW(window, kUpdate, 0, 0);
                 });
@@ -94,7 +115,8 @@ void Paint(HDC dc, const Setup& setup)
     fill({50, 162, 50 + 7 * p.percent, 170}, accent);
     text({50, 193, 750, 265}, Utf8ToWide(p.detail), 20, kPaper, false, DT_WORDBREAK);
     text({50, 273, 750, 321}, success ? L"%LOCALAPPDATA%\\The Screamer Experience\\installation\\tse.exe" :
-        setup.cpu ? L"CPU BICUBIC    /    LOCAL GENERATION" : L"REAL-ESRGAN    /    LOCAL GENERATION", 16, kMuted);
+        setup.request.cpu ? L"CPU BICUBIC    /    LOCAL GENERATION" :
+        p.gpu.empty() ? L"REAL-ESRGAN    /    LOCAL GENERATION" : Utf8ToWide(p.gpu), 16, kMuted);
     fill({50, 322, 750, 323}, RGB(50, 59, 74));
     if (setup.status == Status::Activating || (setup.cancel && setup.Busy()))
     {
@@ -208,17 +230,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     Setup setup;
-    if (argv && (argc == 7 || (argc == 9 && !wcscmp(argv[7], L"--music-cue"))) &&
-        !wcscmp(argv[1], L"--parent") && !wcscmp(argv[3], L"--quality") &&
-        (!wcscmp(argv[4], L"cpu") || !wcscmp(argv[4], L"realesrgan")) && !wcscmp(argv[5], L"--originals"))
-    {
-        setup.parent = wcstoul(argv[2], nullptr, 10);
-        setup.cpu = !wcscmp(argv[4], L"cpu");
-        setup.originals = fs::path(argv[6]).lexically_normal();
-        if (argc == 9) setup.cue = argv[8];
-    }
+    const bool valid = ReadRequest(argc, argv, setup.request);
     LocalFree(argv);
-    if (!setup.parent || !setup.originals.is_absolute() || setup.originals.root_name().native().size() != 2)
+    if (!valid)
     {
         MessageBoxW(nullptr, L"Open bin\\tse.exe and choose Generate and install in first-run setup.", L"Setup", MB_OK);
         return 1;
