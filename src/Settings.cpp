@@ -3,6 +3,8 @@
 #include "Common.h"
 #include "SaveJson.h"
 
+#include <filesystem>
+
 namespace
 {
 constexpr const char* kFormat = "openscreamer-settings";
@@ -51,6 +53,23 @@ void PickText(std::string& field, const Json& v, size_t maxLength = 256)
 }
 
 const char* const kSections[4] = {"s1", "s2", "rally", "world"};
+
+bool MoveLegacyProfile(const std::filesystem::path& legacy, const std::filesystem::path& dir)
+{
+    // Concurrent launches can both open the same directory for rename. Check again under the lock.
+    HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\TheScreamerExperience.ProfileMigration");
+    if (!lock) return false;
+    const DWORD wait = WaitForSingleObject(lock, 3000);
+    bool moved = false;
+    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED)
+    {
+        moved = GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+                MoveFileExW(legacy.c_str(), dir.c_str(), MOVEFILE_WRITE_THROUGH);
+        ReleaseMutex(lock);
+    }
+    CloseHandle(lock);
+    return moved;
+}
 } // namespace
 
 int SettingsSection(const std::string& game)
@@ -64,12 +83,31 @@ std::wstring FrontendSettings::Folder()
 {
     wchar_t buf[MAX_PATH];
     const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH)
+    if (n > 0 && n < MAX_PATH && std::filesystem::path(buf).is_absolute())
     {
-        std::wstring dir = std::wstring(buf, n) + L"\\OpenScreamerRTX\\";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        const DWORD a = GetFileAttributesW(dir.c_str());
-        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return dir;
+        const auto root = std::filesystem::path(buf);
+        const auto dir = root / L"TheScreamerExperience";
+        const auto legacy = root / L"OpenScreamerRTX";
+        const auto ready = [&] {
+            const DWORD a = GetFileAttributesW(dir.c_str());
+            return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+        };
+        if (ready()) return dir.wstring() + L"\\";
+
+        // Rename the whole directory on the same volume. Never replace or merge a second profile.
+        const DWORD old = GetFileAttributesW(legacy.c_str());
+        if (old != INVALID_FILE_ATTRIBUTES && (old & FILE_ATTRIBUTE_DIRECTORY))
+        {
+            if (!(old & FILE_ATTRIBUTE_REPARSE_POINT) && MoveLegacyProfile(legacy, dir))
+                LogInfo("Moved the development profile to %s", WideToUtf8(dir.wstring()).c_str());
+            if (ready()) return dir.wstring() + L"\\"; // another process can win the rename
+            // A locked profile must not be hidden by creating an empty replacement.
+            LogWarn("Cannot move the development profile. Continuing with %s", WideToUtf8(legacy.wstring()).c_str());
+            return legacy.wstring() + L"\\";
+        }
+        if (old != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_FILE_NOT_FOUND)
+            CreateDirectoryW(dir.c_str(), nullptr);
+        if (ready()) return dir.wstring() + L"\\";
     }
     return GetExecutableDir() + L"\\";
 }

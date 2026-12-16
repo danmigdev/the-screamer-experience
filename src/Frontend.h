@@ -524,4 +524,4 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l);
 int RunMenuTest(const std::wstring& script, const std::wstring& indexPath, const std::wstring& settingsPath);
 // --menu-preview DIR: CPU previews of every screen at width x height (src/FrontendTest.cpp).
 int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, unsigned width, unsigned height,
-                   const std::wstring& backdrop);
+                   const std::wstring& backdrop, const std::wstring& records);

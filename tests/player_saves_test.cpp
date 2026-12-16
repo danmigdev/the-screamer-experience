@@ -67,6 +67,40 @@ bool Exercise(const std::wstring& file, Save save, Load load, bool emptyBook = f
     return true;
 }
 
+static bool ProfileFolders(const fs::path& dir)
+{
+    const auto roaming = dir / "roaming";
+    CHECK(fs::create_directory(roaming) && SetEnvironmentVariableW(L"APPDATA", roaming.c_str()));
+    const auto old = roaming / "OpenScreamerRTX", current = roaming / "TheScreamerExperience";
+    const auto folder = current.wstring() + L"\\";
+
+    // A new profile is created only once. An old profile arriving later stays separate.
+    CHECK(FrontendSettings::Folder() == folder && fs::is_directory(current) && !fs::exists(old));
+    std::ofstream(current / "settings.json") << "current";
+    CHECK(FrontendSettings::DefaultFile() == folder + L"settings.json" && Bytes(current / "settings.json") == "current");
+    CHECK(fs::create_directories(old / "extra" / "nested"));
+    std::ofstream(old / "settings.json") << "previous";
+    std::ofstream(old / "settings.json.bak") << "backup";
+    std::ofstream(old / "extra" / "nested" / "sample") << "retained";
+    CHECK(FrontendSettings::Folder() == folder && Bytes(current / "settings.json") == "current");
+    CHECK(!fs::exists(current / "extra") && !fs::exists(current / "settings.json.bak"));
+    CHECK(Bytes(old / "settings.json") == "previous");
+
+    // Leave only the old profile and deny its rename until the next lookup.
+    fs::rename(current, dir / "parked");
+    HANDLE lock = CreateFileW(old.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    const auto fallback = FrontendSettings::Folder();
+    CloseHandle(lock);
+    CHECK(fallback == old.wstring() + L"\\" && !fs::exists(current) && Bytes(old / "settings.json") == "previous");
+    CHECK(RecordBook::DefaultFile() == folder + L"records.json" && !fs::exists(old));
+    CHECK(Bytes(current / "settings.json") == "previous" && Bytes(current / "settings.json.bak") == "backup");
+    CHECK(Bytes(current / "extra" / "nested" / "sample") == "retained");
+    CHECK(RecordBook::GhostFolder() == folder + L"ghosts\\" && fs::is_directory(current / "ghosts"));
+    return true;
+}
+
 static bool Test(const fs::path& dir)
 {
     const auto settings = (dir / "settings.json").wstring();
@@ -131,9 +165,9 @@ int main()
 {
     const auto dir = fs::temp_directory_path() / (L"TSE save test " + std::to_wstring(GetCurrentProcessId()));
     if (!fs::create_directory(dir)) return 1;
-    const bool ok = Test(dir);
+    const bool ok = ProfileFolders(dir) && Test(dir);
     fs::remove_all(dir);
     if (!ok) return 1;
-    std::puts("Player saves passed (settings, records, S1 profile and ghost laps)");
+    std::puts("Player saves passed (profile migration, settings, records, S1 profile and ghost laps)");
     return 0;
 }

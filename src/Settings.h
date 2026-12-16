@@ -1,6 +1,6 @@
 #pragma once
 
-// Front-end settings, saved as JSON in %APPDATA%\OpenScreamerRTX\settings.json (next to the
+// Front-end settings, saved as JSON in %APPDATA%\TheScreamerExperience\settings.json (next to the
 // executable when APPDATA is not set; --settings FILE for another file). Unknown or bad values
 // fall back to the defaults. Saving preserves damaged files and refuses newer versions.
 // Lap records and ghost laps live in the same folder (records.json, ghosts\).
@@ -55,7 +55,8 @@ struct FrontendSettings
     bool FromJson(const std::string& text);
     bool operator==(const FrontendSettings& o) const { return ToJson() == o.ToJson(); }
 
-    // %APPDATA%\OpenScreamerRTX\ (created), else the executable's folder; ends with '\'.
+    // The development profile under %APPDATA%\TheScreamerExperience\ or the executable folder.
+    // Ends with a separator. Installed builds pass explicit profile paths.
     static std::wstring Folder();
     static std::wstring DefaultFile() { return Folder() + L"settings.json"; }
 

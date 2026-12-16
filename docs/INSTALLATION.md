@@ -10,6 +10,24 @@ version. The maintenance commands also support staging and activation as separat
 Online delivery, signature verification,
 bootstrap updates, uninstall and release-provenance checks remain separate work.
 
+## Profile locations and migration
+
+The installed launcher keeps saves in `profiles/default/` under the installation
+root. Installing an update or rolling back keeps that folder in place.
+
+When a standalone or development build needs a default profile, it uses
+`%APPDATA%\TheScreamerExperience\`. The first time it finds only the former
+`%APPDATA%\OpenScreamerRTX\` directory, it renames the entire directory.
+Settings, records, ghosts, replays, backups and any other files move together.
+If both directories exist, the engine uses the new one and leaves the older
+directory intact. If neither exists, the engine creates the new directory.
+
+If another program blocks the rename, the engine logs a warning, keeps using
+the old directory and retries when it next needs the default path. Close any
+program holding that directory open. The engine leaves linked legacy directories
+in place. Explicit `--settings`, `--records` and `--ghost-dir` paths take
+precedence for their respective files.
+
 ## First-run setup
 
 When a standalone `tse.exe` opens the menus without a usable Screamer track, setup opens in the
