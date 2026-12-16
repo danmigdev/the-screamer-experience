@@ -74,6 +74,9 @@ struct S1Profile
     bool FromJson(const std::string& text, bool* unknownDifficulty = nullptr);
     // s1_profile.json in the folder of the settings file (empty settings path: none).
     static std::wstring PathFor(const std::wstring& settingsPath);
+
+private:
+    bool Apply(const class Json& j, bool* unknownDifficulty);
 };
 
 // DETAIL: how far the game draws (owner decision 7). Measured on the original (S1-072 increment 3b, DOSBox session 2:

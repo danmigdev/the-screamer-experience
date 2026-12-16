@@ -2,7 +2,7 @@
 
 #include "Common.h"
 #include "ContentIndex.h"
-#include "Json.h"
+#include "SaveJson.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,7 +11,7 @@
 namespace
 {
 constexpr const char* kFormat = "tse-s1-profile";
-// Written, not read: fields added since (the options) are optional, older files keep the defaults. The difficulty is
+// Fields added since (the options) are optional, older files keep the defaults. The difficulty is
 // its file's letter (issue #84): the value an older build wrote is not converted, it reads as the default difficulty
 // and the rest of the file as before, so the version stays.
 constexpr int kVersion = 1;
@@ -99,7 +99,14 @@ bool S1Profile::FromJson(const std::string& text, bool* unknownDifficulty)
 {
     if (unknownDifficulty) *unknownDifficulty = false;
     Json j;
-    if (!Json::Parse(text, j) || !j.IsObject() || j["format"].String() != kFormat) return false;
+    if (!Json::Parse(text, j) || savefile::CheckJson(j, kFormat, kVersion) != savefile::State::Valid) return false;
+    Apply(j, unknownDifficulty);
+    return true;
+}
+
+// Keep readable parts of older profiles. Report discarded record tables so a save retains the original bytes.
+bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
+{
     *this = S1Profile();
     const int n = j["attract_track"].Int(1);
     attractTrack = n >= 1 && n <= kTracks ? n : 1;
@@ -126,18 +133,25 @@ bool S1Profile::FromJson(const std::string& text, bool* unknownDifficulty)
     // Increment 5b's record tables (optional: an older file keeps the fresh tables). A table with a bad row (no positive
     // time, rows out of order, not five rows) stays fresh; a bad name reads as the fresh name.
     const Json& tables = j["records"];
+    bool intact = !j.Has("records") || tables.IsArray();
+    bool seen[kTracks] = {};
     for (size_t k = 0; k < tables.Size(); ++k)
     {
         const Json& table = tables[k];
         const int tr = table["track"].Int(0);
-        if (tr < 1 || tr > kTracks) continue;
+        if (tr < 1 || tr > kTracks || seen[tr - 1])
+        {
+            intact = false;
+            continue;
+        }
+        seen[tr - 1] = true;
         S1TrackRecords read;
         bool ok = true;
         for (const char* kind : {"laps", "totals"})
         {
             const bool lapRows = kind[0] == 'l';
             const Json& rows = table[kind];
-            if (rows.Size() != size_t(s1records::kRows))
+            if (!rows.IsArray() || rows.Size() != size_t(s1records::kRows))
             {
                 ok = false;
                 break;
@@ -154,27 +168,21 @@ bool S1Profile::FromJson(const std::string& text, bool* unknownDifficulty)
             }
         }
         if (ok) Records(tr) = read;
+        else intact = false;
     }
-    return true;
+    return intact;
 }
 
 bool S1Profile::Load(const std::wstring& path)
 {
-    if (path.empty()) return false;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
-    std::string text;
-    char buf[4096];
-    size_t n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
-    std::fclose(f);
-    bool unknownDifficulty = false;
-    if (!FromJson(text, &unknownDifficulty))
+    Json j;
+    if (path.empty() || savefile::ReadJson(path, j, kFormat, kVersion) != savefile::State::Valid)
     {
-        LogWarn("S1 profile %s: not a Screamer 1 profile, a fresh one is used", WideToUtf8(path).c_str());
         *this = S1Profile();
         return false;
     }
+    bool unknownDifficulty = false;
+    Apply(j, &unknownDifficulty);
     if (unknownDifficulty)
         LogWarn("S1 profile %s: its difficulty is not a difficulty file's letter A, B or C (an older build's value?): the "
                 "default, file %c, is used; the rest of the profile is kept",
@@ -184,14 +192,13 @@ bool S1Profile::Load(const std::wstring& path)
 
 bool S1Profile::Save(const std::wstring& path) const
 {
-    if (path.empty()) return false;
-    Json j;
-    if (!Json::Parse(ToJson(), j) || !j.WriteFile(path))
-    {
-        LogWarn("Cannot write the S1 profile to %s", WideToUtf8(path).c_str());
-        return false;
-    }
-    return true;
+    const std::string text = ToJson();
+    return savefile::WriteBytes(path, text.data(), text.size(), [&] {
+        Json old;
+        const auto state = savefile::ReadJson(path, old, kFormat, kVersion);
+        if (state == savefile::State::Valid && !S1Profile().Apply(old, nullptr)) return savefile::State::Damaged;
+        return state;
+    });
 }
 
 std::wstring S1Profile::PathFor(const std::wstring& settingsPath)

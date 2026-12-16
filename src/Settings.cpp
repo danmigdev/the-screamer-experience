@@ -1,10 +1,28 @@
 #include "Settings.h"
 
 #include "Common.h"
-#include "Json.h"
+#include "SaveJson.h"
 
 namespace
 {
+constexpr const char* kFormat = "openscreamer-settings";
+constexpr int kVersion = 1;
+
+savefile::State ReadSettings(const std::wstring& path, Json& j)
+{
+    // Hand-written settings can consist of just one section.
+    const auto state = savefile::ReadJson(path, j, kFormat, kVersion, true);
+    if (state != savefile::State::Valid) return state;
+    bool recognised = false;
+    for (const char* section : {"graphics", "game", "weather_time", "assists", "controls", "audio", "menu", "last"})
+    {
+        if (!j.Has(section)) continue;
+        if (!j[section].IsObject()) return savefile::State::Damaged;
+        recognised = true;
+    }
+    return recognised ? state : savefile::State::Damaged;
+}
+
 bool OneOf(const std::string& v, std::initializer_list<const char*> allowed)
 {
     for (const char* a : allowed)
@@ -59,8 +77,8 @@ std::wstring FrontendSettings::Folder()
 std::string FrontendSettings::ToJson() const
 {
     Json j = Json::MakeObject();
-    j.Set("format", "openscreamer-settings");
-    j.Set("version", 1);
+    j.Set("format", kFormat);
+    j.Set("version", kVersion);
     Json g = Json::MakeObject();
     g.Set("preset", preset);
     g.Set("upscaling", upscaling);
@@ -118,7 +136,13 @@ std::string FrontendSettings::ToJson() const
 bool FrontendSettings::FromJson(const std::string& text)
 {
     Json j;
-    if (!Json::Parse(text, j) || !j.IsObject()) return false;
+    if (!Json::Parse(text, j) || savefile::CheckJson(j, kFormat, kVersion, true) != savefile::State::Valid) return false;
+    Apply(j);
+    return true;
+}
+
+void FrontendSettings::Apply(const Json& j)
+{
     const Json& g = j["graphics"];
     Pick(preset, g["preset"], {"low", "medium", "high", "ultra"});
     Pick(upscaling, g["upscaling"], {"auto", "dlaa", "quality", "balanced", "performance", "ultraperf", "off"});
@@ -157,34 +181,22 @@ bool FrontendSettings::FromJson(const std::string& text)
     PickText(lastRoute, last["route"], 64);
     PickInt(hostPort, last["host_port"], 1024, 65535);
     PickText(joinAddress, last["join_address"], 64);
-    return true;
 }
 
 bool FrontendSettings::Load(const std::wstring& path)
 {
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
-    std::string text;
-    char buf[16384];
-    size_t n;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
-    std::fclose(f);
-    if (!FromJson(text))
-    {
-        LogWarn("Settings %s: not valid JSON, the defaults are used", WideToUtf8(path).c_str());
-        return false;
-    }
+    *this = FrontendSettings();
+    Json j;
+    if (ReadSettings(path, j) != savefile::State::Valid) return false;
+    Apply(j);
     return true;
 }
 
 bool FrontendSettings::Save(const std::wstring& path) const
 {
-    Json j;
-    if (!Json::Parse(ToJson(), j)) return false;
-    if (!j.WriteFile(path))
-    {
-        LogWarn("Cannot write the settings to %s", WideToUtf8(path).c_str());
-        return false;
-    }
-    return true;
+    const std::string text = ToJson();
+    return savefile::WriteBytes(path, text.data(), text.size(), [&] {
+        Json old;
+        return ReadSettings(path, old);
+    });
 }

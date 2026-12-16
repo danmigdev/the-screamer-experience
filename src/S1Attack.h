@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+namespace savefile { enum class State; }
+
 namespace s1attack
 {
 // The run (measured): one lap, alone, after the normal start lights (s1race::kCountdown), the BEST LAP clock starting at the
@@ -89,6 +91,7 @@ public:
     size_t savedBytes = 0;
 
 private:
+    savefile::State LoadChecked(const std::wstring& path, std::string* error);
     std::vector<double> clocks_;
     std::vector<float> progress_;
     std::vector<float> worlds_; // frames x parts x 16

@@ -9,11 +9,13 @@
 #define NOMINMAX
 #endif
 #include "S1Attack.h"
+#include "S1File.h"
 #include "S1Records.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -36,7 +38,7 @@ std::wstring TempDir()
 {
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring d = std::wstring(tmp) + L"tse_s1_attack_test";
+    std::wstring d = std::wstring(tmp) + L"tse_s1_attack_test_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(d.c_str(), nullptr);
     return d;
 }
@@ -149,6 +151,7 @@ void TestFile()
     Check(S1Ghost::ReadHeader(file, h, &err, true), "the header with the whole file checked", err);
     // Refusals.
     const std::wstring spoilt = dir + L"\\spoilt.s1gh";
+    const std::wstring backup = spoilt + L".bak";
     auto fresh = [&]() { CopyFileW(file.c_str(), spoilt.c_str(), FALSE); };
     fresh();
     Corrupt(spoilt, 0, SEEK_SET, reinterpret_cast<const unsigned char*>("XXXX"), 4);
@@ -158,12 +161,27 @@ void TestFile()
     Corrupt(spoilt, 8, SEEK_SET, two, 4);
     Check(!back.Load(spoilt, &err) && err.find("version 2") != std::string::npos, "another version is refused", err);
     Check(!S1Ghost::ReadHeader(spoilt, h, &err) && err.find("version") != std::string::npos, "... by its header too", err);
+    bool read = false;
+    const auto future = s1file::ReadAll(spoilt, read);
+    Check(read && !g.Save(spoilt) && s1file::ReadAll(spoilt, read) == future && !std::filesystem::exists(backup),
+          "saving leaves the newer ghost untouched");
     fresh();
     const unsigned char bad[4] = {0x7F, 0x5A, 0xA5, 0x13};
     Corrupt(spoilt, -12, SEEK_END, bad, 4);
     Check(!back.Load(spoilt, &err) && err.find("damaged") != std::string::npos, "damaged data are refused", err);
     Check(S1Ghost::ReadHeader(spoilt, h, &err), "... the header alone still reads (VIEW checks it fully)");
     Check(!S1Ghost::ReadHeader(spoilt, h, &err, true), "... the full check refuses it");
+    const auto damaged = s1file::ReadAll(spoilt, read);
+    Check(read && g.Save(spoilt) && back.Load(spoilt) && s1file::ReadAll(backup, read) == damaged,
+          "a replacement preserves the damaged payload even with a readable header");
+    Check(g.Save(spoilt) && !std::filesystem::exists(backup + L".1"), "ordinary saves make no further backups");
+    std::filesystem::resize_file(spoilt, 0);
+    Check(!back.Load(spoilt) && back.Empty() && g.Save(spoilt) && back.Load(spoilt) &&
+              std::filesystem::exists(backup + L".1") && std::filesystem::file_size(backup + L".1") == 0 &&
+              s1file::ReadAll(backup, read) == damaged,
+          "the empty ghost is kept separately from the previous backup");
+    DeleteFileW((backup + L".1").c_str());
+    DeleteFileW(backup.c_str());
     {
         // Truncated.
         S1Ghost tmp;
@@ -199,7 +217,14 @@ void TestFile()
     Check(back.Empty(), "a refused file leaves no ghost");
     S1Ghost none;
     Check(!none.Save(spoilt, &err), "nothing recorded: nothing saved", err);
+    Check(g.Save(spoilt) && back.Load(spoilt) && !std::filesystem::exists(backup), "a missing ghost starts fresh");
+    HANDLE lock = CreateFileW(spoilt.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(lock != INVALID_HANDLE_VALUE && !g.Save(spoilt), "an unreadable ghost cannot be replaced");
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    Check(back.Load(spoilt) && !std::filesystem::exists(backup), "the unreadable ghost stayed in place");
+    DeleteFileW(spoilt.c_str());
     DeleteFileW(file.c_str());
+    RemoveDirectoryW(dir.c_str());
 }
 
 void TestRun()

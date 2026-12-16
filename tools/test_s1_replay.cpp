@@ -9,6 +9,7 @@
 #define NOMINMAX
 #endif
 #include "S1Attract.h"
+#include "S1File.h"
 #include "S1Profile.h"
 #include "S1Records.h"
 #include "S1Replay.h"
@@ -16,6 +17,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -40,12 +43,20 @@ std::wstring TempDir()
 {
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
-    std::wstring d = std::wstring(tmp) + L"tse_s1_replay_test";
+    std::wstring d = std::wstring(tmp) + L"tse_s1_replay_test_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(d.c_str(), nullptr);
     return d;
 }
 
 bool Exists(const std::wstring& f) { return GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+void WriteFixture(const std::wstring& path, const std::vector<uint8_t>& bytes)
+{
+    std::ofstream out(std::filesystem::path(path), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    out.close();
+    Check(bool(out), "the test fixture was written");
+}
 
 // An invented race: cars driving circles of their own, a contact now and then, a prop that falls.
 S1Replay MakeRace(int frames, size_t cars)
@@ -195,26 +206,22 @@ void TestFile()
     Check(S1Replay::ReadHeader(path, quick, &err, true), "the whole file checked", err);
 
     // Refusals: never a crash, always a message.
-    std::FILE* f = nullptr;
-    std::vector<uint8_t> bytes;
-    _wfopen_s(&f, path.c_str(), L"rb");
-    if (f)
-    {
-        std::fseek(f, 0, SEEK_END);
-        bytes.resize(size_t(std::ftell(f)));
-        std::fseek(f, 0, SEEK_SET);
-        std::fread(bytes.data(), 1, bytes.size(), f);
-        std::fclose(f);
-    }
-    auto writeBytes = [&](const std::vector<uint8_t>& b) {
-        std::FILE* o = nullptr;
-        _wfopen_s(&o, path.c_str(), L"wb");
-        if (o)
-        {
-            std::fwrite(b.data(), 1, b.size(), o);
-            std::fclose(o);
-        }
-    };
+    bool read = false;
+    const auto bytes = s1file::ReadAll(path, read);
+    Check(read && bytes.size() > 40, "the replay is present before corruption");
+    if (!read || bytes.size() <= 40) return;
+    // The compressed block follows the variable header, four counts, two lengths and the checksum.
+    s1file::Reader reader{bytes.data(), bytes.size(), 12};
+    const size_t payload = 16 + reader.U32() + 4 * 4 + 2 * 8 + 4;
+    std::vector<uint8_t> raw;
+    Check(payload < bytes.size() && s1file::Inflate(bytes.data() + payload, bytes.size() - payload, 1u << 30, raw) ==
+              savefile::State::Damaged && raw.capacity() == 0,
+          "a forged output length is rejected before allocating the declared buffer");
+    HANDLE lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(lock != INVALID_HANDLE_VALUE && q.LoadChecked(path, nullptr) == savefile::State::Unreadable && !r.Save(path),
+          "an unreadable replay cannot be replaced");
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    Check(s1file::ReadAll(path, read) == bytes && !Exists(path + L".bak"), "the unreadable file stayed in place");
     struct Spoil
     {
         const char* what;
@@ -234,7 +241,7 @@ void TestFile()
         if (s.truncate) b.resize(s.at);
         else if (s.at < b.size()) b[s.at] ^= (s.value ? s.value : 0x01);
         if (std::string(s.what) == "an older version") b[8] = 0;
-        writeBytes(b);
+        WriteFixture(path, b);
         S1Replay bad;
         err.clear();
         Check(!bad.Load(path, &err) && !err.empty() && bad.Empty(), s.what, "was read");
@@ -246,11 +253,30 @@ void TestFile()
     DeleteFileW(path.c_str());
     S1Replay none;
     Check(!none.Load(path, &err), "a missing file");
-    writeBytes(std::vector<uint8_t>());
+    const std::wstring backup = path + L".bak";
+    Check(r.Save(path) && none.Load(path) && !Exists(backup), "a missing replay starts fresh");
+    std::filesystem::resize_file(path, 0);
     Check(!none.Load(path, &err), "an empty file");
+    Check(r.Save(path) && none.Load(path) && Exists(backup) && std::filesystem::file_size(backup) == 0,
+          "the empty replay is backed up");
+    DeleteFileW(backup.c_str());
+    auto future = bytes;
+    future.resize(12);
+    future[8] = s1replay::kVersion + 1;
+    WriteFixture(path, future);
+    Check(!r.Save(path) && s1file::ReadAll(path, read) == future && !Exists(backup),
+          "a newer replay header prevents replacement even without a prior load");
+    auto damaged = bytes;
+    damaged[bytes.size() - 40] ^= 0x5A;
+    WriteFixture(path, damaged);
+    Check(S1Replay::ReadHeader(path, quick) && !none.Load(path) && r.Save(path) && none.Load(path) &&
+              s1file::ReadAll(backup, read) == damaged,
+          "the damaged payload with a readable header is backed up");
+    Check(r.Save(path) && !Exists(backup + L".1"), "ordinary saves make no further backups");
+    DeleteFileW(backup.c_str());
     std::vector<uint8_t> noise(5000);
     for (size_t i = 0; i < noise.size(); ++i) noise[i] = uint8_t(i * 2654435761u >> 13);
-    writeBytes(noise);
+    WriteFixture(path, noise);
     Check(!none.Load(path, &err), "random bytes");
     DeleteFileW(path.c_str());
     S1Replay empty;
@@ -388,6 +414,8 @@ void TestKept()
         const int kept = s1kept::Keep(dir, 1, rec, totalRow, before, last);
         Check(totalRow >= 0 && kept > 0 && rec.totals[totalRow].replay == kept && Exists(s1kept::FileName(dir, 1, kept)),
               "a total that enters keeps its replay", std::to_string(i));
+        if (i == 5) Check(Exists(s1kept::FileName(dir, 1, before[4])), "the displaced file survives until the profile commits");
+        s1kept::Prune(dir, 1, rec, before);
     }
     int files = 0, linked = 0;
     for (int n = 1; n <= 8; ++n) files += Exists(s1kept::FileName(dir, 1, n)) ? 1 : 0;
@@ -416,12 +444,51 @@ void TestKept()
     S1EnterResult(rec, fast, "ABC", &lapRow, &totalRow);
     Check(totalRow == 0 && s1kept::Keep(dir, 1, rec, totalRow, before, last) == 0 && rec.totals[0].replay == 0,
           "no replay recorded: no R");
+    Check(Exists(s1kept::FileName(dir, 1, before[4])), "no deletion before the profile commits even with a missing replay");
+    s1kept::Prune(dir, 1, rec, before);
     files = 0;
     for (int n = 1; n <= 8; ++n) files += Exists(s1kept::FileName(dir, 1, n)) ? 1 : 0;
     Check(files == 4, "the row pushed out still takes its file", std::to_string(files));
     for (int n = 1; n <= 8; ++n) DeleteFileW(s1kept::FileName(dir, 1, n).c_str());
     RemoveDirectoryW(dir.c_str());
 }
+
+void TestKeptProtection()
+{
+    const std::wstring dir = TempDir();
+    const std::wstring last = s1kept::LastFile(dir);
+    const auto slot = [&](int n) { return s1kept::FileName(dir, 2, n); };
+    Check(MakeRace(30, 2).Save(last), "the latest race is available");
+    bool read = false;
+    const auto original = s1file::ReadAll(last, read);
+    if (!read || original.size() <= 40) return;
+    auto future = original, damaged = original;
+    future[8] = s1replay::kVersion + 1;
+    damaged.resize(damaged.size() / 2);
+    WriteFixture(slot(1), future);
+    WriteFixture(slot(2), original);
+    WriteFixture(slot(3), damaged);
+    S1TrackRecords records;
+    const int none[5] = {};
+    Check(s1kept::Keep(dir, 2, records, 0, none, last) == 3 && records.totals[0].replay == 3 &&
+              s1file::ReadAll(slot(1), read) == future && s1file::ReadAll(slot(2), read) == original &&
+              s1file::ReadAll(slot(3) + L".bak", read) == damaged && s1file::ReadAll(slot(3), read) == original,
+          "keeping a replay skips newer and unlinked recordings and backs up a damaged slot");
+    WriteFixture(slot(4), damaged);
+    const int dropped[5] = {1, 2, 3, 4};
+    s1kept::Prune(dir, 2, records, dropped);
+    Check(s1file::ReadAll(slot(1), read) == future && !Exists(slot(2)) && Exists(slot(3)) &&
+              s1file::ReadAll(slot(4) + L".bak", read) == damaged,
+          "dropping rows preserves newer and damaged files and retires only their valid old recordings");
+    for (int n = 1; n <= 4; ++n)
+    {
+        DeleteFileW(slot(n).c_str());
+        DeleteFileW((slot(n) + L".bak").c_str());
+    }
+    DeleteFileW(last.c_str());
+    RemoveDirectoryW(dir.c_str());
+}
+
 // A profile of increment 5b (its records' rows carry no replay: 0) reads and writes back unchanged; a row's replay number
 // survives the round trip.
 void TestProfile()
@@ -454,7 +521,8 @@ int main()
         const char* name;
         void (*run)();
     } tests[] = {{"recording", TestRecording}, {"playback", TestPlayback}, {"file", TestFile}, {"run", TestRun},
-                 {"camera", TestCamera},       {"kept", TestKept},         {"profile", TestProfile}};
+                 {"camera", TestCamera},       {"kept", TestKept},         {"protection", TestKeptProtection},
+                 {"profile", TestProfile}};
     for (const auto& t : tests)
     {
         std::printf("-- %s\n", t.name);

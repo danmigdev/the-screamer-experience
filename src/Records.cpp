@@ -1,10 +1,31 @@
 #include "Records.h"
 
 #include "Common.h"
-#include "Json.h"
+#include "SaveJson.h"
 #include "Settings.h"
 
 #include <ctime>
+
+namespace
+{
+constexpr const char* kFormat = "openscreamer-records";
+constexpr int kVersion = 1;
+
+savefile::State ReadBook(const std::wstring& path, Json& j)
+{
+    const auto state = savefile::ReadJson(path, j, kFormat, kVersion);
+    if (state != savefile::State::Valid) return state;
+    if (!j["records"].IsObject()) return savefile::State::Damaged;
+    for (const auto& m : j["records"].Members())
+    {
+        const Json& row = m.second;
+        if (!row.IsObject() || !row["best_lap"].IsNumber() || !row["best_race"].IsNumber() ||
+            !row["race_laps"].IsNumber() || !row["date"].IsString() || !row["ghost"].IsString())
+            return savefile::State::Damaged;
+    }
+    return state;
+}
+} // namespace
 
 std::string FormatLapTime(double seconds)
 {
@@ -46,14 +67,9 @@ std::string RecordBook::Now()
 bool RecordBook::Load(const std::wstring& path)
 {
     records_.clear();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
     Json j;
-    std::string err;
-    if (!Json::ReadFile(path, j, &err))
-    {
-        LogWarn("Records %s: %s", WideToUtf8(path).c_str(), err.c_str());
-        return false;
-    }
+    const auto state = ReadBook(path, j);
+    if (state != savefile::State::Valid) return state == savefile::State::Missing;
     for (const auto& m : j["records"].Members())
     {
         LapRecord r;
@@ -70,8 +86,8 @@ bool RecordBook::Load(const std::wstring& path)
 bool RecordBook::Save(const std::wstring& path) const
 {
     Json j = Json::MakeObject();
-    j.Set("format", "openscreamer-records");
-    j.Set("version", 1);
+    j.Set("format", kFormat);
+    j.Set("version", kVersion);
     Json recs = Json::MakeObject();
     for (const auto& kv : records_)
     {
@@ -84,7 +100,11 @@ bool RecordBook::Save(const std::wstring& path) const
         recs.Set(kv.first, r);
     }
     j.Set("records", recs);
-    return j.WriteFile(path);
+    const std::string text = j.Dump();
+    return savefile::WriteBytes(path, text.data(), text.size(), [&] {
+        Json old;
+        return ReadBook(path, old);
+    });
 }
 
 const LapRecord* RecordBook::Find(const std::string& key) const

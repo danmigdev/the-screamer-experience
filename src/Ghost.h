@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+namespace savefile { enum class State; }
+
 class GhostLap
 {
 public:
@@ -29,6 +31,8 @@ public:
     bool Load(const std::wstring& path, const std::string& key);
 
 private:
+    savefile::State Read(const std::wstring& path, const std::string& key);
+
     uint32_t draws_ = 0;
     float lapTime_ = 0.0f;
     std::vector<float> times_;

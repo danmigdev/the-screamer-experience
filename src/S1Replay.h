@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+namespace savefile { enum class State; }
+
 namespace s1replay
 {
 // After a finished race the end screen's kEndHold (S1RaceEnd) ends with the race stopped, the picture and the music fade
@@ -144,6 +146,8 @@ public:
     // temporary file and renames it. Load refuses another format, another version, a damaged or truncated file (a message).
     bool Save(const std::wstring& path, std::string* error = nullptr) const;
     bool Load(const std::wstring& path, std::string* error = nullptr);
+    // Saving distinguishes unreadable files from damaged ones. Keeping a replay copies the exact bytes checked.
+    savefile::State LoadChecked(const std::wstring& path, std::string* error, std::vector<uint8_t>* encoded = nullptr);
     // The header alone (fast: VIEW RECORDS checks its rows), with the same refusals; full: the whole file is read and
     // checked (its CRC) too.
     static bool ReadHeader(const std::wstring& path, S1ReplayHeader& out, std::string* error = nullptr, bool full = false);
@@ -199,7 +203,7 @@ private:
 
 // The kept replays of Screamer 1's profile (K3): when a race's total enters a track's table, its replay is kept as a
 // numbered file in the profile's folder and linked to the row (S1RecordRow::replay); a row that leaves the table takes its
-// file with it. The number: the smallest one no row of the track uses.
+// file with it after the profile is saved. Unlinked recordings keep their numbers.
 namespace s1kept
 {
 // "s1_replay_t<track>_<n>.s1rp" in `folder` (the S1 profile's).
@@ -209,8 +213,9 @@ std::wstring LastFile(const std::wstring& folder);
 // The first number (1..) no total row of these uses.
 int FreeNumber(const int (&used)[5]);
 // After a race's total entered `records` (totalRow: its row, -1 none; before: the totals' replay numbers before the entry):
-// the race's replay `last` is copied to a new numbered file and linked to the row, and the file of every number that is no
-// longer in the table is deleted. Returns the number kept (0: none: no total entered, no replay file, a copy failed).
+// the race's replay `last` is copied to a new numbered file and linked to the row. Returns the number kept (0 for none).
 int Keep(const std::wstring& folder, int track, S1TrackRecords& records, int totalRow, const int (&before)[5],
          const std::wstring& last);
+// Only after saving the profile, retire recordings belonging to rows that have left the table.
+void Prune(const std::wstring& folder, int track, const S1TrackRecords& records, const int (&before)[5]);
 } // namespace s1kept

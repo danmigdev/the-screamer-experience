@@ -14,6 +14,6 @@ set "OUT=%ROOT%\build\s1-attack-tests"
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c++17 /EHsc /W4 /permissive- /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tools\test_s1_attack.cpp" "%ROOT%\src\S1Attack.cpp" "%ROOT%\src\S1Records.cpp" "%ROOT%\src\S1RaceEnd.cpp" ^
-   /Fe"%OUT%\test_s1_attack.exe" /link user32.lib cabinet.lib || exit /b 1
+   "%ROOT%\src\Common.cpp" /Fe"%OUT%\test_s1_attack.exe" /link user32.lib ole32.lib cabinet.lib || exit /b 1
 "%OUT%\test_s1_attack.exe"
 exit /b %errorlevel%

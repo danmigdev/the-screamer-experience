@@ -192,7 +192,9 @@ expect s1-record 1 total 1 110 GRA R
 expect s1-record 1 total 2 120.5 GRA R
 menu
 drain
-s1-replay-spoil 1 2 damaged                     # row 1's replay (the file of number 2: the number freed above)
+expect s1-replay-file 1 2 yes                   # the newer recording survived the loss of its link
+expect s1-replay-file 1 3 yes                   # row 1 kept the next available number
+s1-replay-spoil 1 3 damaged
 down 4
 accept
 down 5

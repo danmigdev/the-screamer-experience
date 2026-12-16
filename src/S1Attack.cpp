@@ -219,7 +219,11 @@ bool S1Ghost::Save(const std::wstring& path, std::string* error) const
     file.U64(uint64_t(packed.size()));
     file.U32(crc);
     file.Raw(packed.data(), packed.size());
-    if (!WriteAll(path, file.b))
+    auto inspect = [&] {
+        return savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1attack::kVersion,
+                                     [&] { return S1Ghost{}.LoadChecked(path, nullptr); });
+    };
+    if (!savefile::WriteBytes(path, file.b.data(), file.b.size(), inspect))
     {
         Fail(error, "cannot write the ghost file");
         return false;
@@ -252,30 +256,27 @@ bool S1Ghost::ReadHeader(const std::wstring& path, S1GhostHeader& out, std::stri
 
 bool S1Ghost::Load(const std::wstring& path, std::string* error)
 {
+    return LoadChecked(path, error) == State::Valid;
+}
+
+savefile::State S1Ghost::LoadChecked(const std::wstring& path, std::string* error) try
+{
     Clear();
     bool ok = false;
     const std::vector<uint8_t> data = ReadAll(path, ok);
     if (!ok)
     {
         Fail(error, "no ghost file");
-        return false;
+        return State::Unreadable;
     }
     Parsed p;
-    if (!ParseFile(data, p, error)) return false;
-    std::vector<uint8_t> raw(size_t(p.raw));
-    DECOMPRESSOR_HANDLE d = nullptr;
-    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &d))
+    if (!ParseFile(data, p, error)) return State::Damaged;
+    std::vector<uint8_t> raw;
+    const State result = Inflate(data.data() + p.payload, size_t(p.packed), size_t(p.raw), raw);
+    if (result != State::Valid)
     {
-        Fail(error, "no decompressor");
-        return false;
-    }
-    SIZE_T got = 0;
-    const BOOL unpacked = Decompress(d, data.data() + p.payload, size_t(p.packed), raw.data(), raw.size(), &got);
-    CloseDecompressor(d);
-    if (!unpacked || got != raw.size())
-    {
-        Fail(error, "damaged ghost file (data)");
-        return false;
+        Fail(error, result == State::Damaged ? "damaged ghost file (data)" : "cannot decompress ghost file");
+        return result;
     }
     const size_t n = p.frames, clockBytes = n * sizeof(double), progressBytes = n * sizeof(float);
     const size_t worldBytes = n * p.parts * 16 * sizeof(float);
@@ -285,7 +286,7 @@ bool S1Ghost::Load(const std::wstring& path, std::string* error)
     if (Crc32(raw.data(), raw.size()) != p.crc)
     {
         Fail(error, "damaged ghost file (checksum)");
-        return false;
+        return State::Damaged;
     }
     clocks_.resize(n);
     progress_.resize(n);
@@ -302,11 +303,17 @@ bool S1Ghost::Load(const std::wstring& path, std::string* error)
     {
         Clear();
         Fail(error, "damaged ghost file (frames)");
-        return false;
+        return State::Damaged;
     }
     header = p.header;
     savedBytes = data.size();
-    return true;
+    return State::Valid;
+}
+catch (const std::bad_alloc&)
+{
+    Clear();
+    Fail(error, "not enough memory to check the ghost");
+    return State::Unreadable;
 }
 
 // ---- the run -------------------------------------------------------------------------------------------------------

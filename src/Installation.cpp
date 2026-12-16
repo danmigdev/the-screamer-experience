@@ -939,9 +939,11 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
     if (!Hud(version).empty())
         LogInfo("Installation: version %s has the original race screen's HUD art (%s)", ReleaseId(state["current"]["id"]).c_str(),
                 Hud(version).c_str());
-    std::vector<std::wstring> args = {exe.wstring(), L"--content-index", Child(dir, Relative(version["content_index"])).wstring(),
-        L"--settings", (profile / "settings.json").wstring(), L"--records", (profile / "records.json").wstring(),
-        L"--ghost-dir", (profile / "ghosts").wstring()};
+    std::vector<std::wstring> args = {exe.wstring(), L"--content-index", Child(dir, Relative(version["content_index"])).wstring()};
+    // The menu harness writes synthetic saves. Only pass a test path if the caller supplied one.
+    if (std::find(argv + 1, argv + argc, std::wstring(L"--menu-test")) == argv + argc)
+        args.insert(args.end(), {L"--settings", (profile / "settings.json").wstring(), L"--records", (profile / "records.json").wstring(),
+                                 L"--ghost-dir", (profile / "ghosts").wstring()});
     // Resolve an explicit override before CreateProcess switches to the version
     // directory. The recorded path is already absolute, even if the CD moved.
     std::wstring cue = Utf8ToWide(metadata["music_cue"].String());

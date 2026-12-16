@@ -154,7 +154,8 @@ class Frontend
 {
 public:
     // index may be empty (no exports yet): the menus say so and the games have no tracks.
-    void Init(const ContentIndex* index, FrontendSettings* settings, const std::wstring& settingsPath);
+    void Init(const ContentIndex* index, FrontendSettings* settings, const std::wstring& settingsPath,
+              const std::wstring& profilePath = {});
 
     // Menu session: the start menu (or where the last race was started from).
     void EnterMenu(bool firstRun = true);

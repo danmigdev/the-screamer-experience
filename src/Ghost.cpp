@@ -1,6 +1,9 @@
 #include "Ghost.h"
+#include "SaveFile.h"
 
+#include <cmath>
 #include <cstring>
+#include <io.h>
 
 using namespace DirectX;
 
@@ -78,58 +81,87 @@ bool GhostLap::Sample(float t, std::vector<XMFLOAT4X4>& worlds) const
 
 bool GhostLap::Save(const std::wstring& path, const std::string& key) const
 {
-    if (times_.size() < 2) return false;
-    const std::wstring tmp = path + L".tmp";
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) return false;
+    if (times_.size() < 2 || key.size() >= kKeyBytes) return false;
     char k[kKeyBytes] = {};
     strncpy_s(k, key.c_str(), kKeyBytes - 1);
     const uint32_t frames = uint32_t(times_.size());
-    bool ok = std::fwrite(&kMagic, 4, 1, f) == 1 && std::fwrite(&kVersion, 4, 1, f) == 1 &&
-              std::fwrite(&draws_, 4, 1, f) == 1 && std::fwrite(&frames, 4, 1, f) == 1 &&
-              std::fwrite(&lapTime_, 4, 1, f) == 1 && std::fwrite(k, kKeyBytes, 1, f) == 1 &&
-              std::fwrite(times_.data(), sizeof(float), frames, f) == frames &&
-              std::fwrite(pos_.data(), sizeof(XMFLOAT3), pos_.size(), f) == pos_.size() &&
-              std::fwrite(rot_.data(), sizeof(XMFLOAT4), rot_.size(), f) == rot_.size();
-    std::fclose(f);
-    ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (!ok) DeleteFileW(tmp.c_str());
-    return ok;
+    auto write = [&](FILE* f) {
+        return std::fwrite(&kMagic, 4, 1, f) == 1 && std::fwrite(&kVersion, 4, 1, f) == 1 &&
+               std::fwrite(&draws_, 4, 1, f) == 1 && std::fwrite(&frames, 4, 1, f) == 1 &&
+               std::fwrite(&lapTime_, 4, 1, f) == 1 && std::fwrite(k, kKeyBytes, 1, f) == 1 &&
+               std::fwrite(times_.data(), sizeof(float), frames, f) == frames &&
+               std::fwrite(pos_.data(), sizeof(XMFLOAT3), pos_.size(), f) == pos_.size() &&
+               std::fwrite(rot_.data(), sizeof(XMFLOAT4), rot_.size(), f) == rot_.size();
+    };
+    return savefile::Write(path, write, [&] { return GhostLap().Read(path, key); });
 }
 
 bool GhostLap::Load(const std::wstring& path, const std::string& key)
 {
+    return Read(path, key) == savefile::State::Valid;
+}
+
+savefile::State GhostLap::Read(const std::wstring& path, const std::string& key)
+{
+    using savefile::State;
     Clear();
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    const errno_t err = _wfopen_s(&f, path.c_str(), L"rb");
+    if (err) return err == ENOENT ? State::Missing : State::Unreadable;
     uint32_t magic = 0, version = 0, draws = 0, frames = 0;
     float lap = 0.0f;
     char k[kKeyBytes] = {};
-    bool ok = std::fread(&magic, 4, 1, f) == 1 && std::fread(&version, 4, 1, f) == 1 && std::fread(&draws, 4, 1, f) == 1 &&
-              std::fread(&frames, 4, 1, f) == 1 && std::fread(&lap, 4, 1, f) == 1 && std::fread(k, kKeyBytes, 1, f) == 1;
-    ok = ok && magic == kMagic && version == kVersion && draws > 0 && draws < 64 && frames >= 2 && frames < 2000000;
-    k[kKeyBytes - 1] = 0;
+    const bool header = std::fread(&magic, 4, 1, f) == 1 && magic == kMagic && std::fread(&version, 4, 1, f) == 1;
+    if (header && version > kVersion)
+    {
+        std::fclose(f);
+        return State::Newer;
+    }
+    bool ok = header && version == kVersion && std::fread(&draws, 4, 1, f) == 1 && std::fread(&frames, 4, 1, f) == 1 &&
+              std::fread(&lap, 4, 1, f) == 1 && std::fread(k, kKeyBytes, 1, f) == 1 && k[kKeyBytes - 1] == 0;
     if (ok && key != k)
     {
         LogWarn("Ghost %s is of %s, not %s", WideToUtf8(path).c_str(), k, key.c_str());
-        ok = false;
+        std::fclose(f);
+        return State::Unreadable;
     }
+    // Reject truncated files before using their counts to allocate the pose arrays.
+    const auto size = _filelengthi64(_fileno(f)), start = _ftelli64(f);
+    ok = ok && draws > 0 && draws < 64 && frames >= 2 && frames < 2000000 && std::isfinite(lap) &&
+         start >= 0 && uint64_t(size - start) == frames * (sizeof(float) + draws * (sizeof(XMFLOAT3) + sizeof(XMFLOAT4)));
     if (ok)
     {
-        times_.resize(frames);
-        pos_.resize(size_t(frames) * draws);
-        rot_.resize(size_t(frames) * draws);
+        try
+        {
+            times_.resize(frames);
+            pos_.resize(size_t(frames) * draws);
+            rot_.resize(size_t(frames) * draws);
+        }
+        catch (const std::bad_alloc&)
+        {
+            std::fclose(f);
+            Clear();
+            return State::Unreadable;
+        }
         ok = std::fread(times_.data(), sizeof(float), frames, f) == frames &&
              std::fread(pos_.data(), sizeof(XMFLOAT3), pos_.size(), f) == pos_.size() &&
              std::fread(rot_.data(), sizeof(XMFLOAT4), rot_.size(), f) == rot_.size();
+        for (size_t i = 0; ok && i < times_.size(); ++i)
+            ok = std::isfinite(times_[i]) && (i == 0 || times_[i] > times_[i - 1]);
+        for (size_t i = 0; ok && i < pos_.size(); ++i)
+        {
+            const float norm = XMVectorGetX(XMVector4LengthSq(XMLoadFloat4(&rot_[i])));
+            ok = norm > 0 && std::isfinite(norm) && std::isfinite(XMVectorGetX(XMVector3LengthSq(XMLoadFloat3(&pos_[i]))));
+        }
     }
+    const bool failed = size < 0 || start < 0 || std::ferror(f);
     std::fclose(f);
     if (!ok)
     {
         Clear();
-        return false;
+        return failed ? State::Unreadable : State::Damaged;
     }
     draws_ = draws;
     lapTime_ = lap;
-    return true;
+    return State::Valid;
 }
