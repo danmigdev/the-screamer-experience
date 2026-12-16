@@ -1,4 +1,4 @@
-// OpenScreamer RTX - GPU (Direct3D 12 + DLSS) engine for Screamer (1995), runs on the original game data.
+// The Screamer Experience - GPU (Direct3D 12 + DLSS) engine for Screamer (1995), runs on the original game data.
 // Renders a procedural test track until the original Screamer data can be loaded.
 
 #include "Common.h"
@@ -215,7 +215,7 @@ struct Options
     std::wstring menuTest;       // --menu-test FILE: scripted menu test, no window
     std::wstring menuPreview;    // --menu-preview DIR: CPU previews of every screen, no window
     std::wstring menuBackdrop;   // --menu-preview-backdrop FILE: the image behind the previews
-    std::wstring settingsFile;   // --settings FILE (default %APPDATA%\OpenScreamerRTX\settings.json)
+    std::wstring settingsFile;   // --settings FILE (default %APPDATA%\TheScreamerExperience\settings.json)
     std::wstring contentIndex;   // --content-index FILE (default work\content_index.json, ...)
     std::wstring resultsPreview; // --results-preview FILE.png: --sim-only player race, results screen
     int opponents = -1;          // --opponents N: AI cars (cars = N + 1; -1 = every racing line)
@@ -434,7 +434,7 @@ void PrintUsage()
         "  --s1-attract-log FILE    with --s1-intro --sim-only S: headless attract cameras, every shot to a CSV, checks\n"
         "  --menu-script FILE       timed menu input: 'seconds action', actions up down left right accept back\n"
         "                           pause prev next erase, type TEXT, autopilot (the next race drives itself)\n"
-        "  --settings FILE          settings file (default %%APPDATA%%\\OpenScreamerRTX\\settings.json)\n"
+        "  --settings FILE          settings file (default %%APPDATA%%\\TheScreamerExperience\\settings.json)\n"
         "  --content-index FILE     content index (tools/content_index.py; default work\\content_index.json, then\n"
         "                           work\\agent_frontend\\content_index.json)\n"
         "  --menu-test FILE         headless: run a scripted menu test (tests\\menu\\*.txt), no window or GPU\n"
@@ -808,7 +808,7 @@ HWND CreateAppWindow(UINT width, UINT height, const RECT* placeOn, bool fullscre
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"OpenScreamerRTX";
+    wc.lpszClassName = L"TheScreamerExperience";
     RegisterClassExW(&wc);
 
     DWORD style = WS_OVERLAPPEDWINDOW;
@@ -4074,7 +4074,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
 bool ParseArgList(const std::vector<std::wstring>& args, Options& o)
 {
     std::vector<wchar_t*> argv;
-    static wchar_t exe[] = L"OpenScreamerRTX";
+    static wchar_t exe[] = L"tse.exe";
     argv.push_back(exe);
     std::vector<std::wstring> copy = args;
     for (std::wstring& a : copy) argv.push_back(a.data());
@@ -4082,7 +4082,7 @@ bool ParseArgList(const std::vector<std::wstring>& args, Options& o)
 }
 
 // The menus: one window and device for the whole run, a session per backdrop or race (src/
-// Frontend.* decides, Run draws). Settings in %APPDATA%\OpenScreamerRTX\settings.json.
+// Frontend.* decides, Run draws). Settings in %APPDATA%\TheScreamerExperience\settings.json.
 int RunFrontend(int argc, wchar_t** argv, const Options& cli)
 {
     CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
@@ -4232,7 +4232,8 @@ int wmain(int argc, wchar_t** argv)
             CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
             const int rc = !opt.menuTest.empty()
                                ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile)
-                               : RunMenuPreview(opt.menuPreview, opt.contentIndex, opt.width, opt.height, opt.menuBackdrop);
+                               : RunMenuPreview(opt.menuPreview, opt.contentIndex, opt.width, opt.height, opt.menuBackdrop,
+                                                opt.race.records);
             CoUninitialize();
             return rc;
         }

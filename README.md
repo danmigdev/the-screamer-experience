@@ -168,10 +168,11 @@ See [generation and recovery](docs/INSTALLATION.md#generate-and-install) for det
 
 **Where your saves are.** An installed `tse.exe` keeps the settings, the records, the ghosts and
 Screamer 1's profile (with its kept replays and TIME ATTACK ghosts) in the installation's
-`profiles/default/` folder, which updates never replace. A development build started outside an
-installation uses `%APPDATA%\OpenScreamerRTX\` instead: an older name of the project, which
-[issue #14](https://github.com/danmigdev/the-screamer-experience/issues/14) changes to the
-product's name.
+`profiles/default/` folder, which updates never replace. A standalone build uses
+`%APPDATA%\TheScreamerExperience\` by default. If only the old `OpenScreamerRTX`
+folder exists, the engine renames it once, including all files and subfolders.
+If both exist, the engine uses the new folder and leaves the old one untouched.
+See [profile locations and migration](docs/INSTALLATION.md#profile-locations-and-migration).
 
 Missing saves start fresh. Before replacing a damaged or empty save, the game keeps
 the original beside it with a `.bak` suffix and logs the backup location. If that

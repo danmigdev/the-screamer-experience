@@ -723,7 +723,8 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
 }
 
 // --menu-preview DIR: every screen as a PNG at width x height (CPU only).
-int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT width, UINT height, const std::wstring& backdrop)
+int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT width, UINT height,
+                   const std::wstring& backdrop, const std::wstring& records)
 {
     ContentIndex index;
     std::string err;
@@ -765,7 +766,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
     {
         FrontendSettings settings; // defaults, nothing saved
         Frontend fe;
-        fe.recordsFile = RecordBook::DefaultFile();
+        fe.recordsFile = records; // Init resolves a development default only without an explicit path.
         const std::string script = shot.script;
         const bool setup = script == "@setup" || script == "@verified" || script == "@replace" ||
                            script == "@python" || script == "@download" || script == "@quality" || script == "@upscaler";
