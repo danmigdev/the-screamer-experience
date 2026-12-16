@@ -1,6 +1,7 @@
 #include "S1Attack.h"
 
 #include "S1File.h"
+#include "S1Recording.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -157,12 +158,19 @@ float S1Ghost::ProgressAt(double clock) const
 
 // ---- the file ------------------------------------------------------------------------------------------------------
 
-bool S1Ghost::Save(const std::wstring& path, std::string* error) const
+bool S1Ghost::Save(const std::wstring& path, std::string* error, const ContentTrack* installed) const
 {
     const size_t n = clocks_.size();
     if (n < 2 || parts_ == 0)
     {
         Fail(error, "nothing recorded");
+        return false;
+    }
+    // The content may have changed since the race started. A recording that cannot be
+    // used with the current installation must never displace a playable one.
+    if (installed && CheckS1Recording(installed, header, header.carModel) != S1Mismatch::None)
+    {
+        Fail(error, "the new ghost does not match the installed track or car");
         return false;
     }
     std::vector<uint8_t> raw(size_t(RawBytes(n, parts_)));
@@ -220,8 +228,14 @@ bool S1Ghost::Save(const std::wstring& path, std::string* error) const
     file.U32(crc);
     file.Raw(packed.data(), packed.size());
     auto inspect = [&] {
-        return savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1attack::kVersion,
-                                     [&] { return S1Ghost{}.LoadChecked(path, nullptr); });
+        return savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1attack::kVersion, [&] {
+            S1Ghost previous;
+            const State state = previous.LoadChecked(path, nullptr);
+            if (state != State::Valid || !installed) return state;
+            const auto& h = previous.header;
+            return h.track == header.track && CheckS1Recording(installed, h, h.carModel) == S1Mismatch::None
+                       ? State::Valid : State::Incompatible;
+        });
     };
     if (!savefile::WriteBytes(path, file.b.data(), file.b.size(), inspect))
     {

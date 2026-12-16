@@ -46,14 +46,13 @@ CAMERAS = {'format': 'tse-s1-cameras', 'version': 1, 'track': 'MAP1', 'sources':
 
 
 def write_index(path, frontend, s1_bases=('MAP1',), cameras=True):
-    """A content index with S1 tracks of the given bases and one track per other classic game (empty track files: the
-    menus only need them listed); the S1 sets name their camera posts unless cameras is false."""
+    """Build an index with invented track bytes for the recording checks and optional camera posts."""
     games, tracks, cars = [], [], []
     rows = [('s1', 'SCREAMER (1995)', 1995, base) for base in s1_bases]
     rows += [('s2', 'SCREAMER 2 (1996)', 1996, 'S2MAP1D'), ('rally', 'SCREAMER RALLY (1997)', 1997, 'RALLY1_TEST')]
     for gid, title, year, base in rows:
         tid, cid = gid + '_' + base.lower(), gid + '_c1'
-        (path.parent/(base + '.scrm')).touch()
+        (path.parent/(base + '.scrm')).write_bytes(b'synthetic track')
         game = next((g for g in games if g['id'] == gid), None)
         if game is None:
             game = dict(id=gid, title=title, short=gid.upper(), year=year, tracks=[], cars=[cid], modes=[])
@@ -65,7 +64,7 @@ def write_index(path, frontend, s1_bases=('MAP1',), cameras=True):
             (path.parent/(base + '_cameras.json')).write_text(json.dumps(dict(CAMERAS, track=base)), encoding='utf-8')
             carset['cameras'] = base + '_cameras.json'
         if gid == 's1':  # the classic driving data's path (the menus only pass it on)
-            (path.parent/(base + '_drive.json')).touch()
+            (path.parent/(base + '_drive.json')).write_text('{}', encoding='utf-8')
             carset['driving_data'] = base + '_drive.json'
         tracks.append(dict(id=tid, game=gid, title='TRACK ' + base, base=base, variant='original', sky='day',
                            sets=[carset], lines=10, grid=10, length_m=2000.0))
@@ -147,6 +146,9 @@ class S1FrontFlowTests(unittest.TestCase):
         # YES launching the same race without LOADING, NO and ESC leading to the S1 main page, the end screen's PLAY
         # AGAIN? (tests/menu/s1_race_end.txt). The remaster's pause menu is reached through SCREAMER WORLD, frozen (#63).
         self.menu_test(REPO/'tests/menu/s1_race_end.txt', self.index)
+
+    def test_s1_kept_replays(self):
+        self.menu_test(REPO/'tests/menu/s1_replay.txt', self.index)
 
     def test_s1_special_modes_and_time_attack(self):
         # S1-072 increment 7a: SPECIAL MODES' page (TIME ATTACK alone until 7b: owner decision 9), TIME ATTACK's NEW / RESUME

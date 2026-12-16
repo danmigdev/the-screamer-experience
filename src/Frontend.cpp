@@ -6,6 +6,7 @@
 #include "Records.h"
 #include "S1Intro.h"
 #include "S1Menu.h"
+#include "S1Recording.h"
 #include "S1Replay.h"
 
 #include <algorithm>
@@ -960,6 +961,19 @@ void Frontend::S1TrackEnter()
     for (size_t i = 0; i < row.size(); ++i)
         if (row[i] == s1Profile_.car) index = int(i);
     s1Car_.Open(row, index);
+    s1GhostLine_.clear();
+    if (s1Game_ == "attack")
+    {
+        // Both NEW and RESUME can replace the kept run. Inspect once when entering car selection.
+        S1GhostHeader h;
+        const auto file = S1GhostFile(track);
+        if (!file.empty() && S1Ghost::ReadHeader(file, h))
+        {
+            const auto mismatch = h.track == track ? CheckS1Recording(t, h, h.carModel) : S1Mismatch::Track;
+            if (mismatch == S1Mismatch::Track) s1GhostLine_ = "GHOST TRACK CHANGED - SOLO RUN, BACKUP ON SAVE";
+            if (mismatch == S1Mismatch::Car) s1GhostLine_ = "GHOST CAR CHANGED - SOLO RUN, BACKUP ON SAVE";
+        }
+    }
     LogInfo("[s1] CAR SELECTION on track %d (%s): %zu cars, on car %d", track, S1TrackName(track).c_str(), row.size(), s1Car_.Car());
     Push(ScreenId::S1Car);
 }
@@ -1124,23 +1138,10 @@ bool Frontend::S1GhostUsable(int track, S1GhostHeader* header, std::string* why)
         if (why) *why = err.empty() ? "another track's ghost" : err;
         return false;
     }
-    // Its track as it was (the .scrm's name and size) and its car in that track's content.
-    const ContentTrack* t = S1InstalledTrack(track);
-    const ContentTrack::CarSet* set = t && !t->sets.empty() ? &t->sets[0] : nullptr;
-    bool sameTrack = false;
-    if (set)
+    const auto mismatch = CheckS1Recording(S1InstalledTrack(track), h, h.carModel);
+    if (mismatch != S1Mismatch::None)
     {
-        const size_t slash = set->file.find_last_of(L"/\\");
-        const std::string name = WideToUtf8(slash == std::wstring::npos ? set->file : set->file.substr(slash + 1));
-        WIN32_FILE_ATTRIBUTE_DATA fa = {};
-        const uint64_t bytes = GetFileAttributesExW(set->file.c_str(), GetFileExInfoStandard, &fa)
-                                   ? (uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow
-                                   : 0;
-        sameTrack = _stricmp(name.c_str(), h.trackFile.c_str()) == 0 && bytes == h.trackBytes;
-    }
-    if (!sameTrack || h.carModel < 0 || size_t(h.carModel) >= set->cars.size() || set->cars[size_t(h.carModel)] != h.carId)
-    {
-        if (why) *why = !sameTrack ? "its track is not installed as it was" : "its car is not installed";
+        if (why) *why = mismatch == S1Mismatch::Track ? "its track changed" : "its car changed";
         return false;
     }
     if (header) *header = h;
@@ -1539,8 +1540,17 @@ std::wstring Frontend::S1ReplayLastFile() const
     return folder.empty() ? std::wstring() : s1kept::LastFile(folder);
 }
 
+static std::string ReplayHint(const ContentTrack* track, const S1ReplayHeader& h)
+{
+    const auto mismatch = CheckS1Recording(track, h, h.playerModel);
+    if (mismatch == S1Mismatch::Track) return "REPLAY UNAVAILABLE - TRACK CHANGED";
+    if (mismatch == S1Mismatch::Car) return "REPLAY UNAVAILABLE - CAR CHANGED";
+    return {};
+}
+
 int Frontend::CheckS1Replays(int track, bool full)
 {
+    s1ReplayHints_.fill({});
     if (track < 1 || track > S1Profile::kTracks || S1ReplayFolder().empty()) return 0;
     S1TrackRecords& r = s1Profile_.Records(track);
     int lost = 0;
@@ -1550,7 +1560,10 @@ int Frontend::CheckS1Replays(int track, bool full)
         S1ReplayHeader h;
         std::string err;
         if (S1Replay::ReadHeader(s1kept::FileName(S1ReplayFolder(), track, r.totals[i].replay), h, &err, full) && h.track == track)
+        {
+            s1ReplayHints_[i] = ReplayHint(S1InstalledTrack(track), h);
             continue;
+        }
         LogWarn("[s1] the replay of track %d's total %d is refused (%s): the row loses its R", track, i + 1,
                 err.empty() ? "another track's" : err.c_str());
         r.totals[i].replay = 0;
@@ -1575,39 +1588,22 @@ void Frontend::S1RecordsEnter()
     {
         LogWarn("[s1] VIEW RECORDS: the replay of total %d is refused (%s): the row loses its R", row + 1, err.c_str());
         r.totals[row].replay = 0;
+        s1ReplayHints_[row].clear();
         if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
         s1RecordsLine_ = "REPLAY NOT READABLE";
         return;
     }
-    // The race's track and car as installed now (the same file: name and size; the same car at the player's model).
     const ContentTrack* t = S1InstalledTrack(track);
-    const ContentTrack::CarSet* set = t && !t->sets.empty() ? &t->sets[0] : nullptr;
-    bool sameTrack = false;
-    if (set)
+    s1ReplayHints_[row] = ReplayHint(t, h);
+    if (!s1ReplayHints_[row].empty())
     {
-        const size_t slash = set->file.find_last_of(L"/\\");
-        const std::string name = WideToUtf8(slash == std::wstring::npos ? set->file : set->file.substr(slash + 1));
-        WIN32_FILE_ATTRIBUTE_DATA fa = {};
-        const uint64_t bytes = GetFileAttributesExW(set->file.c_str(), GetFileExInfoStandard, &fa)
-                                   ? (uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow
-                                   : 0;
-        sameTrack = _stricmp(name.c_str(), h.trackFile.c_str()) == 0 && bytes == h.trackBytes;
-    }
-    if (!sameTrack)
-    {
-        LogInfo("[s1] VIEW RECORDS: the replay's track (%s) is not installed", h.trackFile.c_str());
-        s1RecordsLine_ = "TRACK NOT INSTALLED";
+        LogInfo("[s1] VIEW RECORDS: total %d: %s", row + 1, s1ReplayHints_[row].c_str());
         return;
     }
-    if (h.playerModel < 0 || size_t(h.playerModel) >= set->cars.size() || set->cars[size_t(h.playerModel)] != h.carId)
-    {
-        LogInfo("[s1] VIEW RECORDS: the replay's car (%s) is not installed", h.carId.c_str());
-        s1RecordsLine_ = "CAR NOT INSTALLED";
-        return;
-    }
+    const auto& set = t->sets.front();
     LaunchRequest q;
     std::vector<std::wstring>& a = q.args;
-    a = {L"--track", set->file, L"--s1-replay", file, L"--opponents", W(h.cars - 1), L"--player-slot", W(h.playerSlot)};
+    a = {L"--track", set.file, L"--s1-replay", file, L"--opponents", W(h.cars - 1), L"--player-slot", W(h.playerSlot)};
     if (h.playerModel != 0) a.insert(a.end(), {L"--player-car", W(h.playerModel)});
     CommonArgs(a);
     SetArgs(a, S1SessionArgs(true)); // the track's sky and weather, DETAIL, MUSIC (as the race)

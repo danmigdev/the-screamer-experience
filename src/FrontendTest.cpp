@@ -244,7 +244,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         }
         else if (l.verb == "s1-replay-made") // main.cpp wrote the race's replay (increment 6): an invented one (no original data)
         {                                    // for track N on the installed track's file and car: s1-replay-made N [other-track|
-            S1Replay r;                      // other-car] (a file the installed content does not have)
+            S1Replay r;                      // other-size|other-car] (a file the installed content does not have)
             const int track = w.empty() ? 1 : std::atoi(w[0].c_str());
             const std::string twist = w.size() > 1 ? w[1] : std::string();
             const ContentTrack* t = fe.S1InstalledTrack(track);
@@ -267,6 +267,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 r.header.trackId = t->id;
             }
             if (twist == "other-track") r.header.trackFile = "NOT_THIS_TRACK.scrm";
+            if (twist == "other-size") ++r.header.trackBytes;
             if (twist == "other-car") r.header.carId = "not-this-car";
             for (int f = 0; f < 3; ++f)
             {
@@ -308,7 +309,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         }
         else if (l.verb == "s1-ghost-made") // a track's kept TIME ATTACK ghost (increment 7a): an invented one (no original
         {                                   // data) on the installed track's file and car: s1-ghost-made N [SLOT [TOTAL]]
-            S1Ghost g;                      // [other-track|other-car] (a file the installed content does not have)
+            S1Ghost g;                      // [other-track|other-size|other-car] (a file the installed content does not have)
             const int track = w.empty() ? 1 : std::atoi(w[0].c_str());
             const int slot = w.size() > 1 && std::isdigit(static_cast<unsigned char>(w[1][0])) ? std::atoi(w[1].c_str()) : s1attack::kFirstSlot;
             const double total = w.size() > 2 && std::isdigit(static_cast<unsigned char>(w[2][0])) ? std::atof(w[2].c_str()) : 61.25;
@@ -330,6 +331,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 g.header.trackId = t->id;
             }
             if (twist == "other-track") g.header.trackFile = "NOT_THIS_TRACK.scrm";
+            if (twist == "other-size") ++g.header.trackBytes;
             if (twist == "other-car") g.header.carId = "not-this-car";
             std::vector<S1GhostWorld> parts(3);
             for (int f = 0; f < 4; ++f)
@@ -660,10 +662,11 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const bool has = GetFileAttributesW(s1kept::FileName(fe.S1ReplayFolder(), track, number).c_str()) != INVALID_FILE_ATTRIBUTES;
                 if (has != want) fail(l, has ? "the file is there" : "no such file");
             }
-            else if (what == "s1-records-line") // expect s1-records-line none | LINE: the records screen's refusal line
+            else if (what == "s1-records-line" || what == "s1-ghost-line") // none | LINE on records or car selection
             {
                 const std::string want = rest;
-                const std::string got = fe.S1RecordsLine().empty() ? std::string("none") : fe.S1RecordsLine();
+                const auto& hint = what == "s1-records-line" ? fe.S1RecordsLine() : fe.S1GhostLine();
+                const std::string got = hint.empty() ? std::string("none") : hint;
                 if (got != want) fail(l, "the line is '" + got + "'");
             }
             else if (what == "s1-replay-leave") // expect s1-replay-leave yes|no: a kept replay's session was asked to leave

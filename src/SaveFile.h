@@ -8,7 +8,7 @@
 
 namespace savefile
 {
-enum class State { Missing, Valid, Damaged, Newer, Unreadable };
+enum class State { Missing, Valid, Damaged, Incompatible, Newer, Unreadable };
 
 template<class Validate>
 State CheckBinary(const std::wstring& path, const void* magic, size_t magicSize, uint32_t version, Validate validate)
@@ -28,7 +28,7 @@ State CheckBinary(const std::wstring& path, const void* magic, size_t magicSize,
     return validate();
 }
 
-// Move a damaged file aside only after the new data is complete. Never replace an earlier backup.
+// Move a damaged or incompatible file aside only after the new data is complete. Never replace an earlier backup.
 inline bool Preserve(const std::wstring& path, State state)
 {
     if (state == State::Missing) return true;
@@ -37,7 +37,7 @@ inline bool Preserve(const std::wstring& path, State state)
         (attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
         state = State::Unreadable;
     if (state == State::Valid) return true;
-    if (state != State::Damaged)
+    if (state != State::Damaged && state != State::Incompatible)
     {
         LogWarn("Leaving %s save untouched: %s", state == State::Newer ? "newer" : "unreadable", WideToUtf8(path).c_str());
         return false;
@@ -48,7 +48,8 @@ inline bool Preserve(const std::wstring& path, State state)
         const std::wstring backup = i == 0 ? base : base + L"." + std::to_wstring(i);
         if (MoveFileExW(path.c_str(), backup.c_str(), MOVEFILE_WRITE_THROUGH))
         {
-            LogWarn("Damaged save preserved in %s", WideToUtf8(backup).c_str());
+            LogWarn(state == State::Incompatible ? "Incompatible recording preserved in %s" : "Damaged save preserved in %s",
+                    WideToUtf8(backup).c_str());
             return true;
         }
         const DWORD error = GetLastError();

@@ -17,6 +17,7 @@
 #include "S1Sound.h"
 #include "Settings.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -299,7 +300,7 @@ public:
     std::wstring S1ReplayFolder() const;
     std::wstring S1ReplayLastFile() const;
     void SetS1RaceReplay(const std::wstring& file) { s1RaceReplay_ = file; }
-    const std::string& S1RecordsLine() const { return s1RecordsLine_; }
+    const std::string& S1RecordsLine() const { return s1RecordsLine_.empty() ? s1ReplayHints_[s1RecordRow_] : s1RecordsLine_; }
     bool S1ReplaySession() const { return inRace_ && launched_.kind == "s1replay"; }
     bool TakeS1ReplayLeave()
     {
@@ -323,6 +324,7 @@ public:
     // The track's kept ghost (s1_ghost_t<n>.s1gh in the profile's folder) and whether it can be raced against now: its file
     // whole and of this version, its track's .scrm installed as it was, its car in that track's content.
     std::wstring S1GhostFile(int track) const;
+    const std::string& S1GhostLine() const { return s1GhostLine_; }
     bool S1GhostUsable(int track, S1GhostHeader* header = nullptr, std::string* why = nullptr) const;
     // main.cpp: the run just ended was kept as the track's ghost (PLAY AGAIN?'s YES races against it).
     void SetS1AttackKept(bool kept) { s1AttackKept_ = kept; }
@@ -486,12 +488,14 @@ private:
     // Increment 6: the race's replay file, the records screen's refusal line, a replay session's ESC.
     std::wstring s1RaceReplay_;
     std::string s1RecordsLine_;
+    std::array<std::string, s1records::kRows> s1ReplayHints_;
     bool s1ReplayLeave_ = false;
     void S1RecordsEnter();
     // Increment 7a: the game the name, track and car screens lead to ("normal", "attack"), RESUME chosen, the kept line of
     // TIME ATTACK's NEW / RESUME, whether the run just ended was kept as the ghost.
     std::string s1Game_ = "normal";
     bool s1AttackResume_ = false;
+    std::string s1GhostLine_;
     int s1AttackFocus_ = 0;
     bool s1AttackKept_ = false;
 };

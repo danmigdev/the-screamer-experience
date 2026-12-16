@@ -179,6 +179,12 @@ the original beside it with a `.bak` suffix and logs the backup location. If tha
 name is taken, it uses `.bak.1`, `.bak.2` and so on. The game leaves files from
 newer versions untouched. Use a compatible version to update those files.
 
+After you generate content again, compatible replays and TIME ATTACK ghosts
+remain usable. If a track or car changed, select the record to see why its
+replay is unavailable. TIME ATTACK warns you at car selection, starts solo
+and backs up the old ghost before saving a replacement. See
+[recording checks and recovery](docs/INSTALLATION.md#recordings-after-regeneration).
+
 ### Optional DLSS on Windows
 
 The Windows ZIP runs at native resolution without NVIDIA runtime DLLs. On a compatible RTX card,

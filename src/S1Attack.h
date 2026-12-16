@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace savefile { enum class State; }
+struct ContentTrack;
 
 namespace s1attack
 {
@@ -85,7 +86,8 @@ public:
     // The file: "TSES1ATK", the version, the header, then the frames compressed (the values XORed with the frame before, the
     // bytes by plane, the system's XPRESS Huffman codec) with a CRC-32 of the raw data. Save writes a temporary file and
     // renames it. Load refuses another format, another version, a damaged or truncated file (a message).
-    bool Save(const std::wstring& path, std::string* error = nullptr) const;
+    // When replacing a profile ghost, preserve a run made with incompatible installed content.
+    bool Save(const std::wstring& path, std::string* error = nullptr, const ContentTrack* installed = nullptr) const;
     bool Load(const std::wstring& path, std::string* error = nullptr);
     static bool ReadHeader(const std::wstring& path, S1GhostHeader& out, std::string* error = nullptr, bool full = false);
     size_t savedBytes = 0;

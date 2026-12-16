@@ -224,7 +224,7 @@ accept
 loading
 race
 s1-result finished 3 100 36 38.25
-s1-replay-made 1 other-track
+s1-replay-made 1 other-size                      # same filename, different generated size
 pause
 tick 0.35
 down
@@ -258,17 +258,22 @@ tick 0.52
 expect screen S1 RECORDS
 expect s1-record 1 total 1 100 GRA R
 expect s1-record 1 total 2 105 GRA R
+expect s1-records-line REPLAY UNAVAILABLE - TRACK CHANGED
 drain
 accept
 expect command none
-expect s1-records-line TRACK NOT INSTALLED
+expect s1-records-line REPLAY UNAVAILABLE - TRACK CHANGED
 expect s1-record 1 total 1 100 GRA R
 down
-expect s1-records-line none
+expect s1-records-line REPLAY UNAVAILABLE - CAR CHANGED
 accept
 expect command none
-expect s1-records-line CAR NOT INSTALLED
+expect s1-records-line REPLAY UNAVAILABLE - CAR CHANGED
 expect s1-record 1 total 2 105 GRA R
+down
+expect s1-records-line none
+up
+expect s1-records-line REPLAY UNAVAILABLE - CAR CHANGED
 back
 back
 back

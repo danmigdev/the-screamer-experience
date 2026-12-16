@@ -28,6 +28,33 @@ program holding that directory open. The engine leaves linked legacy directories
 in place. Explicit `--settings`, `--records` and `--ghost-dir` paths take
 precedence for their respective files.
 
+## Recordings after regeneration
+
+Generating content again leaves your profile in place. The game checks each
+kept replay and TIME ATTACK ghost against the installed track number, track
+ID when recorded, `.scrm` filename and byte count, and car ID at the recorded
+model slot. Moving an installation to another folder is fine. These formats
+store no content hash, so changes that leave all those fields identical can
+go undetected. The game also checks the recording itself before playback.
+
+- **VIEW RECORDS** keeps the time and its R. Highlighting an incompatible
+  total shows whether the track or car changed. Restoring compatible content
+  makes the replay available again while its total is still on the board.
+  When faster times push a total off the board, its replay retires as usual.
+  A missing, damaged or unsupported replay file can still lose its R.
+- **TIME ATTACK** warns at car selection for both NEW and RESUME if the kept
+  ghost needs different content. You start solo. The old file stays in place
+  until the game has a replacement ready. Before saving the new run it moves
+  the old ghost to `s1_ghost_t<N>.s1gh.bak` in the same profile, where `N` is
+  the track number. Existing backups are kept, using `.bak.1`, `.bak.2` and so
+  on. If the backup fails, the game leaves the old ghost alone.
+
+To recover an older ghost, close the game and restore the matching content.
+If a new ghost has taken its place, first move the current `.s1gh` file to
+a safe location, then copy the desired backup to the original `.s1gh` name.
+Reopen TIME ATTACK and choose RESUME. Keep your backups until you have
+verified the run.
+
 ## First-run setup
 
 When a standalone `tse.exe` opens the menus without a usable Screamer track, setup opens in the
