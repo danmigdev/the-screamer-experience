@@ -156,19 +156,29 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             SetupJob job;
             while (fe.Setup().Busy())
             {
-                job.Update(fe, nullptr);
+                job.Update(fe, nullptr, fe.Setup().nvidia);
                 if (l.arg == "cancel" && fe.Setup().Downloading() && fe.Setup().downloaded)
                     fe.Handle(MenuEvent{MenuAction::Back});
                 Sleep(1);
             }
         }
-        else if ((l.verb == "setup-verified" || l.verb == "setup-python-ready") && fe.Screen() == ScreenId::FirstRun)
+        else if (l.verb == "setup-tool-ready" && fe.Screen() == ScreenId::FirstRun && fe.Setup().Downloading())
+        {
+            // Return a successful tool check without network access or running the companion.
+            SetupReport report = fe.Setup();
+            report.phase = report.phase == SetupReport::Phase::PythonDownload
+                ? SetupReport::Phase::PythonReady : SetupReport::Phase::UpscalerReady;
+            fe.SetSetup(report);
+        }
+        else if ((l.verb == "setup-verified" || l.verb == "setup-verified-amd" || l.verb == "setup-python-ready") &&
+                 fe.Screen() == ScreenId::FirstRun)
         {
             // Exercise the post-check decision without requiring a copy of the game.
             SetupReport report = CheckSetupFolders({});
             report.source = l.arg.empty() ? std::filesystem::path(L"Sample") : std::filesystem::absolute(std::filesystem::u8path(l.arg));
             if (!l.arg.empty()) report.cd = CheckSetupCd(report.destination, report.source);
             report.check.status = OriginalStatus::Verified;
+            report.nvidia = l.verb != "setup-verified-amd";
             if (l.verb == "setup-python-ready") report.phase = SetupReport::Phase::PythonReady;
             fe.SetSetup(report);
         }
@@ -783,6 +793,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
             if (script != "@setup")
             {
                 report.source = L"GOG Games\\Screamer\\SCREAMER";
+                report.nvidia = true;
                 report.check.status = OriginalStatus::Verified;
                 report.check.checked = report.check.total = OriginalArchives().size();
                 report.existing = script == "@replace";

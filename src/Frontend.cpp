@@ -306,17 +306,47 @@ bool Frontend::NeedsSetup() const
 void Frontend::SetSetup(const SetupReport& report)
 {
     using Phase = SetupReport::Phase;
+    const Phase before = setup_.phase;
+    const bool cancelled = setup_.cancelDownload;
     const bool picked = setup_.pickingCd;
+    // Permission to continue belongs to this download only. Never carry it over
+    // to a retry, a new folder or a later visit to setup.
+    const AutoInstall request = autoInstall_;
+    autoInstall_ = AutoInstall::None;
     setup_ = report;
-    if (!picked && (report.phase == Phase::UpscalerReady || report.phase == Phase::CpuReady))
+    setup_.changingSource = !settings_->originals.empty() && settings_->originals != setup_.source.u8string();
+    if (Screen() == ScreenId::FirstRun) stack_.back().focus = 0;
+    if (cancelled)
+    {
+        // Esc may arrive after the final progress callback.
+        setup_.cancelDownload = false;
+        setup_.phase = before == Phase::UpscalerDownload ? Phase::PythonReady : Phase::Saved;
+        return;
+    }
+    const bool advance = request != AutoInstall::None &&
+        ((before == Phase::PythonDownload && report.phase == Phase::PythonReady) ||
+         (before == Phase::UpscalerDownload && report.phase == Phase::UpscalerReady));
+    if (advance && report.phase == Phase::PythonReady)
+    {
+        if (request == AutoInstall::RealEsrgan)
+        {
+            autoInstall_ = request;
+            setup_.BeginDownload(Phase::UpscalerDownload);
+            return;
+        }
+        setup_.phase = Phase::CpuReady;
+    }
+    if (!picked && setup_.CanGenerate())
     {
         FrontendSettings next = *settings_;
-        next.generationQuality = report.phase == Phase::CpuReady ? "cpu" : "realesrgan";
+        next.generationQuality = setup_.phase == Phase::CpuReady ? "cpu" : "realesrgan";
         if (!settingsPath_.empty() && next.Save(settingsPath_))
+        {
             settings_->generationQuality = next.generationQuality;
+            if (advance) Command(FrontendCommand::Kind::Generate, "auto");
+        }
         else setup_.phase = Phase::QualitySaveFailed;
     }
-    if (Screen() == ScreenId::FirstRun) stack_.back().focus = 0;
 }
 
 void Frontend::EnterMenu(bool firstRun)
@@ -496,7 +526,11 @@ void Frontend::ShowLoading(const std::string& what)
 
 void Frontend::Push(ScreenId id, const std::string& picker)
 {
-    if (id == ScreenId::FirstRun) setup_ = SetupReport(); // recheck on every visit
+    if (id == ScreenId::FirstRun)
+    {
+        setup_ = SetupReport(); // recheck on every visit
+        autoInstall_ = AutoInstall::None;
+    }
     Frame f;
     f.id = id;
     f.picker = picker;
@@ -1359,6 +1393,14 @@ std::vector<MenuRow> Frontend::Rows() const
             else
                 rows.push_back(Button("python", "INSTALL PYTHON (68 MB)", ""));
         }
+        else if (setup_.CanInstallAndPlay())
+        {
+            if (setup_.nvidia)
+                rows.push_back(Button("install", "INSTALL AND PLAY", "Use Real-ESRGAN for HD textures and start the game.", true, "108 MB"));
+            rows.push_back(Button("install-cpu", "INSTALL AND PLAY (CPU)", "Use CPU bicubic and start the game without downloading an AI model.", true, "68 MB"));
+            if (setup_.nvidia && settings_->generationQuality == "cpu") std::swap(rows[0], rows[1]);
+            rows.push_back(Button("save", "MANUAL SETUP", "Save this folder and choose each step yourself."));
+        }
         else if (setup_.check.status == OriginalStatus::Verified)
             rows.push_back(Button("save", "USE THIS FOLDER", ""));
         else if (setup_.check.status == OriginalStatus::UnknownEdition)
@@ -2029,18 +2071,15 @@ void Frontend::Activate(const MenuRow& row)
     case ScreenId::FirstRun:
     {
         using Phase = SetupReport::Phase;
+        const bool install = setup_.CanInstallAndPlay() &&
+                             (key == "install-cpu" || (key == "install" && setup_.nvidia));
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
         if (key == "generate" && setup_.CanGenerate()) { Command(FrontendCommand::Kind::Generate); return; }
         if (key == "back") { Pop(); return; }
         setup_.cdError.clear();
         if (key == "cd") { setup_.pickingCd = true; return; }
         if (key == "python" || key == "realesrgan")
-        {
-            setup_.phase = key == "python" ? Phase::PythonDownload : Phase::UpscalerDownload;
-            setup_.downloaded = 0;
-            setup_.cancelDownload = false;
-            setup_.downloadError.clear();
-        }
+            setup_.BeginDownload(key == "python" ? Phase::PythonDownload : Phase::UpscalerDownload);
         else if (key == "cpu")
         {
             SetupReport report = setup_;
@@ -2052,9 +2091,8 @@ void Frontend::Activate(const MenuRow& row)
         else if (key == "retry") setup_.phase = Phase::Retry;
         else if (key == "keep") setup_.phase = Phase::Result;
         else if (key == "try") setup_.phase = Phase::Confirm;
-        else if (key == "save" && (setup_.existing || (!settings_->originals.empty() &&
-                 settings_->originals != setup_.source.u8string()))) setup_.phase = Phase::Confirm;
-        else if ((key == "save" || key == "replace") && setup_.check.CanTry())
+        else if (key == "save" && (setup_.existing || setup_.changingSource)) setup_.phase = Phase::Confirm;
+        else if ((install || key == "save" || key == "replace") && setup_.check.CanTry())
         {
             // Save a search preference only. Never persist consent for a later installation.
             FrontendSettings next = *settings_;
@@ -2062,7 +2100,12 @@ void Frontend::Activate(const MenuRow& row)
             if (!settingsPath_.empty() && next.Save(settingsPath_))
             {
                 settings_->originals = next.originals;
-                setup_.phase = Phase::Saved;
+                if (install)
+                {
+                    autoInstall_ = key == "install-cpu" ? AutoInstall::Cpu : AutoInstall::RealEsrgan;
+                    setup_.BeginDownload(Phase::PythonDownload);
+                }
+                else setup_.phase = Phase::Saved;
             }
             else setup_.phase = Phase::SaveFailed;
         }

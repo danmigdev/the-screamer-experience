@@ -358,10 +358,10 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(old_path)
 
     def test_edition_and_gpu_rollover_preserves_conversion_and_reference_inputs(self):
-        for path, old in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v25.json'),
-                          (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v26.json')):
+        for path, old in ((generation.TOOLS/'recipes/s1_map1_realesrgan_v26.json', 's1_map1_realesrgan_v25.json'),
+                          (generation.TOOLS/'recipes/s1_map1_cpu_v27.json', 's1_map1_cpu_v26.json')):
             previous = json.loads(path.with_name(old).read_bytes())
-            current = generation.load_recipe(path)
+            current = json.loads(path.read_bytes())
             self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
             self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
             if 'upscaler' in previous:
@@ -375,8 +375,21 @@ class GenerationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 generation.load_recipe(path.with_name(old))
 
+    def test_activity_check_revisions_change_only_the_source_locks(self):
+        for path, old in ((generation.RECIPE_PATH, 's1_map1_realesrgan_v26.json'),
+                          (generation.CPU_RECIPE_PATH, 's1_map1_cpu_v27.json')):
+            previous = json.loads(path.with_name(old).read_bytes())
+            current = generation.load_recipe(path)
+            self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
+            self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
+            for name in ('s1_generate.py', 's1_gpu.py', 's1_upscaler.py'):
+                self.assertNotEqual(previous['tools'].pop(name), current['tools'].pop(name))
+            self.assertEqual(previous, current)
+            with self.assertRaises(ValueError):
+                generation.load_recipe(path.with_name(old))
+
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '26'), (generation.CPU_RECIPE_PATH, '27')):
+        for path, version in ((generation.RECIPE_PATH, '27'), (generation.CPU_RECIPE_PATH, '28')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)

@@ -171,16 +171,55 @@ def process_alive(pid):
         k.CloseHandle(handle)
 
 
-def check_exclusive():
+def same_process(pid, image):
+    """Confirm an accessible process with the same executable still owns this PID."""
+    if not pid.isdecimal() or not 0 < int(pid) <= 0xffffffff or not Path(image).is_absolute():
+        return False
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p,
+                                            ctypes.POINTER(ctypes.c_ulong)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = k.OpenProcess(0x1000, False, int(pid))
+    if not handle:
+        return False
+    try:
+        size = ctypes.c_ulong(32768)
+        name = ctypes.create_unicode_buffer(size.value)
+        return bool(k.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))) and Path(name.value) == Path(image)
+    finally:
+        k.CloseHandle(handle)
+
+
+def check_exclusive(adapter):
     rows = csv.reader(io.StringIO(subprocess.check_output(['tasklist','/FO','CSV','/NH'],text=True,timeout=10)))
     for row in rows:
         if row and row[0].lower() in {'tse.exe','thescreamerexperience.exe','openscreamerrtx.exe','upscayl-bin.exe'}:
             raise RuntimeError('Another engine/upscaler is active; a serial GPU turn is required')
-    text = subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,process_name',
-                                    '--format=csv,noheader'],text=True,timeout=10)
-    for row in csv.reader(io.StringIO(text)):
-        if len(row) >= 2 and not desktop_context(row[1].strip()) and process_alive(row[0].strip()):
-            raise RuntimeError('Another non-desktop GPU job is active; do not overlap: PID '+row[0].strip()+' '+row[1].strip())
+    try:
+        text = subprocess.check_output(['nvidia-smi', '--id='+adapter.uuid,
+            '--query-compute-apps=pid,process_name', '--format=csv,noheader'],
+            stderr=subprocess.DEVNULL, text=True, timeout=10)
+        candidates = {}
+        for row in csv.reader(io.StringIO(text)):
+            if len(row) != 2:
+                raise RuntimeError('GPU activity unavailable: invalid process list')
+            pid, image = (s.strip() for s in row)
+            if desktop_context(image) or not process_alive(pid):
+                continue
+            if not same_process(pid, image) or Path(image).name.lower() == 'rustdesk.exe':
+                raise RuntimeError('GPU activity unavailable: cannot verify PID '+pid)
+            candidates[pid] = image
+        if candidates:
+            active = s1_gpu.active_processes(adapter.luid, candidates)
+            for pid, image in candidates.items():
+                if not same_process(pid, image):
+                    raise RuntimeError('GPU activity unavailable: process list changed')
+                if pid in active:
+                    raise RuntimeError('Another non-desktop GPU job is active on the selected GPU: PID '+pid)
+    except (OSError, AttributeError, ValueError, subprocess.SubprocessError):
+        raise RuntimeError('GPU activity unavailable: could not check the selected adapter') from None
 
 
 class GpuSession:
@@ -213,7 +252,7 @@ class GpuSession:
                 self.device = probe(self.adapter.uuid)
             except (OSError, AttributeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 raise RuntimeError('GPU selection failed: '+str(error)) from error
-            check_exclusive()
+            check_exclusive(self.adapter)
             self.gate.check(self.device,time.monotonic(),starting=True)
             try:
                 self.device['gpu_index'] = s1_gpu.inspect_backend(self.resources, self.adapter.name)

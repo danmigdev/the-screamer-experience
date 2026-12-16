@@ -79,7 +79,17 @@ to check the files again. The generator checks the required members and the gene
 output. On failure, review the local `generation.log` and stage logs before retrying.
 See [known editions and how to report compatibility](LOCAL_GENERATION.md#known-editions).
 
-**Use this folder** remembers a verified source in the local settings (`menu.originals`). Each setup
+On a fresh installation with verified files, select **Install and play** to start with
+Real-ESRGAN on NVIDIA (up to 108 MB) or **Install and play (CPU)** to use bicubic
+textures (up to 68 MB). Both actions save the folder, prepare private tools, generate
+content and open the installed game after activation. Existing tools are checked before
+reuse. An error or cancellation stops the sequence. A new visit requires a new choice.
+
+The automatic path adds **The Screamer Experience** to the current user's Start menu
+when Windows allows it. A shortcut of the same name is left untouched. If no shortcut
+appears, run `%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe`.
+
+**Manual setup** or **Use this folder** remembers a verified source in the local settings (`menu.originals`). Each setup
 checks it again. The planned destination is
 `%LOCALAPPDATA%\The Screamer Experience\installation\versions\<release>\content`.
 When the installation root already contains files or a different source was saved, setup asks first
@@ -140,7 +150,8 @@ This command leaves menu preferences alone.
 
 ## Generate and install
 
-After selecting CPU bicubic or successfully preparing Real-ESRGAN, choose **Generate and install**.
+Manual setup waits for **Generate and install** after you choose the quality.
+**Install and play** continues automatically.
 The engine starts the native `bin\tse-setup.exe` companion and closes. The companion waits for
 the engine to exit, so rendering and GPU inference cannot overlap. It rechecks your source and
 the selected tools. It unpacks only the two active recipes and their source-locked scripts into
@@ -153,8 +164,9 @@ the bar. CPU workers retain the recipe's thread limits. Real-ESRGAN requires an 
 monitored NVIDIA GPU. The progress window shows the GPU selected by the engine and the
 upscaler's Vulkan device number. These numbers can differ from the Windows adapter index.
 If the selected device is unsupported, two adapters have identical names or another
-application holds the GPU, retry later or return to
-`bin\tse.exe` to choose CPU bicubic explicitly.
+application is working on the GPU, choose **Retry** or **Use CPU bicubic** in the
+progress window. Pressing C selects the CPU retry for this attempt only. The saved
+preference stays unchanged. Temperature, power and memory limits still stop the run.
 
 Press Esc or **Cancel** to stop before activation. Setup stops the worker and its children and
 leaves the active installation alone. **Retry** or a later run starts from scratch. Setup
@@ -166,7 +178,7 @@ The successful run removes this temporary workspace.
 The installer checks the originals, generated receipt, asset headers and copied files in
 private staging. **Activating version** starts a short, non-cancellable update under the
 installation lock. The previous version stays available for rollback and profiles remain
-outside version folders. Choose **Start game** when setup finishes. Later, run
+outside version folders. For manual setup, choose **Start game** when setup finishes. Later, run
 `%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe`. To install another version,
 start the downloaded `bin\tse.exe` again. The installed version contains the base engine
 and notices. Setup leaves optional DLSS DLLs in the downloaded folder.

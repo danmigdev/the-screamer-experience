@@ -156,7 +156,7 @@ void SetupReport::ChooseCd(const fs::path& file)
     cdError.clear();
 }
 
-bool StartGenerationSetup(const SetupReport& report, LUID adapter)
+bool StartGenerationSetup(const SetupReport& report, LUID adapter, bool autoStart)
 {
     if (!report.CanGenerate() || !report.check.CanTry() || report.check.hashes.empty() ||
         report.source.empty() || report.destination.empty()) return false;
@@ -184,6 +184,7 @@ bool StartGenerationSetup(const SetupReport& report, LUID adapter)
     }
     if (report.pickedCd && !report.cd.linked)
         command += L" --music-cue \"" + report.cd.cue.wstring() + L"\"";
+    if (autoStart) command += L" --auto-start 1";
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process = {};
@@ -194,7 +195,7 @@ bool StartGenerationSetup(const SetupReport& report, LUID adapter)
     return true;
 }
 
-void SetupJob::Update(Frontend& fe, HWND owner)
+void SetupJob::Update(Frontend& fe, HWND owner, bool nvidia)
 {
     const SetupReport& current = fe.Setup();
     if (!current.Busy()) return;
@@ -263,9 +264,7 @@ void SetupJob::Update(Frontend& fe, HWND owner)
         try
         {
             SetupReport result = result_.get();
-            // Esc may arrive after the last progress callback. Preserve the previous choice.
-            if (current.cancelDownload)
-                result.phase = current.phase == Phase::UpscalerDownload ? Phase::PythonReady : Phase::Saved;
+            result.nvidia = nvidia;
             fe.SetSetup(result);
         }
         catch (const std::exception&)
@@ -339,6 +338,9 @@ std::string SetupReport::Advice() const
     if (phase == Phase::Saved) return "Optional download from python.org and PyPI for local generation. No game data is downloaded.";
     if (phase == Phase::SaveFailed) return "Check that you can write to your settings folder, then try again.";
     if (phase == Phase::PickerFailed) return "Try choosing the folder again or search the usual GOG locations.";
+    if (CanInstallAndPlay())
+        return nvidia ? "Setup downloads private Python. Real-ESRGAN also needs a model and an available NVIDIA GPU."
+                      : "Setup downloads private Python, installs with CPU bicubic and starts the game.";
     switch (check.status)
     {
     case OriginalStatus::Verified: return "Save this folder, then choose the tools for local generation.";

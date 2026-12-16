@@ -3,15 +3,22 @@
 #include "GenerationProgress.h"
 
 #include <functional>
+#include <stdexcept>
 
 namespace Generation
 {
 struct Request
 {
     unsigned long parent = 0;
-    bool cpu = false;
+    bool cpu = false, autoStart = false;
     std::filesystem::path originals, cue;
     std::string sourceHashes, gpuLuid;
+};
+
+// Only GPU availability and adapter errors offer a separate, explicit CPU retry.
+struct GpuUnavailable : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
 };
 
 struct Result

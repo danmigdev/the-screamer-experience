@@ -126,11 +126,18 @@ FM music for copies without CD audio is still to come.
 
 ## Installing and starting
 
-Extract the Windows ZIP into a fresh folder. Start **`bin\tse.exe`** directly or through an
-ordinary shortcut. If you have no playable Screamer
-content yet, [first-run setup](docs/INSTALLATION.md#first-run-setup) looks for your local copy.
-Use **Choose folder** to select the folder containing `DATA` and `GFX`, or its GOG parent folder.
-Setup checks the archives, shows where generated content will go and can remember the folder.
+1. Extract the entire Windows ZIP and open **`bin\tse.exe`**.
+2. If setup cannot find your copy, choose **Choose folder** and select the folder
+   containing `DATA` and `GFX`, or its GOG parent folder.
+3. On a fresh installation with verified files, choose **Install and play** for
+   Real-ESRGAN on NVIDIA (up to 108 MB) or **Install and play (CPU)** for bicubic
+   textures (up to 68 MB). Setup verifies the tools, generates content, installs it
+   and starts the game. Allow several minutes. Press Esc to cancel before activation.
+
+Next time, look for **The Screamer Experience** in the Windows Start menu or open
+`%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe`.
+
+### Other setup options
 If the files differ from the GOG reference, choose **Try unverified copy** and confirm
 **Try this copy anyway** to attempt generation. Incomplete or damaged copies can fail.
 See [edition checks and compatibility reports](docs/LOCAL_GENERATION.md#known-editions).
@@ -146,29 +153,16 @@ With content available, the game selector opens. An installation keeps validated
 then activated explicitly, the previous version stays available for a rollback, and the profile is
 kept outside the versions ([installation and updates](docs/INSTALLATION.md)).
 
-**Prepare Python for local generation.** After saving your folder, choose **Install Python**
-to download about 68 MB from python.org and PyPI, or choose **Finish and exit** to skip it.
-Setup checks each file and keeps a private copy of Python, NumPy, Pillow and SciPy under
-`%LOCALAPPDATA%\The Screamer Experience\toolchains`. It leaves any system Python alone.
-Press Esc to cancel. A retry starts a fresh download. See [offline setup](docs/INSTALLATION.md#private-python-runtime).
+**Manual setup** lets you choose each step. For an existing installation or a different
+saved source, review the confirmation before proceeding. Setup prepares a private
+[Python runtime](docs/INSTALLATION.md#private-python-runtime) and the optional
+[Real-ESRGAN tools](docs/INSTALLATION.md#real-esrgan-and-cpu-bicubic).
+Choose **Generate and install**, then **Start game** when validation finishes.
 
-**Choose how to upscale textures.** After Python setup, choose **Install Real-ESRGAN (40 MB)**
-to download the default Vulkan backend and Standard 4× model from Upscayl on GitHub.
-Setup verifies all four files before use. **Use CPU bicubic** skips this download and saves
-your choice. A failed download leaves your previous choice in place.
-See [Real-ESRGAN setup](docs/INSTALLATION.md#real-esrgan-and-cpu-bicubic).
-
-**Choose Generate and install.** The game closes to free the GPU. A progress window shows
-the current stage and a time estimate. Keep `bin\tse-setup.exe` next to `bin\tse.exe` in the
-extracted ZIP so setup can open that window. Generating the first supported track and car
-takes several minutes. Press Esc to cancel before activation. **Retry** starts a fresh attempt.
-Real-ESRGAN uses the NVIDIA GPU selected by the engine. The progress window names the
-device. If it is busy or setup cannot uniquely identify and monitor it, retry later or
-reopen setup and choose **Use CPU bicubic**.
-
-**Choose Start game** after validation. For subsequent launches, open
-`%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe` or make a shortcut to it.
-See [generation and recovery](docs/INSTALLATION.md#generate-and-install) for details.
+Keep `bin\tse-setup.exe` beside `bin\tse.exe`. The game closes to free the GPU while the
+progress window runs. If setup detects competing work or cannot monitor the GPU,
+choose **Retry** or **Use CPU bicubic** in that window. Setup never changes quality
+by itself. See [generation and recovery](docs/INSTALLATION.md#generate-and-install).
 
 **Where your saves are.** An installed `tse.exe` keeps the settings, the records, the ghosts and
 Screamer 1's profile (with its kept replays and TIME ATTACK ghosts) in the installation's

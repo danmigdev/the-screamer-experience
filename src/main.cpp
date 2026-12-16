@@ -2875,7 +2875,6 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (link && !s1Intro)
         {
             Frontend& fe = *link->fe;
-            setupJob.Update(fe, hwnd);
             LARGE_INTEGER nowC;
             QueryPerformanceCounter(&nowC);
             const double tScript = opt.frames > 0 ? frame / 60.0 : double(nowC.QuadPart) / double(freq.QuadPart) - runStart;
@@ -2893,6 +2892,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
             for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt))
                 if (!(s1Waiting && e.action == MenuAction::Pause)) fe.Handle(e);
+            // Handle Esc before a completed automatic download can advance to generation.
+            setupJob.Update(fe, hwnd, device.Adapter().IsNvidia());
             // The original menu's sounds of the actions just handled (S1 pages; src/S1Sound.h).
             for (S1Sfx sfx = fe.TakeSound(); sfx != S1Sfx::None; sfx = fe.TakeSound())
                 if (s1Sounds) music.PlayEffect(S1SfxCue(sfx, s1SoundTable));
@@ -2916,7 +2917,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 }
                 else if (c.kind == K::Generate)
                 {
-                    if (StartGenerationSetup(fe.Setup(), device.Adapter().luid))
+                    if (StartGenerationSetup(fe.Setup(), device.Adapter().luid, c.value == "auto"))
                     {
                         link->end = SessionLink::End::Quit;
                         running = false;
