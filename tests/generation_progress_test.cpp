@@ -17,7 +17,7 @@ int main()
         ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
     } cleanup{attempt};
 
-    Generation::Observer observer(attempt);
+    Generation::Observer observer(attempt, true);
     auto check = [&](int percent, const char* text) {
         const auto result = observer.Read();
         if (result.percent == percent && result.detail.find(text) != std::string::npos) return true;
@@ -29,6 +29,13 @@ int main()
     const auto work = attempt / ".content.generate-example", logs = work / "logs", inputs = work / "extract";
     fs::create_directories(attempt / ".other.generate-example/extract/ignored");
     if (!check(5, "Estimating")) return 1;
+    const auto log = attempt / "generation.log";
+    std::ofstream(log) << "Edition warning: test\nGeneration GPU: Test adapter (Vulkan ";
+    if (!observer.Read().gpu.empty()) return 1;
+    std::ofstream(log, std::ios::app) << "2)\nprivate worker details\n";
+    const std::string announcement = "Generation GPU: Test adapter (Vulkan 2)";
+    if (observer.Read().gpu != announcement || !Generation::Observer(attempt).Read().gpu.empty()) return 1;
+    fs::remove(log);
     fs::create_directories(inputs / ".sample.extract-partial");
     fs::create_directory(logs);
     write(inputs / ".sample.lock");
@@ -37,7 +44,7 @@ int main()
     if (!check(6, "1/9 archives")) return 1;
 
     write(logs / "export.log");
-    if (!check(14, "Stage 1/7") || !check(14, "min left")) return 1;
+    if (!check(14, "Stage 1/7") || !check(14, "min left") || observer.Read().gpu != announcement) return 1;
     write(logs / "export_imports.json");
     write(logs / "hd.log");
     if (!check(61, "Stage 2/7")) return 1;

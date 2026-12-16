@@ -69,29 +69,69 @@ class FirstRunTests(unittest.TestCase):
         (self.root/'missing.scrm').write_bytes(b'sample')
         self.menu("expect screen FIRST-RUN SETUP\nexpect backdrop --test-scene")
 
-    def test_find_nested_copy_and_distinguish_editions_from_damage(self):
+    def unknown_copy(self):
         data = self.root/'My games'/'SCREAMER'
         files = [data/row['path'] for row in json.loads(RECIPE_PATH.read_text(encoding='utf-8'))['inputs']]
         sample = archive([('EXAMPLE.TXT', b'example', 7, 0)])
         for path in files:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(sample)
+        return files, sample
+
+    def test_find_nested_copy_and_distinguish_editions_from_damage(self):
+        files, sample = self.unknown_copy()
         self.menu("""
             setup-folder My games
             expect setup Unknown or modified edition
             expect no-key save
+            expect key try
+            accept
+            expect setup Try this unverified copy?
+            expect focus CANCEL
+            accept
+            expect setup Unknown or modified edition
             select retry
             accept
             setup-wait
             expect setup Unknown or modified edition
+            expect no-key python
+            expect no-key generate
         """)
         self.assertTrue(all(path.read_bytes() == sample for path in files))
         files[-1].write_bytes(b'broken')
-        self.menu("setup-folder My games\nexpect setup Damaged archive\nexpect no-key save")
+        self.menu("setup-folder My games\nexpect setup Damaged archive\nexpect no-key save\nexpect no-key try")
         files[-1].unlink()
-        self.menu("setup-folder My games/SCREAMER\nexpect setup Missing archive\nexpect no-key save")
+        self.menu("setup-folder My games/SCREAMER\nexpect setup Missing archive\nexpect no-key save\nexpect no-key try")
         self.assertFalse(self.destination.exists())
         self.assertFalse(self.settings.exists())
+
+    def test_unverified_copy_needs_explicit_consent_each_time(self):
+        self.unknown_copy()
+        self.menu("""
+            setup-folder My games
+            select try
+            accept
+            select replace
+            back
+            expect setting menu.originals null
+            accept
+            select replace
+            expect focus TRY THIS COPY ANYWAY
+            accept
+            expect setup Game folder saved
+            expect enabled python yes
+            expect no-key generate
+            select retry
+            accept
+            setup-wait
+            expect key try
+            accept
+            expect setup Try this unverified copy?
+            expect key keep
+            expect no-key python
+        """)
+        self.assertEqual(json.loads(self.settings.read_text())['menu']['originals'], str(self.root/'My games'/'SCREAMER'))
+        self.assertFalse(self.destination.parent.exists())
 
     def test_existing_content_requires_a_separate_choice(self):
         self.destination.mkdir(parents=True)
@@ -304,6 +344,13 @@ class FirstRunTests(unittest.TestCase):
         self.assertFalse(self.settings.exists())
 
     def test_setup_companion_waits_for_parent_and_can_cancel_before_worker(self):
+        self.cancel_companion('cpu')
+        hashes = '0123456789abcdef' * 36
+        self.cancel_companion('cpu', '--source-hashes', hashes)
+        self.cancel_companion('realesrgan', '--source-hashes', hashes, '--gpu-luid', '0123456789abcdef',
+                              '--music-cue', self.root/'Example disc.cue')
+
+    def cancel_companion(self, quality, *options):
         # A live parent represents the engine while it releases the renderer. Target only
         # this test's hidden progress window and verify that no tools or files were created.
         native = ctypes.windll.user32
@@ -311,7 +358,7 @@ class FirstRunTests(unittest.TestCase):
         info.dwFlags = subprocess.STARTF_USESHOWWINDOW
         info.wShowWindow = subprocess.SW_HIDE
         with subprocess.Popen([EXE.with_name('tse-setup.exe'), '--parent', str(os.getpid()),
-                               '--quality', 'cpu', '--originals', self.root], startupinfo=info, cwd=self.root,
+                               '--quality', quality, '--originals', self.root, *options], startupinfo=info, cwd=self.root,
                               env=dict(os.environ, LOCALAPPDATA=str(self.root), APPDATA=str(self.root))) as host:
             try:
                 def wait_for(heading):

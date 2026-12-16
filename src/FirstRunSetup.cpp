@@ -127,7 +127,8 @@ SetupReport CheckSetupFolders(const std::vector<fs::path>& folders,
         }
     }
     if (folders.size() == 1 && best.source.empty()) best.source = folders.front();
-    if (best.existing) best.cd = CheckSetupCd(best.destination, {});
+    if (best.check.CanTry()) best.cd = CheckSetupCd(best.destination, best.source);
+    else if (best.existing) best.cd = CheckSetupCd(best.destination, {});
     return best;
 }
 
@@ -155,10 +156,10 @@ void SetupReport::ChooseCd(const fs::path& file)
     cdError.clear();
 }
 
-bool StartGenerationSetup(const SetupReport& report)
+bool StartGenerationSetup(const SetupReport& report, LUID adapter)
 {
-    if (!report.CanGenerate() || report.check.status != OriginalStatus::Verified || report.source.empty() ||
-        report.destination.empty()) return false;
+    if (!report.CanGenerate() || !report.check.CanTry() || report.check.hashes.empty() ||
+        report.source.empty() || report.destination.empty()) return false;
     const fs::path dir(GetExecutableDir());
     const auto host = dir / L"tse-setup.exe";
     const auto source = report.source.lexically_normal();
@@ -167,6 +168,20 @@ bool StartGenerationSetup(const SetupReport& report)
     if (path.back() == L'\\') path += L'.'; // a final backslash would escape the closing quote
     std::wstring command = L"\"" + host.wstring() + L"\" --parent " + std::to_wstring(GetCurrentProcessId()) +
         L" --quality " + (report.phase == Phase::CpuReady ? L"cpu" : L"realesrgan") + L" --originals \"" + path + L"\"";
+    command += L" --source-hashes " + Utf8ToWide(report.check.hashes);
+    if (report.phase == Phase::UpscalerReady)
+    {
+        // Vulkan exposes the eight Windows LUID bytes in memory order (LowPart first).
+        static_assert(sizeof(adapter) == 8);
+        const auto* bytes = reinterpret_cast<const unsigned char*>(&adapter);
+        const wchar_t* hex = L"0123456789abcdef";
+        command += L" --gpu-luid ";
+        for (size_t i = 0; i < sizeof(adapter); ++i)
+        {
+            command += hex[bytes[i] >> 4];
+            command += hex[bytes[i] & 15];
+        }
+    }
     if (report.pickedCd && !report.cd.linked)
         command += L" --music-cue \"" + report.cd.cue.wstring() + L"\"";
     STARTUPINFOW startup = {};
@@ -287,6 +302,7 @@ std::string SetupReport::Heading() const
     if (phase == Phase::QualitySaveFailed) return "Could not save quality";
     if (Busy()) return phase == Phase::Browse && !check.checked ? "Choose your game folder"
                        : check.checked ? "Checking archives" : "Looking for Screamer (1995)";
+    if (phase == Phase::Confirm && check.status == OriginalStatus::UnknownEdition) return "Try this unverified copy?";
     if (phase == Phase::Confirm) return existing ? "Replace existing content?" : "Change the saved game folder?";
     if (phase == Phase::Saved) return "Game folder saved";
     if (phase == Phase::SaveFailed) return "Could not save your choice";
@@ -317,6 +333,8 @@ std::string SetupReport::Advice() const
     if (CanGenerate()) return "Build content from your copy and install it. You can cancel during generation.";
     if (phase == Phase::QualitySaveFailed) return "Check access to your settings folder and choose a quality again.";
     if (Busy()) return "Setup checks your local files without changing them.";
+    if (phase == Phase::Confirm && check.status == OriginalStatus::UnknownEdition)
+        return "Generation may fail or produce incorrect content. Save this folder and continue?";
     if (phase == Phase::Confirm) return "Save this source for the next install? Your existing files will stay in place.";
     if (phase == Phase::Saved) return "Optional download from python.org and PyPI for local generation. No game data is downloaded.";
     if (phase == Phase::SaveFailed) return "Check that you can write to your settings folder, then try again.";
@@ -326,7 +344,10 @@ std::string SetupReport::Advice() const
     case OriginalStatus::Verified: return "Save this folder, then choose the tools for local generation.";
     case OriginalStatus::Missing: return check.file + " is missing. Choose a complete copy or repair the game and retry.";
     case OriginalStatus::Damaged: return check.file + " is damaged. Repair the game from your original media and retry.";
-    case OriginalStatus::UnknownEdition: return check.file + " differs from the known release. Check for changes or try another copy.";
+    case OriginalStatus::UnknownEdition:
+        return (check.differences == 1 ? check.file + " differs" :
+                std::to_string(check.differences) + " archives differ, including " + check.file) +
+               ". This copy may be incompatible.";
     case OriginalStatus::Unreadable: return "Check access to " + (check.file.empty() ? "the folder" : check.file) + " or choose a local copy.";
     default: return "Choose your Screamer (1995) folder. Look for the DATA and GFX subfolders.";
     }

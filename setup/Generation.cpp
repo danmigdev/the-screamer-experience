@@ -114,8 +114,25 @@ void Python(const fs::path& exe, const fs::path& cwd, const std::wstring& argume
     // Keep diagnostics local. Never display raw paths, task lists or command lines.
     std::ifstream inputLog(log);
     std::string line;
+    bool unknownEdition = false;
     while (std::getline(inputLog, line))
     {
+        if (line.find("Edition warning:") == 0) unknownEdition = true;
+        if (line.find("Edition check failed") != std::string::npos)
+        {
+            if (line.find("required member missing") != std::string::npos ||
+                line.find("required S1 member is missing") != std::string::npos)
+                throw std::runtime_error("This copy lacks required game data. Repair the game or choose a complete GOG installation.");
+            throw std::runtime_error("The game files changed or could not be verified. Reopen setup and check the folder again.");
+        }
+        if (line.find("GPU selection failed") != std::string::npos)
+        {
+            if (line.find("identical names") != std::string::npos)
+                throw std::runtime_error("Real-ESRGAN cannot distinguish GPUs with identical names. Select CPU bicubic in setup.");
+            if (line.find("NVIDIA profile") != std::string::npos)
+                throw std::runtime_error("This GPU cannot run the monitored NVIDIA profile. Select CPU bicubic in setup.");
+            throw std::runtime_error("Cannot use the game's GPU for generation. Check the NVIDIA Vulkan driver or select CPU bicubic in setup.");
+        }
         if (line.find("Another non-desktop GPU job") != std::string::npos ||
             line.find("Another TSE GPU operation") != std::string::npos ||
             line.find("serial GPU turn") != std::string::npos)
@@ -123,6 +140,8 @@ void Python(const fs::path& exe, const fs::path& cwd, const std::wstring& argume
         if (line.find("GPU resource gate") != std::string::npos)
             throw std::runtime_error("GPU or memory limits reached. Let the system cool down or free memory, then retry.");
     }
+    if (unknownEdition)
+        throw std::runtime_error("This copy may be incompatible. Try the verified GOG edition or check generation.log in the local generation folder.");
     throw std::runtime_error("Check free disk space and the logs under %LOCALAPPDATA%\\The Screamer Experience\\generation.");
 }
 
@@ -186,12 +205,14 @@ void Prepare(const fs::path& work)
 }
 } // namespace
 
-Result Run(DWORD parent, const fs::path& originals, bool cpu, const fs::path& chosenCue, const Report& report)
+Result Run(const Request& request, const Report& report)
 {
-    WaitForEngine(parent, report);
-    Require(CheckOriginals(originals, [&](size_t n, size_t total) {
+    WaitForEngine(request.parent, report);
+    const auto& originals = request.originals;
+    const auto check = CheckOriginals(originals, [&](size_t n, size_t total) {
         report({"Checking your copy", std::to_string(n) + " / " + std::to_string(total) + " archives", 1}, false);
-    }).status == OriginalStatus::Verified, "The original archives have changed. Run first-run setup again.");
+    });
+    Require(check.MatchesSelection(request.sourceHashes), "The original archives have changed. Run first-run setup again.");
     report({"Checking the tools", "Verifying private Python and packages", 2}, false);
     const auto pythonRoot = ToolchainSetup::Verified(ToolchainSetup::Tool::Python);
     const auto home = pythonRoot.parent_path().parent_path();
@@ -204,19 +225,21 @@ Result Run(DWORD parent, const fs::path& originals, bool cpu, const fs::path& ch
     auto source = originals.wstring();
     if (source.back() == L'\\') source += L'.';
     std::wstring command = L"worker/tools/s1_generate.py --out content --originals \"" + source + L"\"";
-    if (cpu) command += L" --quality cpu";
+    command += L" --source-hashes " + Utf8ToWide(check.hashes);
+    if (request.cpu) command += L" --quality cpu";
     else
     {
         report({"Checking the tools", "Verifying the Real-ESRGAN backend and model", 2}, false);
         const auto upscaler = ToolchainSetup::Verified(ToolchainSetup::Tool::RealEsrgan);
         command += L" --quality realesrgan --upscaler-dir \"" + upscaler.wstring() + L"\"";
+        command += L" --gpu-luid " + Utf8ToWide(request.gpuLuid);
     }
     Handle lock{CreateFileW((home / L".generation.lock").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                             FILE_FLAG_DELETE_ON_CLOSE, nullptr)};
     Require(lock.value != INVALID_HANDLE_VALUE, "Another setup is active or the workspace is not writable.");
     Prepare(work);
     Unpack(python, work, report);
-    Observer observer(work);
+    Observer observer(work, !request.cpu);
     Python(python, work, command, work / L"generation.log", [&] { report(observer.Read(), false); });
     Require(fs::is_regular_file(work / L"content/content.json"), "The worker did not produce an installation receipt.");
     const bool music = InstallGeneratedContent(installation, work / L"content", originals,
@@ -226,7 +249,7 @@ Result Run(DWORD parent, const fs::path& originals, bool cpu, const fs::path& ch
             report({stage, finalizing ? "Saving the active version" :
                         std::to_string(done) + " / " + std::to_string(total) + " files",
                     start + (total ? int(3 * done / total) : 0)}, finalizing);
-        }, chosenCue);
+        }, request.cue);
     std::error_code ec;
     fs::remove_all(work, ec);
     return {installation / L"tse.exe", music};

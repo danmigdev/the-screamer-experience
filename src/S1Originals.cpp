@@ -80,7 +80,7 @@ bool ValidDirectory(const std::vector<uint8_t>& data)
     return !ranges.empty();
 }
 
-OriginalStatus CheckFile(const fs::path& path, const OriginalArchive& archive)
+OriginalStatus CheckFile(const fs::path& path, const OriginalArchive& archive, std::string& hashes)
 {
     fs::path current = path.root_path();
     for (const auto& part : path.relative_path())
@@ -102,7 +102,6 @@ OriginalStatus CheckFile(const fs::path& path, const OriginalArchive& archive)
     std::vector<uint8_t> data(static_cast<size_t>(size));
     if (!in.seekg(0).read(reinterpret_cast<char*>(data.data()), size)) return OriginalStatus::Unreadable;
     if (!ValidDirectory(data)) return OriginalStatus::Damaged;
-    if (data.size() != archive.size) return OriginalStatus::UnknownEdition;
 
     uint8_t digest[32];
     if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, data.data(), ULONG(data.size()), digest, sizeof(digest)) < 0)
@@ -110,7 +109,8 @@ OriginalStatus CheckFile(const fs::path& path, const OriginalArchive& archive)
     const char* hex = "0123456789abcdef";
     std::string hash;
     for (uint8_t b : digest) { hash += hex[b >> 4]; hash += hex[b & 15]; }
-    return hash == archive.sha256 ? OriginalStatus::Verified : OriginalStatus::UnknownEdition;
+    hashes += hash;
+    return data.size() == archive.size && hash == archive.sha256 ? OriginalStatus::Verified : OriginalStatus::UnknownEdition;
 }
 } // namespace
 
@@ -128,8 +128,9 @@ OriginalCheck CheckOriginals(const std::filesystem::path& root, const std::funct
     size_t missing = 0;
     for (const auto& archive : archives)
     {
-        const auto status = CheckFile(folder / fs::u8path(archive.path), archive);
+        const auto status = CheckFile(folder / fs::u8path(archive.path), archive, result.hashes);
         if (status == OriginalStatus::Missing) ++missing;
+        if (status == OriginalStatus::UnknownEdition) ++result.differences;
         // A missing or broken archive takes precedence over an edition warning.
         if (status != OriginalStatus::Verified && (result.status == OriginalStatus::Verified ||
             (result.status == OriginalStatus::UnknownEdition && status != OriginalStatus::UnknownEdition)))
@@ -141,5 +142,6 @@ OriginalCheck CheckOriginals(const std::filesystem::path& root, const std::funct
         if (progress) progress(result.checked, result.total);
     }
     if (missing == result.total) { result.status = OriginalStatus::NotFound; result.file.clear(); }
+    if (!result.CanTry()) result.hashes.clear();
     return result;
 }

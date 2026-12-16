@@ -44,7 +44,7 @@ SetupReport CheckSetupFolders(const std::vector<std::filesystem::path>& folders,
                               const std::function<void(size_t, size_t)>& progress = {});
 
 // The CPU-only progress process waits for this engine to release the GPU before starting work.
-bool StartGenerationSetup(const SetupReport& report);
+bool StartGenerationSetup(const SetupReport& report, LUID adapter);
 
 // The menu thread keeps pumping messages while the shell picker or the file check runs.
 class SetupJob

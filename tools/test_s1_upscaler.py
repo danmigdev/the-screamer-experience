@@ -12,12 +12,14 @@ from unittest import mock
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from PIL import Image
 import s1_generate as generation
+import s1_gpu as gpu
 import s1_upscaler as upscale
 import test_s1_generate as generation_tests
 
 
 def sample(**changes):
-    value = dict(vram_mib=1000.,temperature_c=45.,power_w=30.,free_ram_gib=32.,name='Synthetic GPU',driver_version='test')
+    value = dict(vram_mib=1000.,temperature_c=45.,power_w=30.,free_ram_gib=32.,
+                 name='Synthetic GPU',driver_version='test',gpu_index=1)
     value.update(changes)
     return value
 
@@ -70,10 +72,52 @@ class UpscalerTests(unittest.TestCase):
                 with self.assertRaises(ValueError): upscale.validate_spec(spec)
 
     def test_command_pins_model_tile_threads_scale_and_device(self):
-        command = upscale.command(self.source,self.spec,self.root/'in',self.root/'out')
-        for flag,value in (('-t','128'),('-j','1:1:1'),('-g','0'),('-z','4'),('-s','4'),('-n','upscayl-standard-4x')):
+        command = upscale.command(self.source,self.spec,self.root/'in',self.root/'out',1)
+        for flag,value in (('-t','128'),('-j','1:1:1'),('-g','1'),('-z','4'),('-s','4'),('-n','upscayl-standard-4x')):
             self.assertEqual(command[command.index(flag)+1],value)
         self.assertNotIn('-x',command)
+        for index in (-1, True, None):
+            with self.assertRaises(ValueError):
+                upscale.command(self.source,self.spec,self.root/'in',self.root/'out',index)
+
+    def test_adapter_selected_by_luid_with_independent_backend_and_monitor_ids(self):
+        chosen = gpu.Adapter('Synthetic GPU', '0000000000abcdef', 0x10de, 'GPU-fake')
+        other = gpu.Adapter('Another GPU', '1234567890ffffff', 0x10de, 'GPU-other')
+        self.assertEqual(gpu.select([chosen,other],chosen.luid), chosen)
+        self.assertEqual(gpu.select([other,chosen],chosen.luid), chosen)
+        self.assertEqual(gpu.select([chosen],None), chosen)
+        listing = '[0 Another GPU]  queueC=0\n[1 Synthetic GPU]  queueC=3\nError: Invalid GPU Device\n'
+        with mock.patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],0xffffffff,listing)):
+            self.assertEqual(gpu.inspect_backend(self.source,chosen.name), 1)
+        with mock.patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],1,listing)):
+            with self.assertRaises(ValueError):
+                gpu.inspect_backend(self.source,chosen.name)
+        self.assertNotIn('uuid',upscale.identity(self.spec,sample())['device'])
+
+    def test_ambiguous_missing_or_unmonitored_adapters_fail_closed(self):
+        first = gpu.Adapter('Example', '1000000000000000', 0x10de, 'GPU-one')
+        twin = gpu.Adapter('Example', '2000000000000000', 0x10de, 'GPU-two')
+        other = gpu.Adapter('Other', '3000000000000000', 0x1002, 'GPU-three')
+        for adapters,luid in (([],None), ([first,twin],None), ([first,twin],first.luid), ([first],twin.luid),
+                              ([first,other],other.luid), ([first,first],first.luid), ([first],'bad')):
+            with self.subTest(luid=luid), self.assertRaises(ValueError):
+                gpu.select(adapters,luid)
+        for log in ('', '[0 Other]  queueC=0', '[1 Example]  queueC=0',
+                    '[0 Example]  queueC=0\n[1 Example]  queueC=0', '[0 Example]  queueC=0\n[0 Other]  queueC=0'):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                gpu.backend_index(log,first.name)
+
+    @unittest.skipUnless(os.name=='nt','Windows RAM measurements')
+    def test_monitor_must_return_the_selected_uuid(self):
+        with mock.patch.object(subprocess,'check_output',return_value='250,40,25,Synthetic GPU,test,GPU-first') as query:
+            self.assertEqual(upscale.probe('GPU-first')['name'],'Synthetic GPU')
+            self.assertIn('--id=GPU-first',query.call_args.args[0])
+            with self.assertRaises(RuntimeError):
+                upscale.probe('GPU-second')
+        error = subprocess.CalledProcessError(1,['nvidia-smi','--id=GPU-private'])
+        with mock.patch.object(subprocess,'check_output',side_effect=error), self.assertRaises(RuntimeError) as failure:
+            upscale.probe('GPU-private')
+        self.assertNotIn('GPU-private',str(failure.exception))
 
     def test_resource_gate_thresholds_and_invalid_measurements(self):
         for change in ({'vram_mib':10001},{'temperature_c':83},{'free_ram_gib':7.9},
@@ -136,7 +180,7 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v25.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v26.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')
@@ -177,22 +221,51 @@ class UpscalerTests(unittest.TestCase):
     def fake_process(self,args,**kwargs):
         source = Path(args[args.index('-i')+1]); destination = Path(args[args.index('-o')+1])
         with Image.open(source/'0000.png') as image: image.resize((16,20)).save(destination/'0000.png')
-        kwargs['stdout'].write('Synthetic inference result, not a real model run.\n')
+        kwargs['stdout'].write('[0 Another GPU]  queueC=0\n[1 Synthetic GPU]  queueC=2\n')
         process = mock.Mock()
-        process.poll.side_effect = [None,0]
+        process.poll.side_effect = [None,0,0]
         process.returncode = 0
         return process
 
     def test_guarded_output_and_report_without_real_inference(self):
         source,dest = self.make_images()
-        session = mock.Mock(device=sample(),gate=upscale.ResourceGate())
-        with mock.patch.object(upscale,'OwnedJob'), mock.patch.object(upscale,'probe',return_value=sample()), \
+        adapter = gpu.Adapter('Synthetic GPU','0011223344556677',0x10de,'GPU-synthetic')
+        session = mock.Mock(device=sample(),adapter=adapter,gate=upscale.ResourceGate())
+        with mock.patch.object(upscale,'OwnedJob'), mock.patch.object(upscale,'probe',return_value=sample()) as probe, \
              mock.patch.object(upscale.subprocess,'Popen',side_effect=self.fake_process) as process, \
              mock.patch.object(upscale.time,'sleep'):
             result = upscale.run(self.source,self.spec,source,dest,session,self.root/'run.json')
         self.assertEqual(result['model'],self.spec['model'])
+        self.assertEqual(result['device']['gpu_index'],1)
+        self.assertEqual(probe.call_args_list,[mock.call(adapter.uuid),mock.call(adapter.uuid)])
+        self.assertEqual(process.call_args.args[0][process.call_args.args[0].index('-g')+1], '1')
         self.assertEqual(json.loads((self.root/'run.json').read_text())['status'],'PASS')
         self.assertEqual(process.call_args.kwargs['cwd'],self.root.resolve())
+
+    def test_backend_reordering_prevents_publication(self):
+        source,dest = self.make_images()
+        adapter = gpu.Adapter('Synthetic GPU','0011223344556677',0x10de,'GPU-synthetic')
+        session = mock.Mock(device=sample(gpu_index=0),adapter=adapter,gate=upscale.ResourceGate())
+        with mock.patch.object(upscale,'OwnedJob'), mock.patch.object(upscale,'probe',return_value=sample()), \
+             mock.patch.object(upscale.subprocess,'Popen',side_effect=self.fake_process), mock.patch.object(upscale.time,'sleep'), \
+             self.assertRaisesRegex(ValueError,'device order changed'):
+            upscale.run(self.source,self.spec,source,dest,session,self.root/'run.json')
+        self.assertEqual(json.loads((self.root/'run.json').read_text())['status'],'FAIL')
+
+    def test_running_job_is_stopped_if_selected_ordinal_points_elsewhere(self):
+        source,dest = self.make_images()
+        adapter = gpu.Adapter('Synthetic GPU','0011223344556677',0x10de,'GPU-synthetic')
+        session = mock.Mock(device=sample(),adapter=adapter,gate=upscale.ResourceGate())
+        process = mock.Mock()
+        process.poll.return_value = None
+        def start(*args,**kwargs):
+            kwargs['stdout'].write('[1 Unexpected GPU]  queueC=0\n')
+            kwargs['stdout'].flush()
+            return process
+        with mock.patch.object(upscale,'OwnedJob'), mock.patch.object(upscale,'probe',return_value=sample()), \
+             mock.patch.object(upscale.subprocess,'Popen',side_effect=start), self.assertRaisesRegex(ValueError,'order changed'):
+            upscale.run(self.source,self.spec,source,dest,session,self.root/'run.json')
+        process.kill.assert_called_once()
 
     def test_preflight_hold_never_starts_a_process(self):
         source,dest = self.make_images()

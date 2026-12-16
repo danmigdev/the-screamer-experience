@@ -2916,7 +2916,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 }
                 else if (c.kind == K::Generate)
                 {
-                    if (StartGenerationSetup(fe.Setup()))
+                    if (StartGenerationSetup(fe.Setup(), device.Adapter().luid))
                     {
                         link->end = SessionLink::End::Quit;
                         running = false;

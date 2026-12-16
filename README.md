@@ -121,8 +121,8 @@ FM music for copies without CD audio is still to come.
 - **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of free
   disk space.
 - **Recommended:** an NVIDIA RTX card for ray tracing and [optional DLSS](#optional-dlss-on-windows).
-- **Your own copy of Screamer (1995).** Any edition is the goal, on a best-effort basis; today the generator
-  recognises the GOG release, and support for the others is being added.
+- **Your own copy of Screamer (1995).** GOG is the verified edition. Setup can also try
+  other editions if their archives are readable.
 
 ## Installing and starting
 
@@ -130,8 +130,11 @@ Extract the Windows ZIP into a fresh folder. Start **`bin\tse.exe`** directly or
 ordinary shortcut. If you have no playable Screamer
 content yet, [first-run setup](docs/INSTALLATION.md#first-run-setup) looks for your local copy.
 Use **Choose folder** to select the folder containing `DATA` and `GFX`, or its GOG parent folder.
-Setup checks the archives, shows where generated content will go and can remember a verified folder.
-It never downloads game data.
+Setup checks the archives, shows where generated content will go and can remember the folder.
+If the files differ from the GOG reference, choose **Try unverified copy** and confirm
+**Try this copy anyway** to attempt generation. Incomplete or damaged copies can fail.
+See [edition checks and compatibility reports](docs/LOCAL_GENERATION.md#known-editions).
+Setup never downloads game data.
 
 **CD music is optional.** When setup shows **Found**, installation links your disc automatically.
 You can also select **Choose music CD** and open the `.cue` file beside its `.bin` file.
@@ -143,7 +146,7 @@ With content available, the game selector opens. An installation keeps validated
 then activated explicitly, the previous version stays available for a rollback, and the profile is
 kept outside the versions ([installation and updates](docs/INSTALLATION.md)).
 
-**Prepare Python for local generation.** After saving a verified folder, choose **Install Python**
+**Prepare Python for local generation.** After saving your folder, choose **Install Python**
 to download about 68 MB from python.org and PyPI, or choose **Finish and exit** to skip it.
 Setup checks each file and keeps a private copy of Python, NumPy, Pillow and SciPy under
 `%LOCALAPPDATA%\The Screamer Experience\toolchains`. It leaves any system Python alone.
@@ -159,8 +162,9 @@ See [Real-ESRGAN setup](docs/INSTALLATION.md#real-esrgan-and-cpu-bicubic).
 the current stage and a time estimate. Keep `bin\tse-setup.exe` next to `bin\tse.exe` in the
 extracted ZIP so setup can open that window. Generating the first supported track and car
 takes several minutes. Press Esc to cancel before activation. **Retry** starts a fresh attempt.
-Real-ESRGAN requires an available, monitored NVIDIA GPU. If the GPU is busy you can retry
-later or reopen setup and choose CPU bicubic.
+Real-ESRGAN uses the NVIDIA GPU selected by the engine. The progress window names the
+device. If it is busy or setup cannot uniquely identify and monitor it, retry later or
+reopen setup and choose **Use CPU bicubic**.
 
 **Choose Start game** after validation. For subsequent launches, open
 `%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe` or make a shortcut to it.

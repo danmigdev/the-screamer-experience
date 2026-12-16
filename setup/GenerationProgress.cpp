@@ -1,6 +1,7 @@
 #include "GenerationProgress.h"
 
 #include <algorithm>
+#include <fstream>
 #include <iterator>
 
 namespace Generation
@@ -8,6 +9,20 @@ namespace Generation
 namespace fs = std::filesystem;
 namespace
 {
+// Read just the worker's startup announcement, never paths, hashes or other log text.
+std::string GpuAnnouncement(const fs::path& log)
+{
+    std::ifstream input(log);
+    char buffer[512];
+    for (int i = 0; i < 32 && input.getline(buffer, sizeof(buffer)) && !input.eof(); ++i)
+    {
+        std::string line(buffer);
+        if (line.find("Generation GPU: ") == 0 && line.find(" (Vulkan ") != std::string::npos && line.back() == ')')
+            return line;
+    }
+    return {};
+}
+
 // The worker opens each log before launch and writes the import report on success. The
 // weights reflect the measured export and image batches. Only observed work moves the bar.
 struct Stage
@@ -86,12 +101,13 @@ Progress Observe(const fs::path& work, const fs::path& temp)
 }
 } // namespace
 
-Observer::Observer(const fs::path& attempt) : attempt_(attempt) {}
+Observer::Observer(const fs::path& attempt, bool gpu) : attempt_(attempt), gpu_(gpu) {}
 
 Progress Observer::Read()
 {
     try
     {
+        if (gpu_ && current_.gpu.empty()) current_.gpu = GpuAnnouncement(attempt_ / "generation.log");
         if (work_.empty())
             for (const auto& entry : fs::directory_iterator(attempt_))
                 if (entry.path().filename().wstring().find(L".content.generate-") == 0 && entry.is_directory())
@@ -116,6 +132,7 @@ Progress Observer::Read()
                                                         : std::to_string(std::max(1, seconds)) + " sec") + " left";
         }
         else next.detail += "  |  Estimating time remaining";
+        next.gpu = current_.gpu;
         current_ = next;
     }
     catch (const fs::filesystem_error&)

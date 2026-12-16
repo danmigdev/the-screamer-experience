@@ -56,6 +56,14 @@ class GenerationPayloadTests(unittest.TestCase):
             tools = Path(temp) / 'tools'
             with ZipFile(io.BytesIO(generation_zip(generation_files()))) as archive:
                 archive.extractall(temp)
+            recipe_path = next((tools/'recipes').glob('*.json'))
+            original = recipe_path.read_bytes()
+            recipe = json.loads(original)
+            recipe['inputs'].reverse()
+            recipe_path.write_text(json.dumps(recipe), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'input identities or order'):
+                generation_files(tools)
+            recipe_path.write_bytes(original)
             worker = tools / 's1_generation_worker.py'
             worker.write_bytes(b'changed source\n')
             with self.assertRaisesRegex(ValueError, 's1_generation_worker.py'):

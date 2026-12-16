@@ -69,8 +69,15 @@ The check reads only the inputs listed by the default [generation recipe](LOCAL_
 The build embeds their relative names, sizes and SHA256 hashes. The engine checks archive bounds,
 member names, flags and ranges before comparing identities. It never runs original programs,
 extracts files or downloads game data. A structurally readable archive with a different identity
-gets an unknown-edition warning. A damaged directory or missing file gets a repair instruction.
-The generator still performs its own checks, including validation during decoding.
+gets an unknown-edition warning with the number of differences and the first affected archive.
+A damaged directory or missing file gets a repair instruction.
+
+For an unknown edition, select **Try unverified copy** and then **Try this copy anyway**.
+The default is Cancel. Setup remembers the folder, but asks again before trying unverified
+files in a later session. If any selected archive changes, even on a retry, reopen setup
+to check the files again. The generator checks the required members and the generated
+output. On failure, review the local `generation.log` and stage logs before retrying.
+See [known editions and how to report compatibility](LOCAL_GENERATION.md#known-editions).
 
 **Use this folder** remembers a verified source in the local settings (`menu.originals`). Each setup
 checks it again. The planned destination is
@@ -143,7 +150,10 @@ The window shows archive and stage completion, image counts during GPU batches, 
 counts during installation. A single track export can take minutes. The estimate initially
 uses a measured first run and adjusts to your machine after export. Waiting alone never advances
 the bar. CPU workers retain the recipe's thread limits. Real-ESRGAN requires an available
-monitored NVIDIA GPU. If another application holds the GPU, retry later or return to
+monitored NVIDIA GPU. The progress window shows the GPU selected by the engine and the
+upscaler's Vulkan device number. These numbers can differ from the Windows adapter index.
+If the selected device is unsupported, two adapters have identical names or another
+application holds the GPU, retry later or return to
 `bin\tse.exe` to choose CPU bicubic explicitly.
 
 Press Esc or **Cancel** to stop before activation. Setup stops the worker and its children and

@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v25.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v26.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v26.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v27.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v25'
-PROFILES = {RECIPE_ID: ('25', 'realesrgan-x4'), 's1-map1-shadow-cpu-v26': ('26', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v26'
+PROFILES = {RECIPE_ID: ('26', 'realesrgan-x4'), 's1-map1-shadow-cpu-v27': ('27', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -95,6 +95,7 @@ PROFILES = {RECIPE_ID: ('25', 'realesrgan-x4'), 's1-map1-shadow-cpu-v26': ('26',
 # interior, which reads none of them).
 # v25 / CPU v26: lock only the stage entry points and their imports. Exclude the vegetation
 # preview, legacy archive reader and unused physics table tools. Stage arguments stay unchanged.
+# v26 / CPU v27: measure unverified editions and bind GPU stages to the rendering adapter.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
@@ -107,6 +108,7 @@ INPUT_LAYOUT = {'DATA/MAP1.DAT': 'MAP1', 'GFX/MAP1H.DAT': 'MAP1H', 'GFX/GAME.DAT
 REQUIRED_MEMBERS = tuple(dict.fromkeys(
     ('MAP1/MAP1OPP.SPL', 'MAP1/MAP1.MRK', 'MAP1H/MAP1.COL', 'MAP1H/MAP1.MLB', 'MAP1H/MAP1.UNR', 'MAP1H/MAP1.MMP',
      'MAP1H/AUTO00.3DX', 'GAME/COCK00AH.PKC', 'GEN/CARS.DTR', 'MAP1/MAP1CAM.SPL', 'MAP1/MAP1RPL.SPL')
+    + tuple(f'MAP1/MAP1{letter}.DTR' for letter in 'ABCDE')
     + tuple(s1_frontend.REQUIRED) + tuple(s1_frontend.RACE_REQUIRED) + tuple(hud_assets.REQUIRED)))
 # The original front end (tools/s1_frontend.py): a directory of the content, named by content.json.
 FRONTEND_DIR = 'frontend'
@@ -261,13 +263,15 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     raise ValueError('Unknown generation stage')
 
 
-def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upscaler_root=None):
+def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upscaler_root=None, gpu_luid=None):
     recipe = load_recipe(recipe_path)
     arguments = stage_arguments(stage, extraction, content, work/'empty-fullres', recipe, upscaler_root)
     command = [sys.executable, '-I', '-B', str(TOOLS/'s1_generation_worker.py'), '--recipe', str(recipe_path),
                '--report', str(work/'logs'/(stage+'_imports.json'))]
     if upscaler_root is not None:
         command += ['--upscaler-dir', str(upscaler_root)]
+    if gpu_luid is not None:
+        command += ['--gpu-luid', gpu_luid]
     command += [stage, *arguments]
     env = os.environ.copy()
     for name in ('GROUND_FILL_DUMP', 'GROUND_FILL_DEBUG', 'PYTHONPATH', 'PYTHONHOME'):
@@ -276,10 +280,20 @@ def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upsc
         env[name] = '1'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     flags = subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == 'nt' else 0
-    with (work/'logs'/(stage+'.log')).open('x', encoding='utf-8') as log:
+    log_path = work/'logs'/(stage+'.log')
+    with log_path.open('x', encoding='utf-8') as log:
         result = subprocess.run(command, cwd=TOOLS.parent, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 timeout=900, creationflags=flags)
     if result.returncode:
+        if gpu_luid is not None:
+            # Preserve the specific setup advice without copying output paths or process lists.
+            with log_path.open('rb') as log:
+                log.seek(max(0, log.seek(0, os.SEEK_END)-4096))
+                tail = log.read().decode('utf-8', errors='replace')
+            for reason in ('GPU selection failed', 'GPU resource gate', 'Another non-desktop GPU job',
+                           'Another TSE GPU operation', 'serial GPU turn'):
+                if reason in tail:
+                    raise ValueError(f'{reason} during {stage}')
         raise ValueError('Generation stage failed: '+stage+'; inspect its retained local log')
     return json.loads((work/'logs'/(stage+'_imports.json')).read_text(encoding='utf-8'))
 
@@ -474,43 +488,85 @@ def frontend_record(directory, reports, recipe, upscaler_identity=None):
             'sources': sorted(sources, key=lambda row: row['file'])}
 
 
-def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None):
+def check_inputs(originals, reference, source_hashes):
+    """A different edition can be attempted, but the selected files must stay identical."""
+    if source_hashes is not None and (len(source_hashes) != 64 * len(reference)
+                                      or any(c not in '0123456789abcdef' for c in source_hashes)):
+        raise ValueError('Edition check failed: expected one lowercase SHA256 per archive in --source-hashes')
+    measured, differing = [], []
+    total_bytes = total_members = 0
+    for i, item in enumerate(reference):
+        relative = item['path']
+        try:
+            data, members, sha = archives.read_archive(originals/relative)
+        except (OSError, ValueError) as error:
+            raise ValueError(f'Edition check failed: {relative}: {error}') from error
+        size = len(data)
+        del data
+        if source_hashes is not None and sha != source_hashes[64*i:64*(i+1)]:
+            raise ValueError(f'Edition check failed: {relative} changed since selection')
+        # Match the archive-set limits in safe_scrdat.extract_all before extracting any data.
+        total_bytes += sum(m.size for m in members)
+        total_members += len(members)
+        if total_bytes > archives.DEFAULT_LIMITS.total_bytes or total_members > archives.DEFAULT_LIMITS.members:
+            raise ValueError(f'Edition check failed: {relative} exceeds aggregate extraction limits')
+        folder = INPUT_LAYOUT[relative] + '/'
+        names = {folder + m.name for m in members}
+        for name in REQUIRED_MEMBERS:
+            if name.startswith(folder) and name not in names:
+                raise ValueError(f'Edition check failed: {relative}: required member missing: {name}')
+        measured.append({'path': relative, 'size': size, 'sha256': sha})
+        differences = []
+        if size != item['size']:
+            differences.append(f"size {size} (reference {item['size']})")
+        if sha != item['sha256']:
+            differences.append(f"SHA256 {sha} (reference {item['sha256']})")
+        if differences:
+            differing.append(relative)
+            print(f"Edition warning: {relative}: " + ', '.join(differences), file=sys.stderr, flush=True)
+    return measured, differing
+
+
+def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, source_hashes=None, gpu_luid=None):
     constrain_process()
     recipe = load_recipe(recipe_path)
     recipe_identity = digest(recipe_path)
     toolchain = verify_toolchain(recipe)
     gpu_used = recipe['hd_mode'] == 'realesrgan-x4'
     resources = s1_upscaler.verify_resources(upscaler_dir or DEFAULT_UPSCALER_ROOT, recipe['upscaler']) if gpu_used else None
-    if not gpu_used and upscaler_dir is not None:
+    if not gpu_used and (upscaler_dir is not None or gpu_luid is not None):
         raise ValueError('CPU mode cannot silently ignore an upscaler resource selection')
     originals, output = archives.checked_path(originals), archives.checked_path(output)
     if resources is not None and (output.is_relative_to(resources) or resources.is_relative_to(output)):
         raise ValueError('Generated output and upscaler resource trees must be separate')
     if not originals.is_dir() or output.is_relative_to(originals) or originals.is_relative_to(output):
         raise ValueError('Original input and generated output trees must be separate')
-    for item in recipe['inputs']:
-        path = archives.checked_path(originals/item['path'])
-        if not path.is_file() or path.stat().st_size != item['size'] or digest(path) != item['sha256']:
-            raise ValueError('Unsupported or changed S1 archive: '+item['path'])
-    if gpu_used:
-        # Fail before the expensive export if the monitored GPU turn is unavailable now.
-        with s1_upscaler.GpuSession():
-            pass
+    inputs, differing = check_inputs(originals, recipe['inputs'], source_hashes)
     with archives.Transaction(output, 'generate') as transaction:
         work = transaction.staging
         extraction, content = work/'extract', work/'content'
         extraction.mkdir(); content.mkdir(); (work/'logs').mkdir(); (work/'empty-fullres').mkdir()
         staged_resources = s1_upscaler.stage_resources(resources, work/'upscaler', recipe['upscaler']) if gpu_used else None
+        if gpu_used:
+            # Only query the private, reverified executable. Each inference stage must match this adapter.
+            with s1_upscaler.GpuSession(staged_resources, gpu_luid) as session:
+                gpu_luid = session.adapter.luid
+                print(f"Generation GPU: {session.adapter.name} (Vulkan {session.device['gpu_index']})", flush=True)
         reports = {}
-        for item in recipe['inputs']:
-            reports[item['path']] = archives.extract(originals/item['path'], extraction/INPUT_LAYOUT[item['path']],
-                                                      expected_sha256=item['sha256'])
+        for item in inputs:
+            relative = item['path']
+            try:
+                reports[relative] = archives.extract(originals/relative, extraction/INPUT_LAYOUT[relative],
+                                                     expected_sha256=item['sha256'])
+            except (OSError, ValueError) as error:
+                raise ValueError(f'Edition check failed: {relative}: {error}') from error
         for name in REQUIRED_MEMBERS:
             if not (extraction/name).is_file():
-                raise ValueError('Required S1 member is missing: '+name)
+                raise ValueError('Edition check failed: required S1 member is missing: '+name)
         imports = {}
         for stage in STAGES:
-            imports[stage] = run_stage(stage, extraction, content, work, recipe_path=recipe_path, upscaler_root=staged_resources)
+            imports[stage] = run_stage(stage, extraction, content, work, recipe_path=recipe_path,
+                                       upscaler_root=staged_resources, gpu_luid=gpu_luid)
         upscaler_identity = imports['hd'].get('upscaler')
         if gpu_used and (not imports['hd'].get('gpu_used') or not upscaler_identity):
             raise ValueError('The Real-ESRGAN stage did not report completed inference')
@@ -530,26 +586,28 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None):
         verify_toolchain(recipe)
         if digest(recipe_path) != recipe_identity:
             raise ValueError('Generation recipe changed while building')
-        for item in recipe['inputs']:
-            if digest(originals/item['path']) != item['sha256']:
-                raise ValueError('Original input changed while generating')
+        check_inputs(originals, inputs, ''.join(item['sha256'] for item in inputs))
         provenance = {'format': 'tse-generation-evidence', 'schema': 1, 'recipe': recipe['id'],
                       'recipe_version': recipe['version'], 'recipe_sha256': recipe_identity,
                       'hd_mode': recipe['hd_mode'], 'toolchain': toolchain, 'tools': recipe['tools'],
-                      'inputs': recipe['inputs'], 'extraction': reports, 'stage_imports': imports,
+                      'inputs': inputs, 'extraction': reports, 'stage_imports': imports,
                       'generated_files': generated, 'driving_data': driving_data, 'frontend': frontend, 'cameras': cameras,
                       'hud': hud,
                       'original_input_generation_executed': True,
                       'gpu_used': gpu_used, 'upscaler': upscaler_identity, 'visual_acceptance': 'pending'}
+        if differing:
+            provenance['edition'] = {'status': 'unverified', 'differing_archives': differing}
         write_json(content/'generation.json', provenance)
         generated.append({'path': 'generation.json', 'size': (content/'generation.json').stat().st_size,
                           'sha256': digest(content/'generation.json')})
         receipt = {'format': 'tse-local-content', 'schema': 1, 'track': 'MAP1.scrm', 'cockpit': 'MAP1_cockpit.bin',
                    'driving_data': DRIVING_DATA, 'frontend': FRONTEND_MANIFEST, 'cameras': CAMERAS, 'hud': HUD_TABLE,
-                   'originals': recipe['inputs'], 'files': sorted(generated, key=lambda row: row['path']),
+                   'originals': inputs, 'files': sorted(generated, key=lambda row: row['path']),
                    'recipe': {'id': recipe['id'], 'version': recipe['version'], 'sha256': recipe_identity,
                               'hd_mode': recipe['hd_mode'], 'generation_executed': True,
                               'gpu_used': gpu_used, 'upscaler': upscaler_identity, 'visual_acceptance': 'pending'}}
+        if differing:
+            receipt['recipe']['edition'] = provenance['edition']
         write_json(content/'content.json', receipt)
         receipt_identity = digest(content/'content.json')
         transaction.commit(content)
@@ -561,6 +619,8 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--originals', type=Path)
+    parser.add_argument('--source-hashes', metavar='HEX', help='selected archive SHA256 hashes in recipe order')
+    parser.add_argument('--gpu-luid', metavar='HEX', help='renderer adapter LUID in Windows byte order')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--check-toolchain', action='store_true')
     parser.add_argument('--quality', choices=('realesrgan', 'cpu'), default='realesrgan')
@@ -569,9 +629,11 @@ def main():
     try:
         constrain_process()
         recipe_path = CPU_RECIPE_PATH if args.quality == 'cpu' else RECIPE_PATH
-        if args.quality == 'cpu' and args.upscaler_dir is not None:
-            parser.error('--upscaler-dir is incompatible with explicit CPU mode')
+        if args.quality == 'cpu' and (args.upscaler_dir is not None or args.gpu_luid is not None):
+            parser.error('GPU options are incompatible with explicit CPU mode')
         if args.check_toolchain:
+            if args.source_hashes is not None or args.gpu_luid is not None:
+                parser.error('--source-hashes and --gpu-luid require generation')
             recipe = load_recipe(recipe_path)
             result = verify_toolchain(recipe)
             if args.quality == 'realesrgan':
@@ -580,7 +642,8 @@ def main():
         else:
             if args.originals is None or args.out is None:
                 parser.error('--originals and --out are required for generation')
-            result = generate(args.originals, args.out, recipe_path=recipe_path, upscaler_dir=args.upscaler_dir)
+            result = generate(args.originals, args.out, recipe_path=recipe_path, upscaler_dir=args.upscaler_dir,
+                              source_hashes=args.source_hashes, gpu_luid=args.gpu_luid)
         print(json.dumps(result, indent=2), flush=True)
     except (OSError, ValueError, RuntimeError, importlib.metadata.PackageNotFoundError, subprocess.SubprocessError) as error:
         parser.exit(1, 'S1 generation failed: '+str(error)+'\n')
