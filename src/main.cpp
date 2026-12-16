@@ -1249,7 +1249,7 @@ struct S1AttackFlow
         return S1AttackEndLines(words, finished, beaten);
     }
     // The end screen's end: a run that beat the ghost is kept as the track's ghost (in `out`), from its grid place.
-    bool Keep(const Options& opt, const S1ReplayHeader& race, double total)
+    bool Keep(const Options& opt, const S1ReplayHeader& race, double total, const ContentTrack* installed = nullptr)
     {
         if (!on || !beaten || kept || opt.s1AttackOut.empty()) return false;
         rec.header.track = race.track;
@@ -1262,7 +1262,7 @@ struct S1AttackFlow
         rec.header.total = total;
         rec.header.name = race.name;
         std::string err;
-        kept = rec.Save(opt.s1AttackOut, &err);
+        kept = rec.Save(opt.s1AttackOut, &err, installed);
         if (kept)
             LogInfo("[s1-attack] the run is kept as the track's ghost: %s from grid place %d, %zu frames, %zu bytes in %s",
                     S1RaceClockText(total).c_str(), rec.header.slot + 1, rec.Frames(), rec.savedBytes, WideToUtf8(opt.s1AttackOut).c_str());
@@ -3260,7 +3260,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 // ATTACK run (increment 7a, measured): kept as the track's ghost when it beat it, then PLAY AGAIN? (no replay).
                 if (s1Attack.on)
                 {
-                    const bool kept = s1Attack.Keep(opt, s1Rec.header, race->S1Result().total);
+                    const ContentTrack* installed = link ? link->fe->S1InstalledTrack(s1Rec.header.track) : nullptr;
+                    const bool kept = s1Attack.Keep(opt, s1Rec.header, race->S1Result().total, installed);
                     if (link)
                     {
                         link->fe->SetS1AttackKept(kept);
@@ -3534,7 +3535,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             }
             layer.chosen = link ? link->fe->S1RecordRow() : 0;
             overlay.hud.clear();
-            s1View.BuildRecords(overlay, font, layer, std::string(), device.Width(), device.Height());
+            const std::string noHint;
+            s1View.BuildRecords(overlay, font, layer, link ? link->fe->S1RecordsLine() : noHint, device.Width(), device.Height());
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(mf.picture);
             music.SetFade(1.0f);
@@ -3646,7 +3648,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             }
             if (mf.cut) renderer.ResetHistory();
             overlay.hud.clear();
-            if (!black) s1View.BuildSelect(overlay, font, layer, std::string(), device.Width(), device.Height());
+            const std::string noHint;
+            const auto& hint = link && s1Screen == ScreenId::S1Car ? link->fe->S1GhostLine() : noHint;
+            if (!black) s1View.BuildSelect(overlay, font, layer, hint, device.Width(), device.Height());
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(black ? 0.0f : mf.picture);
             music.SetFade(1.0f);

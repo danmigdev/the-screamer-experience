@@ -11,11 +11,13 @@
 #include "S1Attack.h"
 #include "S1File.h"
 #include "S1Records.h"
+#include "S1Recording.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -117,6 +119,60 @@ void Corrupt(const std::wstring& file, long at, int whence, const unsigned char*
     std::fseek(f, at, whence);
     std::fwrite(bytes, 1, n, f);
     std::fclose(f);
+}
+
+void TestRegeneration()
+{
+    const std::wstring dir = TempDir();
+    const std::wstring file = s1attack::GhostFile(dir, 3), backup = file + L".bak";
+    ContentTrack track;
+    track.id = "test-track";
+    track.sets.resize(1);
+    auto& set = track.sets.front();
+    set.file = dir + L"\\test.scrm";
+    set.cars = {"other", "spare", "test-car"};
+    std::ofstream(std::filesystem::path(set.file), std::ios::binary) << "first";
+    S1Ghost run = MakeRun(8, 2);
+    auto& h = run.header;
+    h.trackBytes = 5;
+    auto match = [&] { return CheckS1Recording(&track, h, h.carModel); };
+    Check(match() == S1Mismatch::None && run.Save(file, nullptr, &track), "matching file regardless of folder or case");
+    bool ok = false;
+    const auto first = s1file::ReadAll(file, ok);
+    Check(ok && !first.empty(), "the original run is readable");
+    h.trackBytes = 0;
+    Check(!run.Save(file, nullptr, &track) && s1file::ReadAll(file, ok) == first && !std::filesystem::exists(backup),
+          "incomplete new track metadata cannot displace the playable ghost");
+    h.trackBytes = 5;
+    track.id = "different";
+    Check(match() == S1Mismatch::Track, "same name and size on another track");
+    track.id = h.trackId;
+    std::ofstream(std::filesystem::path(set.file), std::ios::binary) << "longer";
+    Check(match() == S1Mismatch::Track && s1file::ReadAll(file, ok) == first && !std::filesystem::exists(backup),
+          "inspection after regeneration leaves the old run in place");
+    std::ofstream(std::filesystem::path(set.file), std::ios::binary) << "first";
+    Check(match() == S1Mismatch::None, "restoring compatible content makes the old run usable again");
+    std::ofstream(std::filesystem::path(set.file), std::ios::binary) << "longer";
+    h.trackBytes = 6;
+    Check(run.Save(file, nullptr, &track) && s1file::ReadAll(backup, ok) == first, "track change preserves original bytes");
+    const auto second = s1file::ReadAll(file, ok);
+    set.cars.pop_back();
+    Check(match() == S1Mismatch::Car, "missing model slot");
+    set.cars.push_back("changed");
+    Check(match() == S1Mismatch::Car, "another car at the recorded model");
+    h.carId = "changed";
+    Check(run.Save(file, nullptr, &track) && s1file::ReadAll(backup + L".1", ok) == second &&
+              s1file::ReadAll(backup, ok) == first, "a car change keeps both previous recordings");
+    h.carModel = 0;
+    h.carId = "other";
+    S1Ghost latest;
+    Check(run.Save(file, nullptr, &track) && latest.Load(file) && latest.header.carId == h.carId &&
+              !std::filesystem::exists(backup + L".2"), "changing the player's car with compatible content replaces normally");
+    DeleteFileW(file.c_str());
+    DeleteFileW(backup.c_str());
+    DeleteFileW((backup + L".1").c_str());
+    DeleteFileW(set.file.c_str());
+    RemoveDirectoryW(dir.c_str());
 }
 
 void TestFile()
@@ -282,6 +338,7 @@ int main()
     TestRecording();
     TestPlayback();
     TestFile();
+    TestRegeneration();
     TestRun();
     std::printf("S1 time attack: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

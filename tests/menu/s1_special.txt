@@ -227,10 +227,59 @@ expect s1-ghost 1 no
 s1-ghost-spoil 1 missing                        # remove the protected test file before the next fixture
 s1-ghost-made 1 9 58.5 other-track
 expect s1-ghost 1 no
+s1-ghost-made 1 9 58.5 other-size
+expect s1-ghost 1 no
+# RESUME after regeneration warns before launch and starts solo. A new qualifying run can still be saved.
+accept
+accept
+expect key resume
+accept
+tick 0.55
+accept
+accept
+expect screen S1 CAR ROW
+expect s1-ghost-line GHOST TRACK CHANGED - SOLO RUN, BACKUP ON SAVE
+accept
+expect command launch
+expect no-arg --s1-attack-ghost
+expect arg --s1-attack-out s1_ghost_t1.s1gh
+expect arg --s1-best-lap 0.000000
+race
+pause
+tick 0.35
+down
+accept
+tick 0.51
+menu
 s1-ghost-made 1 9 58.5 other-car
 expect s1-ghost 1 no
+# NEW also warns about an incompatible recording. Returning to the track row rechecks the file.
+accept
+accept
+up
+expect key new
+accept
+tick 0.55
+accept
+accept
+expect screen S1 CAR ROW
+expect s1-ghost-line GHOST CAR CHANGED - SOLO RUN, BACKUP ON SAVE
+back
+expect screen S1 TRACK ROW
 s1-ghost-made 1 9 58.5
 expect s1-ghost 1 yes
+accept
+expect screen S1 CAR ROW
+expect s1-ghost-line none
+back
+back
+back
+expect screen S1 TIME ATTACK PAGE
+down
+expect key resume
+back
+back
+expect screen S1 MAIN PAGE
 s1-ghost-spoil 1 missing
 expect s1-ghost 1 no
 accept
