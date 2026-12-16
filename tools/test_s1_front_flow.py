@@ -14,6 +14,7 @@ tse.exe.
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,17 @@ class S1FrontFlowTests(unittest.TestCase):
 
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)
+
+    def test_development_index_with_generated_content(self):
+        from test_content_index import TOOL, write_generated
+        content = self.root/'generated'
+        content.mkdir()
+        write_generated(content)
+        shutil.copytree(self.root/'content/frontend', content/'frontend')
+        index = self.root/'dev.json'
+        subprocess.run([sys.executable, TOOL, '--work', content, '--out', index], check=True, timeout=30)
+        for script in ('s1_boot', 's1_attract', 's1_menu', 's1_car_loading'):
+            self.menu_test(REPO/'tests/menu'/(script + '.txt'), index)
 
     def test_s1_boot_intro_page_and_back_to_the_selector(self):
         self.menu_test(REPO/'tests/menu/s1_boot.txt', self.index)
