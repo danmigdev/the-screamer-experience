@@ -85,11 +85,19 @@ VSOut VSHud(VSIn i)
 //   >= 1000  palette ramp (the original S1 fonts, src/FrontEndPack.h): the texel's grey is a shade
 //        0..1 of a 16-entry palette ramp stored in the same texture; the vertex colour holds the u of
 //        the ramp's first entry, the v of the palette's row, the u per entry and the alpha.
+//   >= 2000  modern menu text, plus the filter radius in source texels (src/MenuView.cpp).
 float4 PSHud(VSOut i) : SV_Target0
 {
     float4 t = g_font.SampleLevel(g_linear, i.uv, 0);
     float fx = i.viewZ;
     if (fx == 0.0) return t * i.color;
+    if (fx >= 2000.0)
+    {
+        // A, R, G and B store coverage over widths of 1, 3, 5 and 7 texels.
+        // Interpolate the two nearest widths for the current text size.
+        float4 weights = saturate(1.0 - abs((fx - 2000.0) - float4(0, 1, 2, 3)));
+        return float4(i.color.rgb, dot(t.argb, weights) * i.color.a);
+    }
     if (fx >= 1000.0)
     {
         const float shade = saturate(t.r) * 15.0;

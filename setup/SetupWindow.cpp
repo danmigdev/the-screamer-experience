@@ -3,6 +3,7 @@
 #include "Generation.h"
 
 #include <shellapi.h>
+#include <shlobj.h>
 #include <mutex>
 #include <thread>
 
@@ -24,6 +25,7 @@ bool ReadRequest(int argc, wchar_t** argv, Generation::Request& request)
         const auto value = argv[i + 1];
         if (!*value) return false;
         if (!wcscmp(argv[i], L"--music-cue") && request.cue.empty()) request.cue = value;
+        else if (!wcscmp(argv[i], L"--auto-start") && !request.autoStart && !wcscmp(value, L"1")) request.autoStart = true;
         else if (!wcscmp(argv[i], L"--source-hashes") && request.sourceHashes.empty()) request.sourceHashes = WideToUtf8(value);
         else if (!wcscmp(argv[i], L"--gpu-luid") && request.gpuLuid.empty() &&
                  wcslen(value) == 16 && wcsspn(value, L"0123456789abcdef") == 16) request.gpuLuid = WideToUtf8(value);
@@ -31,6 +33,54 @@ bool ReadRequest(int argc, wchar_t** argv, Generation::Request& request)
     }
     return request.parent && request.originals.is_absolute() && request.originals.root_name().native().size() == 2 &&
            (request.cpu == request.gpuLuid.empty());
+}
+
+// Keep the shortcut on the stable launcher across upgrades and rollback. Never
+// write to the real Start menu when setup is using a private local profile.
+void AddStartShortcut(const fs::path& launcher)
+{
+    wchar_t roaming[MAX_PATH], known[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", roaming, MAX_PATH);
+    if (!n || n >= MAX_PATH || FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, known))) return;
+    fs::path menu = fs::path(roaming).lexically_normal();
+    if (!menu.is_absolute() || menu.root_name().native().size() != 2 || GetDriveTypeW(menu.root_path().c_str()) != DRIVE_FIXED)
+        return;
+    if (fs::equivalent(menu, known))
+    {
+        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, known)) ||
+            !fs::equivalent(launcher.parent_path().parent_path().parent_path(), known)) return;
+    }
+    if (GetFileAttributesW(menu.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return;
+    for (const auto* part : {L"Microsoft", L"Windows", L"Start Menu", L"Programs"})
+    {
+        menu /= part;
+        fs::create_directory(menu);
+        if (GetFileAttributesW(menu.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return;
+    }
+    const auto target = menu / L"The Screamer Experience.lnk";
+    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> file;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+        FAILED(link->SetPath(launcher.c_str())) || FAILED(link->SetWorkingDirectory(launcher.parent_path().c_str())) ||
+        FAILED(link.As(&file))) return;
+
+    // IPersistFile can replace existing files. Publish a new name only if still vacant.
+    GUID id;
+    wchar_t name[40];
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, name, 40)) return;
+    const auto temp = menu / (std::wstring(name) + L".lnk");
+    if (SUCCEEDED(file->Save(temp.c_str(), TRUE)) && MoveFileW(temp.c_str(), target.c_str())) return;
+    DeleteFileW(temp.c_str());
+}
+
+void TryStartShortcut(const fs::path& launcher)
+{
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
+    try { AddStartShortcut(launcher); }
+    catch (const std::exception&) {} // A read-only profile cannot invalidate a successful installation.
+    CoUninitialize();
 }
 
 struct Setup
@@ -42,7 +92,7 @@ struct Setup
     std::mutex mutex;
     Generation::Progress progress;
     Status status = Status::Running;
-    bool cancel = false, closing = false;
+    bool cancel = false, closing = false, offerCpu = false;
 
     bool Busy() const { return status == Status::Running || status == Status::Activating; }
 
@@ -50,7 +100,7 @@ struct Setup
     {
         if (worker.joinable()) worker.join();
         status = Status::Running;
-        cancel = closing = false;
+        cancel = closing = offerCpu = false;
         progress = {"Preparing setup", "Checking the installation location", 0};
         worker = std::thread([this] {
             try
@@ -64,6 +114,7 @@ struct Setup
                     progress = step;
                     PostMessageW(window, kUpdate, 0, 0);
                 });
+                if (request.autoStart) TryStartShortcut(installed.launcher);
                 std::lock_guard<std::mutex> guard(mutex);
                 launcher = installed.launcher;
                 status = Status::Complete;
@@ -74,6 +125,7 @@ struct Setup
             {
                 std::lock_guard<std::mutex> guard(mutex);
                 status = cancel ? Status::Cancelled : Status::Failed;
+                offerCpu = !cancel && !request.cpu && dynamic_cast<const Generation::GpuUnavailable*>(&e);
                 progress.stage = cancel ? "Setup cancelled" : "Setup stopped";
                 progress.detail = cancel ? "Your active version is unchanged. Retry to start again." :
                     dynamic_cast<const fs::filesystem_error*>(&e) ? "Check free space and access to local app data, then retry." : e.what();
@@ -84,7 +136,7 @@ struct Setup
 };
 
 constexpr int kWidth = 800, kHeight = 440;
-constexpr RECT kPrimary{542, 350, 750, 400}, kClose{396, 350, 526, 400};
+constexpr RECT kPrimary{542, 350, 750, 400}, kClose{396, 350, 526, 400}, kCpu{160, 350, 380, 400};
 constexpr COLORREF kPaper = RGB(245, 241, 229), kMuted = RGB(171, 183, 199), kInk = RGB(13, 18, 30);
 
 void Paint(HDC dc, const Setup& setup)
@@ -126,12 +178,34 @@ void Paint(HDC dc, const Setup& setup)
     text({50, 364, 380, 410}, setup.Busy() ? L"ESC   Cancel setup" : L"ESC   Close", 16, kMuted);
     if (!setup.Busy())
     {
+        if (setup.offerCpu)
+        {
+            fill(kCpu, RGB(41, 52, 73));
+            text(kCpu, L"USE CPU BICUBIC (C)", 16, kPaper, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
         fill(kClose, RGB(41, 52, 73));
         text(kClose, L"CLOSE", 16, kPaper, false, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     fill(kPrimary, accent);
     text(kPrimary, success ? L"START GAME" : setup.Busy() ? L"CANCEL" : L"RETRY", 17, kInk, false,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+void Launch(HWND hwnd, const fs::path& exe)
+{
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process = {};
+    std::wstring command = L"\"" + exe.wstring() + L"\"";
+    if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                       exe.parent_path().c_str(), &startup, &process))
+    {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        DestroyWindow(hwnd);
+    }
+    else MessageBoxW(hwnd, L"Installation completed. Try Start Game again or open\n"
+                           L"%LOCALAPPDATA%\\The Screamer Experience\\installation\\tse.exe", L"Setup", MB_ICONERROR);
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
@@ -170,15 +244,23 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
     }
     if (msg == kUpdate)
     {
-        std::lock_guard<std::mutex> guard(setup->mutex);
-        if (setup->closing && !setup->Busy()) DestroyWindow(hwnd);
-        else
+        std::unique_lock<std::mutex> guard(setup->mutex);
+        if (setup->closing && !setup->Busy())
         {
-            const auto& p = setup->progress;
-            const auto title = L"The Screamer Experience - " + Utf8ToWide(p.stage) + L" (" + std::to_wstring(p.percent) + L"%)";
-            SetWindowTextW(hwnd, title.c_str());
-            InvalidateRect(hwnd, nullptr, FALSE);
+            guard.unlock();
+            DestroyWindow(hwnd);
+            return 0;
         }
+        // Several progress updates may already be queued. Consume the request
+        // once, only after the worker returned a verified, activated launcher.
+        const bool start = setup->status == Status::Complete && setup->request.autoStart;
+        if (start) setup->request.autoStart = false;
+        const auto& p = setup->progress;
+        const auto title = L"The Screamer Experience - " + Utf8ToWide(p.stage) + L" (" + std::to_wstring(p.percent) + L"%)";
+        guard.unlock();
+        SetWindowTextW(hwnd, title.c_str());
+        InvalidateRect(hwnd, nullptr, FALSE);
+        if (start) Launch(hwnd, setup->launcher);
         return 0;
     }
     if (msg == WM_CLOSE || msg == WM_LBUTTONUP || msg == WM_KEYDOWN)
@@ -189,35 +271,31 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
                            (!setup->Busy() && msg == WM_LBUTTONUP && PtInRect(&kClose, point));
         const bool primary = (msg == WM_LBUTTONUP && PtInRect(&kPrimary, point)) ||
                              (!setup->Busy() && msg == WM_KEYDOWN && w == VK_RETURN && !(l & (1 << 30)));
-        if (!close && !primary) return 0;
+        const bool cpu = setup->offerCpu && ((msg == WM_LBUTTONUP && PtInRect(&kCpu, point)) ||
+                         (msg == WM_KEYDOWN && w == 'C' && !(l & (1 << 30))));
+        if (!close && !primary && !cpu) return 0;
         if (setup->Busy())
         {
             if (setup->status != Status::Activating) setup->cancel = true;
-            if (msg == WM_CLOSE) setup->closing = true;
+            if (msg == WM_CLOSE || (close && setup->status == Status::Activating)) setup->closing = true;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         else if (close) DestroyWindow(hwnd);
         else if (setup->status != Status::Complete)
         {
+            if (cpu)
+            {
+                setup->request.cpu = true;
+                setup->request.gpuLuid.clear();
+            }
             setup->Start();
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         else
         {
-            const auto exe = setup->launcher;
+            setup->request.autoStart = false;
             guard.unlock();
-            STARTUPINFOW startup = {};
-            startup.cb = sizeof(startup);
-            PROCESS_INFORMATION process = {};
-            std::wstring command = L"\"" + exe.wstring() + L"\"";
-            if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                               exe.parent_path().c_str(), &startup, &process))
-            {
-                CloseHandle(process.hThread);
-                CloseHandle(process.hProcess);
-                DestroyWindow(hwnd);
-            }
-            else MessageBoxW(hwnd, L"Could not open the installation. Check your local files.", L"Setup", MB_ICONERROR);
+            Launch(hwnd, setup->launcher);
         }
         return 0;
     }
@@ -234,7 +312,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     LocalFree(argv);
     if (!valid)
     {
-        MessageBoxW(nullptr, L"Open bin\\tse.exe and choose Generate and install in first-run setup.", L"Setup", MB_OK);
+        MessageBoxW(nullptr, L"Open bin\\tse.exe to start first-run setup.", L"Setup", MB_OK);
         return 1;
     }
 

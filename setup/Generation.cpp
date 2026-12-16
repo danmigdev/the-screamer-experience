@@ -125,18 +125,21 @@ void Python(const fs::path& exe, const fs::path& cwd, const std::wstring& argume
                 throw std::runtime_error("This copy lacks required game data. Repair the game or choose a complete GOG installation.");
             throw std::runtime_error("The game files changed or could not be verified. Reopen setup and check the folder again.");
         }
+        if (line.find("GPU activity unavailable") != std::string::npos)
+            throw GpuUnavailable("Could not check GPU activity. Check NVIDIA monitoring and retry, or use CPU bicubic.");
         if (line.find("GPU selection failed") != std::string::npos)
         {
             if (line.find("identical names") != std::string::npos)
-                throw std::runtime_error("Real-ESRGAN cannot distinguish GPUs with identical names. Select CPU bicubic in setup.");
+                throw GpuUnavailable("Real-ESRGAN cannot distinguish GPUs with identical names. Choose CPU bicubic.");
             if (line.find("NVIDIA profile") != std::string::npos)
-                throw std::runtime_error("This GPU cannot run the monitored NVIDIA profile. Select CPU bicubic in setup.");
-            throw std::runtime_error("Cannot use the game's GPU for generation. Check the NVIDIA Vulkan driver or select CPU bicubic in setup.");
+                throw GpuUnavailable("This GPU cannot run the monitored NVIDIA profile. Choose CPU bicubic.");
+            throw GpuUnavailable("Cannot use the game's GPU for generation. Check the NVIDIA Vulkan driver or use CPU bicubic.");
         }
-        if (line.find("Another non-desktop GPU job") != std::string::npos ||
-            line.find("Another TSE GPU operation") != std::string::npos ||
+        if (line.find("Another non-desktop GPU job") != std::string::npos)
+            throw GpuUnavailable("The GPU is busy. Wait for other graphics work to finish and retry, or use CPU bicubic.");
+        if (line.find("Another TSE GPU operation") != std::string::npos ||
             line.find("serial GPU turn") != std::string::npos)
-            throw std::runtime_error("The GPU is busy. Close other GPU applications and retry, or select CPU bicubic in setup.");
+            throw GpuUnavailable("Another game or upscaler is running. Close it and retry, or use CPU bicubic.");
         if (line.find("GPU resource gate") != std::string::npos)
             throw std::runtime_error("GPU or memory limits reached. Let the system cool down or free memory, then retry.");
     }

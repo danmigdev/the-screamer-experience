@@ -23,11 +23,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v26.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v27.json'
+RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v27.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v28.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v26'
-PROFILES = {RECIPE_ID: ('26', 'realesrgan-x4'), 's1-map1-shadow-cpu-v27': ('27', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-map1-shadow-realesrgan-v27'
+PROFILES = {RECIPE_ID: ('27', 'realesrgan-x4'), 's1-map1-shadow-cpu-v28': ('28', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -96,6 +96,7 @@ PROFILES = {RECIPE_ID: ('26', 'realesrgan-x4'), 's1-map1-shadow-cpu-v27': ('27',
 # v25 / CPU v26: lock only the stage entry points and their imports. Exclude the vegetation
 # preview, legacy archive reader and unused physics table tools. Stage arguments stay unchanged.
 # v26 / CPU v27: measure unverified editions and bind GPU stages to the rendering adapter.
+# v27 / CPU v28: check whether live GPU contexts actually ran on the selected Windows adapter.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 # DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
@@ -290,7 +291,7 @@ def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upsc
             with log_path.open('rb') as log:
                 log.seek(max(0, log.seek(0, os.SEEK_END)-4096))
                 tail = log.read().decode('utf-8', errors='replace')
-            for reason in ('GPU selection failed', 'GPU resource gate', 'Another non-desktop GPU job',
+            for reason in ('GPU selection failed', 'GPU resource gate', 'GPU activity unavailable', 'Another non-desktop GPU job',
                            'Another TSE GPU operation', 'serial GPU turn'):
                 if reason in tail:
                     raise ValueError(f'{reason} during {stage}')

@@ -3,6 +3,7 @@ import ctypes as c
 from dataclasses import dataclass
 import re
 import subprocess
+import time
 from uuid import UUID
 
 
@@ -12,6 +13,81 @@ class Adapter:
     luid: str
     vendor: int
     uuid: str
+
+
+def engine_times(luid, pids, counters):
+    """Keep the per-engine running times for the requested Windows adapter and processes."""
+    devices = {pid: {} for pid in pids}
+    # PDH names the high and low DWORDs separately. Vulkan exposes the eight raw LUID bytes.
+    selected = int.from_bytes(bytes.fromhex(luid), 'little')
+    for name, status, value in counters:
+        match = re.match(r'pid_(\d+)_luid_0x([a-f\d]+)_0x([a-f\d]+)_phys_\d+_eng_\d+_', name, re.I)
+        if not match:
+            continue
+        pid, high, low = match.groups()
+        if pid not in devices or (int(high, 16) << 32 | int(low, 16)) != selected:
+            continue
+        # PDH_CSTATUS_VALID_DATA and PDH_CSTATUS_NEW_DATA are the only usable samples.
+        if status not in (0, 1) or value < 0 or name in devices[pid]:
+            raise RuntimeError('GPU activity unavailable: invalid engine sample')
+        devices[pid][name] = value
+    return devices
+
+
+def active_engines(before, after):
+    active = set()
+    for pid, engines in before.items():
+        latest = after.get(pid, {})
+        if not engines or engines.keys() != latest.keys() or any(latest[k] < v for k, v in engines.items()):
+            raise RuntimeError('GPU activity unavailable: incomplete engine samples for PID '+pid)
+        if engines != latest:
+            active.add(pid)
+    return active
+
+
+def active_processes(luid, pids):
+    """An open WDDM context can be idle. Check cumulative running time on the selected GPU."""
+    u32, ptr = c.c_uint32, c.c_void_p
+
+    class RawCounter(c.Structure):
+        _fields_ = [('status', u32), ('timestamp', u32 * 2), ('first', c.c_int64),
+                    ('second', c.c_int64), ('multiple', u32)]
+
+    class Item(c.Structure):
+        _fields_ = [('name', c.c_wchar_p), ('value', RawCounter)]
+
+    def require(status):
+        if status:
+            raise RuntimeError('GPU activity unavailable: Windows performance counters')
+
+    pdh = c.WinDLL('pdh.dll', winmode=0x800)
+    pdh.PdhOpenQueryW.argtypes = [c.c_wchar_p, c.c_size_t, c.POINTER(ptr)]
+    pdh.PdhAddEnglishCounterW.argtypes = [ptr, c.c_wchar_p, c.c_size_t, c.POINTER(ptr)]
+    pdh.PdhCollectQueryData.argtypes = [ptr]
+    pdh.PdhGetRawCounterArrayW.argtypes = [ptr, c.POINTER(u32), c.POINTER(u32), ptr]
+    pdh.PdhGetRawCounterArrayW.restype = u32
+    pdh.PdhCloseQuery.argtypes = [ptr]
+    query, counter = ptr(), ptr()
+
+    def sample():
+        require(pdh.PdhCollectQueryData(query))
+        size, count = u32(), u32()
+        status = pdh.PdhGetRawCounterArrayW(counter, c.byref(size), c.byref(count), None)
+        if status != 0x800007d2 or not 0 < size.value <= 16 * 1024 * 1024:  # PDH_MORE_DATA
+            raise RuntimeError('GPU activity unavailable: no engine counters')
+        data = c.create_string_buffer(size.value)
+        require(pdh.PdhGetRawCounterArrayW(counter, c.byref(size), c.byref(count), data))
+        rows = (Item * count.value).from_buffer(data)
+        return engine_times(luid, pids, ((row.name, row.value.status, row.value.first) for row in rows))
+
+    require(pdh.PdhOpenQueryW(None, 0, c.byref(query)))
+    try:
+        require(pdh.PdhAddEnglishCounterW(query, r'\GPU Engine(*)\Running Time', 0, c.byref(counter)))
+        before = sample()
+        time.sleep(0.75)
+        return active_engines(before, sample())
+    finally:
+        pdh.PdhCloseQuery(query)
 
 
 def vulkan_adapters():

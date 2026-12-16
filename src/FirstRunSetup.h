@@ -21,12 +21,24 @@ struct SetupReport
     bool pickingCd = false, pickedCd = false;
     std::string cdError;
     void ChooseCd(const std::filesystem::path& file);
-    bool existing = false;
+    bool existing = false, changingSource = false, nvidia = false;
     size_t downloaded = 0;
     bool cancelDownload = false;
     std::string downloadError;
 
     bool Downloading() const { return phase == Phase::PythonDownload || phase == Phase::UpscalerDownload; }
+    void BeginDownload(Phase download)
+    {
+        phase = download;
+        downloaded = 0;
+        cancelDownload = false;
+        downloadError.clear();
+    }
+    bool CanInstallAndPlay() const
+    {
+        return phase == Phase::Result && check.status == OriginalStatus::Verified &&
+               !existing && !changingSource && !source.empty() && !destination.empty();
+    }
     bool CanGenerate() const { return phase == Phase::CpuReady || phase == Phase::UpscalerReady; }
     size_t DownloadBytes() const;
     bool CanChooseQuality() const
@@ -44,7 +56,7 @@ SetupReport CheckSetupFolders(const std::vector<std::filesystem::path>& folders,
                               const std::function<void(size_t, size_t)>& progress = {});
 
 // The CPU-only progress process waits for this engine to release the GPU before starting work.
-bool StartGenerationSetup(const SetupReport& report, LUID adapter);
+bool StartGenerationSetup(const SetupReport& report, LUID adapter, bool autoStart);
 
 // The menu thread keeps pumping messages while the shell picker or the file check runs.
 class SetupJob
@@ -52,7 +64,7 @@ class SetupJob
 public:
     // Closing the window also cancels a download before the future joins.
     ~SetupJob() { cancel_ = true; }
-    void Update(Frontend& fe, HWND owner);
+    void Update(Frontend& fe, HWND owner, bool nvidia);
 
 private:
     std::atomic<size_t> checked_{0};

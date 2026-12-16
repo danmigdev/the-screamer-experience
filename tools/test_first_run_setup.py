@@ -46,7 +46,7 @@ class FirstRunTests(unittest.TestCase):
             accept
             expect setup Looking for Screamer (1995)
             setup-verified
-            expect key save
+            expect key install
             back
             expect key setup
             accept
@@ -84,6 +84,8 @@ class FirstRunTests(unittest.TestCase):
             setup-folder My games
             expect setup Unknown or modified edition
             expect no-key save
+            expect no-key install
+            expect no-key install-cpu
             expect key try
             accept
             expect setup Try this unverified copy?
@@ -140,6 +142,8 @@ class FirstRunTests(unittest.TestCase):
         self.menu("""
             setup-verified
             expect key save
+            expect no-key install
+            expect no-key install-cpu
             accept
             expect setup Replace existing content?
             expect key keep
@@ -160,12 +164,111 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(kept.read_bytes(), b'keep')
         self.assertEqual(json.loads(self.settings.read_text())['menu']['originals'], 'Sample')
 
+    def test_install_and_play_checks_both_tools_then_queues_one_launch(self):
+        self.menu("""
+            setup-verified
+            expect key install
+            expect row INSTALL AND PLAY = 108 MB
+            expect row INSTALL AND PLAY (CPU) = 68 MB
+            expect setting menu.originals null
+            expect command none
+            accept
+            expect setup Preparing Python
+            expect setting menu.originals Sample
+            expect command none
+            setup-tool-ready
+            expect setup Preparing Real-ESRGAN
+            expect command none
+            setup-tool-ready
+            expect setup Real-ESRGAN is ready
+            expect setting menu.generation_quality realesrgan
+            expect command generate auto
+            expect command none
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_cpu_automatic_install_remembers_quality_without_changing_it_on_cancel(self):
+        self.menu("""
+            setup-verified
+            select install-cpu
+            accept
+            expect setup Preparing Python
+            expect setting menu.generation_quality realesrgan
+            setup-tool-ready
+            expect setting menu.generation_quality cpu
+            expect command generate auto
+            expect command none
+            setup-verified
+            expect key install-cpu
+            select install
+            accept
+            setup-tool-ready
+            expect setup Preparing Real-ESRGAN
+            back
+            setup-tool-ready
+            expect setup Python is ready
+            expect setting menu.generation_quality cpu
+            expect command none
+            select realesrgan
+            accept
+            setup-tool-ready
+            expect setting menu.generation_quality realesrgan
+            expect command none
+            setup-verified-amd
+            expect key install-cpu
+            expect focus INSTALL AND PLAY (CPU)
+            expect no-key install
+            expect enabled save yes
+            accept
+            setup-tool-ready
+            expect command generate auto
+            expect setting menu.generation_quality cpu
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_cancel_install_and_play_before_network_and_retry_manually(self):
+        self.menu("""
+            setup-verified
+            accept
+            back
+            setup-wait
+            expect setup Game folder saved
+            expect command none
+            select python
+            accept
+            setup-tool-ready
+            expect setup Python is ready
+            expect command none
+            setup-verified Another folder
+            expect no-key install
+            expect no-key install-cpu
+            accept
+            expect setup Change the saved game folder?
+            expect key keep
+            accept
+            expect setting menu.originals Sample
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
+    def test_install_and_play_stops_if_saving_the_source_fails(self):
+        self.settings.mkdir()
+        self.menu("""
+            setup-verified
+            accept
+            expect setup Could not save your choice
+            expect setting menu.originals null
+            expect command none
+        """)
+        self.assertFalse(self.destination.parent.exists())
+
     def test_new_folder_only_saved_on_accept(self):
         self.menu("""
             setup-verified
             expect setup All archives verified
             expect no-key python
             expect setting menu.originals null
+            select save
+            expect focus MANUAL SETUP
             accept
             expect setup Game folder saved
             expect key quit
@@ -179,6 +282,7 @@ class FirstRunTests(unittest.TestCase):
     def test_cancel_before_network_preserves_saved_choice(self):
         self.menu("""
             setup-verified
+            select save
             accept
             select python
             accept
@@ -218,12 +322,15 @@ class FirstRunTests(unittest.TestCase):
         self.menu("""
             setup-verified
             accept
-            select python
-            accept
             setup-wait
             expect setup Python setup failed
+            expect command none
             select python
             expect key python
+            accept
+            setup-tool-ready
+            expect setup Python is ready
+            expect command none
         """)
         self.assertEqual(config.read_bytes(), b'changed')
         self.assertFalse(self.destination.exists())
@@ -231,6 +338,7 @@ class FirstRunTests(unittest.TestCase):
     def test_quality_defaults_to_realesrgan_and_cpu_is_explicit(self):
         self.menu("""
             setup-verified
+            select save
             accept
             expect no-key cpu
             expect setting menu.generation_quality realesrgan
@@ -264,6 +372,7 @@ class FirstRunTests(unittest.TestCase):
         self.menu("""
             setup-verified
             expect no-key generate
+            select save
             accept
             expect no-key generate
             setup-python-ready
@@ -349,6 +458,10 @@ class FirstRunTests(unittest.TestCase):
         self.cancel_companion('cpu', '--source-hashes', hashes)
         self.cancel_companion('realesrgan', '--source-hashes', hashes, '--gpu-luid', '0123456789abcdef',
                               '--music-cue', self.root/'Example disc.cue')
+        self.cancel_companion('cpu', '--source-hashes', hashes, '--auto-start', '1')
+        self.cancel_companion('realesrgan', '--source-hashes', hashes, '--gpu-luid', '0123456789abcdef',
+                              '--auto-start', '1')
+        self.assertFalse((self.root/'Microsoft/Windows/Start Menu/Programs/The Screamer Experience.lnk').exists())
 
     def cancel_companion(self, quality, *options):
         # A live parent represents the engine while it releases the renderer. Target only
@@ -409,7 +522,12 @@ class FirstRunTests(unittest.TestCase):
         sentinel = root/'other'
         sentinel.write_bytes(b'keep')
         self.menu("""
-            setup-python-ready
+            setup-verified
+            accept
+            setup-tool-ready
+            setup-wait
+            expect setup Real-ESRGAN setup failed
+            expect command none
             select realesrgan
             accept
             setup-wait
@@ -535,6 +653,7 @@ class FirstRunTests(unittest.TestCase):
                        cwd=self.root, env=env, check=True, timeout=60)
         self.menu("""
             setup-verified
+            select save
             accept
             select python
             accept
@@ -545,5 +664,11 @@ class FirstRunTests(unittest.TestCase):
             setup-wait
             expect setup Python is ready
             expect no-key python
+            setup-verified
+            select install-cpu
+            accept
+            setup-wait
+            expect command generate auto
+            expect command none
         """, local=local)
         self.assertFalse((home.parent/'installation').exists())

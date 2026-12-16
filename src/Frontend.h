@@ -109,7 +109,7 @@ struct FrontendCommand
         Restart,    // the same session again
         QuitToMenu, // back to the menu session
         Quit,       // exit the program
-          Generate,   // release the renderer and hand off to first-run generation
+        Generate,   // hand off to first-run generation (value = auto for Install and play)
         Camera,     // pause menu: camera mode changed (value = chase|interior|trackside|orbit)
         Settings,   // settings changed (apply what can be applied live: HUD, vsync, music volume)
     };
@@ -436,6 +436,8 @@ private:
     const ContentIndex* index_ = nullptr;
     ContentIndex empty_;
     SetupReport setup_;
+    enum class AutoInstall { None, Cpu, RealEsrgan };
+    AutoInstall autoInstall_ = AutoInstall::None;
     FrontendSettings* settings_ = nullptr;
     std::wstring settingsPath_;
     std::vector<Frame> stack_;

@@ -50,6 +50,48 @@ struct BuiltSet
     MenuView::GlyphSet metrics;
 };
 
+// Modern menu text uses one atlas lookup, even for a small label several times
+// smaller than the source glyph. Alpha keeps the full-resolution mask for
+// shadows. RGB hold 3x3, 5x5 and 7x7 box averages at the same texel centres.
+constexpr float kMenuCoverage = 2000.0f; // plus filter radius, see Overlay.hlsl PSHud
+
+void BuildCoverage(BuiltSet& out, const uint8_t* src)
+{
+    const size_t w = out.w, h = out.h, stride = w + 1;
+    out.rgba.assign(w * h * 4, 0);
+    // A summed-area table makes all three averages cheap to compute at startup.
+    std::vector<uint32_t> sum(stride * (h + 1), 0);
+    for (size_t y = 0; y < h; ++y)
+    {
+        uint32_t row = 0;
+        for (size_t x = 0; x < w; ++x)
+        {
+            const size_t i = (y * w + x) * 4;
+            const uint8_t cov = std::max(src[i], std::max(src[i + 1], src[i + 2]));
+            out.rgba[i + 3] = cov;
+            row += cov;
+            sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + row;
+        }
+    }
+    // The padding around each glyph is wider than the largest filter.
+    for (size_t radius = 1; radius <= 3; ++radius)
+    {
+        const size_t side = 2 * radius + 1;
+        const uint32_t count = uint32_t(side * side);
+        for (size_t y = 0; y + side <= h; ++y)
+        {
+            const uint32_t* top = &sum[y * stride];
+            const uint32_t* bottom = top + side * stride;
+            uint8_t* dst = &out.rgba[((y + radius) * w + radius) * 4 + radius - 1];
+            for (size_t x = 0; x + side <= w; ++x)
+            {
+                const uint32_t total = (bottom[x + side] - bottom[x]) - (top[x + side] - top[x]);
+                dst[x * 4] = uint8_t((total + count / 2) / count);
+            }
+        }
+    }
+}
+
 bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixelHeight, BuiltSet& out,
               bool withPaths = false)
 {
@@ -138,19 +180,21 @@ bool BuildSet(std::initializer_list<const wchar_t*> faces, int weight, int pixel
             if (chars[i] != ' ') TextOutW(dc, cell.x + pad, cell.y + pad, &chars[i], 1);
         }
         GdiFlush();
-        out.rgba.resize(size_t(out.w) * out.h * 4);
-        const uint8_t* src = static_cast<const uint8_t*>(bits);
-        for (size_t i = 0; i < size_t(out.w) * out.h; ++i)
-        {
-            const uint8_t cov = std::max(src[i * 4 + 0], std::max(src[i * 4 + 1], src[i * 4 + 2]));
-            out.rgba[i * 4 + 0] = out.rgba[i * 4 + 1] = out.rgba[i * 4 + 2] = 255;
-            out.rgba[i * 4 + 3] = cov;
-        }
+        BuildCoverage(out, static_cast<const uint8_t*>(bits));
         SelectObject(dc, oldBmp);
         DeleteObject(bmp);
     }
     out.metrics.lineHeight = float(tm.tmHeight);
-    out.metrics.pad = float(pad);
+    // Leave one texel outside each quad so bilinear samples cannot reach
+    // unrelated RGB data at the boundary with the HUD's atlas.
+    for (BuiltSet::Cell& cell : out.cells)
+    {
+        ++cell.x;
+        ++cell.y;
+        cell.cw -= 2;
+        cell.ch -= 2;
+    }
+    out.metrics.pad = float(pad - 1);
     out.metrics.ascent = float(tm.tmAscent);
     out.metrics.cap = cap;
     out.metrics.face = WideToUtf8(used);
@@ -338,8 +382,9 @@ struct MenuPainter
         {
             const float off = pass == 0 ? std::max(1.0f, size * 0.045f) : 0.0f;
             const XMFLOAT4 c = pass == 0 ? Col(0, 0, 0, shadow * color.w) : color;
-            // Shadow: the HUD shader's soft drop shadow (vertex z < 0: blur radius in texels).
-            const float fx = pass == 0 ? -std::max(2.0f, set.lineHeight * 0.05f) : 0.0f;
+            // A screen pixel covers 1/scale source texels along each axis.
+            const float radius = std::clamp((1.0f / scale - 1.0f) * 0.5f, 0.0f, 3.0f);
+            const float fx = pass == 0 ? -std::max(2.0f, set.lineHeight * 0.05f) : kMenuCoverage + radius;
             float cx = x;
             for (char ch : t)
             {
@@ -1069,6 +1114,15 @@ void MenuView::Rasterise(const std::vector<OverlayVertex>& tri, const FontAtlas&
                     rgb[1] = col.y;
                     rgb[2] = col.z;
                     al = acc * col.w;
+                }
+                else if (fx >= kMenuCoverage) // same coverage interpolation as Overlay.hlsl PSHud
+                {
+                    const float radius = fx - kMenuCoverage;
+                    auto weight = [radius](float level) { return std::max(0.0f, 1.0f - std::fabs(radius - level)); };
+                    rgb[0] = col.x;
+                    rgb[1] = col.y;
+                    rgb[2] = col.z;
+                    al = (t.w * weight(0) + t.x * weight(1) + t.y * weight(2) + t.z * weight(3)) * col.w;
                 }
                 else if (fx >= 1000.0f) // palette ramp (Overlay.hlsl PSHud): the grey is a shade of the ramp
                 {

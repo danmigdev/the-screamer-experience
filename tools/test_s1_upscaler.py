@@ -41,6 +41,7 @@ class UpscalerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.source = self.root/'resources'
         self.spec = resources(self.source)
+        self.adapter = gpu.Adapter('Synthetic GPU', '4433221188776655', 0x10de, 'GPU-selected')
 
     def tearDown(self): self.temp.cleanup()
 
@@ -130,10 +131,10 @@ class UpscalerTests(unittest.TestCase):
         responses = ['"python.exe","44","Console","1","1 K"\n', '44, [Not Found]\n']
         with mock.patch.object(upscale.subprocess,'check_output',side_effect=responses), \
              mock.patch.object(upscale,'process_alive',return_value=False):
-            upscale.check_exclusive()
+            upscale.check_exclusive(self.adapter)
         with mock.patch.object(upscale.subprocess,'check_output',side_effect=responses), \
              mock.patch.object(upscale,'process_alive',return_value=True), self.assertRaisesRegex(RuntimeError,'PID 44'):
-            upscale.check_exclusive()
+            upscale.check_exclusive(self.adapter)
 
     def test_verified_desktop_requires_exact_path_and_bytes(self):
         image = self.root/'RustDesk.exe'
@@ -157,15 +158,60 @@ class UpscalerTests(unittest.TestCase):
         with mock.patch.object(upscale, 'VERIFIED_DESKTOP_IMAGES', allowed), \
              mock.patch.object(upscale.subprocess, 'check_output', side_effect=responses), \
              mock.patch.object(upscale, 'process_alive', return_value=True), self.assertRaisesRegex(RuntimeError, 'PID 44'):
-            upscale.check_exclusive()
+            upscale.check_exclusive(self.adapter)
 
     def test_windows_shell_host_is_desktop_context(self):
         responses = ['"python.exe","44","Console","1","1 K"\n',
                      '44, C:\\Windows\\System32\\ShellHost.exe\n']
         with mock.patch.object(upscale.subprocess, 'check_output', side_effect=responses), \
              mock.patch.object(upscale, 'process_alive', return_value=True):
-            upscale.check_exclusive()
+            upscale.check_exclusive(self.adapter)
         self.assertFalse(upscale.desktop_context('C:\\Tools\\ShellHostHelper.exe'))
+
+    def test_only_running_engines_on_selected_adapter_count(self):
+        def snapshot(running, other):
+            return gpu.engine_times(self.adapter.luid, {'21','33'}, [
+                ('pid_21_luid_0x55667788_0x11223344_phys_0_eng_0_engtype_3D', 0, 40),
+                ('pid_21_luid_0x00000000_0x11223344_phys_0_eng_0_engtype_3D', 0, other),
+                ('pid_33_luid_0x55667788_0x11223344_phys_0_eng_1_engtype_Compute', 1, running)])
+        before = snapshot(41, 22)
+        self.assertEqual(gpu.active_engines(before, snapshot(41, 144)), set())
+        self.assertEqual(gpu.active_engines(before, snapshot(42, 144)), {'33'})
+        for stale in (snapshot(40, 22), {'21': {}}, {}):
+            with self.assertRaisesRegex(RuntimeError,'GPU activity unavailable'):
+                gpu.active_engines(before, stale)
+        for status, value in ((2, 1), (0, -1)):
+            with self.assertRaisesRegex(RuntimeError,'invalid engine sample'):
+                gpu.engine_times(self.adapter.luid, {'21'}, [
+                    ('pid_21_luid_0x55667788_0x11223344_phys_0_eng_0_engtype_Copy',status,value)])
+
+    def test_idle_process_passes_but_active_or_unverified_work_blocks(self):
+        for active, identity, error in ((set(), [True, True], None), ({'44'}, [True, True], 'GPU job'),
+                                        (set(), [False], 'activity unavailable'),
+                                        (set(), [True, False], 'process list changed')):
+            with self.subTest(error=error), mock.patch.object(upscale.subprocess,'check_output',
+                    side_effect=['', '44, synthetic.exe\n']) as commands, \
+                    mock.patch.object(upscale,'process_alive',return_value=True), \
+                    mock.patch.object(upscale,'same_process',side_effect=identity), \
+                    mock.patch.object(gpu,'active_processes',return_value=active) as measured:
+                if error:
+                    with self.assertRaisesRegex(RuntimeError,error):
+                        upscale.check_exclusive(self.adapter)
+                else:
+                    upscale.check_exclusive(self.adapter)
+                    measured.assert_called_once_with(self.adapter.luid, {'44':'synthetic.exe'})
+                self.assertIn('--id=GPU-selected', commands.call_args.args[0])
+
+    def test_missing_counters_and_concurrent_engine_fail_closed(self):
+        with mock.patch.object(upscale.subprocess, 'check_output', return_value='"tse.exe","44"\n'), \
+             self.assertRaisesRegex(RuntimeError,'serial GPU turn'):
+            upscale.check_exclusive(self.adapter)
+        with mock.patch.object(upscale.subprocess, 'check_output', side_effect=['', '44, synthetic.exe\n']), \
+             mock.patch.object(upscale,'process_alive',return_value=True), \
+             mock.patch.object(upscale,'same_process',return_value=True), \
+             mock.patch.object(gpu,'active_processes',side_effect=OSError('unavailable')), \
+             self.assertRaisesRegex(RuntimeError,'GPU activity unavailable'):
+            upscale.check_exclusive(self.adapter)
 
     def test_invalid_gpu_pid_cannot_be_assumed_exited(self):
         self.assertTrue(upscale.process_alive('N/A'))
@@ -180,7 +226,7 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v26.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_map1_realesrgan_v27.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')
