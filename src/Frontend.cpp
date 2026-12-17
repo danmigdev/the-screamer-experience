@@ -305,26 +305,81 @@ bool Frontend::NeedsSetup() const
     });
 }
 
+void Frontend::SaveSetup(AutoInstall request)
+{
+    using Phase = SetupReport::Phase;
+    autoInstall_ = AutoInstall::None;
+    setupOptions_ = false;
+    failedInstall_ = AutoInstall::None;
+    // Remember the folder, never permission to install or replace content.
+    FrontendSettings next = *settings_;
+    next.originals = setup_.source.u8string();
+    if (settingsPath_.empty() || !next.Save(settingsPath_))
+    {
+        setup_.phase = Phase::SaveFailed;
+        return;
+    }
+    settings_->originals = next.originals;
+    setup_.changingSource = false;
+    if (request == AutoInstall::None) setup_.phase = Phase::Saved;
+    else
+    {
+        autoInstall_ = request;
+        setup_.BeginDownload(Phase::PythonDownload);
+    }
+}
+
+std::string Frontend::SetupAdvice() const
+{
+    using Phase = SetupReport::Phase;
+    if (setup_.Busy() || !setup_.cdError.empty()) return setup_.Advice();
+    if (setup_.phase == Phase::Confirm && autoInstall_ != AutoInstall::None)
+        return setup_.existing ? "Install a new version and keep the previous one for rollback?"
+                               : "Install from this folder instead of the saved copy?";
+    if (setupOptions_ && setup_.phase == Phase::Result)
+        return "Choose a different source, music disc or installation method.";
+    if (setup_.CanRequestInstall())
+        return SetupCpu() ? "Setup will prepare textures on the CPU and start the game."
+                           : "Setup will prepare HD textures on your NVIDIA GPU and start the game.";
+    if (setup_.CanPickAndInstall() && setup_.source.empty())
+        return "Choose the folder with DATA and GFX. Setup will check it, install and start the game.";
+    return setup_.Advice();
+}
+
 void Frontend::SetSetup(const SetupReport& report)
 {
     using Phase = SetupReport::Phase;
     const Phase before = setup_.phase;
     const bool cancelled = setup_.cancelDownload;
     const bool picked = setup_.pickingCd;
-    // Permission to continue belongs to this download only. Never carry it over
-    // to a retry, a new folder or a later visit to setup.
+    // Only the next expected step may consume a one-shot install request.
     const AutoInstall request = autoInstall_;
     autoInstall_ = AutoInstall::None;
+    if (!picked)
+    {
+        failedInstall_ = AutoInstall::None;
+        setupOptions_ = false;
+    }
     setup_ = report;
     setup_.changingSource = !settings_->originals.empty() && settings_->originals != setup_.source.u8string();
     if (Screen() == ScreenId::FirstRun) stack_.back().focus = 0;
+    if (Screen() == ScreenId::FirstRun && before == Phase::Browse &&
+        request != AutoInstall::None && setup_.CanRequestInstall() &&
+        !setup_.NeedsConfirmation())
+    {
+        SaveSetup(request);
+        return;
+    }
     if (cancelled)
     {
         // Esc may arrive after the final progress callback.
         setup_.cancelDownload = false;
-        setup_.phase = before == Phase::UpscalerDownload ? Phase::PythonReady : Phase::Saved;
+        setup_.phase = request != AutoInstall::None ? Phase::Result :
+                       before == Phase::UpscalerDownload ? Phase::PythonReady : Phase::Saved;
         return;
     }
+    if (!picked && (report.phase == Phase::PythonFailed || report.phase == Phase::UpscalerFailed))
+        failedInstall_ = request;
     const bool advance = request != AutoInstall::None &&
         ((before == Phase::PythonDownload && report.phase == Phase::PythonReady) ||
          (before == Phase::UpscalerDownload && report.phase == Phase::UpscalerReady));
@@ -532,6 +587,8 @@ void Frontend::Push(ScreenId id, const std::string& picker)
     {
         setup_ = SetupReport(); // recheck on every visit
         autoInstall_ = AutoInstall::None;
+        failedInstall_ = AutoInstall::None;
+        setupOptions_ = false;
     }
     Frame f;
     f.id = id;
@@ -1277,7 +1334,8 @@ std::string Frontend::Title() const
     switch (Screen())
     {
     case ScreenId::Title: return "THE SCREAMER EXPERIENCE";
-    case ScreenId::FirstRun: return "FIRST-RUN SETUP";
+    case ScreenId::FirstRun:
+        return setupOptions_ && setup_.phase == SetupReport::Phase::Result ? "MORE OPTIONS" : "FIRST-RUN SETUP";
     case ScreenId::Game: return GameTitle(draft_.section);
     case ScreenId::S1Main: return "S1 MAIN PAGE";
     case ScreenId::S1Options: return "S1 OPTIONS PAGE";
@@ -1379,11 +1437,34 @@ std::vector<MenuRow> Frontend::Rows() const
         if (setup_.phase == Phase::Confirm && setup_.check.status == OriginalStatus::UnknownEdition)
             return {Button("keep", "CANCEL", ""), Button("replace", "TRY THIS COPY ANYWAY", "")};
         if (setup_.phase == Phase::Confirm)
-            return {Button("keep", "KEEP EXISTING CONTENT", ""), Button("replace", "USE NEW COPY", "")};
+            return {Button("keep", "KEEP EXISTING CONTENT", ""),
+                    Button("replace", autoInstall_ == AutoInstall::None ? "USE NEW COPY" : "INSTALL AND PLAY", "")};
+        if (failedInstall_ != AutoInstall::None && !setupOptions_)
+            return {Button("retry-install", "RETRY INSTALLATION", ""),
+                    Button("options", "MORE OPTIONS", "")};
         std::vector<MenuRow> rows;
-        if (setup_.phase == Phase::Saved || setup_.phase == Phase::PythonFailed || setup_.CanChooseQuality())
+        const bool manual = setup_.phase == Phase::Saved || setup_.phase == Phase::PythonFailed || setup_.CanChooseQuality();
+        if (!manual && !setupOptions_)
         {
-            rows.push_back(Button("quit", "FINISH AND EXIT", ""));
+            const char* size = SetupCpu() ? "68 MB" : "108 MB";
+            if (setup_.CanRequestInstall())
+                rows.push_back(Button(SetupCpu() ? "install-cpu" : "install",
+                                      setup_.existing ? "UPDATE AND PLAY" : "INSTALL AND PLAY", "", true, size));
+            else if (setup_.CanPickAndInstall())
+                rows.push_back(Button("browse-install", "CHOOSE AND INSTALL", "", true, size));
+            else if (setup_.check.status == OriginalStatus::UnknownEdition)
+                rows.push_back(Button("try", "TRY UNVERIFIED COPY", ""));
+            else if (setup_.check.status == OriginalStatus::Verified)
+                rows.push_back(Button("save", "USE THIS FOLDER", ""));
+            else
+                rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
+            rows.push_back(Button("options", "MORE OPTIONS", ""));
+            return rows;
+        }
+        if (manual)
+        {
+            if (setupOptions_) rows.push_back(Button("basic", "BACK", ""));
+            else rows.push_back(Button("quit", "FINISH AND EXIT", ""));
             if (setup_.CanGenerate() && !setup_.destination.empty())
                 rows.push_back(Button("generate", "GENERATE AND INSTALL", ""));
             if (setup_.CanChooseQuality())
@@ -1397,18 +1478,16 @@ std::vector<MenuRow> Frontend::Rows() const
             else
                 rows.push_back(Button("python", "INSTALL PYTHON (68 MB)", ""));
         }
-        else if (setup_.CanInstallAndPlay())
+        else
         {
-            if (setup_.nvidia)
-                rows.push_back(Button("install", "INSTALL AND PLAY", "Use Real-ESRGAN for HD textures and start the game.", true, "108 MB"));
-            rows.push_back(Button("install-cpu", "INSTALL AND PLAY (CPU)", "Use CPU bicubic and start the game without downloading an AI model.", true, "68 MB"));
-            if (setup_.nvidia && settings_->generationQuality == "cpu") std::swap(rows[0], rows[1]);
-            rows.push_back(Button("save", "MANUAL SETUP", "Save this folder and choose each step yourself."));
+            rows.push_back(Button("basic", "BACK", ""));
+            rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
+            if (setup_.CanRequestInstall() && setup_.nvidia)
+                rows.push_back(SetupCpu() ? Button("install", "INSTALL WITH HD TEXTURES", "", true, "108 MB")
+                                         : Button("install-cpu", "INSTALL WITH CPU", "", true, "68 MB"));
+            if (setup_.check.status == OriginalStatus::Verified)
+                rows.push_back(Button("save", "MANUAL SETUP", ""));
         }
-        else if (setup_.check.status == OriginalStatus::Verified)
-            rows.push_back(Button("save", "USE THIS FOLDER", ""));
-        else if (setup_.check.status == OriginalStatus::UnknownEdition)
-            rows.push_back(Button("try", "TRY UNVERIFIED COPY", ""));
         if (setup_.cd.installed || setup_.check.CanTry())
         {
             const auto& cd = setup_.cd;
@@ -1416,10 +1495,10 @@ std::vector<MenuRow> Frontend::Rows() const
                 "Choose a CUE file beside its BIN. CD music is optional.", true,
                 cd.linked ? "LINKED" : setup_.pickedCd ? "SELECTED" : cd.cue.empty() ? "NOT FOUND" : "FOUND"));
         }
-        rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
+        if (manual) rows.push_back(Button("browse", "CHOOSE FOLDER", ""));
         if (!setup_.source.empty()) rows.push_back(Button("retry", "CHECK AGAIN", ""));
         rows.push_back(Button("search", "SEARCH AGAIN", ""));
-        rows.push_back(Button("back", "GAME SELECTOR", ""));
+        if (manual && !setupOptions_) rows.push_back(Button("back", "GAME SELECTOR", ""));
         return rows;
     }
     case ScreenId::Game: return GameRows();
@@ -2075,14 +2154,27 @@ void Frontend::Activate(const MenuRow& row)
     case ScreenId::FirstRun:
     {
         using Phase = SetupReport::Phase;
-        const bool install = setup_.CanInstallAndPlay() &&
+        const bool install = setup_.CanRequestInstall() &&
                              (key == "install-cpu" || (key == "install" && setup_.nvidia));
         if (key == "quit") { Command(FrontendCommand::Kind::Quit); return; }
         if (key == "generate" && setup_.CanGenerate()) { Command(FrontendCommand::Kind::Generate); return; }
         if (key == "back") { Pop(); return; }
         setup_.cdError.clear();
         if (key == "cd") { setup_.pickingCd = true; return; }
-        if (key == "python" || key == "realesrgan")
+        if (key == "options" || key == "basic")
+            setupOptions_ = key == "options";
+        else if (key == "retry-install" && failedInstall_ != AutoInstall::None)
+        {
+            autoInstall_ = failedInstall_;
+            failedInstall_ = AutoInstall::None;
+            setup_.BeginDownload(setup_.phase == Phase::UpscalerFailed ? Phase::UpscalerDownload : Phase::PythonDownload);
+        }
+        else if (key == "browse-install" && setup_.CanPickAndInstall())
+        {
+            autoInstall_ = SetupCpu() ? AutoInstall::Cpu : AutoInstall::RealEsrgan;
+            setup_.phase = Phase::Browse;
+        }
+        else if (key == "python" || key == "realesrgan")
             setup_.BeginDownload(key == "python" ? Phase::PythonDownload : Phase::UpscalerDownload);
         else if (key == "cpu")
         {
@@ -2093,25 +2185,24 @@ void Frontend::Activate(const MenuRow& row)
         else if (key == "browse") setup_.phase = Phase::Browse;
         else if (key == "search") setup_.phase = Phase::Search;
         else if (key == "retry") setup_.phase = Phase::Retry;
-        else if (key == "keep") setup_.phase = Phase::Result;
-        else if (key == "try") setup_.phase = Phase::Confirm;
-        else if (key == "save" && (setup_.existing || setup_.changingSource)) setup_.phase = Phase::Confirm;
-        else if ((install || key == "save" || key == "replace") && setup_.check.CanTry())
+        else if (key == "keep")
         {
-            // Save a search preference only. Never persist consent for a later installation.
-            FrontendSettings next = *settings_;
-            next.originals = setup_.source.u8string();
-            if (!settingsPath_.empty() && next.Save(settingsPath_))
+            autoInstall_ = AutoInstall::None;
+            setup_.phase = Phase::Result;
+        }
+        else if (key == "try") setup_.phase = Phase::Confirm;
+        else if (key == "replace" && setup_.phase == Phase::Confirm && setup_.check.CanTry())
+            SaveSetup(autoInstall_);
+        else if ((install || key == "save") && setup_.check.status == OriginalStatus::Verified)
+        {
+            const AutoInstall request = !install ? AutoInstall::None :
+                key == "install-cpu" ? AutoInstall::Cpu : AutoInstall::RealEsrgan;
+            if (setup_.NeedsConfirmation())
             {
-                settings_->originals = next.originals;
-                if (install)
-                {
-                    autoInstall_ = key == "install-cpu" ? AutoInstall::Cpu : AutoInstall::RealEsrgan;
-                    setup_.BeginDownload(Phase::PythonDownload);
-                }
-                else setup_.phase = Phase::Saved;
+                autoInstall_ = request;
+                setup_.phase = Phase::Confirm;
             }
-            else setup_.phase = Phase::SaveFailed;
+            else SaveSetup(request);
         }
         stack_.back().focus = 0;
         return;
@@ -2465,7 +2556,13 @@ void Frontend::Handle(const MenuEvent& e)
     case MenuAction::Back:
         if (Screen() == ScreenId::FirstRun && setup_.phase == SetupReport::Phase::Confirm)
         {
+            autoInstall_ = AutoInstall::None;
             setup_.phase = SetupReport::Phase::Result;
+            focus = 0;
+        }
+        else if (Screen() == ScreenId::FirstRun && setupOptions_ && !setup_.Busy())
+        {
+            setupOptions_ = false;
             focus = 0;
         }
         else if (Screen() == ScreenId::Pause)

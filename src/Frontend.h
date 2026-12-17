@@ -161,6 +161,9 @@ public:
     void EnterMenu(bool firstRun = true);
     bool NeedsSetup() const;
     const SetupReport& Setup() const { return setup_; }
+    bool SetupOptions() const { return setupOptions_; }
+    bool SetupCpu() const { return !setup_.nvidia || settings_->generationQuality == "cpu"; }
+    std::string SetupAdvice() const;
     void SetSetup(const SetupReport& report);
     void SetupProgress(size_t checked, size_t total)
     {
@@ -440,6 +443,9 @@ private:
     SetupReport setup_;
     enum class AutoInstall { None, Cpu, RealEsrgan };
     AutoInstall autoInstall_ = AutoInstall::None;
+    AutoInstall failedInstall_ = AutoInstall::None; // explicit retry only
+    bool setupOptions_ = false;
+    void SaveSetup(AutoInstall request);
     FrontendSettings* settings_ = nullptr;
     std::wstring settingsPath_;
     std::vector<Frame> stack_;

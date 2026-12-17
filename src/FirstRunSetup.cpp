@@ -39,6 +39,20 @@ std::vector<fs::path> SearchFolders(const std::string& saved)
     if (!saved.empty()) roots.push_back(fs::u8path(saved));
     const fs::path exe(GetExecutableDir());
     roots.push_back(exe);
+    // A portable ZIP has its executable under bin. Check just the package
+    // and its neighbours, without enumerating the drive or unrelated folders.
+    if (exe.filename() == L"bin")
+    {
+        const auto package = exe.parent_path();
+        roots.push_back(package);
+        for (const auto& base : {package, package.parent_path()})
+        {
+            roots.push_back(base / L"Screamer");
+            roots.push_back(base / L"game/Screamer");
+        }
+        if (package.parent_path().filename() == L"build")
+            roots.push_back(package.parent_path().parent_path() / L"game/Screamer");
+    }
     const fs::path windows = LocalFolder(L"SystemRoot");
     if (!windows.empty()) roots.push_back(windows.root_path() / L"GOG Games/Screamer");
     for (const wchar_t* name : {L"ProgramFiles(x86)", L"ProgramFiles"})
@@ -338,9 +352,6 @@ std::string SetupReport::Advice() const
     if (phase == Phase::Saved) return "Optional download from python.org and PyPI for local generation. No game data is downloaded.";
     if (phase == Phase::SaveFailed) return "Check that you can write to your settings folder, then try again.";
     if (phase == Phase::PickerFailed) return "Try choosing the folder again or search the usual GOG locations.";
-    if (CanInstallAndPlay())
-        return nvidia ? "Setup downloads private Python. Real-ESRGAN also needs a model and an available NVIDIA GPU."
-                      : "Setup downloads private Python, installs with CPU bicubic and starts the game.";
     switch (check.status)
     {
     case OriginalStatus::Verified: return "Save this folder, then choose the tools for local generation.";

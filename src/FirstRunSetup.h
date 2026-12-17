@@ -34,10 +34,15 @@ struct SetupReport
         cancelDownload = false;
         downloadError.clear();
     }
-    bool CanInstallAndPlay() const
+    bool CanRequestInstall() const
     {
         return phase == Phase::Result && check.status == OriginalStatus::Verified &&
-               !existing && !changingSource && !source.empty() && !destination.empty();
+               !source.empty() && !destination.empty();
+    }
+    bool NeedsConfirmation() const { return existing || changingSource; }
+    bool CanPickAndInstall() const
+    {
+        return phase == Phase::Result && !check.CanTry() && !existing && !destination.empty();
     }
     bool CanGenerate() const { return phase == Phase::CpuReady || phase == Phase::UpscalerReady; }
     size_t DownloadBytes() const;

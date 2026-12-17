@@ -136,25 +136,30 @@ FM music for copies without CD audio is still to come.
 ## Installing and starting
 
 1. Extract the entire Windows ZIP and open **`bin\tse.exe`**.
-2. If setup cannot find your copy, choose **Choose folder** and select the folder
-   containing `DATA` and `GFX`, or its GOG parent folder.
-3. On a fresh installation with verified files, choose **Install and play** for
-   Real-ESRGAN on NVIDIA (up to 108 MB) or **Install and play (CPU)** for bicubic
-   textures (up to 68 MB). Setup verifies the tools, generates content, installs it
-   and starts the game. Allow several minutes. Press Esc to cancel before activation.
+2. Select **Install and play**. If setup needs your copy, select **Choose and install**
+   and pick the folder containing `DATA` and `GFX`, or its GOG parent folder.
+
+Setup checks your files, prepares the tools, builds the tracks and starts the game.
+Allow several minutes. Press Esc to cancel before activation. If a previous installation
+is present, **Update and play** asks for confirmation first.
 
 Next time, look for **The Screamer Experience** in the Windows Start menu or open
 `%LOCALAPPDATA%\The Screamer Experience\installation\tse.exe`.
 
 ### Other setup options
+Setup recommends HD textures on NVIDIA (up to 108 MB) and CPU textures on other
+adapters (up to 68 MB). It remembers a previous CPU choice. **More options** lets
+you change the recommendation, check a different folder or use **Manual setup**.
+
 If the files differ from the GOG reference, choose **Try unverified copy** and confirm
 **Try this copy anyway** to attempt generation. Incomplete or damaged copies can fail.
 See [edition checks and compatibility reports](docs/LOCAL_GENERATION.md#known-editions).
 Setup never downloads game data.
 
 **CD music is optional.** When setup shows **Found**, installation links your disc automatically.
-You can also select **Choose music CD** and open the `.cue` file beside its `.bin` file.
-If you move the files later, reopen the downloaded `bin\tse.exe` and select
+You can also open **More options**, select **Choose music CD** and open the `.cue`
+file beside its `.bin` file. If you move the files later, reopen the downloaded
+`bin\tse.exe` and select **More options**, then
 **Set installed music CD**. This updates the link immediately without regenerating content.
 
 With content available, the game selector opens. An installation keeps validated versions side by side. The installed

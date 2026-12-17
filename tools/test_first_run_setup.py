@@ -40,8 +40,11 @@ class FirstRunTests(unittest.TestCase):
             expect setup Looking for Screamer (1995)
             setup-folder Empty folder
             expect setup Game folder not found
-            expect key browse
+            expect rows 2
+            expect key browse-install
             expect no-key save
+            select options
+            accept
             select search
             accept
             expect setup Looking for Screamer (1995)
@@ -55,6 +58,78 @@ class FirstRunTests(unittest.TestCase):
             expect no-key save
         """)
         self.assertFalse(self.destination.exists())
+        self.assertFalse(self.settings.exists())
+
+    def test_choose_and_install_continues_only_after_verification(self):
+        self.menu("""
+            setup-folder Empty
+            expect row CHOOSE AND INSTALL = 68 MB
+            accept
+            expect rows 0
+            setup-verified-amd Sample
+            expect setup Preparing Python
+            setup-tool-ready
+            expect command generate auto
+            expect command none
+            expect setting menu.generation_quality cpu
+        """)
+        self.assertFalse(self.destination.exists())
+
+    def test_bad_selection_clears_the_install_request(self):
+        self.unknown_copy()
+        self.menu("""
+            setup-folder Empty
+            accept
+            setup-cancel-folder
+            expect command none
+            expect key browse-install
+            accept
+            setup-folder Empty
+            expect key browse-install
+            expect command none
+            accept
+            setup-folder My games
+            expect key try
+            expect rows 2
+            accept
+            expect focus CANCEL
+            back
+            select options
+            accept
+            select browse
+            accept
+            setup-verified
+            expect key install
+            expect command none
+            expect setting menu.originals null
+        """)
+        self.assertFalse(self.settings.exists())
+
+    def test_verified_page_has_one_recommendation_and_reversible_options(self):
+        self.menu("""
+            setup-verified
+            expect rows 2
+            expect key install
+            expect no-key cd
+            expect no-key save
+            expect no-key install-cpu
+            down
+            expect focus MORE OPTIONS
+            accept
+            expect screen MORE OPTIONS
+            expect key basic
+            expect enabled save yes
+            expect enabled cd yes
+            expect row INSTALL WITH CPU = 68 MB
+            back
+            expect key install
+            select options
+            accept
+            accept
+            expect rows 2
+            expect key install
+            expect command none
+        """)
         self.assertFalse(self.settings.exists())
 
     def test_stale_index_has_no_usable_track(self):
@@ -92,6 +167,8 @@ class FirstRunTests(unittest.TestCase):
             expect focus CANCEL
             accept
             expect setup Unknown or modified edition
+            select options
+            accept
             select retry
             accept
             setup-wait
@@ -144,8 +221,8 @@ class FirstRunTests(unittest.TestCase):
         kept.write_bytes(b'keep')
         self.menu("""
             setup-verified
-            expect key save
-            expect no-key install
+            expect rows 2
+            expect focus UPDATE AND PLAY
             expect no-key install-cpu
             accept
             expect setup Replace existing content?
@@ -156,6 +233,9 @@ class FirstRunTests(unittest.TestCase):
             accept
             accept
             expect setting menu.originals null
+            select options
+            accept
+            select save
             accept
             select replace
             accept
@@ -167,12 +247,32 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(kept.read_bytes(), b'keep')
         self.assertEqual(json.loads(self.settings.read_text())['menu']['originals'], 'Sample')
 
+    def test_automatic_update_needs_confirmation_before_downloading(self):
+        self.destination.mkdir(parents=True)
+        kept = self.destination/'sentinel'
+        kept.write_bytes(b'keep')
+        self.menu("""
+            setup-verified
+            accept
+            expect key keep
+            expect command none
+            expect setting menu.originals null
+            select replace
+            accept
+            expect setup Preparing Python
+            setup-tool-ready
+            setup-tool-ready
+            expect command generate auto
+            expect command none
+        """)
+        self.assertEqual(kept.read_bytes(), b'keep')
+
     def test_install_and_play_checks_both_tools_then_queues_one_launch(self):
         self.menu("""
             setup-verified
             expect key install
             expect row INSTALL AND PLAY = 108 MB
-            expect row INSTALL AND PLAY (CPU) = 68 MB
+            expect no-key install-cpu
             expect setting menu.originals null
             expect command none
             accept
@@ -193,6 +293,8 @@ class FirstRunTests(unittest.TestCase):
     def test_cpu_automatic_install_remembers_quality_without_changing_it_on_cancel(self):
         self.menu("""
             setup-verified
+            select options
+            accept
             select install-cpu
             accept
             expect setup Preparing Python
@@ -203,15 +305,26 @@ class FirstRunTests(unittest.TestCase):
             expect command none
             setup-verified
             expect key install-cpu
+            expect row INSTALL AND PLAY = 68 MB
+            select options
+            accept
             select install
             accept
             setup-tool-ready
             expect setup Preparing Real-ESRGAN
             back
             setup-tool-ready
-            expect setup Python is ready
+            expect rows 2
+            expect key install-cpu
             expect setting menu.generation_quality cpu
             expect command none
+            select options
+            accept
+            select save
+            accept
+            select python
+            accept
+            setup-tool-ready
             select realesrgan
             accept
             setup-tool-ready
@@ -219,9 +332,9 @@ class FirstRunTests(unittest.TestCase):
             expect command none
             setup-verified-amd
             expect key install-cpu
-            expect focus INSTALL AND PLAY (CPU)
+            expect focus INSTALL AND PLAY
             expect no-key install
-            expect enabled save yes
+            expect no-key save
             accept
             setup-tool-ready
             expect command generate auto
@@ -235,15 +348,19 @@ class FirstRunTests(unittest.TestCase):
             accept
             back
             setup-wait
-            expect setup Game folder saved
+            expect key install
             expect command none
+            select options
+            accept
+            select save
+            accept
             select python
             accept
             setup-tool-ready
             expect setup Python is ready
             expect command none
             setup-verified Another folder
-            expect no-key install
+            expect key install
             expect no-key install-cpu
             accept
             expect setup Change the saved game folder?
@@ -270,6 +387,8 @@ class FirstRunTests(unittest.TestCase):
             expect setup All archives verified
             expect no-key python
             expect setting menu.originals null
+            select options
+            accept
             select save
             expect focus MANUAL SETUP
             accept
@@ -285,6 +404,8 @@ class FirstRunTests(unittest.TestCase):
     def test_cancel_before_network_preserves_saved_choice(self):
         self.menu("""
             setup-verified
+            select options
+            accept
             select save
             accept
             select python
@@ -328,6 +449,16 @@ class FirstRunTests(unittest.TestCase):
             setup-wait
             expect setup Python setup failed
             expect command none
+            expect rows 2
+            expect key retry-install
+            accept
+            expect setup Preparing Python
+            setup-wait
+            expect setup Python setup failed
+            expect command none
+            expect key retry-install
+            select options
+            accept
             select python
             expect key python
             accept
@@ -341,6 +472,8 @@ class FirstRunTests(unittest.TestCase):
     def test_quality_defaults_to_realesrgan_and_cpu_is_explicit(self):
         self.menu("""
             setup-verified
+            select options
+            accept
             select save
             accept
             expect no-key cpu
@@ -375,6 +508,8 @@ class FirstRunTests(unittest.TestCase):
         self.menu("""
             setup-verified
             expect no-key generate
+            select options
+            accept
             select save
             accept
             expect no-key generate
@@ -399,6 +534,8 @@ class FirstRunTests(unittest.TestCase):
             setup-folder SCREAMER
             expect no-key cd
             setup-verified SCREAMER
+            select options
+            accept
             expect row CHOOSE MUSIC CD = FOUND
             setup-python-ready SCREAMER
             select cpu
@@ -432,6 +569,8 @@ class FirstRunTests(unittest.TestCase):
         cue = make_cd(self.root/'Other disc')
         self.menu("""
             setup-folder Missing
+            select options
+            accept
             expect row SET INSTALLED MUSIC CD = NOT FOUND
             select cd
             accept
@@ -444,11 +583,15 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(json.loads(marker.read_text()), original)
         self.menu("""
             setup-folder Missing
+            select options
+            accept
             select cd
             accept
             setup-cue Other disc/sound.cue
             expect row SET INSTALLED MUSIC CD = LINKED
             setup-folder Missing
+            select options
+            accept
             expect row SET INSTALLED MUSIC CD = LINKED
         """)
         self.assertEqual(json.loads(marker.read_text(encoding='utf-8')), dict(original, music_cue=str(cue)))
@@ -533,6 +676,10 @@ class FirstRunTests(unittest.TestCase):
             setup-wait
             expect setup Real-ESRGAN setup failed
             expect command none
+            expect rows 2
+            expect key retry-install
+            select options
+            accept
             select realesrgan
             accept
             setup-wait
@@ -658,6 +805,8 @@ class FirstRunTests(unittest.TestCase):
                        cwd=self.root, env=env, check=True, timeout=60)
         self.menu("""
             setup-verified
+            select options
+            accept
             select save
             accept
             select python
@@ -670,6 +819,8 @@ class FirstRunTests(unittest.TestCase):
             expect setup Python is ready
             expect no-key python
             setup-verified
+            select options
+            accept
             select install-cpu
             accept
             setup-wait
