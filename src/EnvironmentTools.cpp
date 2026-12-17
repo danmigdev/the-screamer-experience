@@ -441,7 +441,9 @@ void EnvironmentFrame::Update(double simTime, float dt, IScene& scene, ScreamerS
                     3.0f / (params.fogDensity + bankAtCamera));
     }
     // Cockpit round 2: the interior car's instrument light (one light; Cockpit.cpp), after the banks.
-    if (screamer) AppendCockpitLight(screamer->DashLight(), screamer->DashLightCar(), params.lampLight, lights);
+    if (screamer)
+        AppendCockpitLight(screamer->DashLight(), screamer->DashLightCar(),
+                           screamer->DashLightLevel(params.lampLight), lights);
     renderer.SetEnvironment(params, lights);
 
     if (!overlay) return;
@@ -1346,6 +1348,7 @@ int SimOnlyLighting(IScene& scene, ScreamerScene* screamer, const EnvironmentOpt
             for (const CarLamp& l : *lamps)
             {
                 if (l.car == kPoolLampCar) continue; // fixture pools: not in the light list
+                if (e.lampLight <= 0.0f && !l.inTunnel) continue;
                 const float dx = l.pos.x - eye.x, dy = l.pos.y - eye.y, dz = l.pos.z - eye.z;
                 const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
                 auto it = nearest.find(l.car);
@@ -1356,9 +1359,8 @@ int SimOnlyLighting(IScene& scene, ScreamerScene* screamer, const EnvironmentOpt
             for (const auto& n : nearest) byDist.push_back({n.second, n.first});
             std::sort(byDist.begin(), byDist.end());
             // The list must take exactly the K cars whose nearest lamp is nearest the camera
-            // (recomputed here independently), nearest first, and lights only from them; none
-            // while the lamps cast no light (clear day).
-            if (e.lampLight <= 0.0f) byDist.clear();
+            // (recomputed here independently), nearest first, and lights only from them.
+            // At clear noon only vehicles under tunnel cover are eligible.
             bool ok = chosen.size() == std::min(maxCars, byDist.size());
             for (size_t r = 0; r < chosen.size() && ok; ++r) ok = byDist[r].second == chosen[r];
             for (uint32_t k = 0; k < lc.count && ok; ++k)
@@ -1422,7 +1424,7 @@ int SimOnlyLighting(IScene& scene, ScreamerScene* screamer, const EnvironmentOpt
         // 4. The nearest car's lights follow its lamp states (fixture groups skipped).
         const auto nearestCar =
             std::find_if(chosen.begin(), chosen.end(), [&](uint32_t c) { return c < carCount; });
-        if (nearestCar != chosen.end() && e.lampLight > 0.0f)
+        if (nearestCar != chosen.end())
         {
             const uint32_t car = *nearestCar;
             int heads = 0, rears = 0, modelHeads = 0;
@@ -1430,14 +1432,16 @@ int SimOnlyLighting(IScene& scene, ScreamerScene* screamer, const EnvironmentOpt
             for (const CarLamp& l : *lamps)
                 if (l.car == car)
                 {
-                    if (l.kind == LampKind::Head) ++modelHeads;
-                    if (l.kind == LampKind::Brake && l.on >= 1.0f) braking = true;
+                    if (l.kind == LampKind::Head && l.on * (l.inTunnel ? 1.0f : e.lampLight) * e.look.headIntensity > 0.01f)
+                        ++modelHeads;
+                    if (l.kind == LampKind::Brake && l.on >= 1.0f && (l.inTunnel || e.lampLight * e.look.brakeIntensity > 0.01f))
+                        braking = true;
                 }
             for (uint32_t k = 0; k < lc.count; ++k)
                 if (lc.car[k] == car) (lc.params[k].z < 0.5f ? heads : rears)++;
             bool ok = true;
-            if (e.headlights * e.lampLight * e.look.headIntensity > 0.01f) ok &= heads == modelHeads;
-            if (braking && e.look.brakeIntensity * e.lampLight > 0.01f) ok &= rears == 1;
+            if (modelHeads > 0) ok &= heads == modelHeads;
+            if (braking && e.look.brakeIntensity > 0.01f) ok &= rears == 1;
             if (braking) ++brakeFrames;
             ++cNearest.total;
             if (!ok) ++cNearest.fail;

@@ -7,6 +7,7 @@
 #include "S1Scenery.h"
 #include "S1RivalPace.h"
 #include "TyreContact.h"
+#include "TunnelLighting.h"
 
 #include <algorithm>
 #include <functional>
@@ -116,6 +117,10 @@ public:
     // The interior car's instrument light (valid while the instrument lights are on) and its car.
     const CockpitLight& DashLight() const { return cockpitLight_; }
     uint32_t DashLightCar() const { return cockpitLightCar_; }
+    float DashLightLevel(float outdoor) const
+    {
+        return cockpitLightCar_ < cars_.size() && cars_[cockpitLightCar_].inTunnel ? 1.0f : outdoor;
+    }
     bool LoadCockpits(const std::wstring& file, const std::wstring& trackPath); // after Load
     float rain_ = 0.0f;          // 0..1 rain on the glass, wiper speed: the weather's, at least rainMin_
     float rainMin_ = 0.0f;       // --rain: the glass's rain at least this (not the road's: --wetness)
@@ -538,6 +543,8 @@ private:
         size_t marker = 0;                      // last S1 opponent marker reached
         float pace = 1.0f;                       // acceleration factor (the classic race's difficulty file)
         float cap = 1e9f;                        // speed cap (course mode), m/s
+        bool inTunnel = false;                  // computed per pose, independent of lap progress
+        float RunningLights(float outdoor) const { return inTunnel ? 1.0f : outdoor; }
         bool braking = false, thrust = false;   // lamp states (with hysteresis)
         float brakeHold = 0.0f;                 // brake lights stay on at least this long (s)
         bool banked = false;                    // on a banked section (log only)
@@ -654,6 +661,8 @@ private:
     // Car lamps (lighting / weather): lit areas found on the textures at load, world lamps of
     // the frame.
     void FindLamps(CarModel& m) const;
+    TunnelLighting tunnels_;
+    bool CoveredRoad(const DirectX::XMFLOAT3& p) const;
     void UpdateLamps();
     std::vector<CarLamp> lamps_;
     // Tunnel light fixtures (feat/props3d: tools/props3d.py write_lights, <track>_lights.bin):

@@ -552,6 +552,9 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     telemetry_.cars = static_cast<int>(cars);
     telemetry_.laps = kLaps;
     BuildCollision();
+    const Path& line = paths_.front();
+    tunnels_.Build(line.length, [&](float s) { return SamplePath(line, s).pos; },
+                   [&](const XMFLOAT3& p) { return CoveredRoad(p); });
 
     LogInfo("Screamer track: %u vertices, %u triangles, %zu car models, %zu racing lines (%.0f m), atlas %ux%u",
             vertexCount, indexCount / 3, models_.size(), paths_.size(), paths_[0].length, atlasW_, atlasH_);
@@ -1137,6 +1140,12 @@ void ScreamerScene::FindLamps(CarModel& m) const
     }
 }
 
+bool ScreamerScene::CoveredRoad(const XMFLOAT3& p) const
+{
+    float y;
+    return world_.SurfaceAbove(p.x, p.z, p.y + 2.0f, p.y + 12.0f, y);
+}
+
 void ScreamerScene::UpdateLamps()
 {
     lamps_.clear();
@@ -1154,11 +1163,13 @@ void ScreamerScene::UpdateLamps()
             l.kind = kind;
             l.car = static_cast<uint32_t>(k);
             l.speed = c.v;
+            l.inTunnel = c.inTunnel;
             lamps_.push_back(l);
         };
-        for (const LampSpot& s : m.heads) add(s, LampKind::Head, lampsOn_);
+        const float on = c.RunningLights(lampsOn_);
+        for (const LampSpot& s : m.heads) add(s, LampKind::Head, on);
         const bool exhaust = m.lampKind == 5;
-        const float rearOn = exhaust ? (c.thrust ? 1.0f : 0.0f) : (c.braking ? 1.0f : tailLevel_ * lampsOn_);
+        const float rearOn = exhaust ? (c.thrust ? 1.0f : 0.0f) : (c.braking ? 1.0f : tailLevel_ * on);
         for (const LampSpot& s : m.rears) add(s, exhaust ? LampKind::Exhaust : LampKind::Brake, rearOn);
     }
     // Tunnel fixtures, street lamps, floodlights: the kTunnelFixturesLit nearest (last frame's
@@ -1828,8 +1839,11 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
     for (size_t k = 0; k < cars; ++k)
     {
         const CarModel& m = models_[k % models_.size()];
+        CarState& car = cars_[k];
+        car.inTunnel = tunnels_.Inside(car.pos, car.fwd, m.halfL,
+                                       [&](const XMFLOAT3& p) { return CoveredRoad(p); });
         if (m.lamps.indexCount == 0) continue;
-        const float tail = m.lampKind == 4 ? std::min(std::max(lampsOn_, 0.0f), 1.0f) : 0.0f;
+        const float tail = m.lampKind == 4 ? (car.RunningLights(std::clamp(lampsOn_, 0.0f, 1.0f))) : 0.0f;
         const size_t d = carDrawStart_[k] + 1 + m.wheels.size();
         const bool lit = m.lampKind == 5 ? cars_[k].thrust && !hideThrusterLamps_ : cars_[k].braking;
         draws_[d].world = draws_[carDrawStart_[k]].world;
@@ -2032,7 +2046,7 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const size_t model = OriginalModel(k);
         const DrawItem& body = draws_[carDrawStart_[k]];
         CockpitInput in;
-        in.instruments = lampsOn_; // the dash lights come on with the headlights (lighting-weather)
+        in.instruments = c.RunningLights(lampsOn_); // the dash lights come on with the headlights (lighting-weather)
         in.body = body.world;
         in.dt = dt;
         in.speed = c.v;
