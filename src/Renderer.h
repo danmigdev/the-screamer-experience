@@ -176,6 +176,7 @@ private:
     ComPtr<ID3D12RootSignature> sceneRootSig_;
     ComPtr<ID3D12RootSignature> blitRootSig_;
     ComPtr<ID3D12PipelineState> scenePso_;     // no culling (procedural test scene)
+    ComPtr<ID3D12PipelineState> interiorPso_, interiorPsoRT_; // reflected clip coordinates reverse the winding
     ComPtr<ID3D12PipelineState> scenePsoCull_; // back-face culling (original content)
     ComPtr<ID3D12PipelineState> scenePsoCullRT_; // same + ray-traced sun shadows (DXR 1.1)
     ComPtr<ID3D12PipelineState> glassPso_, glassPsoRT_; // car glass blended over the cockpits

@@ -53,7 +53,24 @@ constexpr double kMinStep = 1.0 / 60.0 - 1e-6;
 // ordered prop list and adds a world-space displacement to each changed pose.
 constexpr uint32_t kLegacyVersion = 1, kVersion = 2;
 constexpr uint32_t kNormalProps = 1, kCarnageProps = 2, kSlalomProps = 3;
-uint64_t PropSignature(const KnockProps& props);
+constexpr uint32_t kFirstAlternateProps = 4, kSecondAlternateProps = 5;
+
+constexpr uint32_t NormalPropLayout(unsigned choice)
+{
+    return choice == 0 ? kNormalProps : choice == 1 ? kFirstAlternateProps : choice == 2 ? kSecondAlternateProps : 0;
+}
+
+constexpr unsigned PropSet(uint32_t layout)
+{
+    return layout == kFirstAlternateProps ? 1 : layout == kSecondAlternateProps ? 2 : 0;
+}
+
+constexpr bool ValidPropLayout(uint32_t layout)
+{
+    return layout == kNormalProps || layout == kCarnageProps || layout == kSlalomProps || PropSet(layout) != 0;
+}
+
+uint64_t PropSignature(const KnockProps& props, uint32_t layout);
 } // namespace s1replay
 
 // One car of one recorded frame: what the scene draws it from (ScreamerScene::CaptureReplay), stored as the scene holds it
@@ -118,7 +135,8 @@ struct S1ReplayHeader
 
     bool MatchesProps(uint32_t layout, size_t count, uint64_t signature) const
     {
-        return propLayout == layout && (!layout || (propCount == count && propSignature == signature));
+        return propLayout == layout &&
+               (!layout || (s1replay::ValidPropLayout(layout) && propCount == count && propSignature == signature));
     }
 };
 

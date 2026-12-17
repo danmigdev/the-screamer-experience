@@ -54,6 +54,8 @@ class PropsTests(unittest.TestCase):
         self.scrm = self.out / 'MAP2.scrm'
         self.scrm.write_bytes(synthetic_track())
         files = synthetic_sources('MAP2')
+        for name in ('B', 'C', 'D', 'E'):
+            files['MAP2H/' + name + '.3DX'] = files['MAP2H/SAMPLE.3DX']
         for layout in ('MAP2', 'MAP2I'):
             stem = layout + '/MAP2'
             files[stem + 'DAT.DTR'] = b'OSTACLES\nssample sb sc\nsSample sd se\nEND_LIST\n'
@@ -83,17 +85,18 @@ class PropsTests(unittest.TestCase):
         self.assertEqual(self.scrm.read_bytes(), track)
         self.assertEqual({p.name for p in self.out.iterdir()}, {'MAP2.scrm', 'MAP2_props.bin', 'MAP2I_props.bin'})
         magic, version, name, w, h, tw, th, tiles, nv, ni, nm, *counts = props.HEADER.unpack_from(data)
-        self.assertEqual((magic, version, name, w, h), (b'SPRP', 2, b'MAP2' + bytes(4), 256, 9))
-        self.assertEqual((tiles, nv, ni, nm, counts), (1, 12, 12, 2, [2, 1, 4, 2]))
-        start = props.HEADER.size + props.CLOCKS.size
-        self.assertEqual(props.CLOCKS.unpack_from(data, props.HEADER.size), tuple(range(61, 66)))
-        self.assertEqual(props.CLOCKS.unpack_from(reverse, props.HEADER.size), tuple(range(41, 46)))
+        self.assertEqual((magic, version, name, w, h), (b'SPRP', 3, b'MAP2' + bytes(4), 256, 9))
+        self.assertEqual((tiles, nv, ni, nm, counts), (1, 36, 36, 6, [2, 1, 4, 2]))
+        start = props.HEADER.size + props.REFILLS.size
+        self.assertEqual(props.REFILLS.unpack_from(data, props.HEADER.size), tuple(range(61, 66)))
+        self.assertEqual(props.REFILLS.unpack_from(reverse, props.HEADER.size), tuple(range(41, 46)))
         vertices = [struct.unpack_from('<8f4I', data, start + i * 48) for i in range(nv)]
         self.assertEqual(min(v[1] for v in vertices), 0)
         self.assertEqual({v[9] for v in vertices}, {0, 0x10006})
         part = start + nv * 48 + ni * 4
-        self.assertEqual(struct.unpack_from('<4I', data, part), (0, 6, 6, 6))
-        offset = part + 16
+        self.assertEqual(list(struct.iter_unpack('<II', data[part:part + nm * 8])),
+                         [(6 * i, 6) for i in range(nm)])
+        offset = part + nm * 8
         self.assertEqual(props.PLACEMENT.unpack_from(data, offset)[-1], 0)
         x, y, z, yaw, model, supported = props.PLACEMENT.unpack_from(data, offset + 24)
         self.assertEqual((x, y, z, model, supported), (2, 3, 1, 1, 1))
@@ -110,7 +113,27 @@ class PropsTests(unittest.TestCase):
         self.assertTrue(any(data[-tw * th * 4:]))
         self.assertEqual(data[-tw * th * 4:], reverse[-tw * th * 4:])
 
-    def test_special_clocks_are_bounded(self):
+    def test_source_rows_stay_ordered_within_each_set(self):
+        with mock.patch.object(props, '_models', wraps=props._models) as emit:
+            self.generate()
+        self.assertEqual(emit.call_args.args[2],
+                         ['SAMPLE.3DX', 'SAMPLE.3DX', 'B.3DX', 'D.3DX', 'C.3DX', 'E.3DX'])
+        (self.extract / 'MAP2H/E.3DX').unlink()
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            self.generate()
+
+    def test_three_complete_columns_required_only_for_current_format(self):
+        path = self.out / 'MAP2_props.bin'
+        v1 = synthetic_props('MAP2')
+        v2 = v1[:4] + struct.pack('<I', 2) + v1[8:64] + struct.pack('<5f', 1, 2, 3, 4, 5) + v1[64:]
+        path.write_bytes(v2)
+        props.check_header(path, 'MAP2', 256, 9)
+        for version in (3, 4):
+            path.write_bytes(v2[:4] + struct.pack('<I', version) + v2[8:])
+            with self.assertRaises(ValueError):
+                props.check_header(path, 'MAP2', 256, 9)
+
+    def test_special_refills_are_bounded(self):
         path = self.extract / 'MAP2' / 'MAP2A.DTR'
         for extra in ('', ' d0', ' d-1', ' d3601'):
             path.write_text(f'TRACK_DATA\nd0 d1 d9{extra}\nEND_LIST\n', encoding='ascii')
@@ -133,6 +156,9 @@ class PropsTests(unittest.TestCase):
 
     def test_bad_rows_points_and_pairs_stop_both_directions(self):
         for suffix, bad in (('DAT.DTR', b'OSTACLES\ns../a sb sc\nEND_LIST\n'),
+                            ('DAT.DTR', b'OSTACLES\nssample sb sc\nsSample sd sb\nEND_LIST\n'),
+                            ('DAT.DTR', b'OSTACLES\nssample sb s../c\nEND_LIST\n'),
+                            ('OST.SPL', points((5, 6, 2))),
                             ('OST.SPL', points((5, 6, 4))), ('CNG.SPL', points((8, 7, 0)) + b'x'),
                             ('SLA.SPL', points((7, 99, 0))), ('SLA.MRK', markers((0, 0, 8), (0, 0, 9))),
                             ('SLA.MRK', markers((292, 55, 0), (3171, 19, 9)))):

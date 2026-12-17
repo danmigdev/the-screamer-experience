@@ -1807,6 +1807,17 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         camera_.eye.y = std::max(camera_.eye.y, ground + 0.3f);
         XMStoreFloat3(&camera_.target, carPos + XMVectorScale(worldUp, std::min(0.6f, orbitHeight_)));
     }
+    else if (cameraMode == CameraMode::Interior && dashboardFree_)
+    {
+        // The upside-down view keeps the forward picture without a dashboard.
+        const auto box = CarBox(follow);
+        const XMVECTOR front = XMLoadFloat3(&box.fwd);
+        const XMVECTOR eye = XMLoadFloat3(&box.base) + front * box.halfL + XMLoadFloat3(&box.up) * (box.height * 0.5f);
+        XMStoreFloat3(&camera_.eye, eye);
+        XMStoreFloat3(&camera_.target, eye + front);
+        camera_.up = box.up;
+        camera_.fovY = interiorFov_;
+    }
     else if (cameraMode == CameraMode::Interior)
     {
         // Driver's eye, with the head moved by the g-forces; the camera rolls with the car.

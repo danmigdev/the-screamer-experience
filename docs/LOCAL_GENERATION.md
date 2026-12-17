@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v37`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v38`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v38`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v39`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
@@ -55,8 +55,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v37.json`](../tools/recipes/s1_tracks_realesrgan_v37.json) | `d456535fe709c185a70b03cd36959c8a4b3ab9381f059f9d3df453377960f68d` |
-| [`s1_tracks_cpu_v38.json`](../tools/recipes/s1_tracks_cpu_v38.json) | `60a8265619de58b55fb7b1e9cca9fb06222e939ebb673db4e06e6fa13f208264` |
+| [`s1_tracks_realesrgan_v38.json`](../tools/recipes/s1_tracks_realesrgan_v38.json) | `c7827043e29a367f8289d2179246295027654680c39e9b28e9a5799fce45f9dc` |
+| [`s1_tracks_cpu_v39.json`](../tools/recipes/s1_tracks_cpu_v39.json) | `752e193c265071d7be69df2e9ae856662ab95effdf737da4e5a1ebc26c54b8dd` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
@@ -175,16 +175,20 @@ sources before writing each with the reverse identity. See the
 
 The `props` stage reads each direction's own normal, cone and slalom points
 and gate markers. It stores both sets of results separately as
-`MAPn_props.bin` and `MAPnI_props.bin` (SPRP v2). The header is followed by
+`MAPn_props.bin` and `MAPnI_props.bin` (SPRP v3). The header is followed by
 five little-endian floats giving the checkpoint refill in seconds, one
-per difficulty file, from the fourth TRACK_DATA field. The engine
-accepts v1 for ordinary races. Each file includes the
-models and a compact group of HD tiles. The selected recipe scales the
+per difficulty file, from the fourth TRACK_DATA field. The model table
+stores the three source columns in separate blocks with the same row
+order. The ordinary layout can select a replacement column without
+moving any placement. Cone and slalom layouts use the regular column.
+Each file includes a compact group of HD tiles. The selected recipe scales the
 tiles once for the pair, using the same materials, gutters and verified
 backend as the track. The existing track geometry and HD files stay unchanged.
 
-Earlier installations can still run without props. Regenerate the content
-to include these files. See the [format and checks](plans/20261217_131525_s1_prop_layouts.md).
+Earlier installations can still run without props. SPRP v1 supports ordinary
+races and v2 also supports the special layouts. Regenerate content to enable
+the [alternate model columns](plans/20261217_143146_alternate_prop_sets.md).
+See the [original format and checks](plans/20261217_131525_s1_prop_layouts.md).
 
 ### Roadside clearance
 

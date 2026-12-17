@@ -13,6 +13,7 @@
 #include "S1Attack.h"
 #include "S1Menu.h"
 #include "S1Profile.h"
+#include "S1RaceEffects.h"
 #include "S1RaceEnd.h"
 #include "S1Select.h"
 #include "S1Sound.h"
@@ -240,6 +241,7 @@ public:
     // a page that opens (or comes back with ESC), the chosen line moving, an OPTIONS value changing, the pages left for a
     // game. Oldest first; None when there is none. main.cpp plays them, the tests check them.
     S1Sfx TakeSound();
+    const S1RaceEffects& RaceEffects() const { return effects_; }
     void SetS1WordHandler(const S1TypedWords::Handler& handler) { s1WordHandler_ = handler; }
     // The session arguments of Screamer 1's OPTIONS for an S1 session started from the S1 pages (increment 3b): the
     // difficulty file of the classic race, DETAIL's view distance, MUSIC (off: the session's music silent). Laps:
@@ -472,6 +474,9 @@ private:
     mutable std::vector<std::string> s1Words_;
     mutable S1TypedWords s1TypedWords_;
     S1TypedWords::Handler s1WordHandler_;
+    void ApplyS1Word(size_t row);
+    S1RaceEffects effects_;
+    int difficultyLabel_ = -1;
     S1Profile s1Profile_;
     void OpenCareer(s1championship::Page page, double black = 21.0 / s1championship::kHz);
     void LeaveCareer();

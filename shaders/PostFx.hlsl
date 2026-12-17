@@ -45,6 +45,8 @@ cbuffer PostCB : register(b0)
     uint   g_debug;       // 1 = camera-car mask, 2 = neighbour max tiles
     uint   g_prefilter;   // bloom down: 1 = first level (threshold)
     float  g_sourceGain;  // bloom down, first level: gain of the bright part (night: lamps compressed below 1)
+    int2   g_pictureOrigin;
+    int2   g_pictureStep;
 };
 
 Texture2D<float4> g_t0 : register(t0);
@@ -334,6 +336,13 @@ float4 PSFinal(PostVSOut i) : SV_Target0
     // +-1 LSB triangular dither: no 8-bit banding in the bloom's and the vignette's soft gradients.
     const float3 o = DisplayTransform(c) + (Hash(px, g_frame + 7u) + Hash(px + 4099.0, g_frame) - 1.0) / 255.0;
     return float4(o, 1.0);
+}
+
+// The race picture is already in display space. Keep each original pixel exact, even at odd sizes.
+float4 PSPicture(float4 position : SV_Position) : SV_Target0
+{
+    const int2 source = g_pictureOrigin + g_pictureStep * int2(position.xy);
+    return g_t0.Load(int3(source, 0));
 }
 
 // ---- Camera-car mask (scene pass, render resolution) ------------------------------------------

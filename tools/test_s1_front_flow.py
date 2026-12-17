@@ -91,6 +91,11 @@ class S1FrontFlowTests(unittest.TestCase):
         (extract/'LOCAL/ATTR.TXT').write_bytes(ATTR.encode('ascii'))
         (extract/'LOCAL/MENU.TXT').write_bytes(MENU.encode('ascii'))
         (extract/'LOCAL/CARDAT.TXT').write_bytes(CARDAT.encode('ascii'))
+        with (extract/'GEN/MENU.DTR').open('ab') as menu:
+            menu.write(b'CHEATS\r\n')
+            for n in range(9):
+                menu.write(b'sZXQY' + bytes([65 + n]) + b'\r\n')
+            menu.write(b'END_LIST\r\n')
         content = cls.root/'content'
         content.mkdir()
         cls.manifest = fe.generate(extract, content/'frontend', cpu=True)
@@ -163,6 +168,27 @@ class S1FrontFlowTests(unittest.TestCase):
         # The original letter-cube menu's pages (S1-072 increment 3a): every line, no wrap, ESC paths, the options'
         # cycling and their persistence in the S1 profile (tests/menu/s1_menu.txt).
         self.menu_test(REPO/'tests/menu/s1_menu.txt', self.full)
+
+    def test_track_changes_at_car_selection(self):
+        tracks = tuple(f'MAP{i}{suffix}' for suffix in ('', 'I') for i in range(1, 7))
+        index = write_index(self.root/'content/live.json', 'frontend/' + fe.MANIFEST, tracks)
+        script = self.root/'live.txt'
+        right = 'right\ntick 1.1\n'
+        script.write_text(
+            'accept\nexpect command launch\nrace\nmenu\naccept\ntick 0.55\naccept\n' +
+            right * 2 + 'expect s1-track 3\naccept\ntype zxqyb\nback\nexpect s1-row 6\n'
+            'expect s1-track 3\nexpect s1-notice on\n' + right +
+            'expect s1-track 4\nback\naccept\nexpect s1-track 4\nexpect s1-notice off\n'
+            'type zxqyg\nexpect s1-row 12\n' + right * 4 +
+            'expect s1-track 8\naccept\ntype zxqyb\nback\nexpect profile layouts 6\n'
+            'expect s1-notice off\nexpect s1-track 8\n' + right +
+            'expect s1-track 8\nleft\ntick 1.1\nexpect s1-track 7\nback\naccept\n'
+            'expect s1-track 7\naccept\naccept\nexpect command launch\nexpect arg --s1-race-start 7\n',
+            encoding='ascii')
+        self.menu_test(script, index)
+
+    def test_menu_shortcuts(self):
+        self.menu_test(REPO/'tests/menu/s1_shortcuts.txt', self.full)
 
     def career_path(self, results, steps):
         script = self.root / (self._testMethodName + '.txt')

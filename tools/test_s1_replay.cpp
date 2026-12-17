@@ -8,6 +8,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "KnockProps.h"
 #include "S1Attract.h"
 #include "S1File.h"
 #include "S1Profile.h"
@@ -338,6 +339,31 @@ void TestLayoutProps()
 {
     const auto path = TempDir() + L"\\layout.s1rp";
     S1Replay race = MakeRace(2, 1);
+    // Some tracks have no supported placements. The replacement choice must still survive a round trip.
+    const KnockProps empty;
+    const auto normal = s1replay::PropSignature(empty, s1replay::kNormalProps);
+    Check(normal == 14695981039346656037ull && s1replay::PropSignature(empty, s1replay::kCarnageProps) == normal &&
+              s1replay::PropSignature(empty, s1replay::kSlalomProps) == normal, "original fingerprints unchanged");
+    Check(s1replay::NormalPropLayout(0) == s1replay::kNormalProps && !s1replay::NormalPropLayout(3) &&
+              !s1replay::PropSet(s1replay::kCarnageProps) && !s1replay::PropSet(s1replay::kSlalomProps),
+          "only ordinary layouts can select a replacement column");
+    for (unsigned choice : {1u, 2u})
+    {
+        const auto id = s1replay::NormalPropLayout(choice);
+        const auto other = s1replay::NormalPropLayout(3 - choice);
+        const auto signature = s1replay::PropSignature(empty, id);
+        const auto different = s1replay::PropSignature(empty, other);
+        race.header.propLayout = id;
+        race.header.propSignature = signature;
+        S1Replay loaded;
+        S1ReplayHeader header;
+        Check(signature != normal && signature != different && race.Save(path) && S1Replay::ReadHeader(path, header) &&
+                  s1replay::PropSet(header.propLayout) == choice && loaded.Load(path) &&
+                  loaded.header.MatchesProps(id, 0, signature) && !loaded.header.MatchesProps(id, 0, different) &&
+                  !loaded.header.MatchesProps(other, 0, signature) &&
+                  !loaded.header.MatchesProps(s1replay::kNormalProps, 0, signature),
+              "replacement layout, fingerprint and column agree on reload");
+    }
     race.header.propLayout = s1replay::kSlalomProps;
     race.header.propCount = 5;
     race.header.propSignature = 0x1234567887654321ull;
@@ -346,7 +372,7 @@ void TestLayoutProps()
               untouched.MatchesProps(s1replay::kSlalomProps, 5, race.header.propSignature),
           "a layout with no hits still identifies its standing props");
     race.header.propLayout = 99;
-    Check(!race.Save(path), "unknown layout refused");
+    Check(!race.Save(path) && !race.header.MatchesProps(99, 5, race.header.propSignature), "unknown layout refused");
     race.header.propLayout = s1replay::kSlalomProps;
     S1ReplayProp seen;
     seen.index = 4;

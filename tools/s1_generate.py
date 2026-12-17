@@ -26,11 +26,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v37.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v38.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v38.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v39.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v37'
-PROFILES = {RECIPE_ID: ('37', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v38': ('38', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v38'
+PROFILES = {RECIPE_ID: ('38', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v39': ('39', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -110,6 +110,7 @@ PROFILES = {RECIPE_ID: ('37', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v38': ('38
 # v35 / CPU v36: pitch the centred mirror down to show trailing traffic.
 # v36 / CPU v37 add local prop geometry, layouts and HD tiles in one file per direction.
 # v37 / CPU v38 include the special modes' checkpoint clocks in the layout.
+# v38 / CPU v39 carry all three ordinary model columns in each prop layout.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS

@@ -101,6 +101,7 @@ call :shader PostFx.hlsl cs_6_0 CSBloomDown PostBloomDown_CS g_PostBloomDownCS |
 call :shader PostFx.hlsl cs_6_0 CSBloomUp PostBloomUp_CS g_PostBloomUpCS || exit /b 1
 call :shader PostFx.hlsl vs_6_0 VSFinal PostFinal_VS g_PostFinalVS || exit /b 1
 call :shader PostFx.hlsl ps_6_0 PSFinal PostFinal_PS g_PostFinalPS || exit /b 1
+call :shader PostFx.hlsl ps_6_0 PSPicture PostPicture_PS g_PostPicturePS || exit /b 1
 call :shader PostFx.hlsl ps_6_0 PSCameraCarMask PostMask_PS g_PostMaskPS || exit /b 1
 call :shader EnvDamage.hlsl vs_6_0 VSDecal EnvDecalVS g_EnvDecalVS || exit /b 1
 call :shader EnvDamage.hlsl ps_6_0 PSDecal EnvDecalPS g_EnvDecalPS || exit /b 1

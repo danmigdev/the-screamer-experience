@@ -789,7 +789,7 @@ void RaceSession::ClassicClockStep()
         return;
     }
     const float before = classicClock_.Left();
-    if (classicClock_.Step(ClassicDrivingModel::kStep, classic_->MarkerInside()))
+    if (classicClock_.Step(opt_.effects.ClockStep(ClassicDrivingModel::kStep), classic_->MarkerInside()))
         LogInfo("[race] classic checkpoint clock: %.2f s left at marker %d (race time %.2f s) -> %.2f s", before,
                 classic_->MarkerInside(), clock_, classicClock_.Left());
     if (s1ClocksOn_) S1ClocksStep();
@@ -1376,6 +1376,7 @@ void RaceSession::OnStep(float dt)
             in = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
         }
         else in = frameInput_.drive;
+        if (!opt_.autopilot) in.steer = opt_.effects.Steering(in.steer);
         const float speedBefore = driver_->State().speed;
         const uint32_t hitsBefore = driver_->State().wallHits;
         // Wet road: the scene's grip scale (the Environment's wetness, as for the AI cars).

@@ -260,7 +260,7 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
     CreateDeform(scene); // car damage: vertex records, BLAS of deformed cars (RendererDamage.cpp)
     InitEnvDamage(scene); // environment damage: buffer edits, decals, trample map (RendererEnvDamage.cpp)
 
-    frameCb_ = CreateUploadBuffer(d, nullptr, kFrameCbStride * Device::kFramesInFlight);
+    frameCb_ = CreateUploadBuffer(d, nullptr, 2 * kFrameCbStride * Device::kFramesInFlight);
     D3D12_RANGE none = {0, 0};
     CHECK_HR(frameCb_->Map(0, &none, reinterpret_cast<void**>(&frameCbMapped_)));
     lightCb_ = CreateUploadBuffer(d, nullptr, kLightCbStride * Device::kFramesInFlight);
@@ -306,6 +306,8 @@ void Renderer::Shutdown()
     blasByMesh_.clear();
     ReleaseDeform();
     cmd4_.Reset();
+    interiorPso_.Reset();
+    interiorPsoRT_.Reset();
     scenePsoCullRT_.Reset();
     glassPso_.Reset();
     glassPsoRT_.Reset();
@@ -461,10 +463,16 @@ void Renderer::CreatePipelines()
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePso_)));
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK; // clockwise = front (D3D default)
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCull_)));
+        pd.RasterizerState.FrontCounterClockwise = TRUE;
+        CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&interiorPso_)));
+        pd.RasterizerState.FrontCounterClockwise = FALSE;
         if (dev_->SupportsInlineRaytracing())
         {
             pd.PS = Bytecode(g_SceneRTPS, sizeof(g_SceneRTPS)); // SM 6.5, inline ray queries
             CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCullRT_)));
+            pd.RasterizerState.FrontCounterClockwise = TRUE;
+            CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&interiorPsoRT_)));
+            pd.RasterizerState.FrontCounterClockwise = FALSE;
             pd.PS = Bytecode(g_ScenePS, sizeof(g_ScenePS));
         }
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -1311,6 +1319,21 @@ void Renderer::Render(const IScene& scene, float time)
                       interpolateTextures ? FlipbookPhaseAt(animationTime) : -1.0f, 0.0f);
     std::memcpy(frameCbMapped_ + slot * kFrameCbStride, &fc, sizeof(fc));
     const D3D12_GPU_VIRTUAL_ADDRESS cbAddr = frameCb_->GetGPUVirtualAddress() + slot * kFrameCbStride;
+    // The original keeps the dashboard readable. Undo the horizontal post flip for the driver's
+    // own interior, including the glass, motion vectors and mask. Other cameras flip the whole car.
+    const bool reflectCabin = debugView == DebugView::Color && postFx.FlipsPicture() && postFx.flipHorizontal &&
+        !postFx.flipVertical && std::any_of(scene.Draws().begin(), scene.Draws().end(), [](const DrawItem& d) {
+            return (d.flags & kDrawFirst) != 0;
+        });
+    constexpr UINT cabinOffset = Device::kFramesInFlight * kFrameCbStride;
+    if (reflectCabin)
+    {
+        const XMMATRIX reflect = XMMatrixScaling(-1.0f, 1.0f, 1.0f);
+        FrameConstants cabin = fc;
+        XMStoreFloat4x4(&cabin.viewProj, viewProj * reflect);
+        XMStoreFloat4x4(&cabin.prevViewProj, prevViewProj * reflect);
+        std::memcpy(frameCbMapped_ + cabinOffset + slot * kFrameCbStride, &cabin, sizeof(cabin));
+    }
     {
         // Lamp shadows follow the RT sun shadows (F7).
         LocalLightConstants lc = hasEnv_ ? lights_ : LocalLightConstants{};
@@ -1405,9 +1428,19 @@ void Renderer::Render(const IScene& scene, float time)
         cmd->IASetIndexBuffer(&ibView_);
     };
     bindScene(true);
-    if (rtActive) cmd->SetPipelineState(scenePsoCullRT_.Get());
-    else cmd->SetPipelineState(scene.BackfaceCulling() ? scenePsoCull_.Get() : scenePso_.Get());
-    auto drawItem = [&](const DrawItem& item) {
+    const bool cull = rtActive || scene.BackfaceCulling();
+    auto* worldPso = rtActive ? scenePsoCullRT_.Get() : (cull ? scenePsoCull_.Get() : scenePso_.Get());
+    auto* cabinPso = rtActive ? interiorPsoRT_.Get() : (cull ? interiorPso_.Get() : scenePso_.Get());
+    cmd->SetPipelineState(worldPso);
+    bool cabinBound = false;
+    auto setCabin = [&](bool cabin, bool opaque) {
+        if (cabin == cabinBound) return;
+        cabinBound = cabin;
+        cmd->SetGraphicsRootConstantBufferView(0, cabin ? cbAddr + cabinOffset : cbAddr);
+        if (opaque) cmd->SetPipelineState(cabin ? cabinPso : worldPso);
+    };
+    auto drawItem = [&](const DrawItem& item, bool opaque = false) {
+        if (reflectCabin) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.world;
         oc.prevWorld = item.prevWorld;
@@ -1428,10 +1461,11 @@ void Renderer::Render(const IScene& scene, float time)
     {
         if (item.flags & (kDrawHidden | kDrawNoRaster)) continue;
         if (item.flags & kDrawGlassOverlay) overlays = true;
-        else if (item.flags & kDrawFirst) drawItem(item);
+        else if (item.flags & kDrawFirst) drawItem(item, true);
     }
     for (const DrawItem& item : scene.Draws())
-        if (!(item.flags & (kDrawHidden | kDrawNoRaster | kDrawGlassOverlay | kDrawFirst))) drawItem(item);
+        if (!(item.flags & (kDrawHidden | kDrawNoRaster | kDrawGlassOverlay | kDrawFirst))) drawItem(item, true);
+    setCabin(false, true);
     // Realistic trees and grass: same targets, own root signatures; the scene root signature,
     // b0 and the atlas table are bound again for the sky (RendererVegetation.cpp).
     RenderVegetation(scene, cmd, slot, cbAddr, viewProj, rtActive, time);
@@ -1457,6 +1491,7 @@ void Renderer::Render(const IScene& scene, float time)
                               (rtActive && glassPsoRT_ ? glassPsoRT_.Get() : glassPso_.Get()));
         for (const DrawItem& item : scene.Draws())
             if ((item.flags & kDrawGlassOverlay) && !(item.flags & (kDrawHidden | kDrawNoRaster))) drawItem(item);
+        setCabin(false, false);
     }
 
     // Camera-car mask for the motion blur (src/PostFx.cpp): the camera's own car (chase, interior,
@@ -1474,6 +1509,7 @@ void Renderer::Render(const IScene& scene, float time)
             postFx.BeginMask(cmd, dsv);
             for (const DrawItem& item : scene.Draws())
                 if (masked(item)) drawItem(item);
+            setCabin(false, false);
             postFx.EndMask(cmd);
         }
     }
@@ -1571,7 +1607,9 @@ void Renderer::Render(const IScene& scene, float time)
         cmd->ResourceBarrier(1, &b);
     }
     const D3D12_CPU_DESCRIPTOR_HANDLE bbRtv = dev_->BackBufferRtv();
-    cmd->OMSetRenderTargets(1, &bbRtv, FALSE, nullptr);
+    bool picturePending = debugView == DebugView::Color && postFx.FlipsPicture();
+    const auto worldRtv = picturePending ? postFx.BeginPicture(cmd) : bbRtv;
+    cmd->OMSetRenderTargets(1, &worldRtv, FALSE, nullptr);
     D3D12_VIEWPORT bvp = {0.0f, 0.0f, float(W), float(H), 0.0f, 1.0f};
     D3D12_RECT bsc = {0, 0, LONG(W), LONG(H)};
     cmd->RSSetViewports(1, &bvp);
@@ -1678,11 +1716,14 @@ void Renderer::Render(const IScene& scene, float time)
         oc.cameraPos = cam.eye;
         oc.pad = 0.0f;
 
-        cmd->SetGraphicsRootSignature(overlayRootSig_.Get());
-        cmd->SetGraphicsRoot32BitConstants(0, 28, &oc, 0);
         D3D12_GPU_DESCRIPTOR_HANDLE table = srvHeap_->GetGPUDescriptorHandleForHeapStart();
         table.ptr += 3ull * srvStride_; // depth, atlas, font
-        cmd->SetGraphicsRootDescriptorTable(1, table);
+        auto bindOverlay = [&]() {
+            cmd->SetGraphicsRootSignature(overlayRootSig_.Get());
+            cmd->SetGraphicsRoot32BitConstants(0, 28, &oc, 0);
+            cmd->SetGraphicsRootDescriptorTable(1, table);
+        };
+        bindOverlay();
         D3D12_VERTEX_BUFFER_VIEW vb = {};
         vb.BufferLocation = overlayVb_[slot]->GetGPUVirtualAddress();
         vb.SizeInBytes = static_cast<UINT>(count * sizeof(OverlayVertex));
@@ -1695,12 +1736,22 @@ void Renderer::Render(const IScene& scene, float time)
             const UINT n = s.vertices ? static_cast<UINT>(s.vertices->size()) : 0u;
             if (n > 0 && s.pso)
             {
+                // Include world effects in the picture. The HUD and fade use screen coordinates.
+                if (picturePending && s.pso == hudPso_.Get())
+                {
+                    postFx.FinishPicture(cmd, bbRtv);
+                    picturePending = false;
+                    cmd->SetDescriptorHeaps(1, heaps);
+                    bindOverlay();
+                }
                 cmd->SetPipelineState(s.pso);
                 cmd->DrawInstanced(n, 1, first, 0);
             }
             first += n;
         }
     }
+
+    if (picturePending) postFx.FinishPicture(cmd, bbRtv); // no HUD or fade this frame
 
     if (screenshotRequested_)
     {
