@@ -408,6 +408,7 @@ void Frontend::SetSetup(const SetupReport& report)
 
 void Frontend::EnterMenu(bool firstRun)
 {
+    s1TypedWords_.Reset();
     inRace_ = false;
     stack_.clear();
     commands_.clear();
@@ -992,6 +993,11 @@ const std::vector<std::string>& Frontend::S1MenuWords() const
         if (!index_->frontEnd.empty() && pack.Load(index_->frontEnd, &err))
         {
             s1Words_ = pack.TextLines("MENU.TXT");
+            // Typed input also works with the sound device disabled.
+            const auto* menu = pack.Table("MENU.DTR");
+            std::vector<uint8_t> data;
+            if (menu && FrontEndPack::ReadMember(*menu, data, 1u << 20))
+                s1TypedWords_.Load(std::string(data.begin(), data.end()));
             s1TrackNames_ = ::S1TrackNames(pack.TextLines("TRACKDAT.TXT")); // the track row's names (increment 4a)
         }
         else LogWarn("Front end: no S1 menu texts (%s)", err.c_str());
@@ -2442,6 +2448,12 @@ void Frontend::Handle(const MenuEvent& e)
         s1Idle_ = std::min(s1Idle_, s1intro::kMenuFadeIn); // any input: the full idle time runs again
         if (e.action != MenuAction::None && e.action != MenuAction::Point) s1NetworkNotFound_ = false; // until the next key
     }
+    // The menu pages, pickers and record detail share a prefix. Navigation still acts normally.
+    if (e.action == MenuAction::Char && IsS1Scene(Screen()))
+    {
+        S1MenuWords(); // ensure the table is loaded even before the first frame is drawn
+        if (s1TypedWords_.Type(e.ch, s1WordHandler_, e.repeat)) Sound(S1Sfx::Cheat);
+    }
     if (Screen() == ScreenId::S1Car)
     {
         // The car row takes the original's keys only. A move sounds MENU7; refused presses (the ends, too soon after a
@@ -2452,7 +2464,7 @@ void Frontend::Handle(const MenuEvent& e)
         if ((a == MenuAction::Left || a == MenuAction::Right) && e.repeat) return;
         if ((a == MenuAction::Left && s1Car_.Left()) || (a == MenuAction::Right && s1Car_.Right())) Sound(S1Sfx::Pick);
         else if (a == MenuAction::Accept) S1CarEnter();
-        else if (a == MenuAction::Back || a == MenuAction::Erase) Pop();
+        else if (a == MenuAction::Back) Pop();
         if (!stack_.empty() && Screen() == ScreenId::S1Car) stack_.back().focus = s1Car_.index;
         return;
     }
@@ -2475,7 +2487,7 @@ void Frontend::Handle(const MenuEvent& e)
         }
         else if (a == MenuAction::Accept && s1Profile_.Records(s1RecordsTrack_).totals[s1RecordRow_].replay > 0)
             S1RecordsEnter();
-        else if (a == MenuAction::Back || a == MenuAction::Erase) Pop();
+        else if (a == MenuAction::Back) Pop();
         if (!stack_.empty() && Screen() == ScreenId::S1Records) stack_.back().focus = s1RecordRow_;
         return;
     }
@@ -2495,7 +2507,7 @@ void Frontend::Handle(const MenuEvent& e)
                 Sound(S1Sfx::NameLetter); // silent in the original (measured)
             }
             else if (a == MenuAction::Accept) Activate(Button("name", s1Name_.name, ""));
-            else if (a == MenuAction::Back || a == MenuAction::Erase)
+            else if (a == MenuAction::Back)
             {
                 // Back to the main page (MENU1: a page opens, measured); the name is kept as entered (measured: the
                 // ring opens with it again).
@@ -2510,7 +2522,7 @@ void Frontend::Handle(const MenuEvent& e)
             if ((a == MenuAction::Left && s1Track_.Left()) || (a == MenuAction::Right && s1Track_.Right()))
                 Sound(S1Sfx::Pick); // MENU7 for every move; refused presses (the ends, the slide) are silent
             else if (a == MenuAction::Accept) Activate(Button("track", S1TrackName(s1Track_.Track()), ""));
-            else if (a == MenuAction::Back || a == MenuAction::Erase) Pop(); // back to the name ring
+            else if (a == MenuAction::Back) Pop(); // back to the name ring
             if (!stack_.empty() && Screen() == ScreenId::S1Track) stack_.back().focus = s1Track_.index;
         }
         return;
@@ -2553,6 +2565,7 @@ void Frontend::Handle(const MenuEvent& e)
         }
         break;
     case MenuAction::Erase:
+        if (s1Page) break; // Backspace leaves a partial word and the current menu page in place.
         if (row && row->kind == Kind::Text)
         {
             if (row->key == "port") draft_.port /= 10;

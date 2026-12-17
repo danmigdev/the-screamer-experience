@@ -1191,8 +1191,52 @@ void ProfileDifficulty()
     std::filesystem::remove(path, ec);
 }
 
+void TypedWords()
+{
+    const std::string menu = "OTHER\r\nsFALSE\r\nEND_LIST\r\n"
+                             " * unrelated list above\r\nCHEATS\r\nsZUFLO\r\n"
+                             "\tsBEPKI\r\n\r\n * comment\r\nsZUFRA\r\nEND_LIST\r\n";
+    S1TypedWords words;
+    std::vector<size_t> rows;
+    auto type = [&](const std::string& keys) {
+        size_t matches = 0;
+        for (char c : keys)
+            if (words.Type(c, [&](size_t row) { rows.push_back(row); })) ++matches;
+        return matches;
+    };
+    Check(words.Load(menu), "typed words read a list with comments, tabs and CRLF");
+    Check(type("FALSE") == 0 && rows.empty(), "words outside the list ignored");
+    Check(type("ZuFl") == 0 && rows.empty(), "no event before the final letter");
+    Check(type("o") == 1 && rows == std::vector<size_t>{0}, "first completion dispatches the first row");
+    Check(type("BEPKIBEPKI") == 2 && rows == std::vector<size_t>{0, 1, 1}, "each repetition dispatches once");
+    Check(type("ZU 4F") == 0 && type("ra") == 1 && rows.back() == 2, "shared prefix and intervening nonletters");
+    rows.clear();
+    Check(type("Z") == 0 && !words.Type('Z', {}, true) && type("UFLO") == 1, "held letter counts only once");
+    rows.clear();
+    Check(type("ZUQFLO") == 0 && rows.empty(), "wrong letter interrupts the prefix");
+    Check(type("ZZUFLO") == 0 && rows.empty(), "a mismatch cannot restart the same word");
+    Check(type("ZBEPKI") == 0 && rows.empty(), "a mismatch cannot start a second word");
+    Check(type("ZUF") == 0, "partial input");
+    words.Reset();
+    Check(type("LO") == 0 && rows.empty(), "new menu session starts without a prefix");
+    Check(type("ZUFLO") == 1 && rows == std::vector<size_t>{0}, "a fresh attempt works");
+    Check(words.Load("CHEATS\nsWOPUX\nEND_LIST"), "LF table without final newline");
+    Check(type("ZUFLObepki") == 0, "replacement table drops the old words");
+    Check(type("WOPU") == 0 && words.Type('X', {}), "a completion still sounds without a registered effect");
+
+    for (const char* invalid : {"", "CHEATS\nEND_LIST", "CHEATS\nsZUFLO", "CHEATS\nsZUFLO\nd1\nEND_LIST",
+                                "CHEATS\nsZUFLO\nsZUFL0\nEND_LIST", "CHEATS\nsZUFLO\nsZUFLO\nEND_LIST",
+                                "CHEATS\nsZUFLO\nsBE\nEND_LIST", "CHEATS\nsZUFLO extra\nEND_LIST"})
+    {
+        Check(words.Load(menu) && type("ZU") == 0, "valid prefix before reloading");
+        Check(!words.Load(invalid), "malformed or missing typed-word table rejected");
+        Check(type("FLOZUFLO") == 0, "invalid table neither keeps an old prefix nor enables a partial list");
+    }
+}
+
 int main()
 {
+    TypedWords();
     Layout();
     Ripple();
     LineAndValueChanges();

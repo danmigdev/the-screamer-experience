@@ -42,7 +42,7 @@ step of S1-072: an inventory, not an implementation. It was written on 2026-12-0
 | **PRESENT-DIFFERENT** | Something does this job in the remaster, but not the way the original does. The entry says how. |
 | **MISSING** | Nothing in the remaster does this. |
 
-**Totals: 72 items. 32 PRESENT, 28 PRESENT-DIFFERENT, 12 MISSING** (after increment 7a, 2026-12-04; after increment 6: 32 / 27 / 13;
+**The 72 items include 32 PRESENT, 29 PRESENT-DIFFERENT and 11 MISSING after #139.** The count after increment 7a was 32 / 28 / 12 (2026-12-04). Previous counts (after increment 6, 32 / 27 / 13,
 after increment 5b: 28 / 29 / 15; after increment 5a: 27 / 29 / 16; after increment 4b:
 23 / 32 / 17; after increment 4a: 21 / 33 / 18; after increment 3b: 20 / 32 / 20; after increment 3a: 17 / 34 / 21; after increment 2: 10 / 34 / 28; after increment 1: 8 / 34 / 30; the first inventory had 5 / 34 / 33).
 
@@ -215,7 +215,7 @@ and the remaster's status with its source location.
 | U2 | **The Bullet** (car 13), unlocked by winning the whole championship. | AUTO06.3DX, CARDAT.TXT, COCK06 | **MISSING.** |
 | U3 | **Reversed tracks 7-12.** Tracks 1-6 driven the other way with their own data (racing lines, grid, markers, props, gates) and the names spelt backwards. They are offered after the whole championship. The pictures, song and walls are the forward track's. | `DATA/MAP1I-6I.DAT`, TRACKDAT.TXT | **PRESENT-DIFFERENT.** The [installed original layouts](plans/20261217_004033_reverse_layouts.md) use the paired art and their own MAPnI racing lines and markers. Selection uses the user's twelve names. The saved final league award unlocks the reverse row. Actual championship play is pending #30 and normal knock-over objects are pending #28. The separate World variants are unchanged. |
 | U4 | **AFTERBURNER difficulty** (data file E), unlocked by winning everything. | MAPnE.DTR | **MISSING.** |
-| C1 | **Cheats.** Words typed on any menu page, five letters each, are checked as they are typed, and a match plays a menu sound. TAZOR: the Bullet. VTELO: the six tracks. INVER: the reversed tracks too. ABURN: AFTERBURNER. MONTY / JOINT: other prop sets. CLOCK: the countdown stops. MIRRO: the picture and steering flipped left to right. UPDOW: the picture flipped upside down, with no cockpit view. The unlocks are saved, but the prop, clock and flip cheats last only until the game is left. | `DATA/GEN.DAT` MENU.DTR CHEATS; MENU9.RAW | **MISSING.** |
+| C1 | **Typed words.** Matching a word on a menu page, a selection screen or a track's records plays the completion sound. The effects include vehicle and route unlocks, two alternate prop sets, stopping the timer, a horizontal flip with reversed steering and vertical flipping without the cockpit. Unlocks persist. The prop, timer and flip choices last for the session. | `DATA/GEN.DAT` MENU.DTR CHEATS, MENU9.RAW | **PRESENT-DIFFERENT.** #139 reads the user's table, matches letters and dispatches the table row with a sound. Effects remain under #32. |
 | A1 | **Volumes.** Three master volumes (CD audio, effects and speech, FM music), set on the CD player screen and saved. They start at about three quarters. | CHOICE.DAT | **PRESENT-DIFFERENT.** Music volume only (`src/Frontend.cpp:800-802`; + / - in the race). |
 | A2 | **Music without the CD.** The original's music lines refer to CD audio. Without the disc's audio the game plays the same song order as FM synthesis (HMI MIDI files with AdLib instrument banks). | `DATA/MUSIC.DAT` MUSIC1-7.HMP, MELODIC.BNK, DRUM.BNK; HMIMDRV.386 (driver) | **MISSING.** The remaster offers the CD image, "new songs" or silence (`src/Music.h:17-31`). |
 | X1 | **Leaving the game.** From the menu, back to DOS. There are no end credits: the credits live in the attract loop, and the championship's last picture screens are the ending. | none | **PRESENT-DIFFERENT.** QUIT on the title screen and in the pause menu (`src/Frontend.cpp:607, 863`). Leaving S1 should return to the selector. |
@@ -232,8 +232,8 @@ and the remaster's status with its source location.
 | Race (R1-R17) | 10 | 4 | 3 |
 | End of race (E1-E5) | 2 | 3 | 0 |
 | Modes (G1-G6) | 0 | 2 | 4 |
-| Records, unlocks, cheats, audio, exit (K1-K3, U1-U4, C1, A1-A2, X1) | 3 | 4 | 4 |
-| **Total (72)** | **32** | **28** | **12** |
+| Records, unlocks, cheats, audio, exit (K1-K3, U1-U4, C1, A1-A2, X1) | 3 | 5 | 3 |
+| **Total (72)** | **32** | **29** | **11** |
 
 **Remaster additions with no original counterpart.** They are kept in the shared Settings or as
 optional extras, not in the S1 original menus: time of day, weather and day cycle; the quality
@@ -345,7 +345,7 @@ engine's existing passes. Nothing is emulated as a framebuffer. The engine has t
 | Replay (E3) | **Done in increment 6:** the race's recording drawn again (`ScreamerScene::ShowReplay`: no simulation), the player's car filmed from the replay posts (`S1ReplayCamera`: the nearest post, 1500 units, cuts) | The start lights on the replay's clock, the end screen's lines from the race's end, the blinking R (GAMEH.FNT/0, ramp 6, bottom left); no instruments, clocks or radar | All race effects (the damage, the marks and the effects from the recorded contacts and cars); a DLSS/TAA and motion-blur reset at every cut; display-space fades (the race's 0.5 s out, the replay's 0.5 s in) | none new (the race-screen art of 5a) | as the race; the R anchored to the left screen edge |
 | CD player (R16) | The frozen race picture | CDFRONTH panel, button sprites, track numbers, volume bars | Darkening multiply (two steps) | CDFRONTH.PKC upscaled; GAMEH.SPR buttons | Panel centred; the darkening covers the full screen |
 | Championship and records screens (G2, K1-K2) | none (or the menu scene with no letters); **records done in increment 5b:** the menu scene with the track's LOADnH as its backdrop | **Records:** the darkened box, the name, the headings and the rows at their measured places (`S1FrontView::BuildRecords`); the championship's: increment 8 | Darkening multiply (two applications of 0.75, display space, under the texts); screen fades | Nothing new for the records (increment 0's LOADnH and MENUH.FNT); CHAMP0-7H.PCX with increment 8 | Picture extended to full width (3.1); tables centred |
-| Picture cheats (C1: MIRRO, UPDOW) | The 3D picture is flipped left-right or upside down in the post stage, before the overlay (the original flips before drawing its instruments), and MIRRO also reverses the steering | The HUD stays unflipped | Post-stage flip | none | n/a |
+| Picture cheats (C1) | Flip the 3D picture in the post stage before drawing the instruments. The horizontal flip also reverses steering. | The HUD stays upright | Post-stage flip | none | n/a |
 
 ### 3.3 Where the HD assets come from (local generation)
 

@@ -798,7 +798,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_menuRaw.repeats.push_back((lp & (1 << 30)) ? 1 : 0);                      // (the S1 car row ignores it)
         return 0;
     case WM_CHAR:
-        g_menuRaw.chars.push_back(static_cast<wchar_t>(wp));
+        g_menuRaw.chars.push_back({static_cast<wchar_t>(wp), (lp & (1 << 30)) != 0});
         return 0;
     case WM_MOUSEMOVE:
         g_menuRaw.moved = true;

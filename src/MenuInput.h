@@ -14,7 +14,12 @@ struct MenuRawInput
 {
     std::vector<UINT> keys;     // WM_KEYDOWN including auto-repeat
     std::vector<uint8_t> repeats; // per key: 1 = the keyboard's auto-repeat of a held key
-    std::vector<wchar_t> chars; // WM_CHAR
+    struct Character
+    {
+        wchar_t value;
+        bool repeat;
+    };
+    std::vector<Character> chars; // WM_CHAR
     bool moved = false;
     float mouseX = 0.0f, mouseY = 0.0f;
     int clicks = 0, rightClicks = 0, wheel = 0; // wheel in notches, + = up
