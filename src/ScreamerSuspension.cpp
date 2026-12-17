@@ -224,43 +224,8 @@ void ScreamerScene::UpdateSuspension(float dt)
                 if (has[i])
                     need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
 
-        // Where the body would rest: the plane through the four corners' heights (least
-        // squares; heave at the chassis origin, rise per metre forward and to the right).
-        double m[3][3] = {}, v[3] = {};
-        int corners = 0;
-        for (int i = 0; i < 4; ++i)
-        {
-            if (!has[i]) continue;
-            ++corners;
-            const double row[3] = {1.0, Z[i], X[i]};
-            const double d = need[i] - rest[i];
-            for (int a = 0; a < 3; ++a)
-            {
-                v[a] += row[a] * d;
-                for (int b = 0; b < 3; ++b) m[a][b] += row[a] * row[b];
-            }
-        }
-        float target[3] = {0.0f, 0.0f, 0.0f};
-        const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
-                           m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-                           m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        if (corners >= 3 && std::fabs(det) > 1e-9)
-        {
-            for (int col = 0; col < 3; ++col)
-            {
-                double mc[3][3];
-                for (int a = 0; a < 3; ++a)
-                    for (int b = 0; b < 3; ++b) mc[a][b] = b == col ? v[a] : m[a][b];
-                const double dc = mc[0][0] * (mc[1][1] * mc[2][2] - mc[1][2] * mc[2][1]) -
-                                  mc[0][1] * (mc[1][0] * mc[2][2] - mc[1][2] * mc[2][0]) +
-                                  mc[0][2] * (mc[1][0] * mc[2][1] - mc[1][1] * mc[2][0]);
-                target[col] = float(dc / det);
-            }
-        }
-        else if (corners > 0)
-        {
-            target[0] = float(v[0] / double(corners));
-        }
+        float target[3];
+        const int corners = SuspensionPlane(need, rest, X, Z, has, target);
 
         // A wheel on a high lip can use the pitch and roll of the car as well
         // as its own travel. Allow one full stroke of body lift at the stop.
@@ -389,21 +354,27 @@ void ScreamerScene::UpdateSuspension(float dt)
         s.contactPitch = s.pitch;
         s.contactRoll = s.roll;
         if (ai && reconstructed && corners == 4 && (c.latVel != 0.0f || c.yawOfs != 0.0f))
-            FitBankedBody(need, rest, X, Z, supportPitch, supportRoll, vergeLift, kBump, s.heave, s.pitch, s.roll);
-        for (int i = 0; i < 4; ++i)
         {
-            const float attach = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];
-            // Lowering a hanging wheel can take it through a ledge above
-            // the first probe. Check from the axle and use the available
-            // compression before extending all the way to full droop.
-            if (s.heave < s.contactHeave && need[i] < attach - kDroop && CarInWorld(k))
+            // Even a loaded wheel can cross a lip above the spring probe.
+            // Fit only the visible pose to the full extent of the tread.
+            bool ledge = false;
+            for (int i = 0; i < 4 && CarInWorld(k); ++i)
             {
                 const SuspensionCorner& q = sm.corner[i];
                 float high = need[i];
                 if (VergeSupport(world_, origins[i], axles[i], U, directions[i], q.x0, q.x1, q.radius,
-                                 q.rest + kBump + kKerbRise, q.rest, high))
-                    need[i] = std::max(need[i], std::min(high, attach + kBump));
+                                 q.rest + kBump + kKerbRise, q.rest, high) && high > need[i])
+                {
+                    need[i] = high;
+                    ledge = true;
+                }
             }
+            if (ledge) FitLedgeBody(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
+            else FitBankedBody(need, rest, X, Z, supportPitch, supportRoll, vergeLift, kBump, s.heave, s.pitch, s.roll);
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            const float attach = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];
             const float y = has[i] ? std::max(need[i], attach - kDroop) : attach;
             s.wheelY[i] = y;
             s.travel[i] = y - attach;

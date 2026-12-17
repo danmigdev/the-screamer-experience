@@ -3,6 +3,50 @@
 #include "CollisionWorld.h"
 
 #include <algorithm>
+#include <cmath>
+
+// Least squares plane through the wheel heights. The result gives heave
+// at the chassis origin and rise per metre forward and to the right.
+inline int SuspensionPlane(const float (&need)[4], const float (&rest)[4], const float (&X)[4], const float (&Z)[4],
+                           const bool (&has)[4], float (&target)[3])
+{
+    double m[3][3] = {}, v[3] = {};
+    int corners = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (!has[i]) continue;
+        ++corners;
+        const double row[3] = {1.0, Z[i], X[i]};
+        const double d = need[i] - rest[i];
+        for (int a = 0; a < 3; ++a)
+        {
+            v[a] += row[a] * d;
+            for (int b = 0; b < 3; ++b) m[a][b] += row[a] * row[b];
+        }
+    }
+    target[0] = target[1] = target[2] = 0.0f;
+    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                       m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (corners >= 3 && std::fabs(det) > 1e-9)
+    {
+        for (int col = 0; col < 3; ++col)
+        {
+            double mc[3][3];
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) mc[a][b] = b == col ? v[a] : m[a][b];
+            const double dc = mc[0][0] * (mc[1][1] * mc[2][2] - mc[1][2] * mc[2][1]) -
+                              mc[0][1] * (mc[1][0] * mc[2][2] - mc[1][2] * mc[2][0]) +
+                              mc[0][2] * (mc[1][0] * mc[2][1] - mc[1][1] * mc[2][0]);
+            target[col] = float(dc / det);
+        }
+    }
+    else if (corners > 0)
+    {
+        target[0] = float(v[0] / double(corners));
+    }
+    return corners;
+}
 
 // A sliding car can meet the lip of a verge between tread samples or above
 // the normal wheel probe. Repeat the search from the axle at rest.
@@ -77,4 +121,18 @@ inline void FitBankedBody(const float (&need)[4], const float (&rest)[4], const 
     heave = limit;
     for (int i = 0; i < 4; ++i)
         heave = std::max(heave, need[i] - rest[i] - pitch * z[i] - roll * x[i] - bump);
+}
+
+// The lip can be higher than the surface used for spring integration.
+// Take up the compression first, then fit the tilt to the new contacts.
+inline void FitLedgeBody(const float (&need)[4], const float (&rest)[4], const float (&x)[4], const float (&z)[4],
+                         float limit, float bump, float& heave, float& pitch, float& roll)
+{
+    for (int i = 0; i < 4; ++i)
+        heave = std::max(heave, need[i] - rest[i] - pitch * z[i] - roll * x[i] - bump);
+    if (heave <= limit) return;
+    const bool all[4] = {true, true, true, true};
+    float plane[3];
+    SuspensionPlane(need, rest, x, z, all, plane);
+    FitBankedBody(need, rest, x, z, plane[1], plane[2], limit, bump, heave, pitch, roll);
 }
