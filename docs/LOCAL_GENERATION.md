@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v36`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v37`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v37`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v38`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
@@ -55,8 +55,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v36.json`](../tools/recipes/s1_tracks_realesrgan_v36.json) | `b7d863ee06e1956590d2e8b0d60292f343afefa2a49707e88bd6c7ce41f2ec3f` |
-| [`s1_tracks_cpu_v37.json`](../tools/recipes/s1_tracks_cpu_v37.json) | `c162d575052551ee561a6a3603a4f8505c7a7a25ee832a87f1895591ec9cb131` |
+| [`s1_tracks_realesrgan_v37.json`](../tools/recipes/s1_tracks_realesrgan_v37.json) | `d456535fe709c185a70b03cd36959c8a4b3ab9381f059f9d3df453377960f68d` |
+| [`s1_tracks_cpu_v38.json`](../tools/recipes/s1_tracks_cpu_v38.json) | `60a8265619de58b55fb7b1e9cca9fb06222e939ebb673db4e06e6fa13f208264` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
@@ -175,7 +175,10 @@ sources before writing each with the reverse identity. See the
 
 The `props` stage reads each direction's own normal, cone and slalom points
 and gate markers. It stores both sets of results separately as
-`MAPn_props.bin` and `MAPnI_props.bin` (SPRP v1). Each file includes the
+`MAPn_props.bin` and `MAPnI_props.bin` (SPRP v2). The header is followed by
+five little-endian floats giving the checkpoint refill in seconds, one
+per difficulty file, from the fourth TRACK_DATA field. The engine
+accepts v1 for ordinary races. Each file includes the
 models and a compact group of HD tiles. The selected recipe scales the
 tiles once for the pair, using the same materials, gutters and verified
 backend as the track. The existing track geometry and HD files stay unchanged.

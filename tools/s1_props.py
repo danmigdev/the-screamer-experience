@@ -1,4 +1,4 @@
-"""Generate SPRP v1 race props for both directions of one S1 circuit.
+"""Generate SPRP v2 race props for both directions of one S1 circuit.
 
 The source places points, never a sampled curve. The height field is a model
 row. Look up the road at that point and keep unsupported entries in file order.
@@ -17,6 +17,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # isolated worker (-I)
 
 HEADER = struct.Struct('<4sI8s12I')
+CLOCKS = struct.Struct('<5f')
 PLACEMENT = struct.Struct('<4fII')
 GATE = struct.Struct('<3fIII')
 MAX_PROPS = 4096
@@ -28,10 +29,14 @@ def check_header(path, track, width, height):
     """Bound the allocations and check against the matching SCRM, also used by content_index."""
     with path.open('rb') as stream:
         raw = stream.read(HEADER.size)
-    if len(raw) != HEADER.size or raw[:16] != struct.pack('<4sI8s', b'SPRP', 1, track.encode('ascii')):
+        seconds = stream.read(CLOCKS.size) if raw[4:8] == struct.pack('<I', 2) else None
+    if len(raw) != HEADER.size or raw[:16] != struct.pack('<4sI8s', b'SPRP', 2 if seconds is not None else 1, track.encode('ascii')):
         raise ValueError(f'{path.name} has an invalid prop header')
+    if seconds is not None and (len(seconds) != CLOCKS.size or
+                                not all(0 < t <= 3600 for t in CLOCKS.unpack(seconds))):
+        raise ValueError(f'{path.name} has an invalid checkpoint clock')
     w, h, tw, th, tiles, nv, ni, models, normal, carnage, slalom, gates = HEADER.unpack(raw)[3:]
-    size = (HEADER.size + nv * 48 + ni * 4 + models * 8 + (normal + carnage + slalom) * PLACEMENT.size
+    size = (HEADER.size + len(seconds or b"") + nv * 48 + ni * 4 + models * 8 + (normal + carnage + slalom) * PLACEMENT.size
             + gates * GATE.size + tiles * 16 + tw * th * 4)
     if ((w, h) != (width, height) or w != 256 or not 1 <= h <= 16384
             or not 1 <= tw <= 8192 or not 1 <= th <= 4096 or tw * th > 8_388_608
@@ -182,6 +187,17 @@ def _hd(directory, scrm, width, height, vertices, indices, mlb, options, runner,
         return materials, rects, tw, image.height, pixels
 
 
+def _refill(path):
+    import s1_drive_data
+    rows = s1_drive_data._value_lines(path.read_text(encoding='latin-1'), path.name, 'TRACK_DATA')
+    if not rows or len(rows[0][1]) < 4:
+        raise ValueError(f'{path.name} has no special mode clock')
+    seconds = s1_drive_data._number(rows[0][1][3], path.name, 'carnage')
+    if seconds > 3600:
+        raise ValueError(f'{path.name} has an invalid special mode clock')
+    return seconds
+
+
 def generate(extract, track, out, options, runner=None, identity=None):
     import s1_drive_data
     import safe_scrdat
@@ -204,7 +220,9 @@ def generate(extract, track, out, options, runner=None, identity=None):
         groups = [_placements(_member(data, track + mode + '.SPL', 8 + MAX_PROPS * 56).read_bytes(),
                               len(names), road, directions) for mode in ('OST', 'CNG', 'SLA')]
         gates = _gates(_member(data, track + 'SLA.MRK', 1 << 20).read_bytes(), groups[-1])
-        layouts[layout] = groups, gates
+        clocks = [_refill(_member(data, track + letter + '.DTR', 1 << 20))
+                  for letter in s1_drive_data.DIFFICULTY_FILES]
+        layouts[layout] = groups, gates, clocks
     vertices, indices, models, mlb = _models(extract / (track + 'H'), track, names, width, height)
     with tempfile.TemporaryDirectory(dir=out, prefix='.props-') as tmp:
         directory = Path(tmp)
@@ -218,11 +236,12 @@ def generate(extract, track, out, options, runner=None, identity=None):
         body += struct.pack(f'<{len(indices)}I', *indices)
         for start, count in models:
             body += struct.pack('<2I', start, count)
-        for layout, (groups, gates) in layouts.items():
+        for layout, (groups, gates, clocks) in layouts.items():
             path = directory / (layout + '_props.bin')
             with path.open('xb') as stream:
-                stream.write(HEADER.pack(b'SPRP', 1, layout.encode('ascii'), width, height, tw, th, len(rects),
+                stream.write(HEADER.pack(b'SPRP', 2, layout.encode('ascii'), width, height, tw, th, len(rects),
                                          len(vertices), len(indices), len(models), *map(len, groups), len(gates)))
+                stream.write(CLOCKS.pack(*clocks))
                 stream.write(body)
                 for group in groups:
                     for prop in group:

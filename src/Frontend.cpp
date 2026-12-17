@@ -2,10 +2,12 @@
 
 #include "Common.h"
 #include "FrontEndPack.h"
+#include "Installation.h"
 #include "Json.h"
 #include "Records.h"
 #include "S1Intro.h"
 #include "S1Menu.h"
+#include "S1Props.h"
 #include "S1Recording.h"
 #include "S1Replay.h"
 
@@ -232,8 +234,9 @@ void Frontend::Tick(double dt)
             else if (s1Again_.Chosen() == S1PlayAgain::Choice::Yes)
             {
                 launch_ = S1RaceAgain(launched_);
-                // Measured: the next race's BEST LAP clock starts at the last race's best lap (finished), else as it stood.
-                SetArg(launch_.args, L"--s1-best-lap", std::to_wstring(S1NextLapToBeat(s1Result_)));
+                // Only a normal race carries its best lap into the next start. Both prop modes keep zero.
+                if (!launched_.IsS1Special())
+                    SetArg(launch_.args, L"--s1-best-lap", std::to_wstring(S1NextLapToBeat(s1Result_)));
                 LogInfo("[s1] PLAY AGAIN? YES: the same race again, no LOADING");
                 Command(FrontendCommand::Kind::Launch);
             }
@@ -268,11 +271,9 @@ void Frontend::Tick(double dt)
             }
             else
             {
-                // The pages are left (the camera pulled back, the picture is black): the ENTER YOUR NAME ring opens, of
-                // NORMAL GAME (increment 4a) or of TIME ATTACK's NEW or RESUME (increment 7a; ESC on it: back to NEW /
-                // RESUME, measured).
+                // Keep the launching page on the stack so backing out of the name ring returns to its selected line.
                 fromS1Main_ = true;
-                s1Game_ = s1LeaveTo_ == "attack" ? "attack" : "normal";
+                s1Game_ = s1LeaveTo_;
                 Push(ScreenId::S1Name);
             }
         }
@@ -460,12 +461,11 @@ void Frontend::EnterMenu(bool firstRun)
         launched_ = LaunchRequest();
         return;
     }
-    // After Screamer 1's NORMAL GAME race (started from CAR SELECTION): its main page (PLAY AGAIN?'s NO, increment 5a); after a
-    // TIME ATTACK run the main page on SPECIAL MODES (increment 7a, measured: its line kept).
+    // Declining a retry returns to the main page with the parent of the chosen mode selected.
     if (launched_.s1Track > 0 && fromS1Main_)
     {
         Push(ScreenId::S1Main);
-        if (launched_.kind == "s1attack")
+        if (launched_.IsS1Special())
         {
             const std::vector<MenuRow> rows = Rows();
             for (size_t i = 0; i < rows.size(); ++i)
@@ -513,8 +513,7 @@ void Frontend::EnterRace(const LaunchRequest& launched)
     s1AttackKept_ = false;      // a TIME ATTACK run: main.cpp says when it is kept as the ghost (increment 7a)
     if (launched.s1Track > 0)
     {
-        // Screamer 1's NORMAL GAME race or TIME ATTACK run (only CAR SELECTION launches them): its way out lands on the S1
-        // pages.
+        // All S1 races launched from car selection return to the original pages.
         fromS1Main_ = true;
         draft_.section = "s1";
     }
@@ -606,7 +605,11 @@ void Frontend::Push(ScreenId id, const std::string& picker)
         ++s1Entries_;
         Sound(S1Sfx::Page); // measured: every page that opens sounds MENU1
     }
-    // TIME ATTACK's NEW / RESUME opens on the line chosen last (increment 7a, measured).
+    if (id == ScreenId::S1Special)
+    {
+        s1PropSupport_ = {};
+        stack_.back().focus = s1SpecialFocus_;
+    }
     if (id == ScreenId::S1Attack) stack_.back().focus = s1AttackFocus_;
     if (id == ScreenId::S1Name)
     {
@@ -622,6 +625,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
 void Frontend::Pop()
 {
     const ScreenId from = Screen();
+    if (from == ScreenId::S1Special) s1SpecialFocus_ = Focus();
     if (!stack_.empty()) stack_.pop_back();
     age_ = 0.0;
     s1Idle_ = 0.0;
@@ -976,11 +980,10 @@ bool Frontend::MenuOpensInS1() const
 {
     if (s1Exit_) return false;
     if (launched_.kind == "s1intro") return true;
-    // Back from a race of the S1 pages, from a kept replay of VIEW RECORDS (increment 6: its records screen again), or from a
-    // TIME ATTACK run (increment 7a).
+    // Back from a race, a kept replay or one of the special modes.
     return fromS1Main_ && draft_.section == "s1" &&
            (launched_.kind == "quick" || launched_.kind == "timetrial" || launched_.kind == "s1replay" ||
-            launched_.kind == "s1attack");
+            launched_.IsS1Special());
 }
 
 const std::vector<std::string>& Frontend::S1MenuWords() const
@@ -1029,18 +1032,30 @@ const ContentTrack* Frontend::S1InstalledTrack(int track) const
 // TRACK SELECTION's row: forward layouts then reverse. The ones past the profile's unlock level are not offered
 // (see the plan's measurements), nor are the ones that are not installed (owner decision 9, 2026-12-04: what cannot be
 // raced is not shown; with MAP1 alone the row holds one track and no arrow).
-std::vector<int> Frontend::S1RowTracks() const
+std::vector<int> Frontend::S1RowTracks(bool requireProps) const
 {
     std::vector<int> row;
     const int unlocked = s1ReverseTest_ ? S1Profile::kLayouts : s1Profile_.UnlockedTracks();
     for (int n = 1; n <= unlocked; ++n)
-        if (S1InstalledTrack(n)) row.push_back(n);
+    {
+        const auto* t = S1InstalledTrack(n);
+        if (!t) continue;
+        if (requireProps)
+        {
+            if (t->sets.empty() || t->sets.front().drivingData.empty()) continue;
+            // Legacy installations can require file verification. Check once per visit, never on every redraw.
+            auto& available = s1PropSupport_[size_t(n - 1)];
+            if (!available.has_value()) available = HasSpecialProps(ResolveS1PropsPath(index_, t->sets.front().file));
+            if (!*available) continue;
+        }
+        row.push_back(n);
+    }
     return row;
 }
 
 void Frontend::OpenS1Track(int current)
 {
-    const std::vector<int> row = S1RowTracks();
+    const std::vector<int> row = S1RowTracks(s1Game_ == "cones" || s1Game_ == "slalom");
     int index = 0;
     for (size_t i = 0; i < row.size(); ++i)
         if (row[i] == current) index = int(i);
@@ -1169,9 +1184,7 @@ void Frontend::S1CarEnter()
     draft_.section = "s1";
     draft_.mode = "quick";
     draft_.track = s1CarTrack_;
-    // TIME ATTACK (increment 7a): NEW runs without a ghost, RESUME against the track's kept ghost (measured: without a
-    // readable one it runs without).
-    launch_ = s1Game_ == "attack" ? BuildS1Attack(*t, entry, s1AttackResume_) : BuildS1Normal(*t, entry);
+    launch_ = s1Game_ == "normal" ? BuildS1Normal(*t, entry) : BuildS1Special(*t, entry);
     if (launch_.args.empty()) return;
     // The remaster's settings remember the S1 track too (its other screens).
     FrontendSettings& st = *settings_;
@@ -1249,11 +1262,13 @@ bool Frontend::S1GhostUsable(int track, S1GhostHeader* header, std::string* why)
     return true;
 }
 
-LaunchRequest Frontend::BuildS1Attack(const ContentTrack& t, int entry, bool withGhost) const
+LaunchRequest Frontend::BuildS1Special(const ContentTrack& t, int entry) const
 {
     LaunchRequest r;
     if (t.sets.empty()) return r;
     const int track = S1TrackNumber(t);
+    const bool attack = s1Game_ == "attack";
+    const bool withGhost = attack && s1AttackResume_;
     S1GhostHeader ghost;
     std::string why;
     const bool usable = withGhost && S1GhostUsable(track, &ghost, &why);
@@ -1274,16 +1289,26 @@ LaunchRequest Frontend::BuildS1Attack(const ContentTrack& t, int entry, bool wit
     a.insert(a.end(), {L"--countdown", W(s1race::kCountdown)});              // the normal start lights (measured)
     a.insert(a.end(), {L"--s1-race-start", W(track)});                      // LOADING, then the run fades in
     a.insert(a.end(), {L"--s1-best-lap", std::to_wstring(plan.lapToBeat)}); // the ghost's time (0 without one, measured)
-    a.push_back(L"--s1-attack");
-    if (!S1GhostFile(track).empty()) a.insert(a.end(), {L"--s1-attack-out", S1GhostFile(track)}); // a run that beats it is kept
-    if (usable) a.insert(a.end(), {L"--s1-attack-ghost", S1GhostFile(track)});
-    r.kind = "s1attack";
+    if (attack)
+    {
+        a.push_back(L"--s1-attack");
+        if (!S1GhostFile(track).empty()) a.insert(a.end(), {L"--s1-attack-out", S1GhostFile(track)});
+        if (usable) a.insert(a.end(), {L"--s1-attack-ghost", S1GhostFile(track)});
+        r.kind = "s1attack";
+    }
+    else
+    {
+        const bool cones = s1Game_ == "cones";
+        a.push_back(cones ? L"--s1-carnage" : L"--s1-slalom");
+        r.kind = cones ? "s1carnage" : "s1slalom";
+    }
     r.trackId = t.id;
     r.s1Track = track;
     r.playerName = s1Profile_.name;
     const std::vector<S1CarStats>& cars = S1Cars();
     const std::string car = size_t(entry) < cars.size() ? cars[size_t(entry)].name : "CAR " + std::to_string(entry + 1);
-    r.summary = "TIME ATTACK  " + S1TrackName(track) + "  " + car + (usable ? "  AGAINST THE GHOST" : "");
+    const size_t mode = attack ? 0u : s1Game_ == "cones" ? 1u : 2u;
+    r.summary = S1Word(s1words::kSpecial + mode) + "  " + S1TrackName(track) + "  " + car + (usable ? "  AGAINST THE GHOST" : "");
     return r;
 }
 
@@ -1581,7 +1606,7 @@ std::vector<MenuRow> Frontend::S1MainRows() const
     static const char* const keys[] = {"normal", "championship", "special", "network", "options"};
     static const char* const hints[] = {"Your name, the track, the car, then the race",
                                         "The championship itself comes in a later increment",
-                                        "Time attack against your ghost; the cone and gate modes come later", "", ""};
+                                        "Single-lap challenges", "", ""};
     std::vector<MenuRow> rows;
     // The championship itself grants access to later courses. Check installation independently of those awards.
     bool complete = true;
@@ -1646,8 +1671,8 @@ std::vector<MenuRow> Frontend::S1RecordsRows() const
 // takes is where its replay will be kept (increment 6).
 void Frontend::EnterS1Result()
 {
-    // TIME ATTACK's runs enter no record (increment 7a, measured: the tables stayed as they were after a finished run).
-    if (launched_.kind == "s1attack") return;
+    // The measured special mode finishes leave both tables untouched.
+    if (launched_.IsS1Special()) return;
     if (!s1Result_.finished || launched_.s1Track < 1 || launched_.s1Track > S1Profile::kLayouts) return;
     int lapRow = -1, totalRow = -1;
     S1TrackRecords& records = s1Profile_.Records(launched_.s1Track);
@@ -1768,12 +1793,16 @@ std::vector<MenuRow> Frontend::S1ChampRows() const
     return {Button("new", S1Word(s1words::kChampionship), hint), Button("resume", S1Word(s1words::kChampionship + 1), hint)};
 }
 
-// The original's SPECIAL MODES page (increment 7a): TIME ATTACK opens its NEW / RESUME page. CONE CARNAGE and SLALOM (MENU.TXT's
-// next two lines) need the original per-mode prop layouts and the knock-over cones: not shown until increment 7b brings them
-// (owner decision 9, 2026-12-04: what cannot be played is not shown).
+// The two prop layouts and their clock awards travel together in the same sidecar.
 std::vector<MenuRow> Frontend::S1SpecialRows() const
 {
-    return {Button("attack", S1Word(s1words::kSpecial), "One lap alone against the ghost of your best run")};
+    std::vector<MenuRow> rows{Button("attack", S1Word(s1words::kSpecial), "One lap alone against the ghost of your best run")};
+    if (!S1RowTracks(true).empty())
+    {
+        rows.push_back(Button("cones", S1Word(s1words::kSpecial + 1), "Knock down cones to earn more time"));
+        rows.push_back(Button("slalom", S1Word(s1words::kSpecial + 2), "Pass through gates to earn more time"));
+    }
+    return rows;
 }
 
 // TIME ATTACK's NEW / RESUME page (increment 7a): NEW runs without a ghost, RESUME against the track's kept ghost.
@@ -2137,6 +2166,15 @@ void Frontend::Change(const MenuRow& row, int d)
     FixFocus();
 }
 
+// Every departure for a game or the records screen uses the same pull-back and fade.
+void Frontend::LeaveS1Pages(const std::string& destination)
+{
+    s1Leave_ = 0.0;
+    s1LeaveTo_ = destination;
+    s1Launched_ = false;
+    Sound(S1Sfx::Leave);
+}
+
 void Frontend::Activate(const MenuRow& row)
 {
     if (!row.enabled) return;
@@ -2221,15 +2259,7 @@ void Frontend::Activate(const MenuRow& row)
         return;
     }
     case ScreenId::S1Main:
-        if (key == "normal")
-        {
-            // Leaving the pages: the camera pulls back and rolls while the page fades out (0.5 s, Tick), then the
-            // game screen opens.
-            s1Leave_ = 0.0;
-            s1LeaveTo_ = key;
-            s1Launched_ = false;
-            Sound(S1Sfx::Leave); // measured: MENU4 when the pages are left for a game screen
-        }
+        if (key == "normal") LeaveS1Pages(key);
         else if (key == "special") Push(ScreenId::S1Special); // its page (MENU1; increment 7a, measured)
         else if (key == "championship") Push(ScreenId::S1Champ);
         else if (key == "options") Push(ScreenId::S1Options);
@@ -2251,25 +2281,21 @@ void Frontend::Activate(const MenuRow& row)
         return;
     case ScreenId::S1Champ: return; // NEW, RESUME: the championship's increment
     case ScreenId::S1Special:
-        if (key == "attack") Push(ScreenId::S1Attack); // TIME ATTACK: its NEW / RESUME page (MENU1, measured)
+        s1SpecialFocus_ = Focus();
+        if (key == "attack") Push(ScreenId::S1Attack);
+        else LeaveS1Pages(key);
         return;
     case ScreenId::S1Attack:
         // NEW / RESUME: the pages are left (the camera's pull-back, the 0.5 s fade-out; MENU4, measured), then the name ring.
         s1AttackResume_ = key == "resume";
         s1AttackFocus_ = Focus();
-        s1Leave_ = 0.0;
-        s1LeaveTo_ = "attack";
-        s1Launched_ = false;
-        Sound(S1Sfx::Leave);
+        LeaveS1Pages("attack");
         return;
     case ScreenId::S1RecordsList:
         // A track: the pages are left (the camera pulled back, the page faded out over 0.5 s; MENU4: measured), then the
         // track's records screen opens (Tick).
         s1RecordsTrack_ = std::clamp(std::atoi(key.c_str() + 5), 1, S1Profile::kTracks);
-        s1Leave_ = 0.0;
-        s1LeaveTo_ = "records";
-        s1Launched_ = false;
-        Sound(S1Sfx::Leave);
+        LeaveS1Pages("records");
         return;
     case ScreenId::S1Name:
     {

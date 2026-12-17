@@ -1,0 +1,209 @@
+# A timed layout is installed. Seed the temporary profile and give the
+# first course an invented ordinary lap record before trying both modes.
+s1-profile-unlocked
+relaunch
+accept
+expect command launch
+race
+menu
+expect key normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect kind quick
+race
+s1-result finished 3 247 68.5 0
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect s1-record 1 lap 1 68.5 TST
+expect s1-record 1 total 1 247 TST
+drain
+
+# Carry the selected clock difficulty into both modes, but keep one lap.
+down 4
+expect key options
+accept
+down
+accept
+expect profile difficulty C
+down
+accept
+expect profile laps 5
+back
+up 2
+
+# P7 remembers its line even when leaving it without starting a race.
+expect key special
+accept
+expect key attack
+expect enabled cones yes
+expect enabled slalom yes
+drain
+down 2
+down
+expect key slalom
+expect sound line line
+back
+expect key special
+accept
+expect key slalom
+up
+expect key cones
+drain
+accept
+expect sound leave
+expect s1-leaving game
+tick 0.55
+expect screen S1 NAME RING
+back
+expect key cones
+expect sound page
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 1
+accept
+expect screen S1 CAR ROW
+expect s1-ghost-line none
+accept
+expect command launch
+expect kind s1carnage
+expect arg --s1-carnage
+expect no-arg --s1-slalom
+expect no-arg --s1-attack
+expect no-arg --s1-attack-out
+expect no-arg --s1-attack-ghost
+expect no-arg --s1-replay-out
+expect arg --player
+expect arg --driving-data MAP1_drive.json
+expect arg --difficulty C
+expect arg --laps 1
+expect arg --opponents 0
+expect no-arg --player-slot
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+expect arg --countdown 6
+expect arg --s1-race-start 1
+expect no-arg --s1-race-again
+loading
+expect screen S1 LOADING
+race
+expect s1-race yes
+s1-result finished 1 34.75 34.75 0
+play-again
+tick 0.35
+accept
+tick 0.55
+expect command launch
+expect kind s1carnage
+expect arg --s1-carnage
+expect arg --s1-race-again
+expect arg --difficulty C
+expect arg --s1-best-lap 0.000000
+expect arg --grid-line 8
+expect no-arg --s1-attack-out
+expect s1-record 1 lap 1 68.5 TST
+expect s1-ghost 1 no
+race
+pause
+expect screen S1 PLAY AGAIN
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect key special
+accept
+expect key cones
+
+# An existing G3 ghost does not change G5 or its retry.
+s1-ghost-made 1 8 56.75
+expect s1-ghost 1 yes
+down
+expect key slalom
+drain
+accept
+expect sound leave
+tick 0.55
+expect screen S1 NAME RING
+back
+expect key slalom
+accept
+tick 0.55
+accept
+accept
+expect s1-ghost-line none
+accept
+expect command launch
+expect kind s1slalom
+expect arg --s1-slalom
+expect no-arg --s1-carnage
+expect no-arg --s1-attack
+expect no-arg --s1-attack-out
+expect no-arg --s1-attack-ghost
+expect no-arg --s1-replay-out
+expect arg --player
+expect arg --driving-data MAP1_drive.json
+expect arg --difficulty C
+expect arg --laps 1
+expect arg --opponents 0
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+expect arg --s1-race-start 1
+loading
+expect screen S1 LOADING
+race
+s1-result finished 1 42.5 42.5 0
+play-again
+tick 0.35
+accept
+tick 0.55
+expect command launch
+expect kind s1slalom
+expect arg --s1-slalom
+expect arg --s1-race-again
+expect arg --difficulty C
+expect arg --grid-line 8
+expect arg --s1-best-lap 0.000000
+expect no-arg --s1-attack-ghost
+race
+pause
+tick 0.35
+back
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect key special
+expect s1-record 1 lap 1 68.5 TST
+expect s1-record 1 total 1 247 TST
+expect s1-ghost 1 yes
+accept
+expect key slalom
+
+# Returning to G3 still loads the prior ghost from the other grid slot.
+up 2
+accept
+expect key new
+down
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect kind s1attack
+expect arg --s1-attack-ghost s1_ghost_t1.s1gh
+expect arg --grid-line 9
+expect arg --s1-best-lap 56.75

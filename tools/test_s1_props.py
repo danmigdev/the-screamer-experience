@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import content_index
 import s1_generate
+import s1_drive_data
 import s1_props as props
 from test_animation_integration import synthetic_track
 from test_s1_scenery import synthetic_sources
@@ -56,6 +57,9 @@ class PropsTests(unittest.TestCase):
         for layout in ('MAP2', 'MAP2I'):
             stem = layout + '/MAP2'
             files[stem + 'DAT.DTR'] = b'OSTACLES\nssample sb sc\nsSample sd se\nEND_LIST\n'
+            for i, letter in enumerate('ABCDE'):
+                refill = 61 + i if layout == 'MAP2' else 41 + i
+                files[stem + letter + '.DTR'] = f'TRACK_DATA\nd0 d1 d9 d{refill}\nEND_LIST\n'.encode()
             files[stem + 'OST.SPL'] = points((-70, 52, 0), (512, 256, 1))
             files[stem + 'CNG.SPL'] = points((14 if layout == 'MAP2' else 17, -83, 0))
             files[stem + 'SLA.SPL'] = points((2048, 41, 1), (290, 1092, 0), (290, -1000, 0), (4160, 48, 1))
@@ -79,9 +83,11 @@ class PropsTests(unittest.TestCase):
         self.assertEqual(self.scrm.read_bytes(), track)
         self.assertEqual({p.name for p in self.out.iterdir()}, {'MAP2.scrm', 'MAP2_props.bin', 'MAP2I_props.bin'})
         magic, version, name, w, h, tw, th, tiles, nv, ni, nm, *counts = props.HEADER.unpack_from(data)
-        self.assertEqual((magic, version, name, w, h), (b'SPRP', 1, b'MAP2' + bytes(4), 256, 9))
+        self.assertEqual((magic, version, name, w, h), (b'SPRP', 2, b'MAP2' + bytes(4), 256, 9))
         self.assertEqual((tiles, nv, ni, nm, counts), (1, 12, 12, 2, [2, 1, 4, 2]))
-        start = props.HEADER.size
+        start = props.HEADER.size + props.CLOCKS.size
+        self.assertEqual(props.CLOCKS.unpack_from(data, props.HEADER.size), tuple(range(61, 66)))
+        self.assertEqual(props.CLOCKS.unpack_from(reverse, props.HEADER.size), tuple(range(41, 46)))
         vertices = [struct.unpack_from('<8f4I', data, start + i * 48) for i in range(nv)]
         self.assertEqual(min(v[1] for v in vertices), 0)
         self.assertEqual({v[9] for v in vertices}, {0, 0x10006})
@@ -103,6 +109,13 @@ class PropsTests(unittest.TestCase):
         self.assertEqual(len(data) - gate - 64, tw * th * 4)
         self.assertTrue(any(data[-tw * th * 4:]))
         self.assertEqual(data[-tw * th * 4:], reverse[-tw * th * 4:])
+
+    def test_special_clocks_are_bounded(self):
+        path = self.extract / 'MAP2' / 'MAP2A.DTR'
+        for extra in ('', ' d0', ' d-1', ' d3601'):
+            path.write_text(f'TRACK_DATA\nd0 d1 d9{extra}\nEND_LIST\n', encoding='ascii')
+            with self.assertRaises((ValueError, s1_drive_data.DriveDataError)):
+                self.generate()
 
     def test_legacy_and_index_header_guards(self):
         self.assertNotIn('props', content_index.s1_sidecars(self.scrm, self.out))

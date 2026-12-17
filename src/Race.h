@@ -9,6 +9,7 @@
 #include "PlayerCar.h"
 #include "RaceHud.h"
 #include "S1Records.h"
+#include "S1Challenge.h"
 #include "ScreamerScene.h"
 
 #include <memory>
@@ -66,6 +67,7 @@ struct RaceOptions
     // race clocks (src/S1Records.h S1RaceClocks): TOTAL and LAP TIME from the first crossing of the line, the laps
     // counted at the line, the BEST LAP clock starting at the lap to beat (--s1-best-lap; < 0: the fresh record), the HUD's
     // clocks and position stopped when the race is over. Needs the classic model (the line is its marker 0).
+    S1Challenge challenge = S1Challenge::None;
     bool s1Clocks = false;
     double s1LapToBeat = -1.0;
     bool Enabled() const { return player || !host.empty() || !join.empty(); }
@@ -136,6 +138,13 @@ public:
     // Screamer 1's NORMAL GAME race clocks (RaceOptions::s1Clocks, increment 5b): on, the HUD's values (S1Hud: LAP n,
     // POSITION, TOTAL, LAP TIME, BEST LAP; the telemetry's own clock kept in t.clock for the HUD's easing), the race's
     // result for the records and PLAY AGAIN? (S1Result), the clock of the first crossing of the line (< 0: not yet).
+    const S1ChallengeRun& Challenge() const { return challenge_; }
+    uint32_t TakeGateCues()
+    {
+        const auto count = gateCues_;
+        gateCues_ = 0;
+        return count;
+    }
     bool S1ClocksOn() const { return s1ClocksOn_; }
     void S1Hud(CarTelemetry& t) const;
     S1RaceResult S1Result() const;
@@ -208,6 +217,10 @@ private:
     // The original's checkpoint clock (classic model, single player): started at GO, stepped with
     // the model; out of time and stopped, the race is over for the car (classicTimeOver_).
     ClassicCheckpointClock classicClock_;
+    S1ChallengeRun challenge_;
+    uint32_t gateCues_ = 0;
+    float checkpointSeconds_ = 0;
+    void AwardChallenge(size_t index, unsigned seconds, bool gate);
     bool classicTimeUpLogged_ = false, classicTimeOver_ = false, classicTumbling_ = false;
     // Screamer 1's race clocks (increment 5b): the model, on, the line crossings seen (the checkpoint clock's), the scene
     // step being simulated (a fixed step's race time inside it), the first crossing's clock.

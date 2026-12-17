@@ -1,7 +1,7 @@
 // Invented SMOT and SPOS data. Optionally check locally generated sidecars against their SCRM.
 #include "S1Scenery.h"
 #include "S1Props.h"
-#include "KnockProps.h"
+#include "S1Challenge.h"
 
 #include <cmath>
 #include <cstring>
@@ -327,6 +327,45 @@ void CourseObjects(const S1Props& data)
     Check(p.state == State::Down && point(0, 0).x < 0, "course prop settles on near side of wall");
 }
 
+void Challenges(const S1Props& data)
+{
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    KnockProps props;
+    Check(props.Append(vertices, indices, data, data.slalom), "build invented challenge objects");
+    S1ChallengeRun run;
+    std::vector<std::string> labels(23, "other");
+    labels[14] = "arrival";
+    labels[15] = "clean";
+    labels[22] = "expired";
+    Check(run.Start(S1Challenge::Carnage, props, {}) && run.Targets() == 2, "cone targets");
+    Check(run.Hit(0) == 1 && run.Hit(0) == 0 && run.Hit(9) == 0 && !run.Perfect(), "one award per cone");
+    Check(run.EndLines(labels, true).front().text == "arrival", "ordinary finish");
+    Check(run.Hit(1) == 1 && run.Perfect() && run.EndLines(labels, true).front().text == "clean",
+          "every cone struck");
+    Check(run.EndLines(labels, false).front().text == "expired" && run.EndLines({}, true).empty(),
+          "expiry takes precedence and missing text stays absent");
+    Check(run.Start(S1Challenge::Slalom, props, data.gates) && run.Targets() == 1 && !run.Hits(), "fresh gate run");
+    unsigned bonus = 0;
+    auto award = [&](size_t i, unsigned seconds) { Check(i == 0, "source gate number"); bonus += seconds; };
+    run.Move({3, 0, -2}, 0, award);
+    run.Move({3, 0, 2}, 0, award);
+    run.Move({0, 0, -2}, 1, award);
+    run.Move({0, 7, -2}, 1, award);
+    run.Move({0, 7, 2}, 1, award);
+    Check(!bonus && !run.Perfect(), "miss, respawn and overpass");
+    run.Move({0, 0, 2}, 1, award);
+    run.Move({0, 0, -2}, 1, award);
+    run.Move({0, 0, 2}, 1, award);
+    Check(bonus == 7 && run.Score() == 1 && run.Perfect(), "a clean swept crossing scores just once");
+    run.Start(S1Challenge::Slalom, props, data.gates);
+    Check(run.Hit(1) == 0, "striking a post alone earns no time");
+    run.Move({0.96f, 0, -2}, 0, award);
+    run.Move({0.96f, 0, 0}, 0, award);
+    Check(bonus == 14 && run.Score() == 1 && !run.Perfect(), "crossing with a strike still scores");
+    Check(!run.Start(S1Challenge::Slalom, props, {}), "no playable gates");
+}
+
 void Props(const fs::path& path)
 {
     constexpr size_t vertex = 64, indices = vertex + 3 * 48, model = indices + 12, normal = model + 8;
@@ -368,7 +407,24 @@ void Props(const fs::path& path)
     Check(read() && data.models.size() == 1 && data.normal.size() == 1 && !data.normal.front().supported &&
           data.carnage.size() == 1 && data.slalom.size() == 2 && data.gates.size() == 1 &&
           data.gates.front().bonus == 7, "decoded all prop layouts and gate");
+    Check(!HasSpecialProps(path.wstring()) && data.seconds.front() == 0, "legacy layout has no clock");
+    auto timed = valid;
+    Put(timed, 4, 2u);
+    timed.insert(64, 20, '\0');
+    for (size_t i = 0; i < 5; ++i) Put(timed, 64 + 4 * i, 28.5f + float(i));
+    Write(path, timed);
+    Check(HasSpecialProps(path.wstring()) && read() && data.seconds.back() == 32.5f, "special checkpoint awards");
+    for (float invalid : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), 3601.0f})
+    {
+        auto bad = timed;
+        Put(bad, 68, invalid);
+        Write(path, bad);
+        Check(!HasSpecialProps(path.wstring()) && !read(), "invalid special award");
+    }
+    Write(path, timed);
+    Check(read(), "reload the timed layout");
     CourseObjects(data);
+    Challenges(data);
     HdTexturePack pack;
     pack.width = 3; pack.height = 1; pack.materials = 1;
     pack.rgba.resize(12, 8);
@@ -391,7 +447,7 @@ void Props(const fs::path& path)
     };
     reject(valid.substr(0, valid.size() - 1), "truncated props");
     reject(valid + "x", "trailing props data");
-    corrupt(4, 2u, "unsupported props version");
+    corrupt(4, 3u, "unsupported props version");
     corrupt(32, UINT32_MAX, "too many prop tiles");
     corrupt(60, 0x80000001u, "overflowing gate count");
     corrupt(vertex + 36, 0x20005u, "bad tile");

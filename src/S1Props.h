@@ -2,10 +2,11 @@
 
 #include "Scene.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
-// SPRP v1 stores metre coordinates. The model's local origin is the centre of its footprint.
+// SPRP stores metre coordinates. The model's local origin is the centre of its footprint.
 // Layout and model indices retain the source file order, including unsupported placements.
 struct S1PropPlacement
 {
@@ -30,8 +31,12 @@ struct S1Props
     std::vector<MeshRange> models;
     std::vector<S1PropPlacement> normal, carnage, slalom;
     std::vector<S1PropGate> gates;
+    std::array<float, 5> seconds = {}; // v2 special checkpoint awards, difficulty file order
     HdTexturePack hd;
 };
+
+// Fast menu capability check. Installation and scene load validate the complete payload.
+bool HasSpecialProps(const std::wstring& path);
 
 // Call for a present sidecar. A legacy track without one needs no setup.
 // Validates the local material indices against both the original and the HD atlas.

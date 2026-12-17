@@ -78,8 +78,10 @@ bool ScreamerScene::BuildCourseProps(uint32_t layout)
     LogInfo("[race] course objects: layout %u, %zu of %zu placed after %zu lamps", layout,
             knock_.Count() - lamps, places->size(), lamps);
     // Geometry now lives in the static buffers. Gate indices refer to the original placement numbers.
+    const auto seconds = courseProps_.seconds;
     auto gates = std::move(courseProps_.gates);
     courseProps_ = {};
+    courseProps_.seconds = seconds;
     if (layout == s1replay::kSlalomProps) courseProps_.gates = std::move(gates);
     return true;
 }

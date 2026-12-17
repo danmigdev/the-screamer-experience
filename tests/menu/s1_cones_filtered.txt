@@ -1,0 +1,45 @@
+# Only the second course has an unlocked timed layout. The first is a
+# legacy layout, the third has invalid timing data and the fourth is locked.
+accept
+expect command launch
+race
+menu
+down 4
+expect key options
+up 2
+expect key special
+accept
+expect key attack
+accept
+accept
+tick 0.55
+accept
+expect s1-row 3
+expect s1-track 1
+back
+back
+back
+expect key attack
+down
+expect key cones
+accept
+tick 0.55
+accept
+expect s1-row 1
+expect s1-track 2
+back
+back
+expect key cones
+down
+expect key slalom
+accept
+tick 0.55
+accept
+expect s1-row 1
+expect s1-track 2
+accept
+accept
+expect command launch
+expect arg --s1-race-start 2
+expect arg --s1-slalom
+expect arg --driving-data MAP2_drive.json

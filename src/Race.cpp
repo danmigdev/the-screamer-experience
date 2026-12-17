@@ -223,6 +223,19 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
                     "line, BEST LAP from %.2f s", laps_, s1Clocks_.LapToBeat());
         else LogWarn("[race] Screamer 1's race clocks need the classic model on a single-player race: the race's own clocks");
     }
+    if (opt.challenge != S1Challenge::None)
+    {
+        const auto layout = opt.challenge == S1Challenge::Carnage ? s1replay::kCarnageProps : s1replay::kSlalomProps;
+        checkpointSeconds_ = scene.SpecialSeconds(size_t(opt.difficulty));
+        if (!s1ClocksOn_ || cars != 1 || laps_ != 1 || !(checkpointSeconds_ > 0) || !scene.BuildCourseProps(layout) ||
+            !challenge_.Start(opt.challenge, scene.Knock(), scene.CourseGates()))
+        {
+            LogError("[s1-special] need a solo classic lap with a supported layout and refill");
+            return false;
+        }
+        LogInfo("[s1-special] %s: %zu targets, %.2f s at checkpoints",
+                opt.challenge == S1Challenge::Carnage ? "cones" : "gates", challenge_.Targets(), checkpointSeconds_);
+    }
     // Lap records (any race with a car of ours; autopilot and scripted laps only when the files
     // are given) and the time trial's ghost (single player).
     if (!opt.trackFile.empty())
@@ -233,7 +246,8 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
         const std::wstring ghostDir = opt.ghostDir.empty() ? RecordBook::GhostFolder() : opt.ghostDir + L"\\";
         if (!opt.ghostDir.empty()) CreateDirectoryW(opt.ghostDir.c_str(), nullptr);
         ghostPath_ = ghostDir + GhostFileName(recordKey_);
-        keepRecords_ = (!opt.autopilot && opt.inputScript.empty() && opt.testDriver.empty()) || opt.recordsGiven;
+        keepRecords_ = opt.challenge == S1Challenge::None &&
+                       ((!opt.autopilot && opt.inputScript.empty() && opt.testDriver.empty()) || opt.recordsGiven);
         RecordBook book;
         book.Load(recordsPath_);
         if (const LapRecord* r = book.Find(recordKey_)) previousRecord_ = r->bestLap;
@@ -750,6 +764,15 @@ DriveInput RaceSession::ClassicEndControls(const DriveInput& in) const
 }
 
 // The checkpoint clock after every fixed step of the classic model while racing (single player).
+void RaceSession::AwardChallenge(size_t index, unsigned seconds, bool gate)
+{
+    if (!seconds || !classicClock_.Running()) return;
+    classicClock_.Award(seconds);
+    if (gate) ++gateCues_;
+    LogInfo("[s1-special] %s %zu at %.3f s, +%u s, %.2f s left, %zu/%zu", gate ? "gate" : "cone",
+            index, clock_, seconds, classicClock_.Left(), challenge_.Score(), challenge_.Targets());
+}
+
 void RaceSession::ClassicClockStep()
 {
     if (!classic_ || !classicData_ || phase_ != net::kRace || net_.GetRole() != net::Session::Role::None) return;
@@ -757,7 +780,8 @@ void RaceSession::ClassicClockStep()
     {
         std::vector<bool> checkpoints;
         for (const ClassicZone& z : classicData_->zones) checkpoints.push_back(z.checkpoint);
-        classicClock_.Start(classicData_->checkpointBonus[size_t(opt_.difficulty)], std::move(checkpoints));
+        classicClock_.Start(opt_.challenge == S1Challenge::None ? classicData_->checkpointBonus[size_t(opt_.difficulty)]
+                                                               : checkpointSeconds_, std::move(checkpoints));
     }
     if (finished_ || classicTimeOver_)
     {
@@ -913,6 +937,11 @@ void RaceSession::PlaceOnGrid()
     lapTimes_.clear();
     finished_ = false;
     classicClock_ = ClassicCheckpointClock{};
+    if (opt_.challenge != S1Challenge::None)
+    {
+        challenge_.Start(opt_.challenge, scene_->Knock(), scene_->CourseGates());
+        gateCues_ = 0;
+    }
     classicTimeOver_ = classicTimeUpLogged_ = false;
     if (s1ClocksOn_)
     {
@@ -1536,6 +1565,10 @@ void RaceSession::ClassicCarContacts(float dt)
         mine.height = q.height;
     }
     const float lead = ClassicDrivingModel::kStep * std::max(0.0f, 1.0f - classic_->StepFraction());
+    const bool scoring = drawn && !finished_ && !classicTimeOver_ && phase_ == net::kRace && classicClock_.Running();
+    if (scoring && opt_.challenge == S1Challenge::Slalom)
+        challenge_.Move(mine.base, classic_->Resets(),
+                        [this](size_t gate, unsigned seconds) { AwardChallenge(gate, seconds, true); });
     // Knock-over props (c7): its drawn box reaching a standing one tips it over, along its travel
     // and away from it. Only a lamp costs speed.
     if (drawn)
@@ -1552,6 +1585,8 @@ void RaceSession::ClassicCarContacts(float dt)
             scene_->KnockProp(i, (sp > 0.1f ? vx / sp : 0.0f) + 0.5f * ax / al, (sp > 0.1f ? vz / sp : 0.0f) + 0.5f * az / al,
                               sp, size_t(localSlot_));
             if (!p.Loose()) classic_->PropHit(KnockProps::kKeep);
+            else if (scoring && opt_.challenge != S1Challenge::None)
+                AwardChallenge(p.placement, challenge_.Hit(p.placement), false);
             ++propsKnocked_;
             if (testDriver_)
                 LogInfo("[race] test prop %zu knocked over (classic) at race time %.3f s: x %.0f z %.0f units, speed %.2f -> "

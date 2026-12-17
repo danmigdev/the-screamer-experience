@@ -32,6 +32,12 @@ bool Read(std::ifstream& in, T* data, size_t count = 1)
     return bool(in.read(reinterpret_cast<char*>(data), std::streamsize(sizeof(T) * count)));
 }
 
+bool Clocks(std::ifstream& in, std::array<float, 5>& seconds)
+{
+    return Read(in, seconds.data(), seconds.size()) &&
+           std::all_of(seconds.begin(), seconds.end(), [](float t) { return t > 0 && t <= 3600; });
+}
+
 bool Bounded(float x) { return std::isfinite(x) && std::abs(x) <= 100000.0f; }
 
 bool Position(const DirectX::XMFLOAT3& p) { return Bounded(p.x) && Bounded(p.y) && Bounded(p.z); }
@@ -76,6 +82,16 @@ bool ValidVertex(const Vertex& v, const Header& h, const HdTexturePack& hd)
 }
 } // namespace
 
+bool HasSpecialProps(const std::wstring& path)
+{
+    if (path.empty()) return false;
+    std::ifstream in(path, std::ios::binary);
+    Header h = {};
+    std::array<float, 5> seconds;
+    return Read(in, &h) && !std::memcmp(h.magic, "SPRP", 4) && h.version == 2 &&
+           h.carnage && h.slalom && h.slalom == 2ull * h.gates && Clocks(in, seconds);
+}
+
 bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uint32_t atlasWidth,
                  uint32_t atlasHeight, S1Props& out, std::string& error)
 {
@@ -90,8 +106,8 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
     const auto bytes = std::streamoff(in.tellg());
     in.seekg(0);
     Header h = {};
-    if (!Read(in, &h) || std::memcmp(h.magic, "SPRP", 4) || h.version != 1)
-        return fail("Expected SPRP v1");
+    if (!Read(in, &h) || std::memcmp(h.magic, "SPRP", 4) || (h.version != 1 && h.version != 2))
+        return fail("Expected SPRP v1 or v2");
     if ((expectedTrack.size() != 4 && !(expectedTrack.size() == 5 && expectedTrack[4] == 'I')) ||
         expectedTrack.compare(0, 3, "MAP") != 0 || expectedTrack[3] < '1' || expectedTrack[3] > '6' ||
         std::string(h.track, 8) != expectedTrack + std::string(8 - expectedTrack.size(), '\0'))
@@ -104,12 +120,13 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
         h.indices > 3000000 || h.indices % 3 || !h.normal || h.normal > 4096 || !h.carnage || h.carnage > 4096 ||
         !h.slalom || h.slalom > 4096 || h.slalom != 2ull * h.gates) return fail("Invalid counts");
 
-    const uint64_t required = sizeof(h) + h.vertices * sizeof(Vertex) + h.indices * sizeof(uint32_t)
+    S1Props data;
+    if (h.version == 2 && !Clocks(in, data.seconds)) return fail("Invalid special mode clock");
+    const uint64_t required = uint64_t(in.tellg()) + h.vertices * sizeof(Vertex) + h.indices * sizeof(uint32_t)
                               + h.models * sizeof(MeshRange) + (h.normal + h.carnage + h.slalom) * sizeof(Placement)
                               + h.gates * sizeof(S1PropGate) + 16 * h.tiles + 4 * h.hdWidth * h.hdHeight;
     if (bytes < 0 || uint64_t(bytes) != required) return fail("Truncated or trailing data");
 
-    S1Props data;
     data.vertices.resize(h.vertices);
     data.indices.resize(h.indices);
     data.models.resize(h.models);
