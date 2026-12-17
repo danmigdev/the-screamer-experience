@@ -18,6 +18,8 @@
 // original's units (256 per metre), angles in radians, times in seconds.
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -103,6 +105,20 @@ constexpr size_t kRecordTracks = 31;    // the six tracks' names (the list's lin
 constexpr size_t kBestTotal = 42;       // the totals' heading
 constexpr size_t kBestLap = 43;         // the laps' heading
 } // namespace s1words
+
+// MENU.DTR's typed words. Effects use the original table order and never need the text.
+class S1TypedWords
+{
+public:
+    using Handler = std::function<void(size_t row)>; // zero-based row
+    bool Load(const std::string& menu);
+    bool Type(char ch, const Handler& onMatch, bool repeat = false);
+    void Reset() { prefix_.clear(); }
+
+private:
+    std::map<std::string, size_t> rows_;
+    std::string prefix_;
+};
 
 // One letter cube: its character (the cube's letter), place (units) and turn about the horizontal axis (radians;
 // 0 = the bright face to the camera, pi = the dim face, a positive turn takes the bright face downwards), then about

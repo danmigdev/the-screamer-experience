@@ -36,8 +36,8 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         }
     }
     if (menuActive)
-        for (wchar_t c : raw.chars)
-            if (c >= 32 && c < 127) out.push_back(MenuEvent{MenuAction::Char, char(c), -1, 0});
+        for (const auto& [c, repeat] : raw.chars)
+            if (c >= 32 && c < 127) out.push_back(MenuEvent{MenuAction::Char, char(c), -1, 0, repeat});
 
     // Mouse.
     if (menuActive && (view || sceneRow >= 0))

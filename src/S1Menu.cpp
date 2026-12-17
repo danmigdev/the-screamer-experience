@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 using namespace s1scene;
 
@@ -28,6 +29,56 @@ struct Random
     }
 };
 } // namespace
+
+bool S1TypedWords::Load(const std::string& menu)
+{
+    Reset();
+    rows_.clear();
+    std::map<std::string, size_t> found;
+    std::istringstream input(menu);
+    bool reading = false;
+    for (std::string line; std::getline(input, line);)
+    {
+        std::istringstream row(line);
+        std::string token, extra;
+        if (!(row >> token) || token.front() == '*') continue;
+        if (!reading)
+        {
+            reading = token == "CHEATS";
+            continue;
+        }
+        if (row >> extra) return false;
+        if (token == "END_LIST")
+        {
+            rows_.swap(found);
+            return !rows_.empty();
+        }
+        // A string marker followed by five uppercase letters. Never shift later effects past a bad row.
+        if (token.size() != 6 || token.front() != 's' ||
+            !std::all_of(token.begin() + 1, token.end(), [](char c) { return c >= 'A' && c <= 'Z'; }))
+            return false;
+        if (!found.emplace(token.substr(1), found.size()).second) return false;
+    }
+    return false;
+}
+
+bool S1TypedWords::Type(char ch, const Handler& onMatch, bool repeat)
+{
+    if (repeat) return false; // A held letter counts once.
+    if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+    if (ch < 'A' || ch > 'Z' || rows_.empty()) return false;
+    prefix_ += ch;
+    const auto it = rows_.lower_bound(prefix_);
+    if (it == rows_.end() || it->first.compare(0, prefix_.size(), prefix_) != 0)
+    {
+        Reset(); // The wrong letter is consumed even when it could start another word.
+        return false;
+    }
+    if (it->first.size() != prefix_.size()) return false;
+    Reset();
+    if (onMatch) onMatch(it->second);
+    return true;
+}
 
 float S1MenuModel::RowY(int i, int n) { return kRowsCentreY + kRowPitch * (0.5f * float(n - 1) - float(i)); }
 
