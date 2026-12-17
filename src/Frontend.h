@@ -37,6 +37,7 @@ enum class MenuAction
     Pause,    // Esc in a race, pad Start
     PagePrev, // pad LB, Page Up
     PageNext, // pad RB, Page Down
+    BindKey, BindPad, // new physical input while choosing a driving assignment
     Char,     // typed character (text rows)
     Erase,    // Backspace on a text row
     Point,    // mouse moved onto row `row`
@@ -50,6 +51,7 @@ struct MenuEvent
     int row = -1;
     int part = 0;
     bool repeat = false; // a held key's auto-repeat (the keyboard's or the pad's), not a new press
+    int control = -1; // virtual key or DrivingBindings::Pad
 };
 
 enum class ScreenId
@@ -87,6 +89,7 @@ struct MenuRow
     enum class Kind
     {
         Button,
+        Binding, // keyboard and pad, capture on Accept
         Choice, // value changed with Left / Right (a list picker on Accept when `list`)
         Text,   // typed value (join address)
         Header,
@@ -348,6 +351,7 @@ public:
     const S1Profile& S1Prof() const { return s1Profile_; }
     std::wstring S1ProfilePath() const { return s1ProfilePath_; }
     const ContentIndex* Index() const { return index_; }
+    bool BindingControl() const { return binding_ >= 0; }
     const FrontendSettings& Settings() const { return *settings_; }
     // Setup draft (track / car / route info panels).
     const ContentTrack* DraftTrack() const;
@@ -457,6 +461,8 @@ private:
     bool setupOptions_ = false;
     void SaveSetup(AutoInstall request);
     FrontendSettings* settings_ = nullptr;
+    int binding_ = -1;
+    std::string bindingHint_;
     std::wstring settingsPath_;
     std::vector<Frame> stack_;
     std::vector<FrontendCommand> commands_;

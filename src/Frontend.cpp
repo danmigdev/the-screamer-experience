@@ -2230,8 +2230,15 @@ std::vector<MenuRow> Frontend::PageRows() const
     }
     else if (page_ == "controls")
     {
-        rows.push_back(Info("STEER", "ARROWS / A D   |   LEFT STICK"));
-        rows.push_back(Info("THROTTLE / BRAKE", "UP DOWN / W S   |   RT LT, A X"));
+        for (int i = 0; i < DrivingBindings::Count; ++i)
+        {
+            const bool waiting = binding_ == i;
+            rows.push_back(Button(DrivingBindings::names[i], DrivingBindings::labels[i],
+                                  "Choose a new key or gamepad control. Shared keys swap places.",
+                                  true, waiting ? bindingHint_ : s.bindings.Description(i)));
+            rows.back().kind = Kind::Binding;
+        }
+        rows.push_back(Button("defaults", "RESTORE DEFAULTS", "Reset all six driving controls and the pad dead zone"));
         rows.push_back(Info("HANDBRAKE", "SPACE   |   B"));
         rows.push_back(Info("BACK ON THE ROAD", "R   |   Y, BACK"));
         rows.push_back(Info("PAUSE MENU", "ESC   |   START"));
@@ -2617,6 +2624,24 @@ void Frontend::Activate(const MenuRow& row)
         }
         return;
     case ScreenId::OptionsPage:
+        if (page_ == "controls")
+        {
+            for (int i = 0; i < DrivingBindings::Count; ++i)
+                if (key == DrivingBindings::names[i])
+                {
+                    binding_ = i;
+                    bindingHint_ = "PRESS KEY OR PAD";
+                    return;
+                }
+            if (key == "defaults")
+            {
+                settings_->bindings = {};
+                settings_->padDeadzone = FrontendSettings{}.padDeadzone;
+                SaveSettings();
+                Command(FrontendCommand::Kind::Settings, "controls");
+                return;
+            }
+        }
         if (key == "back")
         {
             SaveSettings();
@@ -2664,6 +2689,25 @@ void Frontend::Activate(const MenuRow& row)
 
 void Frontend::Handle(const MenuEvent& e)
 {
+    if (BindingControl())
+    {
+        if (e.action == MenuAction::Back || e.action == MenuAction::Pause)
+            binding_ = -1;
+        else if (!e.repeat && (e.action == MenuAction::BindKey || e.action == MenuAction::BindPad))
+        {
+            using Result = DrivingBindings::Result;
+            const auto result = settings_->bindings.Assign(binding_, e.action == MenuAction::BindPad, e.control);
+            if (result == Result::Assigned)
+            {
+                binding_ = -1;
+                SaveSettings();
+                Command(FrontendCommand::Kind::Settings, "controls");
+            }
+            else bindingHint_ = result == Result::Conflict ? "ALREADY IN USE"
+                                                           : "RESERVED";
+        }
+        return;
+    }
     if (S1ReplaySession() && stack_.empty())
     {
         // A kept replay (increment 6, measured): ESC leaves it (main.cpp: the picture stops, then the fade); ENTER and the
@@ -2816,7 +2860,7 @@ void Frontend::Handle(const MenuEvent& e)
         if (row) Change(*row, e.action == MenuAction::Left ? -1 : 1);
         break;
     case MenuAction::Accept:
-        if (row) Activate(*row);
+        if (row && (!e.repeat || row->kind != Kind::Binding)) Activate(*row);
         break;
     case MenuAction::Char:
         if (row && row->kind == Kind::Text)
@@ -2987,7 +3031,16 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l)
             out.push_back(MenuEvent{v == "held-left" ? MenuAction::Left : MenuAction::Right, 0, -1, 0, true});
         return out;
     }
-    if (v == "type")
+    if (v == "bind-key" || v == "bind-pad")
+    {
+        MenuEvent e{v == "bind-key" ? MenuAction::BindKey : MenuAction::BindPad};
+        if (v == "bind-key") e.control = l.arg.size() == 1 ? int(l.arg[0]) : std::atoi(l.arg.c_str());
+        else
+            for (int i = 0; i < DrivingBindings::PadCount; ++i)
+                if (l.arg == DrivingBindings::pads[i]) e.control = i;
+        out.push_back(e);
+    }
+    else if (v == "type")
         for (char c : l.arg) out.push_back(MenuEvent{MenuAction::Char, c, -1, 0});
     else if (v == "click" || v == "point")
     {

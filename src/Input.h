@@ -2,6 +2,7 @@
 
 #include "PlayerCar.h"
 #include "Settings.h"
+#include "DrivingPad.h"
 
 // One frame of player input.
 struct InputFrame
@@ -12,6 +13,7 @@ struct InputFrame
     // (steerAxis, with the S1 dead zone of ClassicAxis), brake keys and buttons flagged brakeKey,
     // the analog trigger as an axis.
     DriveInput raw;
+    int gearStep = 0; // +1 or -1 on a new press, zero when held or both pressed
     bool reset = false; // edge: put the car back on the road
     bool start = false; // edge: host starts the race countdown
 };
@@ -34,11 +36,14 @@ public:
     {
         hwnd_ = hwnd;
         deadzone_ = settings.padDeadzone;
+        bindings_ = settings.bindings;
     }
     bool LoadScript(const std::wstring& path);
     bool HasScript() const { return !script_.empty(); }
     // raceTime selects the script line; dt ramps the keyboard steering.
     InputFrame Poll(double raceTime, float dt);
+    // A snapshot avoids polling devices in the mapping tests.
+    InputFrame Map(const std::array<bool, DrivingBindings::Count>& keys, const XINPUT_GAMEPAD& g, float dt);
     bool PadConnected() const { return pad_ >= 0; }
 
 private:
@@ -54,6 +59,8 @@ private:
     std::vector<Line> script_;
     size_t scriptLine_ = SIZE_MAX;
     float deadzone_ = 0.24f;
+    DrivingBindings bindings_;
+    bool upHeld_ = false, downHeld_ = false;
     float keySteer_ = 0.0f;
     bool padSteers_ = false; // raw: the stick (not the keys) was the last steering control used
     bool resetHeld_ = false, startHeld_ = false;

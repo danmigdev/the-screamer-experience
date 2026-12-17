@@ -7,7 +7,7 @@
 
 #include "CarCollision.h"
 #include "ClassicDriving.h"
-#include "DrivingSticks.h"
+#include "Input.h"
 #include "ClassicTestDriver.h"
 #include "CollisionWorld.h"
 #include "Common.h"
@@ -237,6 +237,70 @@ void TestKeySteering()
         if (reached < 0 && moving.SteerAngle() >= 0.95f * moving.SteerLock(moving.Speed())) reached = float(i + 1) * kDt;
     }
     Check(reached > 0.5f && reached < 0.65f, "at 40 m/s a held key reaches 95%% of the lock in %.3f s", reached);
+}
+
+void TestDrivingBindings()
+{
+    using B = DrivingBindings;
+    FrontendSettings s;
+    InputDevice device;
+    auto& controls = s.bindings;
+    auto read = [&](int key, XINPUT_GAMEPAD pad = {}) {
+        std::array<bool, B::Count> keys{};
+        for (int i = 0; i < B::Count; ++i)
+            keys[i] = controls.Held(i, [key](int vk) { return key == vk; });
+        return device.Map(keys, pad, 0.02f);
+    };
+    device.SetWindow(nullptr, s);
+    Check(controls.Valid() && read('W').raw.throttle == 1 && read(VK_UP).raw.throttle == 1 &&
+          read('S').raw.brakeKey && read('A').raw.steer == -1 && read(VK_RIGHT).raw.steer == 1,
+          "default keyboard directions and alternatives");
+    Check(read(VK_LMENU).gearStep == 1 && read(VK_LMENU).gearStep == 0 &&
+          read(VK_LCONTROL).gearStep == -1 && read(VK_LCONTROL).gearStep == 0, "one shift per key press");
+    XINPUT_GAMEPAD pad{};
+    pad.wButtons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_X;
+    const auto face = read(0, pad);
+    Check(face.raw.throttle == 1 && face.raw.brakeKey && face.drive.throttle == 1 && face.drive.brake == 1,
+          "default face buttons");
+    pad = {};
+    pad.bLeftTrigger = 91;
+    pad.bRightTrigger = 211;
+    const auto triggers = read(0, pad);
+    Check(triggers.raw.throttle == 1 && !triggers.raw.brakeKey && triggers.raw.brake == ClassicHalfAxis(91.0f / 255) &&
+          triggers.drive.throttle == 211.0f / 255 && triggers.drive.brake == 91.0f / 255, "analog trigger scaling");
+    Check(controls.Assign(B::Throttle, false, 'Q') == B::Result::Assigned &&
+          controls.Assign(B::Brake, false, 'Q') == B::Result::Assigned &&
+          controls.Assign(B::Left, true, B::RightNeg) == B::Result::Assigned &&
+          controls.Assign(B::Right, true, B::RightPos) == B::Result::Assigned &&
+          controls.Assign(B::GearUp, true, B::LB) == B::Result::Assigned &&
+          controls.Assign(B::Throttle, true, B::DUp) == B::Result::Assigned, "remap, including keyboard and pad swaps");
+    device.SetWindow(nullptr, s);
+    Check(read('W').raw.throttle == 0 && read(VK_DOWN).raw.throttle == 1 && read('Q').raw.brakeKey,
+          "key assignment replaces both previous alternatives");
+    pad = {};
+    pad.sThumbLX = 32767;
+    pad.sThumbRX = -7000;
+    pad.bRightTrigger = 255;
+    pad.wButtons = XINPUT_GAMEPAD_A;
+    const auto old = read(0, pad);
+    Check(old.raw.throttle == 0 && !old.raw.steerAxis, "former button and stick no longer steer or accelerate");
+    pad.sThumbRX = -26000;
+    pad.wButtons |= XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_LEFT_SHOULDER;
+    const auto active = read(0, pad);
+    Check(active.raw.throttle == 1 && active.drive.throttle == 1 && active.raw.steerAxis &&
+          active.raw.steer < -0.75f && active.drive.steer < 0 && active.gearStep == 1 &&
+          read(0, pad).gearStep == 0, "second stick and remapped pad button operate both driving paths");
+    pad.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    Check(read(0, pad).gearStep == -1, "other shoulder after swap");
+    pad.sThumbRX = 16000;
+    s.padDeadzone = 0.6f;
+    device.SetWindow(nullptr, s);
+    Check(read(0, pad).raw.steer == 0, "changed dead zone on assigned right stick");
+    Check(read(VK_RIGHT, pad).raw.steer == 1, "dead zone leaves keyboard steering alone");
+    Check(controls.Assign(B::Brake, false, 'A') == B::Result::Conflict &&
+          controls.Assign(B::Brake, false, 'R') == B::Result::Reserved &&
+          controls.Assign(B::Brake, true, -1) == B::Result::Reserved && read('Q').raw.brakeKey,
+          "refuse alternate collisions and reserved controls without losing the previous binding");
 }
 
 void TestStickSteering()
@@ -3114,6 +3178,7 @@ int main()
     TestAcceleration();
     TestKeySteering();
     TestStickSteering();
+    TestDrivingBindings();
     TestBrakeKey();
     TestLaunch();
     TestNoSlideWithoutFactor();

@@ -1,0 +1,75 @@
+# Choose an action, then a keyboard or pad input. Remapping is confined to driving.
+select settings
+accept
+select controls
+accept
+expect screen CONTROLS
+expect key accelerate
+expect row ACCELERATE = UP/W  |  RT/A
+expect row BRAKE = DOWN/S  |  LT/X
+expect row LEFT = LEFT/A  |  LS LEFT
+expect row RIGHT = RIGHT/D  |  LS RIGHT
+expect row GEAR UP = L ALT  |  RB
+expect row GEAR DOWN = L CTRL  |  LB
+accept
+expect row ACCELERATE = PRESS KEY OR PAD
+down
+expect key accelerate
+back
+expect key accelerate
+expect row ACCELERATE = UP/W  |  RT/A
+accept
+bind-key R
+expect row ACCELERATE = RESERVED
+bind-key A
+expect row ACCELERATE = ALREADY IN USE
+bind-key Q
+expect row ACCELERATE = Q  |  RT/A
+accept
+bind-pad LT
+expect row ACCELERATE = Q  |  LT
+expect row BRAKE = DOWN/S  |  RT
+select brake
+accept
+bind-key Q
+expect row ACCELERATE = DOWN  |  LT
+expect row BRAKE = Q  |  RT
+select left
+accept
+bind-pad RS LEFT
+select right
+accept
+bind-pad RS RIGHT
+select gear-up
+accept
+bind-pad LB
+select gear-down
+accept
+bind-key E
+expect row GEAR UP = L ALT  |  LB
+expect row GEAR DOWN = E  |  RB
+reload-settings
+relaunch
+select settings
+accept
+select controls
+accept
+expect row BRAKE = Q  |  RT
+expect row LEFT = LEFT/A  |  RS LEFT
+expect row RIGHT = RIGHT/D  |  RS RIGHT
+expect row GEAR DOWN = E  |  RB
+select deadzone
+right
+expect row PAD DEADZONE = 0.26
+select defaults
+accept
+reload-settings
+expect row ACCELERATE = UP/W  |  RT/A
+expect row BRAKE = DOWN/S  |  LT/X
+expect row LEFT = LEFT/A  |  LS LEFT
+expect row GEAR UP = L ALT  |  RB
+expect row GEAR DOWN = L CTRL  |  LB
+expect row PAD DEADZONE = 0.24
+roundtrip
+back
+expect screen SETTINGS

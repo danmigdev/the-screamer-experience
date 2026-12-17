@@ -69,34 +69,16 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
     if (!hwnd_) return f; // headless (--sim-only): no keyboard, no pad
     const bool focus = hwnd_ && GetForegroundWindow() == hwnd_;
     bool reset = false, start = false;
-    float keyTarget = 0.0f;
-    bool steerKey = false;
+    std::array<bool, DrivingBindings::Count> keys{};
     if (focus)
     {
-        if (Down(VK_UP) || Down('W')) f.drive.throttle = 1.0f;
-        if (Down(VK_DOWN) || Down('S')) f.drive.brake = 1.0f;
-        const bool left = Down(VK_LEFT) || Down('A'), right = Down(VK_RIGHT) || Down('D');
-        if (left) keyTarget -= 1.0f;
-        if (right) keyTarget += 1.0f;
-        steerKey = left || right;
-        f.drive.handbrake = Down(VK_SPACE);
+        for (int i = 0; i < DrivingBindings::Count; ++i)
+            keys[i] = bindings_.Held(i, Down);
         reset = Down('R');
         start = Down(VK_RETURN);
     }
-    // Digital steering ramps in, and returns to the centre faster.
-    const float rate = (keyTarget == 0.0f || keyTarget * keySteer_ < 0.0f) ? 7.0f : 3.5f;
-    const float step = rate * dt;
-    keySteer_ += std::max(-step, std::min(step, keyTarget - keySteer_));
-    f.drive.steer = keySteer_;
 
-    // Unfiltered for the classic model [S1 spec 4]: the steering keys are the full-scale target at
-    // once, the brake key is flagged (the model ramps it in), throttle 0 or 1.
-    f.raw = ClassicKeyInput(f.drive.throttle > 0.0f, f.drive.brake > 0.0f, keyTarget < 0.0f, keyTarget > 0.0f);
-    f.raw.handbrake = f.drive.handbrake;
-    if (steerKey) padSteers_ = false;
-
-    // XInput: right trigger / A throttle, left trigger / X brake, left stick steer, B handbrake,
-    // Y or Back reset, Start starts the race. Disconnected pads are rescanned every 2 s.
+    // Disconnected pads are rescanned every two seconds.
     padProbe_ -= dt;
     if (pad_ < 0 && padProbe_ <= 0.0)
     {
@@ -112,61 +94,69 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
             }
         }
     }
-    if (pad_ >= 0)
+    XINPUT_STATE state{};
+    if (pad_ >= 0 && XInputGetState(DWORD(pad_), &state) != ERROR_SUCCESS)
     {
-        XINPUT_STATE s = {};
-        if (XInputGetState(DWORD(pad_), &s) != ERROR_SUCCESS)
-        {
-            LogInfo("Gamepad disconnected");
-            pad_ = -1;
-            padSteers_ = false;
-        }
-        else if (focus)
-        {
-            const XINPUT_GAMEPAD& g = s.Gamepad;
-            const float rt = g.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ? g.bRightTrigger / 255.0f : 0.0f;
-            const float lt = g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ? g.bLeftTrigger / 255.0f : 0.0f;
-            f.drive.throttle = std::max({f.drive.throttle, rt, (g.wButtons & XINPUT_GAMEPAD_A) ? 1.0f : 0.0f});
-            f.drive.brake = std::max({f.drive.brake, lt, (g.wButtons & XINPUT_GAMEPAD_X) ? 1.0f : 0.0f});
-            const auto sticks = DrivingSticks::Read(g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY, deadzone_);
-            const float stick = sticks.leftX.curved;
-            if (std::fabs(stick) > std::fabs(f.drive.steer)) f.drive.steer = stick;
-            f.drive.handbrake = f.drive.handbrake || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
-            reset = reset || (g.wButtons & (XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_BACK)) != 0;
-            start = start || (g.wButtons & XINPUT_GAMEPAD_START) != 0;
-
-            // Classic model: X is a brake button, the left trigger an analog brake axis; the stick
-            // sets the steering angle directly (S1 dead zone and clamp, no response curve). The
-            // stick steers from the moment it leaves its dead zone until a steering key is pressed,
-            // so a centred stick holds the wheels straight and does not cut the key easing short.
-            // The triggers are half axes [S1 feel 7]: the axis dead zone, full scale beyond half travel.
-            // Accelerate is a switch in the classic model (pressed above 200 of 1023).
-            f.raw.throttle = std::max({f.raw.throttle, ClassicHalfAxis(g.bRightTrigger / 255.0f),
-                                       (g.wButtons & XINPUT_GAMEPAD_A) ? 1.0f : 0.0f});
-            if (g.wButtons & XINPUT_GAMEPAD_X)
-            {
-                f.raw.brake = 1.0f;
-                f.raw.brakeKey = true;
-            }
-            else if (!f.raw.brakeKey)
-            {
-                f.raw.brake = ClassicHalfAxis(g.bLeftTrigger / 255.0f);
-            }
-            f.raw.handbrake = f.drive.handbrake;
-            // The user threshold is a gate. Beyond it keep the original position, so
-            // ClassicAxis still applies its own dead band without stacking two rescalings.
-            const float axis = ClassicAxis(sticks.leftX.linear);
-            if (!steerKey && axis != 0.0f) padSteers_ = true;
-            if (padSteers_)
-            {
-                f.raw.steer = axis;
-                f.raw.steerAxis = true;
-            }
-        }
+        LogInfo("Gamepad disconnected");
+        pad_ = -1;
+        padSteers_ = false;
     }
+    const XINPUT_GAMEPAD g = focus && pad_ >= 0 ? state.Gamepad : XINPUT_GAMEPAD{};
+    f = Map(keys, g, dt);
+    f.drive.handbrake = f.raw.handbrake = (focus && Down(VK_SPACE)) || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
+    reset = reset || (g.wButtons & (XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_BACK)) != 0;
+    start = start || (g.wButtons & XINPUT_GAMEPAD_START) != 0;
     f.reset = reset && !resetHeld_;
     f.start = start && !startHeld_;
     resetHeld_ = reset;
     startHeld_ = start;
+    return f;
+}
+
+InputFrame InputDevice::Map(const std::array<bool, DrivingBindings::Count>& keys, const XINPUT_GAMEPAD& g, float dt)
+{
+    using B = DrivingBindings;
+    const DrivingPad pad(g, deadzone_);
+    const auto& assigned = bindings_.pad;
+    auto button = [&](int i) {
+        const int other = bindings_.OtherButton(i);
+        return keys[i] || (other >= 0 && pad.value[other].linear > 0) ||
+               (assigned[i] < B::LT && pad.value[assigned[i]].linear > 0);
+    };
+    auto analog = [&](int i) -> DrivingSticks::Axis {
+        return assigned[i] >= B::LT ? pad.value[assigned[i]] : DrivingSticks::Axis{};
+    };
+
+    InputFrame f;
+    const bool left = button(B::Left), right = button(B::Right);
+    const bool brake = button(B::Brake), throttle = button(B::Throttle);
+    const float target = float(right) - float(left);
+    // Arcade keys ramp in. Classic keys stay digital and the model eases them.
+    const float rate = (target == 0.0f || target * keySteer_ < 0.0f) ? 7.0f : 3.5f;
+    keySteer_ += std::clamp(target - keySteer_, -rate * dt, rate * dt);
+    f.drive.steer = keySteer_;
+    const float stick = analog(B::Right).curved - analog(B::Left).curved;
+    if (std::fabs(stick) > std::fabs(f.drive.steer)) f.drive.steer = stick;
+    f.drive.throttle = throttle ? 1.0f : analog(B::Throttle).curved;
+    f.drive.brake = brake ? 1.0f : analog(B::Brake).curved;
+
+    f.raw = ClassicKeyInput(throttle, brake, left, right);
+    if (!throttle) f.raw.throttle = ClassicHalfAxis(analog(B::Throttle).linear);
+    if (!brake) f.raw.brake = ClassicHalfAxis(analog(B::Brake).linear);
+    // The configured threshold gates the raw position before the original
+    // model's own dead band. A centred stick cannot interrupt key easing.
+    const float axis = ClassicAxis(analog(B::Right).linear - analog(B::Left).linear);
+    if (left || right) padSteers_ = false;
+    else if (axis != 0.0f) padSteers_ = true;
+    if (padSteers_)
+    {
+        f.raw.steer = axis;
+        f.raw.steerAxis = true;
+    }
+    const bool up = button(B::GearUp) || analog(B::GearUp).linear > 0.5f;
+    const bool down = button(B::GearDown) || analog(B::GearDown).linear > 0.5f;
+    if (up != down) f.gearStep = int(up && !upHeld_) - int(down && !downHeld_);
+    upHeld_ = up;
+    downHeld_ = down;
     return f;
 }

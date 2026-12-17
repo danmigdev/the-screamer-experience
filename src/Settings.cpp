@@ -4,6 +4,8 @@
 #include "SaveJson.h"
 
 #include <filesystem>
+#include <utility>
+#include <cstring>
 
 namespace
 {
@@ -52,6 +54,39 @@ void PickText(std::string& field, const Json& v, size_t maxLength = 256)
     if (v.IsString() && v.String().size() <= maxLength) field = v.String();
 }
 
+constexpr int kDefaultKeys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_LMENU, VK_LCONTROL};
+
+std::string KeyName(int vk)
+{
+    // Keep pause, handbrake, reset, view, audio and renderer shortcuts available.
+    if (vk >= 'A' && vk <= 'Z' && !std::strchr("BCGHJKMNPRUV", vk)) return std::string(1, char(vk));
+    if (vk >= '0' && vk <= '9') return std::string(1, char(vk));
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return "NUM " + std::to_string(vk - VK_NUMPAD0);
+    switch (vk)
+    {
+    case VK_UP: return "UP";
+    case VK_DOWN: return "DOWN";
+    case VK_LEFT: return "LEFT";
+    case VK_RIGHT: return "RIGHT";
+    case VK_LMENU: return "L ALT";
+    case VK_RMENU: return "R ALT";
+    case VK_LCONTROL: return "L CTRL";
+    case VK_RCONTROL: return "R CTRL";
+    case VK_LSHIFT: return "L SHIFT";
+    case VK_RSHIFT: return "R SHIFT";
+    case VK_TAB: return "TAB";
+    case VK_HOME: return "HOME";
+    case VK_END: return "END";
+    case VK_PRIOR: return "PG UP";
+    case VK_NEXT: return "PG DOWN";
+    case VK_INSERT: return "INSERT";
+    case VK_DELETE: return "DELETE";
+    case VK_OEM_COMMA: return ",";
+    case VK_OEM_PERIOD: return ".";
+    default: return {};
+    }
+}
+
 const char* const kSections[4] = {"s1", "s2", "rally", "world"};
 
 bool MoveLegacyProfile(const std::filesystem::path& legacy, const std::filesystem::path& dir)
@@ -71,6 +106,59 @@ bool MoveLegacyProfile(const std::filesystem::path& legacy, const std::filesyste
     return moved;
 }
 } // namespace
+
+DrivingBindings::DrivingBindings() : pad{RT, LT, LeftNeg, LeftPos, RB, LB}
+{
+    std::copy_n(kDefaultKeys, Count, keys.begin());
+}
+
+int DrivingBindings::OtherKey(int action) const
+{
+    constexpr int alternatives[] = {'W', 'S', 'A', 'D', 0, 0};
+    return keys[action] == kDefaultKeys[action] ? alternatives[action] : 0;
+}
+
+int DrivingBindings::OtherButton(int action) const
+{
+    if (action == Throttle && pad[action] == RT) return A;
+    if (action == Brake && pad[action] == LT) return X;
+    return -1;
+}
+
+std::string DrivingBindings::Description(int action) const
+{
+    std::string key = KeyName(keys[action]), button = pads[pad[action]];
+    if (const int other = OtherKey(action)) key += "/" + KeyName(other);
+    if (OtherButton(action) >= 0) button += "/" + std::string(pads[OtherButton(action)]);
+    return key + "  |  " + button;
+}
+
+bool DrivingBindings::Valid() const
+{
+    for (int i = 0; i < Count; ++i)
+    {
+        if (KeyName(keys[i]).empty() || pad[i] < 0 || pad[i] >= PadCount) return false;
+        for (int j = 0; j < Count; ++j)
+            if (i != j && (keys[i] == keys[j] || keys[i] == OtherKey(j) ||
+                           pad[i] == pad[j] || pad[i] == OtherButton(j))) return false;
+    }
+    return true;
+}
+
+DrivingBindings::Result DrivingBindings::Assign(int action, bool gamepad, int code)
+{
+    if (action < 0 || action >= Count || (gamepad ? code < 0 || code >= PadCount : KeyName(code).empty()))
+        return Result::Reserved;
+    DrivingBindings next = *this;
+    auto& target = gamepad ? next.pad : next.keys;
+    const auto found = std::find(target.begin(), target.end(), code);
+    if (found != target.end()) std::swap(*found, target[action]);
+    else target[action] = code;
+    // Do not silently drop a WASD or face-button alternative on another action.
+    if (!next.Valid()) return Result::Conflict;
+    *this = next;
+    return Result::Assigned;
+}
 
 int SettingsSection(const std::string& game)
 {
@@ -139,6 +227,13 @@ std::string FrontendSettings::ToJson() const
     j.Set("assists", as);
     Json ctl = Json::MakeObject();
     ctl.Set("pad_deadzone", double(padDeadzone));
+    for (int i = 0; i < DrivingBindings::Count; ++i)
+    {
+        Json binding = Json::MakeObject();
+        binding.Set("key", bindings.keys[i]);
+        binding.Set("pad", DrivingBindings::pads[bindings.pad[i]]);
+        ctl.Set(DrivingBindings::names[i], binding);
+    }
     j.Set("controls", ctl);
     Json au = Json::MakeObject();
     au.Set("music", music);
@@ -198,6 +293,18 @@ void FrontendSettings::Apply(const Json& j)
     PickBool(tractionControl, j["assists"]["traction"]);
     if (j["controls"]["pad_deadzone"].IsNumber())
         padDeadzone = std::clamp(float(j["controls"]["pad_deadzone"].Number()), 0.05f, 0.6f);
+    // A swap is one change. Validate the complete mapping before applying any part of it.
+    DrivingBindings next;
+    for (int i = 0; i < DrivingBindings::Count; ++i)
+    {
+        const auto& binding = j["controls"][DrivingBindings::names[i]];
+        if (!j["controls"].Has(DrivingBindings::names[i])) continue;
+        const double key = binding["key"].Number(-1);
+        next.keys[i] = key >= 0 && key <= 255 && int(key) == key ? int(key) : -1;
+        const auto& pads = DrivingBindings::pads;
+        next.pad[i] = int(std::find(std::begin(pads), std::end(pads), binding["pad"].String()) - std::begin(pads));
+    }
+    bindings = next.Valid() ? next : DrivingBindings{};
     Pick(music, j["audio"]["music"], {"original", "new", "off"});
     PickInt(musicVolume, j["audio"]["music_volume"], 0, 100);
     Pick(backdrop, j["menu"]["backdrop"], {"track", "static"});

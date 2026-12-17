@@ -425,6 +425,12 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             r.rows.push_back({2, "CAR 2", "+1.35", "0:39.10", false});
             fe.ShowResults(r);
         }
+        else if (l.verb == "reload-settings")
+        {
+            ++checks;
+            settings = {};
+            if (!settings.Load(file)) fail(l, "cannot reload saved settings");
+        }
         else if (l.verb == "roundtrip")
         {
             ++checks;

@@ -5,8 +5,38 @@
 // fall back to the defaults. Saving preserves damaged files and refuses newer versions.
 // Lap records and ghost laps live in the same folder (records.json, ghosts\).
 
+#include <array>
 #include <string>
 #include <vector>
+
+// Six driving actions. Race commands and menu controls are independent of these assignments.
+struct DrivingBindings
+{
+    enum Action { Throttle, Brake, Left, Right, GearUp, GearDown, Count };
+    enum Pad { A, X, DUp, DDown, DLeft, DRight, LB, RB, L3, R3, LT, RT,
+               LeftNeg, LeftPos, LeftDown, LeftUp, RightNeg, RightPos, RightDown, RightUp, PadCount };
+    static constexpr const char* names[Count] = {"accelerate", "brake", "left", "right", "gear-up", "gear-down"};
+    static constexpr const char* labels[Count] = {"ACCELERATE", "BRAKE", "LEFT", "RIGHT", "GEAR UP", "GEAR DOWN"};
+    static constexpr const char* pads[PadCount] = {"A", "X", "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT",
+        "LB", "RB", "L3", "R3", "LT", "RT", "LS LEFT", "LS RIGHT", "LS DOWN", "LS UP",
+        "RS LEFT", "RS RIGHT", "RS DOWN", "RS UP"};
+
+    DrivingBindings();
+    std::array<int, Count> keys; // virtual keys
+    std::array<int, Count> pad;
+    int OtherKey(int action) const;
+    template<class Down>
+    bool Held(int action, Down down) const
+    {
+        const int other = OtherKey(action);
+        return down(keys[action]) || (other && down(other));
+    }
+    int OtherButton(int action) const;
+    std::string Description(int action) const;
+    bool Valid() const;
+    enum class Result { Assigned, Reserved, Conflict };
+    Result Assign(int action, bool gamepad, int code);
+};
 
 struct FrontendSettings
 {
@@ -26,7 +56,8 @@ struct FrontendSettings
     bool steeringAssist = false;
     bool brakingAssist = false;
     bool tractionControl = false;
-    // Controls (shown; the bindings are fixed for now).
+    // Driving controls.
+    DrivingBindings bindings;
     float padDeadzone = 0.24f;
     // Audio (placeholder: the music source and volume are wired).
     std::string music = "original"; // original | new | off

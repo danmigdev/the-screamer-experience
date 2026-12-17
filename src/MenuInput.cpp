@@ -1,21 +1,44 @@
 #include "MenuInput.h"
 
 #include "MenuView.h"
+#include "DrivingPad.h"
 
 #include <Xinput.h>
 
 std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                       bool lobby, double dt, int sceneRow)
+                                       bool lobby, double dt, int sceneRow, bool binding)
 {
     std::vector<MenuEvent> out;
     auto push = [&](MenuAction a, bool repeat = false) { out.push_back(MenuEvent{a, 0, -1, 0, repeat}); };
     const bool focus = hwnd && GetForegroundWindow() == hwnd;
+
+    constexpr int dz = 16000; // menu stick threshold
+    // While binding, never also treat a key as navigation, a character or a second choice.
+    if (binding)
+    {
+        for (size_t i = 0; focus && i < raw.keys.size(); ++i)
+        {
+            if (i < raw.repeats.size() && raw.repeats[i]) continue;
+            const UINT key = raw.keys[i];
+            push(key == VK_ESCAPE ? MenuAction::Back : MenuAction::BindKey);
+            out.back().control = int(key);
+            boundKey_ = key;
+            break;
+        }
+        if (focus && raw.rightClicks && out.empty()) push(MenuAction::Back);
+        raw.Clear();
+    }
 
     // Keyboard.
     for (size_t i = 0; i < raw.keys.size(); ++i)
     {
         const UINT k = raw.keys[i];
         const bool repeat = i < raw.repeats.size() && raw.repeats[i] != 0;
+        if (k == boundKey_)
+        {
+            if (repeat) continue;
+            boundKey_ = 0;
+        }
         if (!menuActive)
         {
             if (k == VK_ESCAPE && inRace) push(MenuAction::Pause);
@@ -72,13 +95,37 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     if (XInputGetState(DWORD(pad_), &s) != ERROR_SUCCESS)
     {
         pad_ = -1;
+        waitForCentre_ = false;
+        lastControls_ = 0;
+        lastButtons_ = 0;
         return out;
     }
     const XINPUT_GAMEPAD& g = s.Gamepad;
     const WORD b = focus ? g.wButtons : 0;
     const WORD pressed = WORD(b & ~lastButtons_);
     lastButtons_ = b;
+    // A held activation button cannot be captured until it is released and pressed again.
+    const uint32_t controls = DrivingPad(g, 0.5f).Pressed();
+    const uint32_t fresh = controls & ~lastControls_;
+    lastControls_ = controls;
     if (!focus) return out;
+    if (binding)
+    {
+        heldDir_ = 0;
+        waitForCentre_ = (b & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
+                               XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0 ||
+                         std::abs(int(g.sThumbLX)) > dz || std::abs(int(g.sThumbLY)) > dz;
+        if (out.empty() && (pressed & XINPUT_GAMEPAD_BACK)) push(MenuAction::Back);
+        for (int i = 0; out.empty() && i < DrivingBindings::PadCount; ++i)
+            if (fresh & (1u << i))
+            {
+                push(MenuAction::BindPad);
+                out.back().control = i;
+            }
+        if (out.empty() && (pressed & (XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_Y)))
+            push(MenuAction::BindPad); // reserved
+        return out;
+    }
     if (!menuActive)
     {
         if ((pressed & XINPUT_GAMEPAD_START) && inRace && !lobby) push(MenuAction::Pause);
@@ -91,12 +138,17 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     if (pressed & XINPUT_GAMEPAD_LEFT_SHOULDER) push(MenuAction::PagePrev);
     if (pressed & XINPUT_GAMEPAD_RIGHT_SHOULDER) push(MenuAction::PageNext);
     // Direction: d-pad or the left stick, auto-repeat after 0.4 s every 0.09 s.
-    const SHORT dz = 16000;
     int dir = 0;
     if ((b & XINPUT_GAMEPAD_DPAD_UP) || g.sThumbLY > dz) dir = 1;
     else if ((b & XINPUT_GAMEPAD_DPAD_DOWN) || g.sThumbLY < -dz) dir = 2;
     else if ((b & XINPUT_GAMEPAD_DPAD_LEFT) || g.sThumbLX < -dz) dir = 3;
     else if ((b & XINPUT_GAMEPAD_DPAD_RIGHT) || g.sThumbLX > dz) dir = 4;
+    // A direction just assigned to driving must not move or edit a menu row.
+    if (waitForCentre_)
+    {
+        if (dir) return out;
+        waitForCentre_ = false;
+    }
     const MenuAction acts[] = {MenuAction::None, MenuAction::Up, MenuAction::Down, MenuAction::Left, MenuAction::Right};
     if (dir != heldDir_)
     {
