@@ -277,6 +277,7 @@ bool S1MenuScene::AddCars(const S1RaceCars& cars, std::string* error)
     for (S1RaceCarModel& m : carModels_)
     {
         m.body = moved(m.body);
+        m.alternate = moved(m.alternate);
         m.glass = moved(m.glass);
         for (S1RaceCarModel::Wheel& w : m.wheels) w.mesh = moved(w.mesh);
     }
@@ -346,7 +347,7 @@ void S1MenuScene::Apply(const S1MenuFrame& frame)
         const size_t need = 2 + m.wheels.size();
         if (carSlot + need > draws_.size()) break;
         const XMFLOAT4X4 w = CarWorld(c);
-        place(carSlot, m.body, w);
+        place(carSlot, c.paint && m.alternate.indexCount ? m.alternate : m.body, w);
         draws_[carSlot].reflect = 1.0f; // clear-coated paint
         draws_[carSlot].cabin = m.cabin;
         ++carSlot;

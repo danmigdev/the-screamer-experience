@@ -1,6 +1,9 @@
 #include "S1RaceCars.h"
 
 #include "Common.h"
+#include "S1Paint.h"
+#include "S1Scenery.h"
+#include <filesystem>
 
 #include <algorithm>
 #include <cmath>
@@ -247,6 +250,14 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
     }
     if (!any) return fail("the track has no car model");
 
+    // Include both sets of texels before compacting either atlas.
+    S1Paint paint;
+    if (paint.Load(scrmPath) && paint.Matches(atlasW, atlasH) && paint.model < out.models.size())
+    {
+        auto& m = out.models[paint.model];
+        m.alternate = paint.Copy(m.body, out.vertices, out.indices, nullptr);
+    }
+
     // The cars' original texels: the atlas rows their materials address (base + v * 256 + u, a material's rows in
     // one run), copied in order into a compact atlas; the vertices' addresses moved with them.
     std::vector<uint8_t> used(atlasH, 0);
@@ -278,8 +289,7 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
     d.shrink_to_fit();
 
     // The HD pack (tools/hd_textures.py): the cars' materials, each rectangle with its gutter, shelf-packed.
-    const size_t dot = scrmPath.find_last_of(L'.');
-    const std::wstring stem = (dot == std::wstring::npos ? scrmPath : scrmPath.substr(0, dot)) + L"_hd";
+    const auto stem = (std::filesystem::path(scrmPath).parent_path() / (S1TrackArtStem(scrmPath) + L"_hd")).wstring();
     std::vector<uint8_t> bin;
     if (!ReadAll(stem + L".bin", bin)) return true; // no HD pack: the original texels
     size_t q = 4;

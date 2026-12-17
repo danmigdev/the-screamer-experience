@@ -32,7 +32,7 @@ import scrtrack
 
 REQUIRED = ('.scrm', '_cockpit.bin', '_hd.bin', '_hd.png', '_hd_materials.json',
             '_hud.bin', '_hud.png', '_hud.json', '_motion.bin', '_poses.bin')
-OPTIONAL = ('_lights.bin', '_lamps.json', '_cockpit.json', '_hd_panes.png', '_veg_stats.json')
+OPTIONAL = ('_lights.bin', '_lamps.json', '_cockpit.json', '_hd_panes.png', '_veg_stats.json', '_hd_paint.bin')
 
 
 def _base(track):
@@ -236,7 +236,8 @@ def _sidecars(files, out, track):
             raise ValueError('Invalid light extent')
     metadata = _manifest(files['_hd_materials.json'])
     with Image.open(files['_hd.png']) as image:
-        hd_textures.validate_animations(files['.scrm'], files['_hd.bin'], metadata, image.size)
+        hd_textures.validate_animations(files['.scrm'], files['_hd.bin'], metadata, image.size,
+                                        files.get('_hd_paint.bin'))
         image.verify()
     if 'pane_mask' in metadata:
         if metadata['pane_mask'] != base + '_hd_panes.png' or '_hd_panes.png' not in files:

@@ -9,6 +9,7 @@
 #include "S1Intro.h"
 #include "S1Menu.h"
 #include "S1Props.h"
+#include "S1Paint.h"
 #include "S1Recording.h"
 #include "S1Replay.h"
 
@@ -1218,8 +1219,15 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
         if (const ContentCar* c = index_->Car(id)) installed = installed || c->part == part;
     if (!installed) return no("its HD race model is not installed");
     if (set.drivingData.empty()) return no("the track has no classic driving data");
-    // The manual gearbox (gear up / down, one gear per press) is not in the classic model yet.
-    if (cars[size_t(entry)].manual) return no("a manual gearbox");
+    if (cars[size_t(entry)].manual)
+    {
+        S1Paint paint;
+        if (!paint.Load(set.file) || int(paint.model) != s1car::Model(entry)) return no("its second paint is not installed");
+        ClassicDriveData data;
+        std::string error;
+        if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(s1car::Model(entry), false))
+            return no("the track has no manual driving data for this model");
+    }
     return true;
 }
 
@@ -1255,6 +1263,7 @@ void Frontend::S1CarEnter()
     draft_.track = s1CarTrack_;
     launch_ = championship || s1Game_ == "normal" ? BuildS1Normal(*t, entry) : BuildS1Special(*t, entry);
     if (launch_.args.empty()) return;
+    if (S1Cars()[size_t(entry)].manual) launch_.args.push_back(L"--s1-manual");
     // The remaster's settings remember the S1 track too (its other screens).
     FrontendSettings& st = *settings_;
     st.lastTrack[SettingsSection("s1")] = t->id;

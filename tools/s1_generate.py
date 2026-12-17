@@ -26,11 +26,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v38.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v39.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v39.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v40.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v38'
-PROFILES = {RECIPE_ID: ('38', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v39': ('39', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v39'
+PROFILES = {RECIPE_ID: ('39', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v40': ('40', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -111,6 +111,7 @@ PROFILES = {RECIPE_ID: ('38', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v39': ('39
 # v36 / CPU v37 add local prop geometry, layouts and HD tiles in one file per direction.
 # v37 / CPU v38 include the special modes' checkpoint clocks in the layout.
 # v38 / CPU v39 carry all three ordinary model columns in each prop layout.
+# v39 / CPU v40 add the installed model's second paint and matching cockpit colours.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -159,7 +160,7 @@ DRIVING_DATA_FORMAT, DRIVING_DATA_VERSION = 'tse-s1-drive-data', 4
 CAMERAS = 'MAP1_cameras.json'
 CAMERAS_FORMAT, CAMERAS_VERSION = 'tse-s1-cameras', 1
 # Only the menu pack is shared. Each track keeps its own HUD palette, radar and material tables.
-REQUIRED_SUFFIXES = ('.scrm', '_cockpit.bin', '_hd.bin', '_hd.png', '_hd_materials.json',
+REQUIRED_SUFFIXES = ('.scrm', '_cockpit.bin', '_hd.bin', '_hd.png', '_hd_materials.json', '_hd_paint.bin',
                      '_drive.json', '_motion.bin', '_poses.bin', '_props.bin', '_cameras.json', '_hud.png', '_hud.bin', '_hud.json')
 OPTIONAL_SUFFIXES = ('_cockpit.json', '_hd_panes.png', '_lights.bin', '_lamps.json', '_veg_stats.json')
 def output_names(suffixes):
@@ -169,7 +170,7 @@ def output_names(suffixes):
 REQUIRED_OUTPUTS = output_names(REQUIRED_SUFFIXES) | {FRONTEND_DIR}
 ALLOWED_OUTPUTS = REQUIRED_OUTPUTS | output_names(OPTIONAL_SUFFIXES)
 REVERSE_STAGES = ('reverse', 'drive', 'cameras')
-TRACK_STAGES = ('export', 'hd', 'cockpit', 'drive', 'scenery', 'cameras', 'hud', 'props')
+TRACK_STAGES = ('export', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props')
 
 
 def digest(path):
@@ -229,7 +230,8 @@ def load_recipe(path=RECIPE_PATH):
     if (recipe.get('format') != 'tse-generation-recipe' or type(recipe.get('schema')) is not int or recipe['schema'] != 1
             or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or 'track' in recipe
             or recipe.get('tracks') != list(LAYOUTS) or recipe.get('animated_textures') is not True
-            or recipe.get('moving_scenery') is not True or recipe.get('props') is not True):
+            or recipe.get('moving_scenery') is not True or recipe.get('props') is not True
+            or recipe.get('manual_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
     if recipe['hd_mode'] == 'realesrgan-x4':
         s1_upscaler.validate_spec(recipe.get('upscaler'))
@@ -273,14 +275,16 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     if stage == 'hd':
         # --mlb: the track's material file, which names the materials that take the remaster's own class.
         args = [str(content/(track+'.scrm')), '--out', str(content), '--jobs', '1', '--detail', '0.6',
-                '--reflect', '1', '--full-res', str(empty_sources), '--mlb', str(extraction/(track+'H')/(track+'.MLB'))]
+                '--reflect', '1', '--full-res', str(empty_sources), '--mlb', str(extraction/(track+'H')/(track+'.MLB')),
+                '--paint', str(content/(track+'_hd_paint.bin'))]
         if recipe['hd_mode'] == 'cpu-bicubic-x4':
             return args + ['--cpu-upscale', '--no-upscayl']
         if upscaler_root is None:
             raise ValueError('The default Real-ESRGAN stage requires verified resources')
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
     if stage == 'cockpit':
-        return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')), '--cars', '0']
+        return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')), '--cars', '0',
+                '--manual-paint']
     if stage == 'drive':
         return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_drive.json'))]
     if stage == 'frontend':
@@ -523,7 +527,8 @@ def validate_track(content, track, recipe, upscaler_identity):
     # the reverse geometry too, without writing a second atlas or manifest.
     if track in REVERSED:
         metadata = dict(metadata, track=track, atlas=track+'_hd.png')
-    validate_animations(content/(track+'.scrm'), content/(art+'_hd.bin'), metadata, atlas_size)
+    validate_animations(content/(track+'.scrm'), content/(art+'_hd.bin'), metadata, atlas_size,
+                        content/(art+'_hd_paint.bin'))
 
 
 def frontend_record(directory, reports, recipe, upscaler_identity=None):

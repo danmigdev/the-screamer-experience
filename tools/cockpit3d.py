@@ -44,6 +44,8 @@ DirectXMath (XMMatrixRotationAxis, row vectors): a positive angle turns clockwis
 the tip of the axis.
 """
 
+from contextlib import nullcontext
+import io
 import json
 import math
 import os
@@ -1645,7 +1647,7 @@ def write_bin(path, cockpits, atlas):
     data = atlas.pack()
     verts = [(p, n, uv, c, pat, atlas.resolve(tb) if pat & 0xFF in (5, 6) else 0, ts)
              for p, n, uv, c, pat, tb, ts in verts]
-    with open(path, "wb") as f:
+    with nullcontext(path) if hasattr(path, 'write') else open(path, "wb") as f:
         f.write(b"SCKP" + struct.pack("<I", FILE_VERSION))
         f.write(struct.pack("<5I", len(models), len(parts), len(verts), len(inds), data.shape[0]))
         for rec in models:
@@ -1705,6 +1707,24 @@ def main():
         print('No selected vehicle has usable windscreen glazing; no cockpit file written', file=sys.stderr)
         return 1
     nv, ni, rows = write_bin(out, cockpits, atlas)
+    if "--manual-paint" in opts:
+        import s1_paint
+
+        if only != [0] or len(cockpits) != 1 or round1:
+            raise ValueError("Second paint requires the installed cockpit")
+        original = cockpits[0]
+        pairs = s1_paint.apply(extract, track, scrm, original.car.model)
+        # Car samples the in-memory scene vertices. Only their paint addresses have changed.
+        alt_atlas = Atlas()
+        alternate = Cockpit(original.car, original.art, dict(CARS[0], gauges=original.art.gauges), alt_atlas)
+        alternate.build(dial_hd)
+        stream = io.BytesIO()
+        write_bin(stream, [alternate], alt_atlas)
+        height, width = scrm['atlas'].shape[:2]
+        with open(out, "rb") as source:
+            data = s1_paint.encode(track, original.car.model, width, height, pairs, source.read(), stream.getvalue())
+        with open(os.path.join(os.path.dirname(out), track + "_hd_paint.bin"), "xb") as target:
+            target.write(data)
     info = {ck.car.name: ck.info for ck in cockpits}
     info["_file"] = dict(vertices=nv, triangles=ni // 3, atlas_rows=rows)
     with open(os.path.splitext(out)[0] + ".json", "w") as f:

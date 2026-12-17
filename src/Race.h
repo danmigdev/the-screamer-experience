@@ -56,6 +56,7 @@ struct RaceOptions
     // Filled by main.cpp: the track file and the player's car model in it (record key).
     std::wstring trackFile;
     int carModel = 0;
+    bool manual = false; // the chosen entry in the local S1 driving data
     // --player-slot N (single-player races): the player's grid slot (0 = the pole, as before). Screamer 1's NORMAL GAME
     // (S1-072 increment 4b) passes the last one: the original's player starts behind the opponents (measured: place 10,
     // on the last racing line's start).

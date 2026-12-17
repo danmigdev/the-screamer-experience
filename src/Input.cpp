@@ -35,6 +35,8 @@ bool InputDevice::LoadScript(const std::wstring& path)
         {
             if (word == "reset") l.reset = true;
             else if (word == "handbrake") l.drive.handbrake = true;
+            else if (word == "upshift") l.gearStep = 1;
+            else if (word == "downshift") l.gearStep = -1;
         }
         script_.push_back(l);
     }
@@ -56,6 +58,7 @@ InputFrame InputDevice::Script(double raceTime)
     {
         // Lines skipped within one frame still fire their reset.
         for (size_t i = scriptLine_ == SIZE_MAX ? 0 : scriptLine_ + 1; i <= line; ++i) f.reset |= script_[i].reset;
+        f.gearStep = script_[line].gearStep;
         scriptLine_ = line;
     }
     return f;
@@ -155,6 +158,7 @@ InputFrame InputDevice::Map(const std::array<bool, DrivingBindings::Count>& keys
     }
     const bool up = button(B::GearUp) || analog(B::GearUp).linear > 0.5f;
     const bool down = button(B::GearDown) || analog(B::GearDown).linear > 0.5f;
+    f.gearHeld = int(up) - int(down);
     if (up != down) f.gearStep = int(up && !upHeld_) - int(down && !downHeld_);
     upHeld_ = up;
     downHeld_ = down;

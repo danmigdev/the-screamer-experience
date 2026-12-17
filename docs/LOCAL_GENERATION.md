@@ -4,11 +4,12 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v38`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v39`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v39`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v40`.
 Both recipes generate the same twelve layout names and six shared HD packs.
+Each pack includes the [manual car's second paint](#manual-paint).
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
 car's centreline and tilts down slightly to show following cars above
@@ -20,6 +21,9 @@ and viewing distance.
 
 ### Earlier revisions
 
+v38 and CPU v39 added two alternate model sets to ordinary race layouts.
+v37 and CPU v38 added checkpoint times for the two special modes.
+v36 and CPU v37 added course objects.
 v35 and CPU v36 tilted the cabin mirror down to show trailing traffic.
 v34 and CPU v35 centred the cabin mirror and refitted its reflection.
 v33 and CPU v34 revised roadside placement and raised the cabin mirror.
@@ -55,8 +59,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v38.json`](../tools/recipes/s1_tracks_realesrgan_v38.json) | `c7827043e29a367f8289d2179246295027654680c39e9b28e9a5799fce45f9dc` |
-| [`s1_tracks_cpu_v39.json`](../tools/recipes/s1_tracks_cpu_v39.json) | `752e193c265071d7be69df2e9ae856662ab95effdf737da4e5a1ebc26c54b8dd` |
+| [`s1_tracks_realesrgan_v39.json`](../tools/recipes/s1_tracks_realesrgan_v39.json) | `80f99cb78547ed9335c9d125580eb385a19316d32ef5106ff5f238e190dd1892` |
+| [`s1_tracks_cpu_v40.json`](../tools/recipes/s1_tracks_cpu_v40.json) | `2b166beeb57bc15af39a091f35184bded17bc92d9769ed66c43badda6206d7d4` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
@@ -140,7 +144,7 @@ The worker follows these steps.
 1. Check all 25 archives, recipe and source identities, required members,
    dependency versions and extraction limits. Extract into a new job area.
 2. Build all forward circuits. Each job runs `export` (including the selected
-   body repair), `hd`, `cockpit`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.
+   body repair), `cockpit`, `hd`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.
 3. Once all six succeed, build the reverse layouts. Each job runs `reverse`,
    `drive` and `cameras`.
 4. Build the shared `frontend` pack once. Check every layout, sidecar and
@@ -162,14 +166,36 @@ forward member names. The driving and camera tools read the reverse
 directory for the markers (`MAPn.MRK`), tables and camera paths
 (`MAPnCAM.SPL` and `MAPnRPL.SPL`).
 
-Both directions use `MAPn_hd.bin`, `MAPn_hd.png`, `MAPn_hd_materials.json`
-and the optional `MAPn_hd_panes.png`. A stale `MAPnI_hd*` file stops conversion.
+Both directions use `MAPn_hd.bin`, `MAPn_hd.png`, `MAPn_hd_materials.json`,
+`MAPn_hd_paint.bin` and the optional `MAPn_hd_panes.png`. A stale
+`MAPnI_hd*` file stops conversion.
 The reverse layout gets its own cockpit, optional lights and [HUD](#per-track-huds).
 The converter checks that `MAPnDAT.DTR` and `MAPnANM.SPL` agree across
 both archives and verifies the forward motion and pose files against their
 sources before writing each with the reverse identity. See the
 [file list](INSTALLATION.md#ordered-track-sets) and
 [commands for one pair](DEVELOPING_WITH_YOUR_COPY.md#4-iterate-on-individual-stages).
+
+### Manual paint
+
+The cockpit stage reads both sets of frames for the installed player
+model from the course's material table. The second group uses the same
+lamp state as the first. The ordinary scene atlas already contains the
+texels. The HD stage scales the extra tiles with the same method as
+the other materials. Both directions share the forward HD pack.
+
+The cockpit stage also resamples the paint and accent colours used by the
+steering wheel and driver. It checks that all other cockpit data stayed
+identical. The inventory includes one `MAPn_hd_paint.bin` per forward
+course. Regenerate an earlier installation to get both paints.
+
+The SPNT v1 header contains the four-byte magic, version, forward layout
+in eight zero-padded ASCII bytes, model ordinal, scene atlas width and
+height, material count, cockpit vertex count and colour change count.
+Numbers are unsigned little-endian 32-bit words. Each material record
+holds the original texel address, packed texture size and alternate
+address. Each colour change holds the vertex index in the cockpit file,
+original packed RGBA and new packed RGBA. See the [generation checks](plans/20261217_201513_manual_paint_generation.md).
 
 ### Race props
 

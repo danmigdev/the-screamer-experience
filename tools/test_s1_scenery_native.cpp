@@ -2,6 +2,7 @@
 #include "S1Scenery.h"
 #include "S1Props.h"
 #include "S1Challenge.h"
+#include "S1Paint.h"
 
 #include <cmath>
 #include <cstring>
@@ -600,8 +601,54 @@ int Generated(const fs::path& motion, const fs::path& scrm, const fs::path& pose
 }
 } // namespace
 
+void TestPaint()
+{
+    std::string file(64, '\0');
+    file.replace(0, 4, "SPNT");
+    Put(file, 4, 1u);
+    file.replace(8, 4, "DEMO");
+    Put(file, 16, 3u);
+    Put(file, 20, 256u);
+    Put(file, 24, 5u);
+    Put(file, 28, 1u);
+    Put(file, 32, 3u);
+    Put(file, 36, 1u);
+    Put(file, 40, 254u);
+    Put(file, 44, kSize);
+    Put(file, 48, 510u);
+    Put(file, 52, 1u);
+    Put(file, 56, 23u);
+    Put(file, 60, 67u);
+    S1Paint paint;
+    auto read = [&]() { return paint.Decode({file.begin(), file.end()}, "DEMO"); };
+    Check(read() && paint.model == 3 && paint.Matches(256, 5), "paint table including a linear row crossing");
+    std::vector<Vertex> v(3);
+    std::vector<uint32_t> idx = {0, 1, 2};
+    v[0].pattern = kPatternAtlas | (3u << 16);
+    v[0].texBase = 254;
+    v[0].texSize = kSize;
+    v[1].color = 23;
+    S1Paint::MaterialIndex hd{{(uint64_t(510) << 32) | kSize, 5}};
+    auto body = paint.Copy({0, 3}, v, idx, &hd);
+    auto cabin = paint.Copy({0, 3}, v, idx, nullptr, 0);
+    const auto alt = v[idx[body.indexStart]];
+    Check(alt.texBase == 510 && (alt.pattern >> 16) == 5 && v[0].texBase == 254, "alternate paint retags the HD tile");
+    Check(v[idx[cabin.indexStart + 1]].color == 67 && v[1].color == 23 && v.size() == 5,
+          "cockpit change only touches the requested vertex in its copy");
+    Check(!paint.Decode({file.begin(), file.end()}, "OTHER"), "wrong source track");
+    Put(file, 52, 3u);
+    Check(!read(), "colour change beyond the cockpit vertices");
+    Put(file, 52, 1u);
+    Put(file, 48, 1234u);
+    Check(!read(), "new tile extends outside the atlas");
+    Put(file, 48, 510u);
+    file.pop_back();
+    Check(!read(), "truncated paint table");
+}
+
 int wmain(int argc, wchar_t** argv)
 {
+    TestPaint();
     if (argc == 3) return Generated(argv[1], argv[2]);
     if (argc == 4) return Generated(argv[1], argv[2], argv[3]);
     if (argc != 1) { std::puts("Usage: test_s1_scenery_native [MOTION.bin TRACK.scrm [POSES.bin]]"); return 2; }

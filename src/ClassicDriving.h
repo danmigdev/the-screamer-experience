@@ -50,13 +50,14 @@
 // turns the drawn body about the box's centre, keeps its lowest corner on or above the drawn road
 // (drawnSurface hook) and eases it level before each touchdown; the core's timing is unchanged.
 //
-// Not implemented yet (TODO, see the specification): the manual gearbox (no gear keys in
-// DriveInput).
+// Manual shift presses go to the next fixed step. The car stays in neutral until the first
+// upshift and the manual gearbox never chooses a higher gear on its own.
 
 #include "ClassicCamera.h"
 #include "PlayerCar.h"
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <utility>
@@ -390,7 +391,7 @@ public:
     void Reset(float x, float z, float yaw, float speed);
     // One step. Accelerate is a switch: any throttle above kAccelerateOn counts as fully pressed.
     // in.startHold (before the start): the engine only revs, the car does not move [6.1].
-    void Step(const DriveInput& in, const ClassicGround& ground, float dt);
+    void Step(const DriveInput& in, const ClassicGround& ground, float dt, int shift = 0);
     // Tests: sets the speed (and the gear and revs an automatic box would have) without a reset.
     void SetSpeed(float speed);
     // A corner went into a wall: move by (pushX, pushZ) (m, towards the road), obliqueness =
@@ -529,6 +530,11 @@ public:
     // Advances by dt: the core steps at exactly kStep (an accumulator; each step uses the latest
     // input), and the published state is interpolated between the last two steps.
     void Step(const DriveInput& in, float dt) override;
+    // The renderer may poll several times between two 50 Hz steps, or once for several steps.
+    void QueueShift(int direction)
+    {
+        if (!core_.Car().automatic && direction != 0) shifts_.push_back(direction > 0 ? 1 : -1);
+    }
     const DriveState& State() const override { return st_; }
     void ApplyContact(const DirectX::XMFLOAT3& push, const DirectX::XMFLOAT3& dv, float dYawRate) override;
     float MaxSteer(float speed) const override { return core_.SteerLock(speed); }
@@ -671,6 +677,7 @@ private:
     float sHint_ = -1.0f;
     DirectX::XMFLOAT3 up_ = {0, 1, 0};
     Snapshot prev_, cur_;  // the last two fixed steps
+    std::deque<int> shifts_;
     double acc_ = 0.0;     // time not yet stepped (s, < kStep)
     uint64_t steps_ = 0;
     uint32_t resets_ = 0;

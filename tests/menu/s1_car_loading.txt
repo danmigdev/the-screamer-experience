@@ -31,10 +31,10 @@ drain
 accept
 expect screen S1 CAR ROW
 expect sound none
-expect s1-cars 1                   # owner decision 9: the eleven others (manuals, models not installed) are not shown
+expect s1-cars 1                   # only the automatic has a paint in this older installation
 expect s1-car 1
 expect s1-drivable 1 yes           # the installed HD model with classic driving data, an automatic
-expect s1-drivable 2 no            # the same model's manual: no manual gearbox in the classic model yet
+expect s1-drivable 2 no            # the same model needs the second paint for its manual
 expect s1-drivable 3 no            # another model: its HD race car is not in the installed content
 expect s1-drivable 12 no
 left                               # not past the first car

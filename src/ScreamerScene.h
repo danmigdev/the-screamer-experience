@@ -402,6 +402,8 @@ public:
     bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
+    bool SelectManualPaint(const std::wstring& track, size_t player);
+    bool SelectGhostPaint(const std::wstring& track, size_t model, bool manual);
     size_t ModelCount() const { return models_.size(); }
     void SetLaps(int laps) { telemetry_.laps = laps > 0 ? laps : telemetry_.laps; }
     float orbitSpeed_ = 0.45f; // orbit camera, rad/s (--orbit-speed; the menu backdrop turns slowly)
@@ -626,6 +628,10 @@ private:
     // Cockpits (tools/cockpit3d.py): parts, per-car animation, draws (glass, then the parts).
     void UpdateCockpits(double t, CameraMode cameraMode);
     Cockpits cockpits_;
+    size_t cockpitStart_ = 0, cockpitVertices_ = 0;
+    size_t manualSlot_ = SIZE_MAX;
+    MeshRange stockBody_{}, ghostBody_{};
+    CockpitModel manualInterior_;
     std::vector<CockpitAnim> cockpitAnim_;
     std::vector<size_t> glassDraw_; // per car: its glass draw; the cockpit parts follow it
     RainInfo rainInfo_;
@@ -636,7 +642,7 @@ private:
     // Velocity of each car this update (car loop) and at the cockpits' last update: the lateral
     // acceleration felt in the car (head, lean) from the physics' motion.
     std::vector<DirectX::XMFLOAT3> carVel_, cockpitPrevVel_;
-    UINT atlasW_ = 0, atlasH_ = 0;
+    UINT atlasW_ = 0, atlasH_ = 0, trackAtlasH_ = 0;
     uint32_t skyRow_ = 0;
     DirectX::XMFLOAT3 fog_ = {};
     DirectX::XMFLOAT3 skyTop_ = {};

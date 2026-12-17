@@ -19,6 +19,7 @@
 struct S1RaceCarModel
 {
     bool present = false;
+    MeshRange alternate;                      // the same shape with the second paint
     MeshRange body, glass;                    // in S1RaceCars::indices
     DirectX::XMFLOAT4 cabin = {0, 0, 0, 0};   // DrawItem::cabin, from the glass faces
     struct Wheel

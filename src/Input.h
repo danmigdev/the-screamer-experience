@@ -14,6 +14,7 @@ struct InputFrame
     // the analog trigger as an axis.
     DriveInput raw;
     int gearStep = 0; // +1 or -1 on a new press, zero when held or both pressed
+    int gearHeld = 0; // the direction currently down when the starting grid releases
     bool reset = false; // edge: put the car back on the road
     bool start = false; // edge: host starts the race countdown
 };
@@ -21,7 +22,7 @@ struct InputFrame
 // Keyboard (arrows / WASD, Space handbrake, R reset, Enter start) and the first connected XInput
 // pad, read only while our window has the focus (two instances on one machine; none without a
 // window); or a script:
-//   # race time (s)  throttle  brake  steer  [reset] [handbrake]
+//   # race time (s)  throttle  brake  steer  [reset] [handbrake] [upshift|downshift]
 //   0.0              1         0      0
 //   12.5             0.6       0      -0.4
 // Each line holds from its time until the next one; "reset" fires once when the line starts.
@@ -51,6 +52,7 @@ private:
     {
         double t;
         DriveInput drive;
+        int gearStep;
         bool reset;
     };
     InputFrame Script(double raceTime);

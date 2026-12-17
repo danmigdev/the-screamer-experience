@@ -183,6 +183,13 @@ void TestFile()
     S1Replay r = MakeRace(1800, 10); // 30 s
     r.header.difficulty = 'E' - 'A';
     std::string err;
+    r.header.manual = true;
+    S1Replay manual;
+    const auto second = dir + L"\\manual.s1rp";
+    Check(r.Save(second, &err) && manual.Load(second, &err) && manual.header.manual &&
+          manual.header.playerModel == r.header.playerModel, "manual replay preserves its paint and model", err);
+    std::filesystem::remove(second);
+    r.header.manual = false;
     Check(r.Save(path, &err), "the replay is written", err);
     Check(r.savedBytes > 0 && r.savedBytes < r.RawBytes() / 2, "it is compressed to less than half",
           std::to_string(r.savedBytes) + " of " + std::to_string(r.RawBytes()));
@@ -353,11 +360,13 @@ void TestLayoutProps()
         const auto other = s1replay::NormalPropLayout(3 - choice);
         const auto signature = s1replay::PropSignature(empty, id);
         const auto different = s1replay::PropSignature(empty, other);
+        race.header.manual = choice == 2;
         race.header.propLayout = id;
         race.header.propSignature = signature;
         S1Replay loaded;
         S1ReplayHeader header;
         Check(signature != normal && signature != different && race.Save(path) && S1Replay::ReadHeader(path, header) &&
+                  header.manual == race.header.manual &&
                   s1replay::PropSet(header.propLayout) == choice && loaded.Load(path) &&
                   loaded.header.MatchesProps(id, 0, signature) && !loaded.header.MatchesProps(id, 0, different) &&
                   !loaded.header.MatchesProps(other, 0, signature) &&
@@ -365,6 +374,7 @@ void TestLayoutProps()
               "replacement layout, fingerprint and column agree on reload");
     }
     race.header.propLayout = s1replay::kSlalomProps;
+    race.header.manual = false;
     race.header.propCount = 5;
     race.header.propSignature = 0x1234567887654321ull;
     S1ReplayHeader untouched;

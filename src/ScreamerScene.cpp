@@ -2,6 +2,7 @@
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
 #include "S1RaceGrid.h"
+#include "S1Paint.h"
 
 #include <algorithm>
 #include <cctype>
@@ -392,7 +393,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         }
     }
     // Check against the original SCRM dimensions before animated scenery extends the atlas.
-    const UINT trackHeight = atlasH_;
+    const UINT trackHeight = trackAtlasH_ = atlasH_;
     if (r.ok && !LoadScenery(path)) return false;
     if (!flipbooks_.empty())
     {
@@ -660,6 +661,62 @@ bool ScreamerScene::HasDashboard() const
 {
     return !models_.empty() && !carDrawStart_.empty() &&
            cockpits_.Model(OriginalModel(std::min(followCar_, carDrawStart_.size() - 1))) != nullptr;
+}
+
+// Apply the selected paint before the damage stage builds its per-model meshes.
+// Several slots can share a model. Give the player an independent descriptor
+// without changing anybody's grid position or the model IDs in recordings.
+bool ScreamerScene::SelectManualPaint(const std::wstring& track, size_t player)
+{
+    if (!draws_.empty() || player >= cars_.size() || models_.empty() || manualSlot_ != SIZE_MAX) return false;
+    S1Paint paint;
+    if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_) || paint.model != OriginalModel(player))
+        return false;
+    const auto* interior = cockpits_.Model(paint.model);
+    if (!interior || paint.cockpitVertices != cockpitVertices_) return false;
+    for (const auto& change : paint.colours)
+        if (vertices_[cockpitStart_ + change.index].color != change.original) return false;
+
+    if (cars_.size() > models_.size())
+    {
+        const size_t count = models_.size();
+        if (modelOrder_.empty())
+            for (size_t i = 0; i < count; ++i) modelOrder_.push_back(i);
+        models_.reserve(cars_.size());
+        modelOrder_.reserve(cars_.size());
+        for (size_t i = count; i < cars_.size(); ++i)
+        {
+            models_.push_back(models_[i % count]);
+            modelOrder_.push_back(modelOrder_[i % count]);
+        }
+    }
+    auto& m = models_[player];
+    manualSlot_ = player;
+    stockBody_ = m.body;
+    m.body = paint.Copy(m.body, vertices_, indices_, &hdIndex_);
+    m.glass = paint.Copy(m.glass, vertices_, indices_, &hdIndex_);
+    m.lamps = paint.Copy(m.lamps, vertices_, indices_, &hdIndex_);
+    manualInterior_ = *interior;
+    for (auto& part : manualInterior_.parts)
+        part.mesh = paint.Copy(part.mesh, vertices_, indices_, nullptr, cockpitStart_);
+    return true;
+}
+
+bool ScreamerScene::SelectGhostPaint(const std::wstring& track, size_t model, bool manual)
+{
+    if (model >= models_.size() || !draws_.empty()) return false;
+    if (model == manualSlot_)
+    {
+        if (!manual) ghostBody_ = stockBody_;
+    }
+    else if (manual)
+    {
+        S1Paint paint;
+        if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_) || paint.model != OriginalModel(model))
+            return false;
+        ghostBody_ = paint.Copy(models_[model].body, vertices_, indices_, &hdIndex_);
+    }
+    return true;
 }
 
 void ScreamerScene::CarPoseDraws(size_t car, std::vector<size_t>& out) const
@@ -1509,7 +1566,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             glass.extra = XMFLOAT4(float(OriginalModel(k)), -1.0f, 0.0f, 0.0f);
             glassDraw_.push_back(draws_.size());
             draws_.push_back(glass);
-            if (const CockpitModel* cm = cockpits_.Model(OriginalModel(k))) AppendCockpitDraws(*cm, body, draws_);
+            if (k == manualSlot_ && manualInterior_.valid) AppendCockpitDraws(manualInterior_, body, draws_);
+            else if (const CockpitModel* cm = cockpits_.Model(OriginalModel(k))) AppendCockpitDraws(*cm, body, draws_);
         }
         carDrawsEnd_ = draws_.size();
         if (ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
@@ -1521,7 +1579,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                                                                      : XMFLOAT4(0.82f, 0.92f, 1.12f, -0.45f);
             ghostDrawStart_ = draws_.size();
             DrawItem body = track;
-            body.mesh = m.body;
+            body.mesh = ghostBody_.indexCount ? ghostBody_ : m.body;
             body.cabin = m.cabin;
             body.tint = tint;
             body.flags = kDrawHidden | kDrawGhost;
@@ -2008,8 +2066,10 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
         cp = (dot == std::wstring::npos ? path : path.substr(0, dot)) + L"_cockpit.bin";
     }
     if (!draws_.empty()) return false; // too late: the draws exist
+    cockpitStart_ = vertices_.size();
     if (cockpits_.Load(cp, vertices_, indices_, atlas_, atlasW_, atlasH_))
     {
+        cockpitVertices_ = vertices_.size() - cockpitStart_;
         // Cockpits and wiper constants stay in file order. A ten-car grid
         // can use the same body many times, including beyond the wiper table.
         for (size_t m = 0; m < std::min<size_t>(cockpits_.Count(), RainInfo::kMaxModels); ++m)
