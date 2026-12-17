@@ -997,6 +997,32 @@ void ClassicCore::Move(float dt)
     z_ += (-std::sin(yaw_) * slideVel_ + knockZ_) * dt;
 }
 
+DriveInput S1DrivingAssists::Apply(DriveInput player, const ClassicCore& car, const DriveInput& guide) const
+{
+    if (!Enabled() || player.startHold || player.handbrake || car.Speed() < 5.0f || car.Launching() ||
+        car.Sliding() || car.Spinning() || car.Tumbling() || car.BrakeLock() > 0.0f)
+        return player;
+
+    // At most a fifth of the lock. A deliberate opposite or stronger
+    // input wins. A centred stick gets the same eased help as released keys.
+    const float correction = Clamp(0.5f * guide.steer, -0.2f, 0.2f);
+    if (steering && player.steer * correction >= 0.0f && std::fabs(player.steer) < std::fabs(correction))
+    {
+        if (player.steer == 0.0f) player.steerAxis = false;
+        player.steer = correction;
+    }
+
+    // Classic throttle is a switch. Lift while applying a light brake,
+    // leaving a margin below the model's wheel-lock threshold.
+    if (braking && !player.brakeKey && player.brake == 0.0f && guide.brake > 0.0f)
+    {
+        const float safe = 0.8f * kBrakeLockSpeed * car.Car().grip / car.Speed();
+        player.brake = std::min(safe, 0.35f * Clamp(guide.brake, 0.0f, 1.0f));
+        player.throttle = 0.0f;
+    }
+    return player;
+}
+
 void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float dt)
 {
     if (dt <= 0.0f) return;

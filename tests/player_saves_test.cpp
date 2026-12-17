@@ -129,6 +129,21 @@ static bool Test(const fs::path& dir)
     options.musicVolume = 31;
     CHECK(Exercise(settings, [&] { return options.Save(settings); }, [&] { return readOptions.Load(settings); }));
     CHECK(readOptions == FrontendSettings());
+    const auto assists = (dir / "assists.json").wstring();
+    std::ofstream(fs::path(assists)) << R"({"assists":{"steering":true,"braking":true,"traction":true}})";
+    CHECK(readOptions.Load(assists) && !readOptions.s1SteeringAssist && !readOptions.s1BrakingAssist);
+    for (int mask = 0; mask < 4; ++mask)
+    {
+        readOptions.s1SteeringAssist = (mask & 1) != 0;
+        readOptions.s1BrakingAssist = (mask & 2) != 0;
+        FrontendSettings savedOptions;
+        CHECK(readOptions.Save(assists) && savedOptions.Load(assists) && savedOptions == readOptions);
+        CHECK(savedOptions.steeringAssist && savedOptions.brakingAssist && savedOptions.tractionControl);
+        CHECK(savedOptions.s1SteeringAssist == readOptions.s1SteeringAssist &&
+              savedOptions.s1BrakingAssist == readOptions.s1BrakingAssist);
+    }
+    CHECK(readOptions.FromJson(R"({"assists":{"s1_braking":"yes","s1_steering":1}})") &&
+          !readOptions.s1BrakingAssist && !readOptions.s1SteeringAssist);
     const auto snippet = (dir / "snippet.json").wstring();
     std::ofstream(fs::path(snippet)) << R"({"audio":{"music_volume":37}})";
     CHECK(readOptions.Load(snippet) && readOptions.musicVolume == 37);

@@ -47,9 +47,13 @@ The roadmap and the work in progress are on the
 `tse.exe` opens the game selector over a slow orbit of a car racing on a track (or a static
 backdrop): SCREAMER (1995), SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER WORLD (2027),
 SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: they are shown greyed
-and cannot be selected. SETTINGS holds the modern options every game shares: graphics (quality
-preset, upscaling with DLSS, vsync, display), HUD and camera, time of day and weather, assists,
-controls, audio and the menu backdrop.
+and cannot be selected. SETTINGS covers graphics (quality preset, upscaling with DLSS, vsync,
+display), HUD and camera, time of day and weather, assists, controls, audio and the menu backdrop.
+
+In the game selector, open **SETTINGS > ASSISTS** to enable steering or braking help for
+Screamer 1 races. Both start off. Steering help nudges the car toward the racing line when
+you ease off the steering. Braking help lifts the accelerator and brakes lightly for bends.
+Steer against a correction or press the brake to take over that control.
 
 ### Screamer (1995), as the original
 

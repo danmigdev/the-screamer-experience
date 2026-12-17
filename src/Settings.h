@@ -52,10 +52,13 @@ struct FrontendSettings
     std::string timeOfDay = "track"; // track | dawn | morning | noon | afternoon | sunset | night
     std::string weather = "track";   // track | clear | cloudy | overcast | rain | fog | dynamic
     bool dayCycle = false;           // the clock runs (72 real minutes per day)
-    // Assists: stored, wired with the new physics (docs/plans/*_game_modes_physics.md, step 5).
+    // Older builds stored inactive placeholders. Keep them on disk so an
+    // update never silently opts an existing player into assisted driving.
     bool steeringAssist = false;
     bool brakingAssist = false;
     bool tractionControl = false;
+    bool s1SteeringAssist = false;
+    bool s1BrakingAssist = false;
     // Driving controls.
     DrivingBindings bindings;
     float padDeadzone = 0.24f;

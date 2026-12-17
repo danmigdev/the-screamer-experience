@@ -224,6 +224,8 @@ std::string FrontendSettings::ToJson() const
     as.Set("steering", steeringAssist);
     as.Set("braking", brakingAssist);
     as.Set("traction", tractionControl);
+    as.Set("s1_steering", s1SteeringAssist);
+    as.Set("s1_braking", s1BrakingAssist);
     j.Set("assists", as);
     Json ctl = Json::MakeObject();
     ctl.Set("pad_deadzone", double(padDeadzone));
@@ -291,6 +293,8 @@ void FrontendSettings::Apply(const Json& j)
     PickBool(steeringAssist, j["assists"]["steering"]);
     PickBool(brakingAssist, j["assists"]["braking"]);
     PickBool(tractionControl, j["assists"]["traction"]);
+    s1SteeringAssist = j["assists"]["s1_steering"].Bool();
+    s1BrakingAssist = j["assists"]["s1_braking"].Bool();
     if (j["controls"]["pad_deadzone"].IsNumber())
         padDeadzone = std::clamp(float(j["controls"]["pad_deadzone"].Number()), 0.05f, 0.6f);
     // A swap is one change. Validate the complete mapping before applying any part of it.

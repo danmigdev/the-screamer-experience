@@ -2188,7 +2188,7 @@ std::vector<MenuRow> Frontend::OptionsRows() const
     return {Button("graphics", "GRAPHICS", "Quality preset, upscaling, vsync, display"),
             Button("game", "GAME", "HUD and camera"),
             Button("time", "WEATHER AND TIME", "Default time of day, weather and day cycle of new races"),
-            Button("assists", "ASSISTS", "Driving assists (with the new physics)"),
+            Button("assists", "ASSISTS", "Optional steering and braking help for Screamer 1 races"),
             Button("controls", "CONTROLS", "Keyboard and gamepad"),
             Button("audio", "AUDIO", "Music source and volume"),
             Button("menu", "MENU BACKDROP", "The 3D scene behind the menus"),
@@ -2223,10 +2223,10 @@ std::vector<MenuRow> Frontend::PageRows() const
     }
     else if (page_ == "assists")
     {
-        rows.push_back(Choice("steer", "STEERING ASSIST", kOnOff, s.steeringAssist ? 1 : 0, "Stored; active with the new physics"));
-        rows.push_back(Choice("brake", "BRAKING ASSIST", kOnOff, s.brakingAssist ? 1 : 0, "Stored; active with the new physics"));
-        rows.push_back(Choice("traction", "TRACTION CONTROL", kOnOff, s.tractionControl ? 1 : 0, "Stored; active with the new physics"));
-        rows.push_back(Info("NOTE", "ASSISTS ARRIVE WITH THE NEW PHYSICS"));
+        rows.push_back(Choice("steer", "STEERING ASSIST", kOnOff, s.s1SteeringAssist ? 1 : 0,
+                              "Screamer 1 only. Gently steers toward the racing line."));
+        rows.push_back(Choice("brake", "BRAKING ASSIST", kOnOff, s.s1BrakingAssist ? 1 : 0,
+                              "Screamer 1 only. Brakes lightly for bends until you brake manually."));
     }
     else if (page_ == "controls")
     {
@@ -2376,9 +2376,8 @@ void Frontend::Change(const MenuRow& row, int d)
         else if (key == "time") s.timeOfDay = kTimes[size_t(k)];
         else if (key == "weather") s.weather = kWeathers[size_t(k)];
         else if (key == "cycle") s.dayCycle = k == 1;
-        else if (key == "steer") s.steeringAssist = k == 1;
-        else if (key == "brake") s.brakingAssist = k == 1;
-        else if (key == "traction") s.tractionControl = k == 1;
+        else if (key == "steer") s.s1SteeringAssist = k == 1;
+        else if (key == "brake") s.s1BrakingAssist = k == 1;
         else if (key == "deadzone") s.padDeadzone = 0.10f + 0.02f * float(k);
         else if (key == "music") s.music = kMusic[size_t(k)];
         else if (key == "volume") s.musicVolume = k * 10;
