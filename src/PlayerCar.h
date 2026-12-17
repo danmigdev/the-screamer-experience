@@ -14,6 +14,7 @@ struct DriveInput
     bool steerAxis = false; // steer is an analog axis position (stick), not a target (keys, scripts, autopilot)
     bool brakeKey = false;  // brake is a held key or button (ramped in by the classic model), not an axis
     bool startHold = false; // before the start: the classic model only revs the engine (the car stays)
+    bool finishBrake = false; // automatic stop past the line, without starting a new wheel lock
 };
 
 // Pose and visual state of a driven car (world space, metres, seconds). This is what the race

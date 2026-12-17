@@ -2694,12 +2694,44 @@ void TestRaceOver()
 {
     // After the finish: Accelerate off, the brake a held key ramping to full, the steering kept.
     DriveInput player = Keys(1.0f, 0.0f, 1.0f);
-    const DriveInput over = ClassicRaceOverInput(player);
+    const DriveInput over = ClassicRaceOverInput(player, true);
     Check(over.throttle == 0.0f && over.brake == 1.0f && over.brakeKey && over.steer == 1.0f && !over.steerAxis,
           "race over: Accelerate off, the brake held as a key, the steering kept");
     DriveInput stick = Stick(1.0f, 0.0f, -0.4f);
-    const DriveInput overStick = ClassicRaceOverInput(stick);
+    const DriveInput overStick = ClassicRaceOverInput(stick, true);
     Check(overStick.steerAxis && overStick.steer == -0.4f, "race over: a stick keeps steering directly");
+    for (float side : {-1.0f, 1.0f})
+    {
+        ClassicCore straight(GenericCar(), Geometry());
+        straight.Reset(0, 0, 0, 72.0f);
+        // Set the last turn, then centre the stick before crossing the line.
+        straight.Step(Stick(1, 0, side), Ground(0), kTick);
+        straight.Step(Stick(1, 0, 0), Ground(0), kTick);
+        const float heading = straight.Yaw();
+        ClassicCore turning = straight, braking = straight, expired = straight;
+        const DriveInput released = Keys(1, 0, 0);
+        for (int tick = 0; tick < 30; ++tick)
+        {
+            straight.Step(ClassicRaceOverInput(released, true), Ground(0), kTick);
+            turning.Step(ClassicRaceOverInput(Keys(1, 0, side), true), Ground(0), kTick);
+            braking.Step(Keys(0, 1, 0), Ground(0), kTick);
+            expired.Step(ClassicTimeOutInput(released, true), Ground(0), kTick);
+        }
+        Check(straight.BrakeLock() == 0 && std::fabs(straight.Yaw() - heading) < 1e-5f,
+              "finish: released steering preserves heading after a turn (%+.0f)", side);
+        Check((turning.Yaw() - heading) * side > 0.05f && turning.Speed() < 70.0f,
+              "finish: a held turn still steers under braking (%+.0f)", side);
+        Check(braking.BrakeLock() > 0 && expired.BrakeLock() == braking.BrakeLock(),
+              "player braking and challenge expiry retain wheel lock (%+.0f)", side);
+        const float lock = braking.BrakeLock();
+        braking.Step(ClassicRaceOverInput(released, true), Ground(0), kTick);
+        Check(braking.BrakeLock() > 0 && braking.BrakeLock() < lock,
+              "finish: an existing wheel lock decays naturally (%+.0f)", side);
+        for (int tick = 0; tick < 200 && straight.Speed() > 0; ++tick)
+            straight.Step(ClassicRaceOverInput(released, true), Ground(0), kTick);
+        Check(straight.Speed() == 0 && std::fabs(straight.Yaw() - heading) < 1e-5f,
+              "finish: no new turn before coming to rest (%+.0f)", side);
+    }
     const auto challenge = ClassicTimeOutInput(Keys(1.0f, 0.0f, -0.5f), true);
     const auto rolling = ClassicTimeOutInput(Keys(1.0f, 0.0f, -0.5f));
     Check(!challenge.throttle && challenge.brake == 1.0f && challenge.brakeKey && challenge.steer == -0.5f &&
@@ -2714,7 +2746,7 @@ void TestRaceOver()
     int stop = 0;
     for (int i = 1; i <= 2000 && core.Speed() > 0.0f; ++i)
     {
-        core.Step(ClassicRaceOverInput(Keys(1.0f, 0.0f, 0.3f)), Ground(0), kTick);
+        core.Step(ClassicRaceOverInput(Keys(1.0f, 0.0f, 0.3f), true), Ground(0), kTick);
         if (i == 2) brake2 = core.Brake();
         steer = core.SteerAngle();
         stop = i;
