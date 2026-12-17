@@ -308,7 +308,8 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
         SetLocalSlot(opt_.playerSlot);
     else if (net_.GetRole() != net::Session::Role::Client) SetLocalSlot(0);
     // The difficulty file's pace on the AI cars of a classic single-player race (the default file B: untouched).
-    if (classicData_ && net_.GetRole() == net::Session::Role::None && opt_.difficulty != int(ClassicDriveData::kDefaultFile))
+    const bool individual = s1ClocksOn_ && scene.SetS1Pace(*classicData_, size_t(opt_.difficulty), size_t(localSlot_));
+    if (!individual && classicData_ && net_.GetRole() == net::Session::Role::None && opt_.difficulty != int(ClassicDriveData::kDefaultFile))
     {
         // The acceleration only downwards: the remaster's AI already launches harder (12.5 m/s2, its own) than the
         // original's opponents accelerate; a faster file keeps the AI's own acceleration.

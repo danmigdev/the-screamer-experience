@@ -526,6 +526,7 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         float dir, clear, width, vFollow;
     } ahead[16];
     int threats = 0;
+    float stoppedGap = 1e9f, stoppedOffset = 0.0f, stoppedWidth = 0.0f;
     float push = 0.0f; // sideways move away from the cars around (m, + = right)
     for (size_t j = 0; j < cars_.size(); ++j)
     {
@@ -539,6 +540,18 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         const float width = footprint.x + other.x + kSideMargin;
         const float length = footprint.y + other.y + kNoseMargin;
         if (std::fabs(along) > length + 80.0f || std::fabs(side) > width + 25.0f) continue;
+        // A stopped car can occupy the racing line for another whole lap.
+        // Reserve room beside the nearest such car before following its speed.
+        if (rivalPace_.At(k) && o.v < 2.0f && along > 0.0f && along < stoppedGap &&
+            along < length + std::max(3.0f, c.v * 1.5f) && std::fabs(side) < width + 1.0f)
+        {
+            stoppedGap = along;
+            stoppedOffset = c.lateral + side;
+            // Leave steering room beyond the predicted clearance. At
+            // exactly the follow threshold two stopped cars can remain
+            // just short of passing while their steering settles.
+            stoppedWidth = width + 0.25f;
+        }
         // Relative motion in k's line frame: the cars' velocities over the last contact pass
         // (lines, steering for traffic, slides), or along their lines before the first one.
         const XMVECTOR fj = XMLoadFloat3(&lineFwd[j]);
@@ -607,6 +620,16 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         desired = std::max(l, std::min(h, desired));
     }
     else desired = std::max(roomLo, std::min(roomHi, desired));
+    if (stoppedWidth > 0.0f && roomLo <= roomHi)
+    {
+        // Once boxed in, the usual line-offset limit can pin a car forever
+        // even on an empty straight. Use only the space between the walls.
+        const float left = stoppedOffset - stoppedWidth, right = stoppedOffset + stoppedWidth;
+        if (left >= roomLo && (right > roomHi || c.lateral <= stoppedOffset))
+            desired = std::clamp(std::min(desired, left), roomLo, roomHi);
+        else if (right <= roomHi)
+            desired = std::clamp(std::max(desired, right), roomLo, roomHi);
+    }
     out.lateral = desired;
     out.roomLo = roomLo;
     out.roomHi = roomHi;

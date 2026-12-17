@@ -331,7 +331,7 @@ def s1_sidecars(asset, base, listed=None):
     use_local = (asset.with_name(local_hud).exists() if listed is None
                  else Path(str(listed.get("hud", ""))).name == local_hud)
     files = {
-        "driving_data": (asset.stem + "_drive.json", "tse-s1-drive-data", (3, 4)),
+        "driving_data": (asset.stem + "_drive.json", "tse-s1-drive-data", (3, 4, 5)),
         "cameras": (asset.stem + "_cameras.json", "tse-s1-cameras", (1,)),
         "hud": (local_hud if use_local else "GAME_hud.bin", None, None),
     }

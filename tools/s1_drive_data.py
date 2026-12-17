@@ -14,8 +14,8 @@ second, redline rpm, grip, engine pull, gearbox mode 1 automatic / 0 manual, num
 then six gear ratios. World units are 1/256 m.
 
 Track markers (MAPn.MRK, little endian): a uint32 count, then count records of 32 bytes:
-int32 radius (units), int32 zone kind (1 = tunnel), float32 (unused here), float32 slide factor
-k, int32 flags (unused here), int32 x, y, z (units). Engine metres = units / 256 on the same x and
+int32 radius (units), int32 zone kind (1 = tunnel), float32 pace, float32 slide factor
+k, int32 flags, int32 x, y, z (units). Engine metres = units / 256 on the same x and
 z axes.
 
 Version 2 adds the contact world of the track (S1 specification 6.6, 6.8, 6.10; feel
@@ -60,6 +60,11 @@ Version 4 adds what the difficulty files say about the opponents (S1-072 increme
          list (max_spd accel brakes skill sband) of max_spd (m/s) and accel (m/s2), with the number of rows: the race
          takes the opponents' pace of the chosen file relative to file B's (NORMAL). The engine still reads version 3
          (no opponents: every difficulty races at NORMAL's pace).
+
+Version 5 keeps the version 4 means and adds the individual inputs for the rival controller.
+  opponents[].drivers  all OPPONENTS rows in file order. Speed and skill use m/s, acceleration
+         and braking use m/s². The final coefficient (sband) is unscaled.
+  zones[].pace  the marker's pace multiplier, independent of the slide factor.
 """
 
 import argparse
@@ -77,7 +82,7 @@ import scrspl  # noqa: E402
 import scrtrack  # noqa: E402
 
 FORMAT = "tse-s1-drive-data"
-VERSION = 4
+VERSION = 5
 # Contact world (version 2).
 ROUGH_LETTER = "e"           # a road block whose name has this 4th character is rough ground [6.8]
 MMP_WALL = struct.Struct("<f6i")  # angle, middle x z, ends x1 z1 x2 z2 (units)
@@ -98,6 +103,15 @@ TRACK_NAME = re.compile(r"^MAP([1-6])(I?)$")
 TYRE_FLAG = 0x1              # a car model's tyre part (scr3d mesh flags)
 CHECKPOINT_FLAG = 0x2        # a marker that refills the checkpoint clock (marker 0: the line)
 DIFFICULTY_FILES = "ABCDE"   # MAPnA..E.DTR, one per difficulty
+MAX_DRIVERS = 64
+# File order, SI output keys, units per output unit and the native reader's accepted ranges.
+DRIVER_FIELDS = (
+    ("max_spd", "max_speed_mps", UNITS_PER_METRE, 0.1, 500.0),
+    ("accel", "accel_mps2", UNITS_PER_METRE, 0.01, 200.0),
+    ("brakes", "brake_mps2", UNITS_PER_METRE, 0.01, 200.0),
+    ("skill", "skill_mps", UNITS_PER_METRE, 0.0, 500.0),
+    ("sband", "sband", 1.0, 0.0, 1.0),
+)
 
 
 class DriveDataError(Exception):
@@ -244,19 +258,26 @@ def bonus_time(text, path="MAPnA.DTR"):
 
 
 def opponents_pace(text, path="MAPnA.DTR"):
-    """Version 4: the mean max_spd (m/s) and accel (m/s2) over the rows of the file's OPPONENTS list (the first two
-    values of each row: max_spd accel brakes skill sband, units per second and per second squared)."""
+    """Keep row order even when speeds coincide. One difficulty can have a smaller grid."""
     rows = _value_lines(text, path, "OPPONENTS")
     if not rows:
         raise DriveDataError(f"{path}: OPPONENTS has no rows")
-    speeds, accels = [], []
+    if len(rows) > MAX_DRIVERS:
+        raise DriveDataError(f"{path}: too many OPPONENTS rows")
+    drivers = []
     for number, values in rows:
-        if len(values) < 2:
-            raise DriveDataError(f"{path} line {number}: an OPPONENTS row needs max_spd and accel")
-        speeds.append(_number(values[0], f"{path} line {number}", "max_spd"))
-        accels.append(_number(values[1], f"{path} line {number}", "accel"))
-    return {"rows": len(rows), "max_speed_mps": sum(speeds) / len(speeds) / UNITS_PER_METRE,
-            "accel_mps2": sum(accels) / len(accels) / UNITS_PER_METRE}
+        where = f"{path} line {number}"
+        if len(values) != len(DRIVER_FIELDS):
+            raise DriveDataError(f"{where}: an OPPONENTS row needs max_spd, accel, brakes, skill and sband")
+        driver = {}
+        for value, (name, key, scale, low, high) in zip(values, DRIVER_FIELDS):
+            v = _number(value, where, name, positive=low > 0) / scale
+            if not low <= v <= high:
+                raise DriveDataError(f"{where}: implausible {name}")
+            driver[key] = v
+        drivers.append(driver)
+    return {"rows": len(drivers), "max_speed_mps": sum(d["max_speed_mps"] for d in drivers) / len(drivers),
+            "accel_mps2": sum(d["accel_mps2"] for d in drivers) / len(drivers), "drivers": drivers}
 
 
 def direction_points(dirs, reverse=False):
@@ -271,6 +292,11 @@ def direction_points(dirs, reverse=False):
 
 # ---- Track markers --------------------------------------------------------------------------
 
+def valid_marker_pace(value):
+    # Keep unusually fast markers intact. Physical speed limits belong to the controller.
+    return type(value) in (int, float) and 1e-6 <= value <= 10.0
+
+
 def parse_markers(data, path="MAP.MRK"):
     if len(data) < 4:
         raise DriveDataError(f"{path}: too short for a marker count ({len(data)} bytes)")
@@ -281,16 +307,19 @@ def parse_markers(data, path="MAP.MRK"):
         raise DriveDataError(f"{path}: {len(data)} bytes, expected {4 + count * MARKER.size} for {count} markers")
     zones = []
     for n in range(count):
-        radius, kind, _ai, k, flags, x, _y, z = MARKER.unpack_from(data, 4 + n * MARKER.size)
+        radius, kind, pace, k, flags, x, _y, z = MARKER.unpack_from(data, 4 + n * MARKER.size)
         where = f"{path} marker {n}"
         if radius <= 0:
             raise DriveDataError(f"{where}: radius must be positive (got {radius})")
         if not math.isfinite(k) or k < 0.0 or k > 10.0:
             raise DriveDataError(f"{where}: implausible slide factor {k}")
+        if not valid_marker_pace(pace):
+            raise DriveDataError(f"{where}: implausible marker pace")
         zones.append({
             "x": x / UNITS_PER_METRE,
             "z": z / UNITS_PER_METRE,
             "radius_m": radius / UNITS_PER_METRE,
+            "pace": pace,
             "k": float(k),
             "tunnel": kind == 1,
             "checkpoint": bool(flags & CHECKPOINT_FLAG),
@@ -622,7 +651,7 @@ def build(extract, track):
         path = os.path.join(extract, folder, f"{base}{letter}.DTR")
         text = read_bytes(path, f"track data {letter}").decode("latin-1")
         bonus.append(bonus_time(text, path))
-        opponents.append(opponents_pace(text, path))  # version 4
+        opponents.append(opponents_pace(text, path))
         files.append((f"{folder}/{base}{letter}.DTR", path))
     return {
         "format": FORMAT,

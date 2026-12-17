@@ -111,7 +111,8 @@ class GenerationTests(unittest.TestCase):
 
     # Synthetic difficulty files A..C (invented OPPONENTS rows, max_spd and accel in units/s and units/s2): their means
     # are A 8960, 640; B 11520, 896; C 14080, 1280.
-    TRACK_FILES = {'A': ((8192, 512), (9728, 768)), 'B': ((11520, 896),), 'C': ((13568, 1152), (14080, 1280), (14592, 1408))}
+    TRACK_FILES = {'A': ((8192, 512), (9728, 768)), 'B': ((11520, 896),), 'C': ((13568, 1152), (14080, 1280), (14592, 1408)),
+                   'D': ((10240, 1024),), 'E': ((16384, 2048), (14336, 1024))}
 
     def driving_data(self, extraction, circuit='MAP1', **changes):
         # A synthetic sidecar naming members of the synthetic extraction (invented values only); its opponents are the
@@ -124,8 +125,8 @@ class GenerationTests(unittest.TestCase):
         data = {'format': generation.DRIVING_DATA_FORMAT, 'version': generation.DRIVING_DATA_VERSION, 'track': circuit,
                 'sources': [{'file': name, 'sha256': generation.digest(extraction/name)}
                             for name in ('GEN/CARS.DTR', f'{circuit}/{base}.MRK', f'{base}H/{base}.UNR')],
-                'cars': [{'model': 0}], 'zones': [{'k': 0.5}], 'checks': {'racing_lines_inside': True},
-                'checkpoint_bonus_s': [44.0, 36.0, 29.0], 'opponents': opponents}
+                'cars': [{'model': 0}], 'zones': [{'k': 0.5, 'pace': 0.625}], 'checks': {'racing_lines_inside': True},
+                'checkpoint_bonus_s': [44.0, 36.0, 29.0, 27.0, 26.0], 'opponents': opponents}
         data.update(changes)
         return data
 
@@ -178,10 +179,12 @@ class GenerationTests(unittest.TestCase):
                 self.assertEqual(row[key]['sha256'], generation.digest(self.output/(t+suffix)))
         record = evidence['tracks'][0]['driving_data']
         self.assertEqual(record['sha256'], generation.digest(self.output/'MAP1_drive.json'))
-        self.assertEqual((record['format'], record['version'], record['track']), ('tse-s1-drive-data', 4, 'MAP1'))
+        self.assertEqual((record['format'], record['version'], record['track']), ('tse-s1-drive-data', 5, 'MAP1'))
         drive = json.loads((self.output/'MAP1_drive.json').read_text())
         self.assertEqual([(o['rows'], o['max_speed_mps'], o['accel_mps2']) for o in drive['opponents']],
-                         [(2, 35.0, 2.5), (1, 45.0, 3.5), (3, 55.0, 5.0)])
+                         [(2, 35.0, 2.5), (1, 45.0, 3.5), (3, 55.0, 5.0), (1, 40.0, 4.0), (2, 60.0, 6.0)])
+        self.assertEqual([d['max_speed_mps'] for d in drive['opponents'][-1]['drivers']], [64.0, 56.0])
+        self.assertEqual(drive['zones'][0]['pace'], 0.625)
         self.assertEqual({row['file']: row['archive'] for row in record['sources']},
                          {'GEN/CARS.DTR': 'DATA/GEN.DAT', 'MAP1/MAP1.MRK': 'DATA/MAP1.DAT', 'MAP1H/MAP1.UNR': 'GFX/MAP1H.DAT'})
         self.assertIn('DATA/GEN.DAT', {row['path'] for row in receipt['originals']})
@@ -354,10 +357,12 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(set(s1_frontend.RACE_REQUIRED) <= set(generation.REQUIRED_MEMBERS))
 
     def test_invalid_driving_data_prevents_publication(self):
+        complete = s1_drive_data.opponents_pace('OPPONENTS\nf5120 f512 f1024 f128 f0\nEND_LIST\n')
         for name, changes in (('version', {'version': 2}), ('version 3', {'version': 3}), ('track', {'track': 'MAP2'}),
+                              ('version 4', {'version': 4}), ('missing pace', {'zones': [{'k': 0.5}]}),
                               ('format', {'format': 'other'}), ('no opponents', {'opponents': None}),
                               ('opponents of fewer files', {'opponents': [{'max_speed_mps': 40.0, 'accel_mps2': 3.0}]}),
-                              ('opponents without accel', {'opponents': [{'max_speed_mps': 40.0, 'accel_mps2': 0}] * 3}),
+                              ('opponents without accel', {'opponents': [dict(complete, accel_mps2=0)] * 5}),
                               ('off-road line', {'checks': {'racing_lines_inside': False}}),
                               ('unknown source', {'sources': [{'file': 'GEN/CARS.DTR', 'sha256': '0'*64}]}),
                               ('source outside the inputs', {'sources': [{'file': 'MAP2/MAP2.MRK', 'sha256': '0'*64}]}),
@@ -372,6 +377,22 @@ class GenerationTests(unittest.TestCase):
                  self.assertRaises(ValueError):
                 self.generate(output)
             self.assertFalse(output.exists())
+
+    def test_driver_bounds_checked_before_receipt(self):
+        complete = s1_drive_data.opponents_pace('OPPONENTS\nf5120 f512 f1024 f128 f0\nEND_LIST\n')
+        driver = complete['drivers'][0]
+        self.assertTrue(generation.valid_opponents(complete))
+        for changes in ({'drivers': []}, {'drivers': None}, {'rows': 2}, {'rows': True}, {'accel_mps2': 3.0}):
+            with self.subTest(changes=changes):
+                self.assertFalse(generation.valid_opponents(dict(complete, **changes)))
+        self.assertFalse(s1_drive_data.valid_marker_pace(True))
+        count = s1_drive_data.MAX_DRIVERS + 1
+        self.assertFalse(generation.valid_opponents(dict(complete, drivers=[driver] * count, rows=count)))
+        for field in driver:
+            for value in (None, True, float('nan'), float('inf'), -1, 5000):
+                with self.subTest(field=field, value=value):
+                    broken = dict(complete, drivers=[dict(driver, **{field: value})])
+                    self.assertFalse(generation.valid_opponents(broken))
 
     def test_missing_driving_data_prevents_publication(self):
         def stage(stage, extraction, content, work, **unused):
@@ -496,7 +517,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '40'), (generation.CPU_RECIPE_PATH, '41')):
+        for path, version in ((generation.RECIPE_PATH, '41'), (generation.CPU_RECIPE_PATH, '42')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1047,11 +1068,12 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
-        for path, old, props, timed, sets, manual in (
+        for path, old, props, timed, sets, manual, rival_paint in (
                 (generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json', 's1_tracks_realesrgan_v36.json',
-                 's1_tracks_realesrgan_v37.json', 's1_tracks_realesrgan_v38.json', 's1_tracks_realesrgan_v39.json'),
+                 's1_tracks_realesrgan_v37.json', 's1_tracks_realesrgan_v38.json', 's1_tracks_realesrgan_v39.json',
+                 's1_tracks_realesrgan_v40.json'),
                 (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json', 's1_tracks_cpu_v37.json',
-                 's1_tracks_cpu_v38.json', 's1_tracks_cpu_v39.json', 's1_tracks_cpu_v40.json')):
+                 's1_tracks_cpu_v38.json', 's1_tracks_cpu_v39.json', 's1_tracks_cpu_v40.json', 's1_tracks_cpu_v41.json')):
             previous = json.loads(path.with_name(old).read_bytes())
             current = json.loads(path.with_name(props).read_bytes())
             awards = json.loads(path.with_name(timed).read_bytes())
@@ -1072,14 +1094,21 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotEqual(paint['tools'].pop(name), columns['tools'].pop(name))
             self.assertEqual(paint, columns)
             paint = json.loads(path.with_name(manual).read_bytes())
-            rivals = generation.load_recipe(path)
+            rivals = json.loads(path.with_name(rival_paint).read_bytes())
             self.assertEqual(int(rivals.pop('version')), int(paint.pop('version')) + 1)
             self.assertEqual(rivals.pop('id').rsplit('-v', 1)[0], paint.pop('id').rsplit('-v', 1)[0])
             self.assertIs(rivals.pop('rival_paint'), True)
             for name in ('cockpit3d.py', 's1_generate.py', 's1_paint.py', 'hd_textures.py'):
                 self.assertNotEqual(rivals['tools'].pop(name), paint['tools'].pop(name))
             self.assertEqual(rivals, paint)
-            for legacy in (props, timed, sets, manual):
+            rivals = json.loads(path.with_name(rival_paint).read_bytes())
+            pace = generation.load_recipe(path)
+            self.assertEqual(int(pace.pop('version')), int(rivals.pop('version')) + 1)
+            self.assertEqual(pace.pop('id').rsplit('-v', 1)[0], rivals.pop('id').rsplit('-v', 1)[0])
+            for name in ('s1_generate.py', 's1_drive_data.py'):
+                self.assertNotEqual(pace['tools'].pop(name), rivals['tools'].pop(name))
+            self.assertEqual(pace, rivals)
+            for legacy in (props, timed, sets, manual, rival_paint):
                 with self.assertRaisesRegex(ValueError, 'historical'):
                     generation.load_recipe(path.with_name(legacy))
             self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
