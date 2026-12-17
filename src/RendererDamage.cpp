@@ -2,7 +2,7 @@
 //  - the scene's per-instance vertex records (DeformSet) in an upload buffer per frame slot,
 //    copied when an instance's version changes, read by the vertex shader (t7; record base and
 //    first vertex of the draw in b3);
-//  - one BLAS per deformed car and frame slot, built from that slot's records with the body's
+//  - one BLAS per deformed draw and frame slot, built from that slot's records with the draw's
 //    indices rebased to them, so ray-traced shadows (and reflections) see the dented shape; the
 //    TLAS instance keeps InstanceID = first triangle of the static range, so the shader's
 //    InstanceID + PrimitiveIndex still finds the uv / material of the triangle;
@@ -121,6 +121,9 @@ void Renderer::CreateDeform(const IScene& scene)
                      i, inst.offset, inst.firstVertex, inst.vertexCount, set->vertices.size(), staticVertices);
     }
 
+    // Opaque and glass draws need independent masks in the TLAS. They share
+    // one upload but each builds its own BLAS when that upload changes.
+    const size_t drawCount = 2 * set->instances.size();
     const size_t bytes = set->vertices.size() * sizeof(DeformVertex);
     for (UINT s = 0; s < Device::kFramesInFlight; ++s)
     {
@@ -131,13 +134,12 @@ void Renderer::CreateDeform(const IScene& scene)
         CHECK_HR(slot.records->Map(0, &none, reinterpret_cast<void**>(&slot.mapped)));
         slot.capacity = set->vertices.size();
         slot.uploaded.assign(set->instances.size(), 0);
-        slot.built.assign(set->instances.size(), 0);
-        slot.blas.assign(set->instances.size(), nullptr);
-        slot.scratch.assign(set->instances.size(), nullptr);
+        slot.built.assign(drawCount, 0);
+        slot.blas.assign(drawCount, nullptr);
+        slot.scratch.assign(drawCount, nullptr);
     }
 
-    // Ray tracing: per instance and slot, a BLAS over the records (body triangles).
-    deformIndexAddress_.assign(set->instances.size(), 0);
+    deformIndexAddress_.assign(drawCount, 0);
     if (!rtSupported_ || !cmd4_)
     {
         LogInfo("Car damage: %zu deform instances, %.1f MB of records per frame slot (no ray tracing)",
@@ -147,10 +149,11 @@ void Renderer::CreateDeform(const IScene& scene)
     ID3D12Device5* d5 = dev_->Get5();
     std::vector<std::pair<uint64_t, size_t>> indexBufferOf; // (first vertex << 32 | index start) -> buffer
     UINT64 blasBytes = 0;
-    for (size_t i = 0; i < set->instances.size(); ++i)
+    for (size_t draw = 0; draw < drawCount; ++draw)
     {
+        const size_t i = draw / 2;
         const DeformInstance& inst = set->instances[i];
-        const MeshRange& mesh = inst.blasMesh;
+        const MeshRange& mesh = inst.RayMesh(draw % 2 != 0);
         if (!deformValid_[i] || mesh.indexCount < 3 || size_t(mesh.indexStart) + mesh.indexCount > indices.size()) continue;
         const uint64_t key = (uint64_t(inst.firstVertex) << 32) | mesh.indexStart;
         size_t ib = SIZE_MAX;
@@ -182,25 +185,25 @@ void Renderer::CreateDeform(const IScene& scene)
             deformIndexBuffers_.push_back(buf);
             indexBufferOf.push_back({key, ib});
         }
-        deformIndexAddress_[i] = deformIndexBuffers_[ib]->GetGPUVirtualAddress();
+        deformIndexAddress_[draw] = deformIndexBuffers_[ib]->GetGPUVirtualAddress();
 
         const D3D12_RAYTRACING_GEOMETRY_DESC g =
             TriangleGeometry(deform_[0].records->GetGPUVirtualAddress() + UINT64(inst.offset) * sizeof(DeformVertex),
-                             sizeof(DeformVertex), inst.vertexCount, deformIndexAddress_[i], mesh.indexCount);
+                             sizeof(DeformVertex), inst.vertexCount, deformIndexAddress_[draw], mesh.indexCount);
         const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = BottomLevel(&g);
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
         d5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
         if (info.ResultDataMaxSizeInBytes == 0)
         {
             LogError("Deform instance %zu: no BLAS size from the driver", i);
-            deformIndexAddress_[i] = 0;
+            deformIndexAddress_[draw] = 0;
             continue;
         }
         for (UINT s = 0; s < Device::kFramesInFlight; ++s)
         {
-            deform_[s].blas[i] = MakeBuffer(d5, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+            deform_[s].blas[draw] = MakeBuffer(d5, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
                                             D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, true, L"DeformBlas");
-            deform_[s].scratch[i] = MakeBuffer(d5, std::max<UINT64>(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes),
+            deform_[s].scratch[draw] = MakeBuffer(d5, std::max<UINT64>(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes),
                                                D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true,
                                                L"DeformBlasScratch");
             blasBytes += info.ResultDataMaxSizeInBytes + info.ScratchDataSizeInBytes;
@@ -317,26 +320,29 @@ D3D12_GPU_VIRTUAL_ADDRESS Renderer::BlasFor(const IScene& scene, const DrawItem&
     {
         const uint32_t i = item.deform;
         const DeformInstance& inst = set->instances[i];
-        if (item.mesh.indexStart != inst.blasMesh.indexStart || item.mesh.indexCount != inst.blasMesh.indexCount)
+        const bool isGlass = (item.flags & kDrawCarGlass) != 0;
+        const MeshRange& mesh = inst.RayMesh(isGlass);
+        if (item.mesh.indexStart != mesh.indexStart || item.mesh.indexCount != mesh.indexCount)
             return 0; // lamps drawn over a deformed body: the body's BLAS covers the shape
+        const size_t draw = size_t(i) * 2 + size_t(isGlass);
         DeformSlot& s = deform_[slot];
-        if (i < deformIndexAddress_.size() && deformIndexAddress_[i] && s.blas[i] && SyncDeformRecords(*set, slot, i))
+        if (draw < deformIndexAddress_.size() && deformIndexAddress_[draw] && s.blas[draw] && SyncDeformRecords(*set, slot, i))
         {
-            if (s.built[i] != inst.version)
+            if (s.built[draw] != inst.version)
             {
                 const D3D12_RAYTRACING_GEOMETRY_DESC g =
                     TriangleGeometry(s.records->GetGPUVirtualAddress() + UINT64(inst.offset) * sizeof(DeformVertex),
-                                     sizeof(DeformVertex), inst.vertexCount, deformIndexAddress_[i], inst.blasMesh.indexCount);
+                                     sizeof(DeformVertex), inst.vertexCount, deformIndexAddress_[draw], mesh.indexCount);
                 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
                 desc.Inputs = BottomLevel(&g);
-                desc.DestAccelerationStructureData = s.blas[i]->GetGPUVirtualAddress();
-                desc.ScratchAccelerationStructureData = s.scratch[i]->GetGPUVirtualAddress();
+                desc.DestAccelerationStructureData = s.blas[draw]->GetGPUVirtualAddress();
+                desc.ScratchAccelerationStructureData = s.scratch[draw]->GetGPUVirtualAddress();
                 cmd4_->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
-                const D3D12_RESOURCE_BARRIER b = AccelerationBarrier(s.blas[i].Get());
+                const D3D12_RESOURCE_BARRIER b = AccelerationBarrier(s.blas[draw].Get());
                 cmd4_->ResourceBarrier(1, &b);
-                s.built[i] = inst.version;
+                s.built[draw] = inst.version;
             }
-            return s.blas[i]->GetGPUVirtualAddress();
+            return s.blas[draw]->GetGPUVirtualAddress();
         }
         // No BLAS of its own: the static shape below.
     }

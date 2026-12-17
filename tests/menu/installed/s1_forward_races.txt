@@ -1,0 +1,423 @@
+# Install the six forward tracks and the S1 front-end pack. Pass the absolute path
+# of this script to the installed tse.exe with --menu-test, without --settings.
+# The unlocked profile, results and replay frames are invented and temporary.
+# These transitions check the launch requests. Run --sim-only separately for the races.
+s1-profile-unlocked
+relaunch
+expect profile name TST
+expect profile tracks 6
+expect key s1
+accept
+expect command launch
+expect kind s1intro
+race
+menu
+
+# Start every NORMAL GAME from the row, advancing from the last track raced.
+# Enter a different lap on each circuit and keep the total with its replay.
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 1
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP1.scrm
+expect arg --driving-data MAP1_drive.json
+expect arg --s1-race-start 1
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 1
+loading
+expect s1-loading 1
+race
+expect s1-race yes
+s1-result finished 3 120.5 31.25 31.25
+s1-replay-made 1
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 1
+right
+tick 1.1
+expect s1-track 2
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP2.scrm
+expect arg --driving-data MAP2_drive.json
+expect arg --s1-race-start 2
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 2
+loading
+expect s1-loading 2
+race
+expect s1-race yes
+s1-result finished 3 120.5 32.25 32.25
+s1-replay-made 2
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 2
+right
+tick 1.1
+expect s1-track 3
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP3.scrm
+expect arg --driving-data MAP3_drive.json
+expect arg --s1-race-start 3
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 3
+loading
+expect s1-loading 3
+race
+expect s1-race yes
+s1-result finished 3 120.5 33.25 33.25
+s1-replay-made 3
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 3
+right
+tick 1.1
+expect s1-track 4
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP4.scrm
+expect arg --driving-data MAP4_drive.json
+expect arg --s1-race-start 4
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 4
+loading
+expect s1-loading 4
+race
+expect s1-race yes
+s1-result finished 3 120.5 34.25 34.25
+s1-replay-made 4
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 4
+right
+tick 1.1
+expect s1-track 5
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP5.scrm
+expect arg --driving-data MAP5_drive.json
+expect arg --s1-race-start 5
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 5
+loading
+expect s1-loading 5
+race
+expect s1-race yes
+s1-result finished 3 120.5 35.25 35.25
+s1-replay-made 5
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect s1-row 6
+expect s1-track 5
+right
+tick 1.1
+expect s1-track 6
+right
+expect s1-track 6
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP6.scrm
+expect arg --driving-data MAP6_drive.json
+expect arg --s1-race-start 6
+expect arg --laps 3
+expect arg --opponents 9
+expect arg --player-slot 9
+expect arg --s1-replay-out s1_replay_last.s1rp
+expect profile track 6
+loading
+expect s1-loading 6
+race
+expect s1-race yes
+s1-result finished 3 120.5 36.25 36.25
+s1-replay-made 6
+play-again
+expect screen S1 PLAY AGAIN
+tick 0.35
+expect s1-question asked
+# YES on the last track keeps its files and lap to beat. Leave that race with ESC.
+accept
+tick 0.55
+expect command launch
+expect arg --s1-race-again
+expect arg --track MAP6.scrm
+expect arg --driving-data MAP6_drive.json
+expect arg --s1-race-start 6
+expect arg --s1-best-lap 36.25
+race
+pause
+tick 0.35
+expect s1-question asked
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 MAIN PAGE
+
+# The profile keeps the last track and all six independent tables. Play the first
+# total on each track and return to the same track's records.
+relaunch
+expect profile tracks 6
+expect profile track 6
+accept
+expect command launch
+expect kind s1intro
+race
+menu
+down 4
+expect key options
+accept
+down 5
+expect key records
+accept
+expect screen S1 RECORDS LIST
+expect key track1
+accept
+tick 0.55
+expect s1-records-track 1
+expect s1-record 1 lap 1 31.25 TST
+expect s1-record 1 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP1.scrm
+expect arg --s1-replay s1_replay_t1_1.s1rp
+expect arg --s1-race-start 1
+loading
+expect s1-loading 1
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 1
+back
+expect key track1
+down
+
+expect key track2
+accept
+tick 0.55
+expect s1-records-track 2
+expect s1-record 2 lap 1 32.25 TST
+expect s1-record 2 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP2.scrm
+expect arg --s1-replay s1_replay_t2_1.s1rp
+expect arg --s1-race-start 2
+loading
+expect s1-loading 2
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 2
+back
+expect key track2
+down
+
+expect key track3
+accept
+tick 0.55
+expect s1-records-track 3
+expect s1-record 3 lap 1 33.25 TST
+expect s1-record 3 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP3.scrm
+expect arg --s1-replay s1_replay_t3_1.s1rp
+expect arg --s1-race-start 3
+loading
+expect s1-loading 3
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 3
+back
+expect key track3
+down
+
+expect key track4
+accept
+tick 0.55
+expect s1-records-track 4
+expect s1-record 4 lap 1 34.25 TST
+expect s1-record 4 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP4.scrm
+expect arg --s1-replay s1_replay_t4_1.s1rp
+expect arg --s1-race-start 4
+loading
+expect s1-loading 4
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 4
+back
+expect key track4
+down
+
+expect key track5
+accept
+tick 0.55
+expect s1-records-track 5
+expect s1-record 5 lap 1 35.25 TST
+expect s1-record 5 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP5.scrm
+expect arg --s1-replay s1_replay_t5_1.s1rp
+expect arg --s1-race-start 5
+loading
+expect s1-loading 5
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 5
+back
+expect key track5
+down
+
+expect key track6
+accept
+tick 0.55
+expect s1-records-track 6
+expect s1-record 6 lap 1 36.25 TST
+expect s1-record 6 total 1 120.5 TST R
+accept
+expect command launch
+expect kind s1replay
+expect arg --track MAP6.scrm
+expect arg --s1-replay s1_replay_t6_1.s1rp
+expect arg --s1-race-start 6
+loading
+expect s1-loading 6
+race
+menu
+expect screen S1 RECORDS
+expect s1-records-track 6
+back
+expect key track6
+expect command none

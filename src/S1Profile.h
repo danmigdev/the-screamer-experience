@@ -21,7 +21,8 @@ struct ContentTrack;
 
 struct S1Profile
 {
-    static constexpr int kTracks = 6;
+    static constexpr int kTracks = 6; // forward tracks, also the attract and VIEW RECORDS rotation
+    static constexpr int kLayouts = 2 * kTracks;
     int attractTrack = 1; // 1..6
     // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, the second difficulty,
     // LAP NUMBER 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID,
@@ -41,27 +42,28 @@ struct S1Profile
     // The player's name and the track unlock level (S1-072 increment 4a). The name: three letters A..Z, entered on the
     // ENTER YOUR NAME ring; a fresh profile's is GRA (measured: a fresh copy of the original shows it; none of the
     // user's extracted data files holds it, docs/plans/20261204_002509_s1_front_inc4a_name_track.md). The unlock level:
-    // how many of the six tracks TRACK SELECTION offers; a fresh profile three (owner decision 5, the original's fresh
-    // copy), the championship opens the others (increment 8). Older files (increments 2-3) have neither field: the
-    // fresh values.
+    // how many forward tracks TRACK SELECTION offers, initially three (owner decision 5). A profile with all six
+    // forward tracks still needs the final league award to open the six reverse layouts.
     static constexpr int kNameLength = 3;
     static constexpr const char* kFreshName = "GRA";
     static constexpr int kFreshTracks = 3;
     std::string name = kFreshName;
     int tracks = kFreshTracks; // 1..6
+    void AwardLeague(int league); // 1..4, called on victory only. Awards cannot be lost or earned twice.
+    int UnlockedTracks() const { return reverseTracks_ ? kLayouts : std::clamp(tracks, 1, kTracks); }
     // The last NORMAL GAME race (S1-072 increment 4b; the original keeps the last car): the car (the user's CARDAT.TXT
-    // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..6; 0 = none
+    // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..12; 0 = none
     // yet: TRACK SELECTION opens on the settings' last S1 track, as before). Older files have neither: the fresh values.
     static constexpr int kMaxCars = 64;
     int car = 0;
     int track = 0;
-    // The record tables (S1-072 increment 5b, src/S1Records.h): per original track 1..6, five best laps and five best
+    // The record tables (S1-072 increment 5b, src/S1Records.h): per layout, five best laps and five best
     // totals with their names; a fresh profile's are the fresh tables (measured: 03.00.00 and 15.00.00 under GRA). Older
     // files have none: the fresh tables. Only the tracks whose tables differ from the fresh ones are written, so a profile
     // that never entered a record keeps its file as it was.
-    S1TrackRecords records[s1records::kTracks];
-    S1TrackRecords& Records(int track1to6) { return records[std::clamp(track1to6, 1, kTracks) - 1]; }
-    const S1TrackRecords& Records(int track1to6) const { return records[std::clamp(track1to6, 1, kTracks) - 1]; }
+    S1TrackRecords records[kLayouts];
+    S1TrackRecords& Records(int layout) { return records[std::clamp(layout, 1, kLayouts) - 1]; }
+    const S1TrackRecords& Records(int layout) const { return records[std::clamp(layout, 1, kLayouts) - 1]; }
     // A valid name: exactly three letters A..Z (anything else reads as the fresh name).
     static bool ValidName(const std::string& n);
 
@@ -76,6 +78,7 @@ struct S1Profile
     static std::wstring PathFor(const std::wstring& settingsPath);
 
 private:
+    bool reverseTracks_ = false;
     bool Apply(const class Json& j, bool* unknownDifficulty);
 };
 
@@ -86,14 +89,21 @@ private:
 // files searched as 16- and 32-bit integers, their negatives, floats and text; evidence in the increment's plan),
 // so they are not read through the local generation. The remaster's HI keeps the
 // engine's full drawing (the default race unchanged; the original's HI is its farthest level); LOW and MID draw to
-// the original's depth, as their meaning in the original. LOW also drops the moving scenery, which the remaster does
-// not have yet (MAPnDAT.DTR's ANIMATIONS are not exported): nothing more to drop until it arrives.
+// the original's depth, as their meaning in the original.
 namespace s1detail
 {
 constexpr float kUnitsPerMetre = 256.0f;
 constexpr float kDepthUnits[3] = {27808.0f, 27808.0f, 43808.0f}; // LOW, MID, HI
 // The engine's view distance for a DETAIL level (m along the view axis; 0 = the full drawing).
 inline float ViewDistance(int detail) { return detail >= 2 || detail < 0 ? 0.0f : kDepthUnits[detail] / kUnitsPerMetre; }
+// HI draws moving objects as far as the track, including in the mirrors.
+// LOW omits them. MID uses the same depth in front of and behind the eye.
+inline bool ShowsScenery(int detail, float depth)
+{
+    if (detail == 0) return false;
+    const float limit = ViewDistance(detail);
+    return limit == 0.0f || (depth >= -limit && depth <= limit);
+}
 } // namespace s1detail
 
 // DIFFICULTY: the track's difficulty file, A / B / C for the OPTIONS' three values in their order (the unlockable one,
@@ -103,8 +113,13 @@ namespace s1difficulty
 inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : 'C'; }
 } // namespace s1difficulty
 
-// The original track number of an index track: 1..6 for Screamer 1's MAPn in its original direction, else 0.
+// The original layout number of an index track: 1..6 for MAPn, 7..12 for MAPnI, else 0.
 int S1TrackNumber(const ContentTrack& t);
+// The six shared sets of art and music. Keep the layout number for racing, records, ghosts and replays.
+inline int S1ForwardTrack(int layout)
+{
+    return layout > S1Profile::kTracks && layout <= S1Profile::kLayouts ? layout - S1Profile::kTracks : layout;
+}
 // The attract race's track for the rotation counter: the first installed S1 track at or after `counter` (1..6,
 // wrapping); its number in `number`. Null when the index has no S1 track of the original six.
 const ContentTrack* S1AttractTrack(const ContentIndex& index, int counter, int& number);

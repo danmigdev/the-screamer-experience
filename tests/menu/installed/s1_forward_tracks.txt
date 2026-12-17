@@ -1,0 +1,123 @@
+# Six installed forward circuits, the S1 front-end pack and each circuit's camera posts.
+# Run the installed tse.exe with --menu-test and the absolute path of this script.
+# Use the temporary profile the harness creates. No settings file is needed.
+expect key s1
+expect profile tracks 3
+expect profile attract 1
+accept
+
+# Attract includes the locked circuits and returns to the first one.
+expect command launch
+expect kind s1intro
+expect arg --track MAP1.scrm
+expect arg --s1-cameras MAP1_cameras.json
+expect profile attract 2
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP2.scrm
+expect arg --s1-cameras MAP2_cameras.json
+expect profile attract 3
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP3.scrm
+expect arg --s1-cameras MAP3_cameras.json
+expect profile attract 4
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP4.scrm
+expect arg --s1-cameras MAP4_cameras.json
+expect profile attract 5
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP5.scrm
+expect arg --s1-cameras MAP5_cameras.json
+expect profile attract 6
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP6.scrm
+expect arg --s1-cameras MAP6_cameras.json
+expect profile attract 1
+race
+menu
+expect screen S1 MAIN PAGE
+tick 32
+expect command launch
+expect kind s1intro
+expect arg --track MAP1.scrm
+expect arg --s1-cameras MAP1_cameras.json
+race
+menu
+expect screen S1 MAIN PAGE
+
+# VIEW RECORDS also offers every installed circuit on a fresh profile.
+down 4
+expect key options
+accept
+down 5
+expect key records
+accept
+expect screen S1 RECORDS LIST
+expect key track1
+down
+expect key track2
+down
+expect key track3
+down
+expect key track4
+down
+expect key track5
+down
+expect key track6
+accept
+tick 0.55
+expect screen S1 RECORDS
+expect s1-records-track 6
+back
+expect key track6
+back
+expect key records
+back
+expect key options
+
+# NORMAL GAME offers the three unlocked circuits. The row stops at each end.
+up 4
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+expect profile tracks 3
+expect s1-row 3
+expect s1-track 1
+left
+expect s1-track 1
+right
+tick 1.1
+expect s1-track 2
+right
+tick 1.1
+expect s1-track 3
+right
+expect s1-track 3
+expect command none

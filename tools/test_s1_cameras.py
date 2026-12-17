@@ -118,7 +118,7 @@ class CameraStageTests(unittest.TestCase):
         args = generation.stage_arguments('cameras', Path('extract'), Path('content'), Path('empty'), recipe)
         self.assertEqual(args, ['--extract', 'extract', '--track', 'MAP1', '--out', str(Path('content')/'MAP1_cameras.json')])
         self.assertEqual((generation.CAMERAS_FORMAT, generation.CAMERAS_VERSION), (s1_cameras.FORMAT, s1_cameras.VERSION))
-        self.assertEqual(generation.STAGES[-2:], ('cameras', 'hud'))   # increment 5b: the HUD art's stage after it
+        self.assertEqual(generation.TRACK_STAGES[-2:], ('cameras', 'hud'))   # increment 5b: the HUD art's stage after it
         self.assertIn('MAP1/MAP1CAM.SPL', generation.REQUIRED_MEMBERS)
         self.assertIn('MAP1/MAP1RPL.SPL', generation.REQUIRED_MEMBERS)
         import s1_generation_worker as worker
@@ -138,7 +138,7 @@ class CameraStageTests(unittest.TestCase):
             reports = {'DATA/MAP1.DAT': {'members': [
                 {'path': 'MAP1CAM.SPL', 'sha256': hashlib.sha256(cam).hexdigest()},
                 {'path': 'MAP1RPL.SPL', 'sha256': hashlib.sha256(spline(POSTS)).hexdigest()}]}}
-            record = generation.cameras_record(path, reports)
+            record = generation.cameras_record(path, reports, 'MAP1')
             self.assertEqual((record['format'], record['version'], record['track']), ('tse-s1-cameras', 1, 'MAP1'))
             self.assertEqual(record['counts'], {'attract': 4, 'replay': 4})
             self.assertEqual({s['archive'] for s in record['sources']}, {'DATA/MAP1.DAT'})
@@ -151,7 +151,7 @@ class CameraStageTests(unittest.TestCase):
                     bad = root/f'bad_{name.replace(" ", "_")}.json'
                     bad.write_text(json.dumps(dict(data, **change)))
                     with self.assertRaises(ValueError):
-                        generation.cameras_record(bad, reports)
+                        generation.cameras_record(bad, reports, 'MAP1')
 
 
 if __name__ == '__main__':

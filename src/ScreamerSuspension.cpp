@@ -6,6 +6,7 @@
 // leaves the road). The chassis frame (CarState pos / fwd / right / up, the road plane under the
 // wheels), the footprints and the contacts are those of the collision pass: unchanged.
 #include "ScreamerScene.h"
+#include "TyreSupport.h"
 
 #include <cmath>
 
@@ -116,6 +117,7 @@ void ScreamerScene::UpdateSuspension(float dt)
 {
     if (suspModels_.empty() || physicsLegacy_) return; // legacy: wheels fixed to the chassis
     const float sgn = carFacing_ < 0.0f ? -1.0f : 1.0f; // model -> chassis axes
+    const bool classicRace = std::any_of(cars_.begin(), cars_.end(), [](const CarState& car) { return car.ownContacts; });
     susp_.resize(cars_.size());
     static thread_local std::vector<uint32_t> faces;
     std::vector<float> leanTarget(cars_.size(), 1.0f);
@@ -138,6 +140,10 @@ void ScreamerScene::UpdateSuspension(float dt)
     for (size_t k = 0; k < cars_.size(); ++k)
     {
         const CarState& c = cars_[k];
+        const bool ai = classicRace && !c.external && !c.ownContacts;
+        const bool reconstructed = models_[k % models_.size()].reconstructed;
+        const bool opponent = ai && !reconstructed;
+        const bool sliding = opponent && c.latVel != 0.0f; // sideways momentum imparted by contact
         const SuspensionModel& sm = suspModels_[k % suspModels_.size()];
         SuspensionState& s = susp_[k];
         const XMFLOAT3 P = c.pos, R = c.right, U = c.up, F = c.fwd;
@@ -147,7 +153,9 @@ void ScreamerScene::UpdateSuspension(float dt)
         // the tread and along the lower arc of the tyre (+-0.75 r: a kerb or a step meets the
         // tyre up its arc before it is under the axle).
         float need[4], X[4], Z[4], rest[4];
+        XMFLOAT3 origins[4], axles[4], directions[4];
         bool has[4];
+        bool verge = false;
         for (int i = 0; i < 4; ++i)
         {
             const SuspensionCorner& q = sm.corner[i];
@@ -163,7 +171,10 @@ void ScreamerScene::UpdateSuspension(float dt)
                                  P.z + R.z * X[i] + F.z * Z[i]);
             const XMFLOAT3 axle(sgn * (R.x * cs - F.x * sn), sgn * (R.y * cs - F.y * sn), sgn * (R.z * cs - F.z * sn));
             const XMFLOAT3 rolling(sgn * (R.x * sn + F.x * cs), sgn * (R.y * sn + F.y * cs), sgn * (R.z * sn + F.z * cs));
-            if (models_[k % models_.size()].reconstructed && CarInWorld(k) &&
+            origins[i] = origin;
+            axles[i] = axle;
+            directions[i] = rolling;
+            if (reconstructed && CarInWorld(k) &&
                 world_.TyreSupport(origin, axle, U, rolling, q.x0, q.x1, q.radius, need[i])) continue;
             // Legacy models keep their sampled support; also the fallback without a local road face.
             constexpr int kSamples = 21;
@@ -197,6 +208,10 @@ void ScreamerScene::UpdateSuspension(float dt)
                     best = std::max(best, (h - sy[j]) * U.y + lift[j]);
             }
             if (best > -1e8f) need[i] = best;
+            if (sliding && !faces.empty() &&
+                VergeSupport(world_, origin, axle, U, rolling, q.x0, q.x1, q.radius, q.rest + kBump + kKerbRise,
+                             q.rest, need[i]))
+                verge = true;
         }
         // A car whose driver sets its ground too (the classic S1 model: the chassis rests on the
         // original's road blocks): a wheel rests on the drawn road up to a kerb's height over its
@@ -204,7 +219,7 @@ void ScreamerScene::UpdateSuspension(float dt)
         // over the original faces at speed was drawn up to 18 mm into it; the springs now lift the
         // body over it, as for every other car). Its drawn box stays off the walls (src/Race.cpp).
         // While its driver throws it (the crash tumble) the wheels stay at rest in their arches.
-        if (c.ownContacts)
+        if (c.ownContacts || (sliding && !verge))
             for (int i = 0; i < 4; ++i)
                 if (has[i])
                     need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
@@ -247,7 +262,14 @@ void ScreamerScene::UpdateSuspension(float dt)
             target[0] = float(v[0] / double(corners));
         }
 
-        if (models_[k % models_.size()].reconstructed)
+        // A wheel on a high lip can use the pitch and roll of the car as well
+        // as its own travel. Allow one full stroke of body lift at the stop.
+        const float vergeLift = sm.restHeave + kBump + kDroop;
+        if (verge && corners == 4)
+            LimitVergeTravel(need, rest, X, Z, target, vergeLift, kBump);
+
+        const float supportPitch = target[1], supportRoll = target[2];
+        if (reconstructed)
         {
             // Apply acceleration lean before the bump stops, not as a second visual
             // rotation afterwards that could push a solid fender through its tyre.
@@ -314,6 +336,28 @@ void ScreamerScene::UpdateSuspension(float dt)
         s.pitch = s.body[1] - frame[1];
         s.roll = s.body[2] - frame[2];
 
+        // A contact can spin the car on a bank or carry the wheels onto a steep verge
+        // faster than the body tilts. Take up only the excess angle before a single
+        // bump stop lifts the whole car off the road.
+        if (opponent && (sliding || c.yawOfs != 0.0f) && corners == 4)
+        {
+            float current[4], fitted[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                current[i] = need[i] - rest[i] - s.pitch * Z[i] - s.roll * X[i];
+                fitted[i] = need[i] - rest[i] - target[1] * Z[i] - target[2] * X[i];
+            }
+            float blend = SuspensionTravelBlend(current, fitted, kBump + kDroop, sm.restHeave + kBump + kKerbRise);
+            if (verge) blend = std::max(blend, VergeTiltBlend(current, fitted, vergeLift + kBump));
+            if (blend > 0.0f)
+            {
+                s.pitch += blend * (target[1] - s.pitch);
+                s.roll += blend * (target[2] - s.roll);
+                s.body[1] = frame[1] + s.pitch;
+                s.body[2] = frame[2] + s.roll;
+            }
+        }
+
         // Travel: a tyre beyond its bump stop lifts the body; one beyond full droop pulls it down
         // (the car is held on the road: the body does not fly off its wheels) as far as the
         // others' bump stops allow; what remains (a road twisted more than the travel) leaves
@@ -330,15 +374,36 @@ void ScreamerScene::UpdateSuspension(float dt)
         float move = 0.0f;
         if (lift > 0.0f) move = lift;
         else if (sink > 0.0f) move = -std::min(sink, std::max(0.0f, room));
+        if (verge && corners == 4)
+            move = VergeHeaveMove(s.heave, vergeLift, move, lift);
         if (move != 0.0f)
         {
             s.heave += move;
             s.body[0] += move;
             s.bodyRate[0] = move > 0.0f ? std::max(s.bodyRate[0], s.targetRate[0]) : std::min(s.bodyRate[0], s.targetRate[0]);
         }
+        // The rebuilt model's sprung pose also determines its collision box.
+        // Retain that pose for steering and contacts. Fit only the visible
+        // shell and its wheels while the opponent recovers from an impact.
+        s.contactHeave = s.heave;
+        s.contactPitch = s.pitch;
+        s.contactRoll = s.roll;
+        if (ai && reconstructed && corners == 4 && (c.latVel != 0.0f || c.yawOfs != 0.0f))
+            FitBankedBody(need, rest, X, Z, supportPitch, supportRoll, vergeLift, kBump, s.heave, s.pitch, s.roll);
         for (int i = 0; i < 4; ++i)
         {
             const float attach = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];
+            // Lowering a hanging wheel can take it through a ledge above
+            // the first probe. Check from the axle and use the available
+            // compression before extending all the way to full droop.
+            if (s.heave < s.contactHeave && need[i] < attach - kDroop && CarInWorld(k))
+            {
+                const SuspensionCorner& q = sm.corner[i];
+                float high = need[i];
+                if (VergeSupport(world_, origins[i], axles[i], U, directions[i], q.x0, q.x1, q.radius,
+                                 q.rest + kBump + kKerbRise, q.rest, high))
+                    need[i] = std::max(need[i], std::min(high, attach + kBump));
+            }
             const float y = has[i] ? std::max(need[i], attach - kDroop) : attach;
             s.wheelY[i] = y;
             s.travel[i] = y - attach;
@@ -363,12 +428,12 @@ float ScreamerScene::LeanScale(size_t car) const
 
 // The body over the chassis frame: the plane of its springs (heave at the chassis origin,
 // slopes forward and to the right), in chassis coordinates.
-XMMATRIX ScreamerScene::SuspendedBody(size_t car) const
+XMMATRIX ScreamerScene::SuspendedBody(size_t car, bool forContacts) const
 {
     if (car >= susp_.size() || !susp_[car].ready) return XMMatrixIdentity();
     const SuspensionState& s = susp_[car];
-    XMVECTOR fwd = XMVector3Normalize(XMVectorSet(0.0f, s.pitch, 1.0f, 0.0f));
-    XMVECTOR right = XMVector3Normalize(XMVectorSet(1.0f, s.roll, 0.0f, 0.0f));
+    XMVECTOR fwd = XMVector3Normalize(XMVectorSet(0.0f, forContacts ? s.contactPitch : s.pitch, 1.0f, 0.0f));
+    XMVECTOR right = XMVector3Normalize(XMVectorSet(1.0f, forContacts ? s.contactRoll : s.roll, 0.0f, 0.0f));
     const XMVECTOR up = XMVector3Normalize(XMVector3Cross(fwd, right));
     right = XMVector3Normalize(XMVector3Cross(up, fwd));
     fwd = XMVector3Cross(right, up);
@@ -376,11 +441,11 @@ XMMATRIX ScreamerScene::SuspendedBody(size_t car) const
     m.r[0] = XMVectorSetW(right, 0.0f);
     m.r[1] = XMVectorSetW(up, 0.0f);
     m.r[2] = XMVectorSetW(fwd, 0.0f);
-    m.r[3] = XMVectorSet(0.0f, s.heave + kBodyPivot, 0.0f, 1.0f);
+    m.r[3] = XMVectorSet(0.0f, (forContacts ? s.contactHeave : s.heave) + kBodyPivot, 0.0f, 1.0f);
     return XMMatrixTranslation(0.0f, -kBodyPivot, 0.0f) * m;
 }
 
-XMMATRIX ScreamerScene::BodyLocal(size_t car) const
+XMMATRIX ScreamerScene::BodyLocal(size_t car, bool forContacts) const
 {
     const CarState& c = cars_[car];
     const CarModel& m = models_[car % models_.size()];
@@ -388,7 +453,7 @@ XMMATRIX ScreamerScene::BodyLocal(size_t car) const
     const XMMATRIX lean = m.reconstructed && !physicsLegacy_ ? XMMatrixIdentity() :
         XMMatrixTranslation(0, -kBodyPivot, 0) * XMMatrixRotationZ(c.roll * LeanScale(car)) *
         XMMatrixRotationX(c.pitch * LeanScale(car)) * XMMatrixTranslation(0, kBodyPivot, 0);
-    return face * lean * SuspendedBody(car);
+    return face * lean * SuspendedBody(car, forContacts);
 }
 
 float ScreamerScene::WheelHeight(size_t car, size_t wheel) const

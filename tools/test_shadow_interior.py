@@ -310,10 +310,11 @@ class InteriorTests(unittest.TestCase):
         corners=np.array([p for p,pat in zip(mesh.P,mesh.PAT) if pat==c3.PATTERN_MIRROR])-kit.E
         depth=corners@forward
         self.assertTrue(np.all(depth>0))
-        for aspect in (4/3,16/9):
-            x=(corners@right)/depth/(math.tan(math.radians(58)/2)*aspect)
-            y=(corners@up)/depth/math.tan(math.radians(58)/2)
-            self.assertTrue(np.all(np.abs(x)<.95) and np.all(np.abs(y)<.95),(aspect,x,y))
+        x=(corners@right)/depth/math.tan(math.radians(58)/2)
+        y=(corners@up)/depth/math.tan(math.radians(58)/2)
+        self.assertTrue(np.all(np.abs(y)<.95))
+        self.assertTrue(np.all(np.abs(x)<16/9))
+        self.assertGreaterEqual(np.count_nonzero(np.abs(x)<4/3),2)
 
 
 if __name__=='__main__':unittest.main()

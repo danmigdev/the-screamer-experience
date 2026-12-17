@@ -26,6 +26,9 @@
           in pattern bits 29..31 and colour = share/layer; --no-terrain-blend leaves it out
 Flipbooks (tools/flipbook.py): animated textures of the track: a frame table row per material at
 the end of the atlas, the faces' vertex colour alpha 253 with the table pointer in RGB.
+--scenery-poses: write the S1 assemblies' transforms and triangle spans to <track>_poses.bin
+alongside the unchanged SCRM. Use with --no-terrain-blend to retain the exported index ranges.
+--roadside-clearance: use the S1 driving walls to place trunks and lamp posts outside the course.
 Waterfalls (tools/waterfalls.py): faces of the animated water materials are pattern 10 (falling
 sheet) or 11 (plunge pool, added at the foot of each fall) with their parameters in the vertex
 colour; the water share of each texel of those materials is in the atlas alpha (128..254).
@@ -982,6 +985,86 @@ class RoadHeight:
         return []
 
 
+def roadside_strip(i, n, vertices, roadside):
+    """Keep a row's generated variation unless it turns the row through a wall."""
+    from dataclasses import replace
+
+    # A strip is a single upright plane. Its long axis passes through both
+    # staggered rows of trunks, up to 3.5 m either side in trees.build_strip.
+    ends = [(x, z) for x, y, z in vertices]
+    axis = max((0, 1), key=lambda k: max(p[k] for p in ends) - min(p[k] for p in ends))
+    a, b = min(ends, key=lambda p: p[axis]), max(ends, key=lambda p: p[axis])
+    _, yaw, scale = veg_export.placement_hash(n)
+    count = max(1, math.ceil(math.dist(a, b) * scale / (2 * UNITS_PER_METRE)))
+
+    def crosses(placement):
+        c, s = math.cos(yaw) * scale, math.sin(yaw) * scale
+        for k in range(count + 1):
+            x = a[0] + (b[0] - a[0]) * k / count
+            z = a[1] + (b[1] - a[1]) * k / count
+            px, _, pz = scrtrack.transform((x * c - z * s, 0, x * s + z * c), placement)
+            if roadside.correction(px / UNITS_PER_METRE, pz / UNITS_PER_METRE, 3.5 * scale) is not None:
+                return True
+        return False
+
+    if not crosses(i):
+        return i
+    # Counter the shared placement hash so both vegetation modes use the
+    # authored orientation. Leave the variation alone if this would also cross.
+    offset = round(yaw * scrtrack.ANGLE_SIGN * scrtrack.ANGLE_UNITS / (2 * math.pi))
+    aligned = replace(i, angle=(i.angle + offset) % scrtrack.ANGLE_UNITS)
+    return i if crosses(aligned) else aligned
+
+
+def roadside_placements(inst, posts, plants, road, roadside, strips=None):
+    """Keep both vegetation renderers on the same side of the wall.
+
+    The placement origin can be high in the crown. Measure the lower part
+    of each rebuilt model, including its offset from the rotation axis.
+    """
+    from dataclasses import replace
+
+    feet = {}
+    for obj in posts:
+        vertices = [p for poly in plants[obj][0] for p in poly[0]]
+        bottom = min(y for x, y, z in vertices)
+        # Include the tallest car-height section at the smallest placement scale.
+        radius = max(math.hypot(x, z) for x, y, z in vertices
+                     if y <= bottom + 3.0 * UNITS_PER_METRE)
+        feet[obj] = bottom, radius
+    placed = list(inst)
+    for n, i in enumerate(inst):
+        if strips and i.obj in strips:
+            placed[n] = roadside_strip(i, n, strips[i.obj], roadside)
+        if i.obj not in feet:
+            continue
+        scale = veg_export.placement_hash(n)[2] if plants[i.obj][1] else 1.0
+        bottom, radius = (v * scale for v in feet[i.obj])
+        x, z = i.x, i.z
+        for _ in range(4):  # An adjoining wall may be closer after clearing a corner.
+            shift = roadside.correction(x / UNITS_PER_METRE, z / UNITS_PER_METRE, radius / UNITS_PER_METRE)
+            if shift is None:
+                break
+            x += round(shift[0] * UNITS_PER_METRE)
+            z += round(shift[1] * UNITS_PER_METRE)
+        if (x, z) == (i.x, i.z):
+            continue
+        # At a bridge, leave trees on a different level alone. Keep a relocated
+        # foot seated on the verge without snapping it to an overhead surface.
+        base = i.y + bottom
+        ground = road.heights(i.x, i.z)
+        if ground and min(abs(h - base) for h in ground) > 3.0 * UNITS_PER_METRE:
+            continue
+        y = i.y
+        support = road.heights(x, z)
+        if support:
+            nearest = min(support, key=lambda h: abs(h - base))
+            if abs(nearest - base) <= 3.0 * UNITS_PER_METRE:
+                y = round(nearest - bottom - 0.1 * UNITS_PER_METRE)
+        placed[n] = replace(i, x=x, y=y, z=z)
+    return placed
+
+
 def spline_paths(extract_dir, track, road: RoadHeight):
     """Opponent racing lines resampled every ~1 m with road heights, in metres."""
     path = os.path.join(extract_dir, track, track + "OPP.SPL")
@@ -1089,6 +1172,11 @@ def main():
         mats.flipbooks = flipbook.Flipbooks(mlb)
         mats.animate = True
     objects, inst = scrtrack.load_track(extract_dir, track)
+    poses = None
+    if "--scenery-poses" in sys.argv[5:]:
+        from s1_poses import PoseExport
+        with open(os.path.join(gfx, track + ".UNR"), "rb") as source:
+            poses = PoseExport(track, source.read(), inst)
 
     vertices, indices, parts = [], [], []
 
@@ -1108,6 +1196,8 @@ def main():
     # Objects rebuilt by vegetation3d (classic plants): their triangles go to the end of the track
     # part, so the engine can cut them off when it draws the realistic trees.
     veg_objs = set()
+    posts = set()
+    strips = {}
     plant_indices = []
     if "--sprites" not in sys.argv[5:]:
         for o in sorted(set(i.obj for i in inst if i.obj < len(objects))):
@@ -1120,6 +1210,10 @@ def main():
                 if polys:
                     plants[o] = (polys, True)
                     veg_objs.add(o)
+                    if kind in ("tree", "pine", "palm"):
+                        posts.add(o)
+                    elif kind == "strip":
+                        strips[o] = blocks[0].vertices
                 continue
             if props3d is not None:
                 kind = props3d.classify(blocks, mats)
@@ -1127,6 +1221,13 @@ def main():
                     polys = props3d.build(blocks, mats, kind, seed=o)
                     if polys:
                         plants[o] = (polys, props3d.VARY.get(kind, False))
+                        if kind == "lamp":
+                            posts.add(o)
+    road = RoadHeight(objects, inst)
+    roadside = None
+    if "--roadside-clearance" in sys.argv[5:]:
+        roadside = street_lamps.Roadside.from_layout(objects, inst, os.path.join(gfx, track + ".MMP"))
+        inst = roadside_placements(inst, posts, plants, road, roadside, strips)
     plant_instances = 0
     for n_inst, i in enumerate(inst):
         if i.obj >= len(objects) or not objects[i.obj].lods[0]:
@@ -1176,10 +1277,13 @@ def main():
         # Every block of the object, at its own position (most objects have one, at the origin).
         for n_block, mesh in enumerate(objects[i.obj].lods[0]):
             bp = mesh.position
+            first = len(indices)
             face_triangles(mesh, mats,
                            lambda v, i=i, bp=bp: to_m(scrtrack.transform((v[0] + bp[0], v[1] + bp[1], v[2] + bp[2]), i)),
                            vertices, indices, layers={}, records=records, owner=(n_inst, n_block),
                            dilate=0.0 if "--no-dilate" in sys.argv[5:] else SEAM_DILATE_UNITS)
+            if poses is not None:
+                poses.capture(i, n_block, mesh, first - start, len(indices) - first)
         used += 1
     if plants:
         print("  3D plants: %d kinds rebuilt, %d placements" % (len(plants), plant_instances))
@@ -1227,8 +1331,8 @@ def main():
         fixtures = props3d.read_lights(stem + "_lights.bin") if props3d is not None and hasattr(props3d, "add_fixtures") \
             and "--no-fixtures" not in sys.argv[5:] and os.path.exists(stem + "_lights.bin") else []
         print("  street lamps: %s" % street_lamps.add_street_lamps(
-            objects, inst, mats, vertices, indices, spline_paths(extract_dir, track, RoadHeight(objects, inst)), track,
-            stem + "_lights.bin", fixtures, plant_indices, stem + "_lamps.json"))
+            objects, inst, mats, vertices, indices, spline_paths(extract_dir, track, road), track,
+            stem + "_lights.bin", fixtures, plant_indices, stem + "_lamps.json", roadside=roadside))
     # Classic plants last in the track part: the engine cuts this range off when it draws the
     # realistic vegetation (VEG1) and keeps it with --veg-classic or without VEG1.
     classic = (len(indices), len(plant_indices))
@@ -1319,7 +1423,7 @@ def main():
                           to_m(centre), centre[1] / UNITS_PER_METRE))
         model += 1
 
-    paths = spline_paths(extract_dir, track, RoadHeight(objects, inst))
+    paths = spline_paths(extract_dir, track, road)
     if not paths:
         paths = [[(p[0], p[1], p[2], 0.0) for p in build_path(objects, inst)]]
 
@@ -1390,6 +1494,8 @@ def main():
         with open(out_path, "rb") as f:
             exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 
+    if poses is not None:
+        poses.write(out_path, parts[0], indices)
     cars = sum(1 for p in parts if p[3] == 1)
     lamp_parts = sum(1 for p in parts if p[3] in (4, 5))
     banks = [abs(q[3]) for p in paths for q in p]

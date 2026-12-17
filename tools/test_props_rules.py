@@ -10,8 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
 import crowd3d
+import export_track
 import physics_decode
 import props3d
+import s1_drive_data
+import street_lamps
 from scr3d import Face, Mesh, Object3D
 from scrmap import Instance
 
@@ -288,6 +291,111 @@ class TunnelTests(unittest.TestCase):
         spots = sum(len(props3d.lamp_spots(self.objects[o].lods[0], self.m)) for o in (1, 3))
         self.assertEqual(n_fix, spots)
         self.assertGreater(n_tri, 0)
+
+
+class RoadsideTests(unittest.TestCase):
+    def setUp(self):
+        area = s1_drive_data.Area([dict(points=[(-9, -5), (9, -5), (9, 5), (-9, 5)], rough=False)])
+        self.edge = street_lamps.Roadside(area, [[(-9, -5), (-9, 5)], [(9, -5), (9, 5)]], [[-1], [1]])
+
+    def test_move_outward_on_either_side_and_clear_the_full_radius(self):
+        for side in (-1, 1):
+            for start in (7.5, 9.0, 9.2):
+                dx, dz = self.edge.correction(side * start, 1, 0.6)
+                self.assertEqual(dz, 0)
+                self.assertGreater(start + side * dx, 9.6)
+                self.assertIsNone(self.edge.correction(side * start + dx, 1, 0.6))
+        # A distant prop beside the extension of a short segment must stay put.
+        self.assertIsNone(self.edge.correction(8, 40, 0.6))
+
+    def test_offset_origin_trunk_and_overhead_or_unrelated_objects(self):
+        class Ground:
+            def heights(self, x, z):
+                return [0] if x < 9 * U else [U, 15 * U]
+
+        # Crown extends far beyond the trunk and must not set the setback.
+        tree = [([(0, -6 * U, 0), (U, -5 * U, 0), (10 * U, U, 0)],)]
+        original = [placed(0, 8, 6), placed(0, 8, 19), placed(1, 8, 6), placed(0, -15, 6)]
+        moved = export_track.roadside_placements(original, {0}, {0: (tree, True)}, Ground(), self.edge)
+        scale = export_track.veg_export.placement_hash(0)[2]
+        self.assertGreater(moved[0].x / U, 9 + scale)
+        self.assertLess(moved[0].x / U, 11)
+        self.assertAlmostEqual(moved[0].y / U - 6 * scale, 0.9, delta=1 / U)
+        self.assertEqual(moved[1:], original[1:])
+        self.assertEqual(original[0], placed(0, 8, 6))
+
+    def test_knockable_spot_needs_ground_and_both_wall_checks(self):
+        for side in (-1, 1):
+            self.assertTrue(self.edge.reachable(8 * side, 0, 0.3))
+            self.assertFalse(self.edge.reachable(8.5 * side, 0, 0.3))
+            self.assertFalse(self.edge.reachable(10 * side, 0, 0.3))
+            self.assertFalse(self.edge.reachable(7 * side, 20, 0.3))
+        # A polygon extends past the wall. A post behind it is unreachable.
+        edge = street_lamps.Roadside(self.edge.area, [[(6, -5), (6, 5)]], [[1]])
+        self.assertFalse(edge.reachable(7, 0, 0.3))
+        # The nearest midpoint can belong to a different segment at a corner.
+        corner = street_lamps.Roadside(self.edge.area, [[(8, -1), (8, 41)], [(4, -1), (4, 1)]], [[1], [1]])
+        self.assertFalse(corner.reachable(7, 0, 0.3))
+
+    @staticmethod
+    def road_and_verge(edge, material=street_lamps.GRASS, level=0.0):
+        points, surfaces = [], []
+        for left, right, y, kind in ((-12, -edge, level, material), (-edge, edge, 0.0, street_lamps.ASPHALT),
+                                     (edge, 12, level, material)):
+            a, b, c, d = (left, y, -4), (left, y, 4), (right, y, 4), (right, y, -4)
+            points.extend([(a, b, c), (c, d, a)])
+            surfaces.extend([kind, kind])
+        n = len(points)
+        return street_lamps.TrackGeo(points, [5] * n, [0] * n, [0] * n, [255] * n, surfaces)
+
+    @staticmethod
+    def straight():
+        ref = street_lamps.Reference.__new__(street_lamps.Reference)
+        ref.p = np.array([[0., 0., 0.]])
+        ref.r = np.array([[1., 0.]])
+        return ref
+
+    def test_lamp_foot_is_just_outside_the_asphalt_on_either_verge(self):
+        for edge in (4, 7):
+            for material in (street_lamps.GRASS, street_lamps.DIRT):
+                geo = self.road_and_verge(edge, material)
+                for side in (-1, 1):
+                    offset = self.edge.shoulder(geo, self.straight(), 0, side, 0.3)
+                    self.assertAlmostEqual(side * offset - edge, 0.45)
+                    self.assertTrue(self.edge.reachable(offset, 0, 0.3))
+                    for dx in (-0.3, 0, 0.3):
+                        self.assertEqual(geo.cls[geo.ground(offset + dx, 0, 0)[1]], material)
+
+    def test_skip_flush_wall_markings_other_layers_and_narrow_verges(self):
+        for geo in (self.road_and_verge(9), self.road_and_verge(8.2), self.road_and_verge(6, level=1.5),
+                    self.road_and_verge(7, street_lamps.MARKING), self.road_and_verge(6, street_lamps.ASPHALT)):
+            for side in (-1, 1):
+                self.assertIsNone(self.edge.shoulder(geo, self.straight(), 0, side, 0.3))
+
+    def test_no_post_behind_barrier_and_no_flood_mast_on_asphalt(self):
+        planner = street_lamps.Planner.__new__(street_lamps.Planner)
+        planner.geo = None
+        planner.roadside = self.edge
+        planner.stats = {"rejected": {}}
+        self.assertIs(planner.post_ok(street_lamps.model("iron", 0, "warm"), 10, 0, 0, (-1, 0)), False)
+        self.assertIs(planner._mast_ok(-8, 0, 0), False)
+        self.assertEqual(sum(planner.stats["rejected"].values()), 2)
+
+    def test_realign_only_rows_that_cross_a_wall_and_can_be_cleared(self):
+        strip = [(0, 0, -16 * U), (0, 10 * U, -16 * U), (0, 10 * U, 16 * U), (0, 0, 16 * U)]
+        # Choose a placement whose generated yaw is nearly a quarter turn.
+        n = next(k for k in range(32) if abs(np.sin(export_track.veg_export.placement_hash(k)[1])) > 0.95)
+        for x, change in ((15, True), (40, False), (8, False)):
+            original = [placed(1)] * n + [placed(0, x, 3)]
+            result = export_track.roadside_placements(original, set(), {}, None, self.edge, {0: strip})
+            self.assertEqual(result[:-1], original[:-1])
+            row = result[-1]
+            self.assertEqual((row.x, row.y, row.z), (x * U, 3 * U, 0))
+            self.assertEqual(row.angle != original[-1].angle, change)
+            if change:
+                yaw = export_track.veg_export.placement_hash(n)[1]
+                turn = row.angle * 2 * np.pi / export_track.scrtrack.ANGLE_UNITS
+                self.assertAlmostEqual(np.cos(yaw - turn * export_track.scrtrack.ANGLE_SIGN), 1.0, places=5)
 
 
 class StandTests(unittest.TestCase):

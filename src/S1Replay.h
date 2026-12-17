@@ -89,7 +89,7 @@ struct S1ReplayFrame
 // What the replay needs to set the scene up as the race had it, and what it was (the records' row, VIEW RECORDS' checks).
 struct S1ReplayHeader
 {
-    int track = 0;                // the original track number (1..6)
+    int track = 0;                // the original layout number (1..12)
     std::string trackId;          // the content index's track id
     std::string trackFile;        // the race's .scrm (file name only)
     uint64_t trackBytes = 0;      // its size (a different file of the same name is not this replay's track)

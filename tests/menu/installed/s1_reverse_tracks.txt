@@ -1,0 +1,362 @@
+# Run on a complete installation with --menu-test and no --settings.
+# The harness supplies league results, laps, replay frames and a ghost only in its temporary profile.
+expect profile layouts 3
+s1-test-reverse
+accept
+expect command launch
+expect kind s1intro
+race
+menu
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-row 12
+expect profile layouts 3
+relaunch
+expect profile layouts 3
+accept
+expect command launch
+race
+menu
+accept
+tick 0.55
+accept
+expect s1-row 3
+expect no-key track7
+
+# League victories persist. A profile with the original six is still forward only.
+s1-award-league 1
+relaunch
+expect profile layouts 4
+s1-award-league 2
+relaunch
+expect profile layouts 5
+s1-award-league 3
+relaunch
+expect profile layouts 6
+s1-profile-unlocked
+relaunch
+expect profile name TST
+expect profile layouts 6
+s1-award-league 4
+relaunch
+expect profile layouts 12
+expect profile tracks 6
+expect profile difficulty B
+expect profile car 1
+expect key s1
+accept
+expect command launch
+expect kind s1intro
+expect arg --track MAP3.scrm
+race
+menu
+
+# All twelve names come from TRACKDAT. Each reverse launch has its own files and record table.
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-row 12
+expect s1-track-labels
+expect s1-track 1
+right
+tick 1.1
+right
+tick 1.1
+right
+tick 1.1
+right
+tick 1.1
+right
+tick 1.1
+expect s1-track 6
+right
+tick 1.1
+expect s1-track 7
+expect key track7
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP1I.scrm
+expect arg --driving-data MAP1I_drive.json
+expect arg --s1-race-start 7
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 7
+loading
+expect s1-loading 7
+race
+s1-result finished 3 120.5 31.25 31.25
+s1-replay-made 7
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 7
+right
+tick 1.1
+expect s1-track 8
+expect key track8
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP2I.scrm
+expect arg --driving-data MAP2I_drive.json
+expect arg --s1-race-start 8
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 8
+loading
+expect s1-loading 8
+race
+s1-result finished 3 120.5 32.25 32.25
+s1-replay-made 8
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 8
+right
+tick 1.1
+expect s1-track 9
+expect key track9
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP3I.scrm
+expect arg --driving-data MAP3I_drive.json
+expect arg --s1-race-start 9
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 9
+loading
+expect s1-loading 9
+race
+s1-result finished 3 120.5 33.25 33.25
+s1-replay-made 9
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 9
+right
+tick 1.1
+expect s1-track 10
+expect key track10
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP4I.scrm
+expect arg --driving-data MAP4I_drive.json
+expect arg --s1-race-start 10
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 10
+loading
+expect s1-loading 10
+race
+s1-result finished 3 120.5 34.25 34.25
+s1-replay-made 10
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 10
+right
+tick 1.1
+expect s1-track 11
+expect key track11
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP5I.scrm
+expect arg --driving-data MAP5I_drive.json
+expect arg --s1-race-start 11
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 11
+loading
+expect s1-loading 11
+race
+s1-result finished 3 120.5 35.25 35.25
+s1-replay-made 11
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-track 11
+right
+tick 1.1
+expect s1-track 12
+expect key track12
+right
+expect s1-track 12
+accept
+expect screen S1 CAR ROW
+accept
+expect command launch
+expect kind quick
+expect arg --track MAP6I.scrm
+expect arg --driving-data MAP6I_drive.json
+expect arg --s1-race-start 12
+expect arg --opponents 9
+expect arg --player-slot 9
+expect profile track 12
+loading
+expect s1-loading 12
+race
+s1-result finished 3 120.5 36.25 36.25
+s1-replay-made 12
+play-again
+tick 0.35
+# YES reuses the reverse race, including its lap to beat.
+accept
+tick 0.55
+expect command launch
+expect arg --s1-race-again
+expect arg --track MAP6I.scrm
+expect arg --s1-race-start 12
+expect arg --s1-best-lap 36.25
+race
+pause
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+
+# Each kept replay belongs to the reverse layout. VIEW RECORDS retains just the six forward keys.
+relaunch
+expect profile layouts 12
+expect profile track 12
+expect s1-record 7 lap 1 31.25 TST
+expect s1-record 7 total 1 120.5 TST R
+expect s1-replay-file 7 1 yes
+expect s1-replay-file 1 1 no
+expect s1-record 8 lap 1 32.25 TST
+expect s1-record 8 total 1 120.5 TST R
+expect s1-replay-file 8 1 yes
+expect s1-replay-file 2 1 no
+expect s1-record 9 lap 1 33.25 TST
+expect s1-record 9 total 1 120.5 TST R
+expect s1-replay-file 9 1 yes
+expect s1-replay-file 3 1 no
+expect s1-record 10 lap 1 34.25 TST
+expect s1-record 10 total 1 120.5 TST R
+expect s1-replay-file 10 1 yes
+expect s1-replay-file 4 1 no
+expect s1-record 11 lap 1 35.25 TST
+expect s1-record 11 total 1 120.5 TST R
+expect s1-replay-file 11 1 yes
+expect s1-replay-file 5 1 no
+expect s1-record 12 lap 1 36.25 TST
+expect s1-record 12 total 1 120.5 TST R
+expect s1-replay-file 12 1 yes
+expect s1-replay-file 6 1 no
+accept
+expect command launch
+expect kind s1intro
+expect arg --track MAP4.scrm
+race
+menu
+down 4
+expect key options
+accept
+down 5
+expect key records
+accept
+expect screen S1 RECORDS LIST
+expect key track1
+expect enabled track6 yes
+expect no-key track7
+back
+back
+
+# TIME ATTACK resumes on the last reverse layout with its own ghost.
+s1-ghost-made 12 8 61.25
+expect s1-ghost 12 yes
+expect s1-ghost 6 no
+up 2
+expect key special
+accept
+accept
+expect screen S1 TIME ATTACK PAGE
+down
+expect key resume
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+expect s1-row 12
+expect s1-track 12
+accept
+accept
+expect command launch
+expect kind s1attack
+expect arg --track MAP6I.scrm
+expect arg --driving-data MAP6I_drive.json
+expect arg --s1-race-start 12
+expect arg --s1-attack-ghost s1_ghost_t12.s1gh
+expect arg --s1-attack-out s1_ghost_t12.s1gh
+expect arg --s1-best-lap 61.25
+expect arg --grid-line 9
+expect command none

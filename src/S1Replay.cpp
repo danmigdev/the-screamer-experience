@@ -1,6 +1,7 @@
 #include "S1Replay.h"
 
 #include "S1File.h"
+#include "S1Profile.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -98,7 +99,7 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     out.payload = r.at;
     const uint64_t want = uint64_t(out.frames) * sizeof(S1ReplayFrame) + uint64_t(out.frames) * out.cars * sizeof(S1ReplayCar) +
                           uint64_t(out.contacts) * sizeof(ContactEvent) + uint64_t(out.props) * sizeof(S1ReplayProp);
-    if (!h.ok || !r.ok || hd.track < 1 || hd.track > 6 || hd.cars < 1 || hd.cars > int(kMaxCars) || out.cars != uint32_t(hd.cars) ||
+    if (!h.ok || !r.ok || hd.track < 1 || hd.track > S1Profile::kLayouts || hd.cars < 1 || hd.cars > int(kMaxCars) || out.cars != uint32_t(hd.cars) ||
         hd.playerSlot < 0 || hd.playerSlot >= hd.cars || hd.playerModel < 0 || out.frames < 2 || out.frames > kMaxFrames ||
         out.contacts > kMaxEvents || out.props > kMaxEvents || out.raw != want || out.packed == 0 ||
         out.payload + out.packed != data.size() || !std::isfinite(hd.total) || !std::isfinite(hd.bestLap) ||
@@ -563,7 +564,8 @@ int s1kept::Keep(const std::wstring& folder, int track, S1TrackRecords& records,
     records.totals[totalRow].replay = 0;
     if (last.empty()) return 0;
     std::vector<uint8_t> bytes;
-    if (S1Replay{}.LoadChecked(last, nullptr, &bytes) != State::Valid) return 0;
+    S1Replay replay;
+    if (replay.LoadChecked(last, nullptr, &bytes) != State::Valid || replay.header.track != track) return 0;
 
     // A replay can outlive its row, for example after recovery of a damaged profile.
     // Leave those recordings in place and bound the search in a crowded folder.

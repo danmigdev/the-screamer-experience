@@ -756,7 +756,7 @@ CollisionWorld::Box ScreamerScene::CarBox(size_t k) const
     {
         if (bodyBounds_.size() != cars_.size()) bodyBounds_.resize(cars_.size());
         BodyBoundsCache& cached = bodyBounds_[k];
-        const XMMATRIX local = BodyLocal(k);
+        const XMMATRIX local = BodyLocal(k, true);
         XMFLOAT4X4 pose;
         XMStoreFloat4x4(&pose, local);
         if (!cached.valid || std::memcmp(&cached.pose, &pose, sizeof(pose)) != 0)

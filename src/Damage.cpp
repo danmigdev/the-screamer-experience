@@ -661,8 +661,12 @@ void CarDamage::Prepare(std::vector<Vertex>& vertices, std::vector<uint32_t>& in
 
         // The draws: the body, then its glass (the tail of the shell's triangles), apart.
         const uint32_t bodyOnly = std::min(glassTriStart, m.bodyTris);
-        desc.body = MeshRange{m.body.indexStart, bodyOnly * 3};
-        desc.glass = MeshRange{m.body.indexStart + bodyOnly * 3, (m.bodyTris - bodyOnly) * 3};
+        // Ray tracing must use the exact draw ranges too. The full shell
+        // still shares the same records, polygon offsets and triangle count.
+        m.body.indexCount = bodyOnly * 3;
+        m.glassMesh = MeshRange{m.body.indexStart + m.body.indexCount, (m.bodyTris - bodyOnly) * 3};
+        desc.body = m.body;
+        desc.glass = m.glassMesh;
         if (desc.lamps.indexCount > 0) desc.lamps = m.lamps;
         for (uint32_t v = 0; v < m.vertexCount; ++v)
         {
@@ -757,6 +761,7 @@ void CarDamage::SetCars(size_t count)
         inst.firstVertex = m.firstVertex;
         inst.vertexCount = m.vertexCount;
         inst.blasMesh = m.body;
+        inst.blasGlass = m.glassMesh;
         inst.version = 1;
         set_.instances.push_back(inst);
         for (uint32_t v = 0; v < m.vertexCount; ++v)

@@ -1,9 +1,12 @@
 #include "ScreamerScene.h"
+#include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <unordered_map>
 
@@ -94,8 +97,8 @@ void ScreamerScene::SetupTerrainBlend(const uint8_t* chunks, size_t size)
 // Tags every textured vertex with its HD material (pattern bits 16..31 = index + 1).
 void ScreamerScene::LoadHdPack(const std::wstring& scrmPath)
 {
-    const size_t dot = scrmPath.find_last_of(L'.');
-    const std::wstring stem = (dot == std::wstring::npos ? scrmPath : scrmPath.substr(0, dot)) + L"_hd";
+    const auto name = S1TrackArtStem(scrmPath);
+    const auto stem = (std::filesystem::path(scrmPath).parent_path() / (name + L"_hd")).wstring();
     std::ifstream f(stem + L".bin", std::ios::binary);
     if (!f) return;
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -191,6 +194,90 @@ void ScreamerScene::SmoothNormals(const MeshRange& a, const MeshRange& b)
     SmoothCarNormals(vertices_, indices_, a, b); // src/S1RaceCars.cpp (the menu's car screen smooths the same way)
 }
 
+// Optional SMOT and SPOS sidecars share the SCRM texels. Append their triangles
+// outside the track range so they cannot become road or walls.
+bool ScreamerScene::LoadScenery(const std::wstring& scrmPath)
+{
+    std::filesystem::path stem(scrmPath);
+    stem.replace_extension();
+    const std::wstring motion = stem.wstring() + L"_motion.bin", poses = stem.wstring() + L"_poses.bin";
+    std::error_code motionError, poseError;
+    const bool paths = std::filesystem::exists(motion, motionError);
+    const bool assemblies = std::filesystem::exists(poses, poseError);
+    if (motionError || poseError)
+    {
+        LogError("Cannot check for scenery next to %s", WideToUtf8(scrmPath).c_str());
+        return false;
+    }
+    if (!paths && !assemblies) return true; // legacy track
+    std::string track = WideToUtf8(stem.filename().wstring());
+    for (char& ch : track) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    S1Scenery data;
+    std::string error;
+    if (paths && !LoadS1Scenery(motion, track, atlasW_, atlasH_, data, error))
+    {
+        LogError("%s: %s", WideToUtf8(motion).c_str(), error.c_str());
+        return false;
+    }
+    if (assemblies && !LoadS1Poses(poses, track, track_.indexCount, sceneryPoses_, error))
+    {
+        LogError("%s: %s", WideToUtf8(poses).c_str(), error.c_str());
+        return false;
+    }
+    size_t copies = 0;
+    for (const auto& block : sceneryPoses_) copies += block.indexCount;
+    if (size_t(track_.indexStart) + track_.indexCount > indices_.size() ||
+        vertices_.size() + data.vertices.size() + copies > UINT32_MAX ||
+        indices_.size() + data.indices.size() + copies > UINT32_MAX)
+    {
+        LogError("Track and scenery exceed the mesh index range");
+        return false;
+    }
+    const uint32_t firstVertex = uint32_t(vertices_.size()), firstIndex = uint32_t(indices_.size());
+    vertices_.insert(vertices_.end(), data.vertices.begin(), data.vertices.end());
+    for (uint32_t index : data.indices) indices_.push_back(firstVertex + index);
+    for (auto& object : data.objects) object.indexStart += firstIndex;
+    scenery_ = std::move(data.objects);
+    sceneryTrackStart_ = track_.indexStart;
+    const uint32_t rows = paths ? uint32_t(data.extraRows.size() / (atlasW_ * 4)) : 0;
+    if (rows)
+    {
+        // The SMOT loader validated each face against its own row. The same
+        // frame-zero key may already be in the track's material table.
+        atlas_.insert(atlas_.end(), data.extraRows.begin(), data.extraRows.end());
+        atlasH_ += rows;
+        flipbooks_ = FindFlipbooks(atlas_, atlasW_, atlasH_);
+    }
+    LogInfo("S1 scenery: %s, %zu objects, %zu triangles, %u frame tables",
+            track.c_str(), scenery_.size(), data.indices.size() / 3, rows);
+
+    // Keep the original material, UVs and vertex order. The world-to-local
+    // transform swaps two axes, reversing the sign of the geometric normals.
+    // Degenerate the original triangles in place, preserving surface indices.
+    for (auto& block : sceneryPoses_)
+    {
+        const XMMATRIX local = XMLoadFloat4x3(&block.toLocal);
+        const uint32_t start = track_.indexStart + block.indexStart;
+        block.indexStart = uint32_t(indices_.size());
+        for (uint32_t t = start; t < start + block.indexCount; t += 3)
+        {
+            for (uint32_t j = 0; j < 3; ++j)
+            {
+                Vertex v = vertices_[indices_[t + j]];
+                XMStoreFloat3(&v.pos, XMVector3TransformCoord(XMLoadFloat3(&v.pos), local));
+                const XMVECTOR normal = XMVector3TransformNormal(XMLoadFloat3(&v.normal), local);
+                XMStoreFloat3(&v.normal, XMVectorNegate(XMVector3Normalize(normal)));
+                indices_.push_back(uint32_t(vertices_.size()));
+                vertices_.push_back(v);
+            }
+            indices_[t + 1] = indices_[t + 2] = indices_[t];
+        }
+    }
+    if (assemblies)
+        LogInfo("S1 poses: %s, %zu blocks, %zu triangles", track.c_str(), sceneryPoses_.size(), copies / 3);
+    return true;
+}
+
 bool ScreamerScene::Load(const std::wstring& path)
 {
     std::ifstream f(path, std::ios::binary);
@@ -274,6 +361,15 @@ bool ScreamerScene::Load(const std::wstring& path)
     r.Bytes(indices_.data(), size_t(indexCount) * 4);
     atlas_.resize(size_t(atlasW_) * atlasH_ * 4);
     r.Bytes(atlas_.data(), atlas_.size());
+    // Check the original indices before copying triangles into separate scenery draws.
+    for (uint32_t idx : indices_)
+    {
+        if (idx >= vertexCount)
+        {
+            LogError("%s: index out of range", WideToUtf8(path).c_str());
+            return false;
+        }
+    }
     // Animated textures (tools/flipbook.py): their frame tables; --original-anim turns the
     // waterfall sheets back into the original's faces running the flipbook.
     flipbooks_ = FindFlipbooks(atlas_, atlasW_, atlasH_);
@@ -292,6 +388,7 @@ bool ScreamerScene::Load(const std::wstring& path)
             return false;
         }
     }
+    if (r.ok && !LoadScenery(path)) return false;
     if (!flipbooks_.empty())
     {
         size_t fv = 0;
@@ -358,14 +455,6 @@ bool ScreamerScene::Load(const std::wstring& path)
     {
         LogError("%s is truncated, or has no racing line / car model", WideToUtf8(path).c_str());
         return false;
-    }
-    for (uint32_t idx : indices_)
-    {
-        if (idx >= vertexCount)
-        {
-            LogError("%s: index out of range", WideToUtf8(path).c_str());
-            return false;
-        }
     }
     for (const CarModel& m : models_) SmoothNormals(m.body, m.lamps);
     for (CarModel& m : models_)
@@ -1252,6 +1341,83 @@ void ScreamerScene::MeasureTreads(CarModel& m)
     }
 }
 
+bool ScreamerScene::OpenSceneryLog(const std::wstring& file)
+{
+    std::FILE* log = nullptr;
+    if (_wfopen_s(&log, file.c_str(), L"w") != 0 || !log) return false;
+    sceneryLog_.reset(log);
+    std::fputs("mode,seconds,kind,slot,enabled,frame,x,y,z\n", log);
+    return true;
+}
+
+void ScreamerScene::TraceScenery(const char* mode) const
+{
+    std::FILE* log = sceneryLog_.get();
+    if (!log) return;
+    // Log the draw state after the camera cut. Enabled means eligible for drawing,
+    // before frustum culling and occlusion. Surface rows describe the animation
+    // clock alone, since each material may be shared by several meshes.
+    for (const auto& entry : flipbooks_)
+    {
+        const auto& table = entry.second;
+        std::fprintf(log, "%s,%.6f,surface,%u,,%u,,,\n", mode, scenerySeconds_, table.row,
+                     FlipbookFrameAt(table.count, scenerySeconds_));
+    }
+    for (size_t i = 0; i < scenery_.size() + sceneryPoses_.size(); ++i)
+    {
+        const bool moving = i < scenery_.size();
+        const size_t slot = moving ? i : i - scenery_.size();
+        const DrawItem& draw = draws_[sceneryDrawStart_ + i];
+        const bool enabled = draw.mesh.indexCount && !(draw.flags & kDrawHidden);
+        // Keep the source key in the log alongside the interpolated world position.
+        const double frame = moving ? 0.0 : S1PoseFrameAt(sceneryPoses_[slot].frames.size(), scenerySeconds_);
+        std::fprintf(log, "%s,%.6f,%s,%zu,%d,%zu,%.4f,%.4f,%.4f\n", mode, scenerySeconds_,
+                     moving ? "path" : "pose", slot, int(enabled), size_t(std::max(0.0, frame)),
+                     draw.world._41, draw.world._42, draw.world._43);
+    }
+}
+
+void ScreamerScene::UpdateScenery(double t)
+{
+    const double seconds = scenerySeconds_ < 0.0 ? t : scenerySeconds_;
+    const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
+    for (size_t i = 0; i < scenery_.size(); ++i)
+    {
+        const auto& object = scenery_[i];
+        DrawItem& draw = draws_[sceneryDrawStart_ + i];
+        XMFLOAT3 position, tangent;
+        if (!SampleS1Scenery(object, seconds, position, tangent))
+        {
+            draw.mesh.indexCount = 0;
+            continue;
+        }
+        // The models face local -Z. Keep their up axis vertical through turns.
+        const XMVECTOR back = XMVectorNegate(XMLoadFloat3(&tangent));
+        XMStoreFloat4x4(&draw.world, FrameMatrix(XMVector3Cross(up, back), up, back, XMLoadFloat3(&position)));
+        draw.mesh.indexCount = object.indexCount;
+    }
+    for (size_t i = 0; i < sceneryPoses_.size(); ++i)
+    {
+        const auto& block = sceneryPoses_[i];
+        DrawItem& draw = draws_[sceneryDrawStart_ + scenery_.size() + i];
+        draw.mesh.indexCount = SampleS1Pose(block, seconds, draw.world, originalAnim_) ? block.indexCount : 0;
+    }
+}
+
+void ScreamerScene::RefreshSceneryVisibility()
+{
+    if ((scenery_.empty() && sceneryPoses_.empty()) || draws_.empty()) return;
+    const XMVECTOR eye = XMLoadFloat3(&camera_.eye);
+    const XMVECTOR view = XMVector3Normalize(XMLoadFloat3(&camera_.target) - eye);
+    for (size_t i = 0; i < scenery_.size() + sceneryPoses_.size(); ++i)
+    {
+        DrawItem& draw = draws_[sceneryDrawStart_ + i];
+        const XMVECTOR centre = XMLoadFloat4x4(&draw.world).r[3];
+        const float depth = XMVectorGetX(XMVector3Dot(centre - eye, view));
+        draw.flags = debugCarsOnly_ || !s1detail::ShowsScenery(sceneryDetail_, depth) ? kDrawHidden : 0u;
+    }
+}
+
 void ScreamerScene::Update(double t, CameraMode cameraMode)
 {
     const size_t cars = cars_.size();
@@ -1334,6 +1500,20 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             draws_.push_back(prop);
         }
         knockDrawn_ = knock_.Count() > 0;
+        // A replacement track pack or a cars-only scene drops this track's objects.
+        if (!track_.indexCount || track_.indexStart != sceneryTrackStart_)
+        {
+            scenery_.clear();
+            sceneryPoses_.clear();
+        }
+        sceneryDrawStart_ = draws_.size();
+        auto movingDraw = [&](const auto& object) {
+            DrawItem moving = track;
+            moving.mesh = {object.indexStart, object.indexCount};
+            draws_.push_back(moving);
+        };
+        for (const auto& object : scenery_) movingDraw(object);
+        for (const auto& block : sceneryPoses_) movingDraw(block);
         cockpitAnim_.assign(cars, CockpitAnim{});
     }
     for (auto& d : draws_) d.prevWorld = d.world;
@@ -1480,6 +1660,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
 
     UpdateCockpits(t, cameraMode); // needles, wipers, head (the interior camera uses it), draws
     MarkCameraCar(cameraMode);     // post-processing: the motion blur keeps the camera's car crisp
+    UpdateScenery(t);
 
     if (firstUpdate_)
     {
@@ -1624,6 +1805,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         }
     }
     if (!envView_.empty()) EnvViewCamera(t); // --env-view: parked at an environment damage test site
+    RefreshSceneryVisibility();
     TraceFrame(); // --physics-trace (src/PhysicsTrace.cpp)
 }
 

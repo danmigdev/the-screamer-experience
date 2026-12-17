@@ -1,4 +1,5 @@
 #include "Flipbook.h"
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -39,5 +40,28 @@ int main()
     for (double t : {-1.0,0.0,1.0,100.0}) Check(FlipbookFrameAt(22,t)<22);
     Check(FlipbookFrameAt(22,std::numeric_limits<double>::quiet_NaN())==0);
     Check(FlipbookFrameAt(253,0.5)==0);
+    Check(FlipbookPhaseAt(std::numeric_limits<double>::infinity())==0.0f);
+    // A slow two-frame loop must advance even between source keys. Sample
+    // the same clock at several rates and across multiple last-to-first seams.
+    for (int hz : {30, 60, 144})
+    {
+        float previous = 0.0f;
+        for (int i = 1; i <= 5 * hz; ++i)
+        {
+            const double t = double(i) / hz;
+            const float phase = FlipbookPhaseAt(t);
+            Check(phase >= 0.0f && phase < 1.0f);
+            float delta = phase - previous;
+            if (delta < 0.0f) delta += 1.0f;
+            Check(std::abs(delta - 1.2f / hz) < 0.0002f);
+            for (uint32_t count : {2u, 5u, 252u})
+            {
+                const double clock = t * 0.3 - std::floor(t * 0.3);
+                const uint32_t key = (uint32_t(clock * 65535.0) & 0x3fffu) * count >> 14;
+                Check(uint32_t(phase * count) == key && FlipbookFrameAt(count,t) == key);
+            }
+            previous = phase;
+        }
+    }
     std::cout << "Animation native checks passed: " << checks << '\n';
 }

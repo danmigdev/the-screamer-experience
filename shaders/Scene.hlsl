@@ -78,7 +78,7 @@ cbuffer FrameCB : register(b0)
     // z, w the u range of its 4:3 core.
     float4 g_anim;
     // x: how far the scene is drawn (m along the view axis; 0 = everything). Screamer 1's DETAIL (S1-072 increment 3b).
-    float4 g_view;
+    float4 g_view; // y is the scenery clock, z the normalized S1 phase (negative for stepped playback)
 };
 
 cbuffer ObjectCB : register(b1)
@@ -492,22 +492,46 @@ float4 AtlasTexel(uint base, int2 t)
 // the game's global animation clock & 0x3FFF, the clock 65535 x a sawtooth advancing 0.3 per second
 // (every animated texture runs through its frames 1.2 times a second). The exporter's table row
 // holds each frame's texBase - frame 0's; ptr = vertex colour RGB: row - texBase / 256 (16 bits),
-// frame count - 1 (8 bits). Returns the texBase of the frame shown now and its sequence index
-// (the HD pack's entries follow frame 0's in that order).
-uint FlipbookFrameIndex(uint count)
+// frame count - 1 (8 bits). The HD pack stores the same sequence after frame zero.
+struct FlipbookPair
 {
-    if (g_anim.x < 0.5) return 0u;
-    const uint phase = uint(frac(0.3 * g_time) * 65535.0) & 0x3FFFu;
-    return min((count * phase) >> 14, count - 1u);
+    uint first, second;
+    float weight;
+};
+
+FlipbookPair FlipbookFrames(uint ptr)
+{
+    FlipbookPair frames = (FlipbookPair)0;
+    if (g_anim.x < 0.5) return frames;
+    const uint count = ((ptr >> 16) & 0xFFu) + 1u;
+    if (g_view.z < 0.0)
+    {
+        const uint phase = uint(frac(0.3 * g_view.y) * 65535.0) & 0x3FFFu;
+        frames.first = (count * phase) >> 14;
+        return frames;
+    }
+    // Sample absolute time once per rendered frame, including seeks and the last-to-first interval.
+    const float position = float(count) * g_view.z;
+    frames.first = uint(position);
+    frames.second = frames.first + 1u == count ? 0u : frames.first + 1u;
+    frames.weight = frac(position);
+    return frames;
 }
 
-uint FlipbookBase(uint base, uint ptr, out uint k)
+uint FlipbookBase(uint base, uint ptr, uint k)
 {
-    const uint count = ((ptr >> 16) & 0xFFu) + 1u;
-    k = FlipbookFrameIndex(count);
     const float4 t = AtlasTexel(((base >> 8) + (ptr & 0xFFFFu)) * 256u + 4u + k, int2(0, 0));
     const uint4 b = uint4(round(t * 255.0));
     return base + (b.x | (b.y << 8) | (b.z << 16) | (b.w << 24));
+}
+
+// On cutouts a transparent texel must never tint the visible frame. On opaque HD
+// surfaces the alpha channel carries inverse reflectivity and blends like RGB.
+float4 BlendFlipbook(float4 a, float4 b, float weight, bool cutout)
+{
+    if (!cutout) return lerp(a, b, weight);
+    float coverage = lerp(a.a, b.a, weight);
+    return float4(lerp(a.rgb * a.a, b.rgb * b.a, weight) / max(coverage, 1e-5), coverage);
 }
 
 // Returns rgb and coverage (alpha 0 = palette index 0, the transparent colour of material
@@ -1343,14 +1367,18 @@ float CandidateCoverage(uint tri, float2 bary, bool light)
     uint base = g_vertices.Load(i0 * 48 + 40);
     uint size = g_vertices.Load(i0 * 48 + 44);
     const uint col0 = g_vertices.Load(i0 * 48 + 32);
-    if ((pattern & 0x4000u) == 0 && (col0 >> 24) == 253u && !fall) // an animated texture: its frame now
-    {
-        uint k;
-        base = FlipbookBase(base, col0 & 0xFFFFFFu, k);
-    }
     int2 maxT = int2(size & 0xFFFFu, size >> 16);
     float2 t = uv * (float2(maxT) + 1.0) / 256.0;
-    float4 texel = AtlasTexel(base, clamp(int2(floor(t)), 0, maxT));
+    const int2 coord = clamp(int2(floor(t)), 0, maxT);
+    if ((pattern & 0x4000u) == 0 && (col0 >> 24) == 253u && !fall)
+    {
+        const uint ptr = col0 & 0xFFFFFFu;
+        const FlipbookPair frames = FlipbookFrames(ptr);
+        const float a = AtlasTexel(FlipbookBase(base, ptr, frames.first), coord).a;
+        if (frames.weight == 0.0) return a;
+        return lerp(a, AtlasTexel(FlipbookBase(base, ptr, frames.second), coord).a, frames.weight);
+    }
+    float4 texel = AtlasTexel(base, coord);
     if ((pattern & 0x4000u) != 0)
     {
         // Leaf card of a rebuilt 3D plant: same organic outline as in the pixel shader.
@@ -1468,19 +1496,17 @@ float3 ReflectionHitColor(uint tri, float2 bary, float3 objDir, float coneWidth)
         return color.rgb * g_packTex.SampleLevel(g_wrap, float3(uv, float(layer)), max(lod, 0.0)).rgb;
     }
     uint material = (pattern >> 16) & 0x1FFFu;
-    uint flipBase = g_vertices.Load(i0 * 48 + 40);
+    const uint flipBase = g_vertices.Load(i0 * 48 + 40);
     const uint col0 = g_vertices.Load(i0 * 48 + 32);
-    if ((pattern & 0x4000u) == 0 && (col0 >> 24) == 253u && (p == 5 || p == 6)) // animated texture
-    {
-        uint k;
-        flipBase = FlipbookBase(flipBase, col0 & 0xFFFFFFu, k);
-        if (material != 0) material += k;
-    }
+    const uint ptr = col0 & 0xFFFFFFu;
+    const bool animated = (pattern & 0x4000u) == 0 && (col0 >> 24) == 253u && (p == 5 || p == 6);
+    FlipbookPair frames = (FlipbookPair)0;
+    if (animated) frames = FlipbookFrames(ptr);
     float3 rgb;
     if (g_hdTextures > 0.5 && material != 0)
     {
         // Ray-cone mip: texel density of the triangle times the cone footprint.
-        uint4 r = g_hdRects[material - 1];
+        uint4 r = g_hdRects[material - 1 + frames.first];
         r.w &= 0xFFFFu;
         const float2 scale = float2(r.zw) / 256.0;
         const float3 p0 = asfloat(g_vertices.Load3(i0 * 48));
@@ -1493,15 +1519,27 @@ float3 ReflectionHitColor(uint tri, float2 bary, float3 objDir, float coneWidth)
         float2 size;
         g_hdAtlas.GetDimensions(size.x, size.y);
         const float2 px = uv * scale;
-        const float2 q = (float2(r.xy) + clamp(px, 0.5, float2(r.zw) - 0.5)) / size;
-        rgb = g_hdAtlas.SampleLevel(g_aniso, q, clamp(lod, 0.0, 4.0)).rgb;
+        const float2 offset = clamp(px, 0.5, float2(r.zw) - 0.5);
+        float4 texel = g_hdAtlas.SampleLevel(g_aniso, (float2(r.xy) + offset) / size, clamp(lod, 0.0, 4.0));
+        if (frames.weight > 0.0)
+        {
+            const uint2 next = g_hdRects[material - 1 + frames.second].xy;
+            const float4 b = g_hdAtlas.SampleLevel(g_aniso, (float2(next) + offset) / size, clamp(lod, 0.0, 4.0));
+            texel = BlendFlipbook(texel, b, frames.weight, p == 6);
+        }
+        rgb = texel.rgb;
     }
     else
     {
         const uint size = g_vertices.Load(i0 * 48 + 44);
         const int2 maxT = int2(size & 0xFFFFu, size >> 16);
         const float2 t = uv * (float2(maxT) + 1.0) / 256.0;
-        rgb = AtlasTexel(flipBase, clamp(int2(floor(t)), 0, maxT)).rgb;
+        const int2 coord = clamp(int2(floor(t)), 0, maxT);
+        float4 texel = AtlasTexel(animated ? FlipbookBase(flipBase, ptr, frames.first) : flipBase, coord);
+        if (frames.weight > 0.0)
+            texel = BlendFlipbook(texel, AtlasTexel(FlipbookBase(flipBase, ptr, frames.second), coord),
+                                  frames.weight, p == 6);
+        rgb = texel.rgb;
     }
     if (fall && g_water.x > 0.5)
     {
@@ -2208,19 +2246,37 @@ PSOut PSMain(VSOut i)
     if (i.pattern == 5 || i.pattern == 6 || i.pattern == kPatternWaterfall)
     {
         const bool alphaTest = i.pattern != 5;
-        // Animated texture (tools/flipbook.py): the frame the original shows now; the HD pack's
-        // frame k follows frame 0's entry (the engine tags only packs that have the frames).
-        uint texBase = i.texBase, hdMaterial = i.material;
-        if (i.flipbook != 0u)
-        {
-            uint k;
-            texBase = FlipbookBase(i.texBase, i.flipbook - 1u, k);
-            if (hdMaterial != 0) hdMaterial += k;
-        }
+        const uint ptr = i.flipbook - 1u;
+        FlipbookPair frames = (FlipbookPair)0;
+        if (i.flipbook != 0u) frames = FlipbookFrames(ptr);
         float4 t;
-        if (g_hdTextures > 0.5 && hdMaterial != 0) t = SampleHd(i.uv, hdMaterial, alphaTest, materialClass);
-        else t = SampleAtlas(i.uv, texBase, i.texSize, alphaTest);
-        if (alphaTest) clip(t.a - 0.5); // transparent palette index
+        const bool hd = g_hdTextures > 0.5 && i.material != 0;
+        // Blend raw coverage before the cutout test. SampleHd normally sharpens
+        // coverage for a single frame, which would bias intermediate frames.
+        if (hd) t = SampleHd(i.uv, i.material + frames.first, alphaTest && frames.weight == 0.0, materialClass);
+        else
+        {
+            uint texBase = i.texBase;
+            if (i.flipbook != 0u) texBase = FlipbookBase(texBase, ptr, frames.first);
+            t = SampleAtlas(i.uv, texBase, i.texSize, alphaTest);
+        }
+        if (frames.weight > 0.0)
+        {
+            float4 b;
+            uint unusedClass;
+            if (hd) b = SampleHd(i.uv, i.material + frames.second, false, unusedClass);
+            else b = SampleAtlas(i.uv, FlipbookBase(i.texBase, ptr, frames.second), i.texSize, alphaTest);
+            // Only dissolve pixels whose silhouettes differ. Unchanged edges
+            // retain the same cutout threshold as the original.
+            if (alphaTest && (t.a >= 0.5) != (b.a >= 0.5))
+            {
+                const float coverage = t.a >= 0.5 ? 1.0 - frames.weight : frames.weight;
+                clip(coverage - PixelNoise(i.svPos.xy));
+                t = t.a >= 0.5 ? t : b;
+            }
+            else t = BlendFlipbook(t, b, frames.weight, alphaTest);
+        }
+        if (alphaTest) clip(t.a - 0.5);
         base = t.rgb;
         // Rebuilt 3D plants also draw leaf materials opaque: there the HD alpha is coverage.
         if (!alphaTest && i.shade == 0 && g_hdTextures > 0.5 && i.material != 0) envReflect = 1.0 - t.a;

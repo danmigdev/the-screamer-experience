@@ -477,7 +477,7 @@ void S1FrontView::BuildLoading(OverlayFrame& out, const FontAtlas& font, int tra
     Picture(out, S1Frame::For(width, height));
     SelectLayer l;
     l.screen = 5;
-    l.loadingTrack = track;
+    l.loadingTrack = S1ForwardTrack(track);
     l.title = word;
     BuildSelect(out, font, l, "", width, height);
 }

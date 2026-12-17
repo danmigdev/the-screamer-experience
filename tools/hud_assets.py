@@ -1,16 +1,16 @@
 r"""The original race screen's HUD art (S1-072 increment 5b), generated locally from the user's files.
 
-    python -I -B tools/hud_assets.py --extract EXTRACTION --track MAP1 --out CONTENT_DIR [--cpu-upscale]
+    python -I -B tools/hud_assets.py --extract EXTRACTION --track MAP1 --out CONTENT_DIR [--per-track] [--cpu-upscale]
                                      [--upscayl RESOURCES --model NAME]
     python tools/hud_assets.py --game DIR --palette COL --out STEM --nearest     (development: no network)
 
-The first form is a stage of the local generation (tools/s1_generate.py, recipes Real-ESRGAN v10 / CPU v11): it reads the
-generation's safe extraction (GAME: IMPLET_H.PKC, IMPRES_H.PKC, GAMEH.FNT, GAMEH.SPR; MAP1H: the race palette MAP1.COL and
-the radar walls MAP1.MMP) and writes into CONTENT_DIR, next to the track, where the engine looks for them:
+The first form reads the shared race-screen members of GAME and a circuit's palette and radar walls from MAPnH.
+Use --track MAP1 through MAP6. The files are named after the track, for example MAP2_hud.bin. For compatibility
+MAP1 writes GAME_hud.* by default. Pass --per-track to write MAP1_hud.* in a directory with several circuits.
 
-    GAME_hud.png   the HD atlas (x4, RGBA)
-    GAME_hud.bin   its element table and the track's radar walls ('SHUD' v2, below)
-    GAME_hud.json  the manifest (format tse-s1-hud v1): the methods, the elements, the files with their SHA256
+    *_hud.png   the HD atlas (x4, RGBA)
+    *_hud.bin   its element table and the track's radar walls ('SHUD' v2, below)
+    *_hud.json  the manifest (format tse-s1-hud v1) with methods, elements, files and SHA256 hashes
 
 Elements:
     lbl_*         the labels of IMPLET_H (LAP, POSITION, TOTAL, LAP TIME, BEST LAP)
@@ -28,7 +28,7 @@ or explicitly bicubic x4 (--cpu-upscale, never an automatic fallback); the glyph
 shades, then the ramp: every glyph edge sharp and every colour exact), the method of every font of the local generation.
 The radar walls are the track's MMP wall list (scrspr.read_mmp_walls) in metres.
 
-GAME_hud.bin ('SHUD' v2): u32 magic, version, scale, atlas width, atlas height, count; then per element: char name[24],
+*_hud.bin ('SHUD' v2): u32 magic, version, scale, atlas width, atlas height, count; then per element: char name[24],
 i32 ox, oy, ow, oh (placement in original 640x400 pixels: screen position for pictures, (dx, dy) for sprites, 0 for
 glyphs; original size), i32 ax, ay, aw, ah (rectangle in the atlas). Then the radar walls: u32 track count; per track
 char name[8] ("MAP1"), u32 segment count, segments as f32 x0, z0, x1, z1 in metres (256 units = 1 m, the engine's
@@ -60,11 +60,31 @@ STEM = 'GAME_hud'
 FONT_USES = [(1, 5), (4, 5), (3, 2), (2, 7), (2, 1), (6, 2)]
 SPRITES = [4, 5]
 LABELS = ['lbl_lap', 'lbl_position', 'lbl_total', 'lbl_laptime', 'lbl_bestlap']
-REQUIRED = ['GAME/IMPLET_H.PKC', 'GAME/IMPRES_H.PKC', 'GAME/GAMEH.FNT', 'GAME/GAMEH.SPR', 'MAP1H/MAP1.COL', 'MAP1H/MAP1.MMP']
+GAME_MEMBERS = ['GAME/IMPLET_H.PKC', 'GAME/IMPRES_H.PKC', 'GAME/GAMEH.FNT', 'GAME/GAMEH.SPR']
+TRACKS = tuple('MAP%d' % n for n in range(1, 7))
 
 
 class FormatError(ValueError):
     pass
+
+
+def check_track(track):
+    if track not in TRACKS:
+        raise FormatError('Expected an S1 track from MAP1 to MAP6')
+
+
+def stem_for(track, per_track=False):
+    check_track(track)
+    return STEM if track == 'MAP1' and not per_track else track + '_hud'
+
+
+def required_for(track):
+    """The recipe inventories the shared members followed by the palette and radar map."""
+    check_track(track)
+    return GAME_MEMBERS + [f'{track}H/{track}.COL', f'{track}H/{track}.MMP']
+
+
+REQUIRED = required_for('MAP1')
 
 
 def split_labels(rgba):
@@ -223,24 +243,27 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def generate(extract, out, track='MAP1', *, runner=None, root=None, model=None, cpu=False, identity=None):
-    """The generation stage: GAME_hud.png / .bin / .json in `out` (an existing content directory without them)."""
+def generate(extract, out, track='MAP1', *, per_track=False, runner=None, root=None, model=None, cpu=False, identity=None):
+    """Generate a new atlas, table and manifest beside the selected track in an existing directory."""
     extract, out = Path(extract), Path(out)
-    if track != 'MAP1':
-        raise ValueError('This recipe generates the HUD of MAP1 only')
+    stem = stem_for(track, per_track)
+    sources = required_for(track)
+    palette, wall_map = sources[-2:]
     if not cpu and runner is None:
         raise ValueError('Real-ESRGAN generation requires the guarded inference runner; no CPU fallback')
-    for name in REQUIRED:
-        fe.read_member(extract, name)
     for suffix in ('.png', '.bin', '.json'):
-        if (out/(STEM + suffix)).exists():
+        if (out/(stem + suffix)).exists():
             raise FileExistsError('The HUD outputs must be new')
-    pal = fe.vga_palette(fe.read_member(extract, 'MAP1H/MAP1.COL'))
+    for name in sources:
+        fe.read_member(extract, name)
+    pal = fe.vga_palette(fe.read_member(extract, palette))
     try:
         items = collect(str(extract/'GAME'), pal)
-        walls = scrspr.read_mmp_walls(str(extract/'MAP1H'/'MAP1.MMP'))
+        walls = scrspr.read_mmp_walls(str(extract/wall_map))
     except (struct.error, IndexError) as error:
         raise FormatError('Unreadable HUD member: %s' % error)
+    if not walls:
+        raise FormatError('No radar walls in ' + wall_map)
     radar = [(track, np.asarray(walls, np.float32).reshape(-1, 4) / 256.0)]
     rgb, mask = sheet(items)
     up = fe.Upscaler(runner, root, model, cpu)
@@ -248,7 +271,7 @@ def generate(extract, out, track='MAP1', *, runner=None, root=None, model=None, 
     up.add('hud_mask', mask)
     up.run()
     atlas, records = build(items, up.outputs['hud_rgb'], up.outputs['hud_mask'], rgb.shape[0], pal, True)
-    png, binary = out/(STEM + '.png'), out/(STEM + '.bin')
+    png, binary = out/(stem + '.png'), out/(stem + '.bin')
     with open(png, 'xb') as f:
         Image.fromarray(atlas, 'RGBA').save(f, format='PNG', compress_level=6)
     write_bin(binary, atlas, records, radar)
@@ -260,36 +283,44 @@ def generate(extract, out, track='MAP1', *, runner=None, root=None, model=None, 
                     pictures=[r[0] for r in records if not r[0].startswith(('f', 'spr_')) and r[0] not in ('white', 'aa_line', 'aa_disc')],
                     sprites=['GAMEH.SPR/%d' % k for k in SPRITES], fonts=[['GAMEH.FNT/%d' % f, c] for f, c in FONT_USES],
                     radar_walls=[dict(track=t, segments=int(len(s))) for t, s in radar],
-                    sources=REQUIRED,
+                    sources=sources,
                     files=[dict(path=p.name, size=p.stat().st_size, sha256=digest(p)) for p in (png, binary)])
-    with open(out/(STEM + '.json'), 'x', encoding='utf-8') as f:
+    with open(out/(stem + '.json'), 'x', encoding='utf-8') as f:
         json.dump(manifest, f, sort_keys=True, indent=1)
         f.write('\n')
     return manifest
 
 
-def validate(directory):
+def validate(directory, track='MAP1', *, per_track=False):
     """Checks a generated HUD set against its manifest (format, files and hashes, the table's header, every rectangle
     inside the atlas, the radar walls). Returns the manifest."""
     directory = Path(directory)
-    manifest = json.loads((directory/(STEM + '.json')).read_text(encoding='utf-8'))
-    if manifest.get('format') != FORMAT or manifest.get('version') != VERSION:
+    stem = stem_for(track, per_track)
+    manifest = json.loads((directory/(stem + '.json')).read_text(encoding='utf-8'))
+    if (not isinstance(manifest, dict) or manifest.get('format') != FORMAT or manifest.get('version') != VERSION
+            or manifest.get('scale') != SCALE):
         raise FormatError('Unsupported HUD art')
-    files = {row.get('path') for row in manifest.get('files', [])}
-    if files != {STEM + '.png', STEM + '.bin'}:
+    if manifest.get('track') != track or manifest.get('sources') != required_for(track):
+        raise FormatError('HUD track or source members differ from ' + track)
+    atlas, files = manifest.get('atlas'), manifest.get('files')
+    if (not isinstance(atlas, dict) or atlas.get('file') != stem + '.png' or manifest.get('table') != stem + '.bin'
+            or not isinstance(files, list) or len(files) != 2 or not all(isinstance(row, dict) for row in files)
+            or not all(isinstance(row.get('path'), str) for row in files)
+            or {row['path'] for row in files} != {stem + '.png', stem + '.bin'}):
         raise FormatError('The HUD manifest must name exactly its atlas and table')
-    for row in manifest['files']:
+    for row in files:
         path = directory/row['path']
-        if not path.is_file() or path.stat().st_size != row['size'] or digest(path) != row['sha256']:
+        if not path.is_file() or path.stat().st_size != row.get('size') or digest(path) != row.get('sha256'):
             raise FormatError('HUD file missing or changed: ' + row['path'])
-    data = (directory/(STEM + '.bin')).read_bytes()
+    data = (directory/(stem + '.bin')).read_bytes()
     if len(data) < 24 or data[:4] != b'SHUD':
         raise FormatError('Not a HUD table')
     version, scale, w, h, count = struct.unpack_from('<5I', data, 4)
-    if version != 2 or scale != SCALE or not 0 < count <= 4096 or len(data) < 24 + 56 * count + 4:
+    if (version != 2 or scale != SCALE or not 0 < count <= 4096 or count != manifest.get('elements')
+            or len(data) < 24 + 56 * count + 16):
         raise FormatError('Unsupported HUD table')
-    with Image.open(directory/(STEM + '.png')) as im:
-        if im.size != (w, h) or (w, h) != (manifest['atlas']['width'], manifest['atlas']['height']):
+    with Image.open(directory/(stem + '.png')) as im:
+        if im.size != (w, h) or (w, h) != (atlas.get('width'), atlas.get('height')):
             raise FormatError('HUD atlas size differs from its table')
     names = set()
     for i in range(count):
@@ -305,12 +336,11 @@ def validate(directory):
     if any(n in names for n in ('spr_0', 'spr_1', 'spr_2', 'spr_3')):
         raise FormatError('The start lights belong to the front-end pack')
     o = 24 + 56 * count
-    tracks = struct.unpack_from('<I', data, o)[0]
+    tracks, name, segs = struct.unpack_from('<I8sI', data, o)
     if tracks != 1:
         raise FormatError('The HUD table must hold the radar walls of its one track')
-    name = data[o + 4:o + 12].split(b'\0', 1)[0].decode('ascii')
-    segs = struct.unpack_from('<I', data, o + 12)[0]
-    if name != manifest.get('track') or len(data) != o + 16 + 16 * segs or segs == 0:
+    if (name != track.encode('ascii').ljust(8, b'\0') or len(data) != o + 16 + 16 * segs or not segs
+            or manifest.get('radar_walls') != [dict(track=track, segments=segs)]):
         raise FormatError('HUD radar walls missing or malformed')
     return manifest
 
@@ -359,7 +389,8 @@ def main(*, upscale_runner=None, upscaler_identity=None):
     if not cpu and upscale_runner is None:
         raise SystemExit('The default Real-ESRGAN method runs only through the guarded local generation worker; '
                          'select --cpu-upscale explicitly for the CPU alternative')
-    manifest = generate(extract, out, track, runner=upscale_runner, root=option('--upscayl'), model=option('--model'),
+    manifest = generate(extract, out, track, per_track='--per-track' in args,
+                        runner=upscale_runner, root=option('--upscayl'), model=option('--model'),
                         cpu=cpu, identity=upscaler_identity)
     print('S1 HUD art: %d elements, atlas %dx%d, %d radar walls' % (manifest['elements'], manifest['atlas']['width'],
                                                                  manifest['atlas']['height'], manifest['radar_walls'][0]['segments']))
