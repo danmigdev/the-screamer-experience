@@ -128,7 +128,9 @@ up
 up
 up
 expect key championship
-accept
+point 0
+expect key normal
+click 1
 expect screen S1 CHAMPIONSHIP PAGE
 expect s1-entries 6
 expect key new

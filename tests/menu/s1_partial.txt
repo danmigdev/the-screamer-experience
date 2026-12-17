@@ -1,0 +1,37 @@
+# A missing forward course leaves four centred lines in the same order.
+expect key s1
+accept
+expect command launch
+race
+menu
+expect screen S1 MAIN PAGE
+expect no-key championship
+expect key normal
+up
+expect key normal
+down
+expect key special
+down
+expect key network
+down
+down
+expect key options
+up 3
+expect key normal
+point 3
+expect key options
+point 4
+click 4
+expect screen S1 MAIN PAGE
+expect key options
+point 2
+expect key network
+click 1
+expect screen S1 SPECIAL MODES PAGE
+back
+expect screen S1 MAIN PAGE
+expect key special
+back
+expect command menu
+menu
+expect key s1

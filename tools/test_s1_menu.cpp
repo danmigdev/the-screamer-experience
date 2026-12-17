@@ -86,6 +86,29 @@ void Layout()
     Near(S1MenuModel::LetterX(0, 12), 3520, 1e-3, "a 12-letter line from 3520 (measured)");
     Near(S1MenuModel::LetterX(0, 13), 3840, 1e-3, "a 13-letter line from 3840 (measured)");
 
+    // The projected centres of a settled page must all be reachable, including with a row removed.
+    for (int n : {4, 5})
+    {
+        auto lines = kMain;
+        if (n == 4) lines.erase(lines.begin() + 1);
+        S1MenuModel page;
+        page.Open(lines, 0, true, 0);
+        Check(page.HitTest(640, 360, 1280, 720) == -1, "no target during fly-in");
+        for (int i = 0; i < 120; ++i) page.Advance(0.02);
+        for (float w : {960.0f, 1280.0f, 1680.0f})
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const float y = 360.0f - 360.0f * s1scene::kFocalRows * S1MenuModel::RowY(i, n) / s1scene::kEyeZ;
+                Check(page.HitTest(w / 2, y, w, 720) == i, "visible line centre selects its own row");
+                Check(page.HitTest(0, y, 1680, 720) == -1, "margin beside the word is inactive");
+            }
+        }
+        Check(page.HitTest(640, 0, 1280, 720) == -1, "logo is inactive");
+        page.Leave();
+        Check(page.HitTest(640, 428, 1280, 720) == -1, "no target on departure");
+    }
+
     S1MenuModel m = Settled(kMain, 0);
     const S1MenuFrame f = m.At();
     size_t letters = 0;

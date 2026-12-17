@@ -1565,7 +1565,7 @@ std::string Frontend::S1Word(size_t i) const
     return i < words.size() && !words[i].empty() ? words[i] : "ITEM " + std::to_string(i + 1);
 }
 
-// Screamer 1's main page after its intro: the five items of the user's MENU.TXT (the original's words, read from the
+// Screamer 1's main page after its intro: up to five items of the user's MENU.TXT (the original's words, read from the
 // pack), as the original's letter-cube page (increment 3a). CHAMPIONSHIP opens its NEW / RESUME page and OPTIONS the
 // options page, as the original; NETWORK GAME blinks NETWORK NOT FOUND (no network play: owner decision 4); NORMAL GAME
 // opens the original's ENTER YOUR NAME ring and TRACK SELECTION (increment 4a), SPECIAL MODES its page (increment 7a). The
@@ -1577,7 +1577,14 @@ std::vector<MenuRow> Frontend::S1MainRows() const
                                         "The championship itself comes in a later increment",
                                         "Time attack against your ghost; the cone and gate modes come later", "", ""};
     std::vector<MenuRow> rows;
-    for (size_t i = 0; i < 5; ++i) rows.push_back(Button(keys[i], S1Word(s1words::kMain + i), hints[i]));
+    // The championship itself grants access to later courses. Check installation independently of those awards.
+    bool complete = true;
+    for (int n = 1; n <= S1Profile::kTracks && complete; ++n) complete = S1InstalledTrack(n) != nullptr;
+    for (size_t i = 0; i < std::size(keys); ++i)
+    {
+        if (i == 1 && !complete) continue;
+        rows.push_back(Button(keys[i], S1Word(s1words::kMain + i), hints[i]));
+    }
     return rows;
 }
 

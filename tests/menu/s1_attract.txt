@@ -22,14 +22,15 @@ expect s1-level 1
 tick 31.3                        # untouched: 1.6 s fade-in + 29.7 s
 expect command none
 expect s1-level 1
+expect no-key championship
 down                             # an input: the idle time runs again from the end of the fade-in
-expect key championship
+expect key special
 tick 29.7
 expect command none
 tick 0.35                        # 29.8 s reached: the page fades out
 expect s1-level 0.5
 up                               # no input while it fades
-expect key championship
+expect key special
 expect command none
 tick 0.3
 expect s1-level 0

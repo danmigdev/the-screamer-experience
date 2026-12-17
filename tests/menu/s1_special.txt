@@ -20,9 +20,10 @@ menu
 expect screen S1 MAIN PAGE
 drain
 # ---- SPECIAL MODES: its page (TIME ATTACK alone), ESC back on it ----
-down 2
+expect no-key championship
+down
 expect key special
-expect sound line line
+expect sound line
 accept
 expect screen S1 SPECIAL MODES PAGE
 expect sound page                  # MENU1: a page opens (no pull-back: s1-leaving no)

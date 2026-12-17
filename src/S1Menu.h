@@ -186,6 +186,8 @@ public:
     // Rest layout (units): row i of n, letter k of a word of length L.
     static float RowY(int i, int n);
     static float LetterX(int k, int length);
+    // Client pixels to a visible line, or -1 during a transition or outside the words.
+    int HitTest(float x, float y, float width, float height) const;
     // Ripple depth of a cube at time t (other lines; chosen: all in phase).
     static float RippleOther(double t, float x, float y);
     static float RippleChosen(double t, float y);
