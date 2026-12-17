@@ -124,7 +124,15 @@ static bool Test(const fs::path& dir)
     const auto padFile = (dir / "pad.json").wstring();
     CHECK(options.Save(padFile) && readOptions.Load(padFile) && readOptions.padDeadzone == options.padDeadzone);
     CHECK(readOptions.FromJson(R"({"controls":{"pad_deadzone":0.95}})") && readOptions.padDeadzone == 0.60f);
-    readOptions = {};
+    CHECK(readOptions.FromJson(R"({"assists":{"steering":true,"braking":true}})"));
+    CHECK(readOptions.steeringAssist && !readOptions.s1SteeringAssist && !readOptions.s1BrakingAssist);
+    CHECK(readOptions.bindings.Assign(B::Left, true, B::RightNeg) == B::Result::Assigned);
+    CHECK(readOptions.bindings.Assign(B::Right, true, B::RightPos) == B::Result::Assigned);
+    readOptions.padDeadzone = 0.36f;
+    readOptions.s1BrakingAssist = true;
+    CHECK(readOptions.Save(bindingsFile) && options.Load(bindingsFile) && options == readOptions);
+    CHECK(options.bindings.pad[B::Right] == B::RightPos && options.padDeadzone == 0.36f);
+    CHECK(options.steeringAssist && !options.s1SteeringAssist && options.s1BrakingAssist);
     options = {};
     options.musicVolume = 31;
     CHECK(Exercise(settings, [&] { return options.Save(settings); }, [&] { return readOptions.Load(settings); }));
