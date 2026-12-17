@@ -59,6 +59,54 @@ float Support(Fixture& f, XMFLOAT3 up = {0, 1, 0}, XMFLOAT3 axle = {1, 0, 0})
     return height;
 }
 
+void CheckLedge()
+{
+    Fixture shoulder;
+    shoulder.Quad(-.5f, .5f, -2, 2, 0);
+    for (Vertex& v : shoulder.vertices) std::swap(v.pos.x, v.pos.y); // vertical wall
+    shoulder.Quad(-3, 3, -2, 2, 0);
+    shoulder.Quad(-1.25f, -1.14f, -2, 2, .46f);
+    shoulder.Quad(1.14f, 1.25f, -2, 2, .46f);
+    shoulder.Quad(-3, 3, -2, 2, 3);
+    shoulder.Build();
+    const float rest[4] = {.4f, .4f, .4f, .4f};
+    const float x[4] = {-1, 1, -1, 1}, z[4] = {2, 2, -2, -2};
+    const XMFLOAT3 axle(1, 0, 0), up(0, 1, 0), rolling(0, 0, 1);
+    auto contact = [&](XMFLOAT3 origin, float& need) {
+        return VergeSupport(shoulder.world, origin, axle, up, rolling, -.2f, .2f, .4f, .6f, .4f, need);
+    };
+    float ordinary = .4f;
+    Expect(!contact({0, 0, 0}, ordinary) && ordinary == .4f, "a vertical wall cannot carry a tyre");
+    for (float side : {-1.0f, 1.0f})
+    {
+        float need = .5f;
+        Expect(contact({side, 0, 0}, need) && std::fabs(need - .86f) < 1e-5f,
+               "a loaded wheel clears a high ledge crossing its outer tread");
+        float ledge[4];
+        for (int i = 0; i < 4; ++i) ledge[i] = x[i] == side ? need : rest[i];
+        float heave = .06f, pitch = 0.0f, roll = 0.0f;
+        FitLedgeBody(ledge, rest, x, z, .2f, .08f, heave, pitch, roll);
+        Expect(std::fabs(heave - .2f) < 1e-6f && std::fabs(roll - side * .18f) < 1e-6f && pitch == 0.0f,
+               "share a high shoulder between body tilt and spring compression");
+        for (int i = 0; i < 4; ++i)
+            Expect(ledge[i] <= rest[i] + heave + x[i] * roll + .080001f, "the wheel clears the lip within its stop");
+        need = .4f;
+        Expect(!contact({side * .9f, 0, 0}, need) && need == .4f,
+               "a lip outside the tread and a bridge overhead leave ordinary support unchanged");
+    }
+    const float twist[4] = {.7f, .4f, .4f, .7f};
+    float heave = 0.0f, pitch = 0.0f, roll = 0.0f;
+    FitLedgeBody(twist, rest, x, z, .2f, .08f, heave, pitch, roll);
+    Expect(std::fabs(heave - .22f) < 1e-6f && pitch == 0.0f && roll == 0.0f,
+           "opposite high corners stay within the bump stop on a twisted surface");
+
+    const bool rearOnly[4] = {false, false, true, true};
+    float plane[3];
+    Expect(SuspensionPlane(twist, rest, x, z, rearOnly, plane) == 2 &&
+               std::fabs(plane[0] - .15f) < 1e-6f && plane[1] == 0.0f && plane[2] == 0.0f,
+           "missing corners preserve the mean height without inventing a tilt");
+}
+
 void CheckBankedTurn()
 {
     // At right angles to the old heading, the road rises along the wheelbase
@@ -217,6 +265,7 @@ int main()
            "overhead bridge is not a contact under the wheel");
     Expect(!flat.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, 0, height),
            "invalid radius rejected");
+    CheckLedge();
     CheckBankedTurn();
     CheckKnockOnBank();
     CheckSlidingVerge();
