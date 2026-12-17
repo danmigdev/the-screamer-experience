@@ -266,9 +266,15 @@ bool Device::Resize(UINT width, UINT height)
     return true;
 }
 
-void Device::BeginFrame()
+void Device::AcquireBackBuffer()
 {
     if (latencyWaitable_) WaitForSingleObjectEx(latencyWaitable_, 1000, TRUE);
+    backBufferIndex_ = swapChain_->GetCurrentBackBufferIndex();
+}
+
+void Device::BeginFrame()
+{
+    AcquireBackBuffer();
     const UINT slot = FrameSlot();
     if (fence_->GetCompletedValue() < slotFenceValues_[slot])
     {
@@ -277,7 +283,6 @@ void Device::BeginFrame()
     }
     CHECK_HR(allocators_[slot]->Reset());
     CHECK_HR(cmd_->Reset(allocators_[slot].Get(), nullptr));
-    backBufferIndex_ = swapChain_->GetCurrentBackBufferIndex();
 }
 
 void Device::EndFrame(bool vsync)
@@ -286,6 +291,17 @@ void Device::EndFrame(bool vsync)
     ID3D12CommandList* lists[] = {cmd_.Get()};
     queue_->ExecuteCommandLists(1, lists);
 
+    Present(vsync);
+
+    ++fenceCounter_;
+    CHECK_HR(queue_->Signal(fence_.Get(), fenceCounter_));
+    slotFenceValues_[FrameSlot()] = fenceCounter_;
+    ++frameNumber_;
+    if (infoQueue_) DrainDebugMessages();
+}
+
+void Device::Present(bool vsync)
+{
     const UINT flags = (!vsync && tearingSupported_) ? DXGI_PRESENT_ALLOW_TEARING : 0;
     HRESULT hr = swapChain_->Present(vsync ? 1 : 0, flags);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
@@ -295,12 +311,6 @@ void Device::EndFrame(bool vsync)
         ThrowHr(reason, "Present (device removed)", __FILE__, __LINE__);
     }
     CHECK_HR(hr);
-
-    ++fenceCounter_;
-    CHECK_HR(queue_->Signal(fence_.Get(), fenceCounter_));
-    slotFenceValues_[FrameSlot()] = fenceCounter_;
-    ++frameNumber_;
-    if (infoQueue_) DrainDebugMessages();
 }
 
 size_t Device::DrainDebugMessages()

@@ -289,7 +289,18 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         LogError("Cannot open %s", WideToUtf8(path).c_str());
         return false;
     }
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    // Read the track in one operation. Walking the stream a byte at a
+    // time delayed every transition into a session.
+    f.seekg(0, std::ios::end);
+    const std::streamoff bytes = f.tellg();
+    if (bytes <= 0) return false;
+    f.seekg(0, std::ios::beg);
+    std::vector<uint8_t> data(static_cast<size_t>(bytes));
+    if (!f.read(reinterpret_cast<char*>(data.data()), bytes))
+    {
+        LogError("Cannot read %s", WideToUtf8(path).c_str());
+        return false;
+    }
     Reader r{data};
 
     char magic[4];
