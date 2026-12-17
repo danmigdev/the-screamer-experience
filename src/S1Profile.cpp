@@ -43,12 +43,23 @@ int S1Profile::LapIndex() const
     return 0;
 }
 
+void S1Profile::UnlockTracks(int level)
+{
+    if (level >= 1 && level <= kTracks) tracks = std::max(tracks, level);
+}
+
 void S1Profile::AwardLeague(int league)
 {
     constexpr int finalLeague = kTracks - kFreshTracks + 1;
     if (league < 1 || league > finalLeague) return;
-    tracks = std::max(tracks, std::min(kFreshTracks + league, kTracks));
-    if (league == finalLeague) reverseTracks_ = true;
+    if (league < finalLeague)
+    {
+        UnlockTracks(kFreshTracks + league);
+        return;
+    }
+    UnlockReverseTracks();
+    UnlockSpecialCar();
+    UnlockExtraDifficulty();
 }
 
 std::string S1Profile::ToJson() const
@@ -65,6 +76,8 @@ std::string S1Profile::ToJson() const
     j.Set("name", ValidName(name) ? name : std::string(kFreshName));
     j.Set("tracks", std::clamp(tracks, 1, kTracks));
     if (reverseTracks_) j.Set("reverse_tracks", true);
+    if (specialCar_) j.Set("special_car", true);
+    if (extraDifficulty_) j.Set("extra_difficulty", true);
     j.Set("car", std::clamp(car, 0, kMaxCars - 1));
     // A temporary test override must not turn a reverse selection into a different forward track on disk.
     j.Set("track", track >= 1 && track <= (reverseTracks_ ? kLayouts : kTracks) ? track : 0);
@@ -114,7 +127,7 @@ bool S1Profile::FromJson(const std::string& text, bool* unknownDifficulty)
     return true;
 }
 
-// Keep readable parts of older profiles. Report discarded record tables so a save retains the original bytes.
+// Report damaged unlocks or record tables so a save retains the original bytes.
 bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
 {
     *this = S1Profile();
@@ -133,9 +146,16 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     // Increment 4a's fields (optional: an older file keeps the fresh name and three tracks).
     const std::string nm = j["name"].String();
     name = ValidName(nm) ? nm : defaults.name;
-    const int t = j["tracks"].Int(defaults.tracks);
-    tracks = t >= 1 && t <= kTracks ? t : defaults.tracks;
-    reverseTracks_ = tracks == kTracks && j["reverse_tracks"].IsBool() && j["reverse_tracks"].Bool();
+    // Json::Int rounds fractions. A damaged level must never open the next track.
+    const double level = j["tracks"].Number();
+    bool intact = !j.Has("tracks") || (level >= 1 && level <= kTracks && int(level) == level);
+    tracks = intact && j.Has("tracks") ? int(level) : defaults.tracks;
+    for (const char* key : {"reverse_tracks", "special_car", "extra_difficulty"})
+        if (j.Has(key) && !j[key].IsBool()) intact = false;
+    reverseTracks_ = tracks == kTracks && j["reverse_tracks"].Bool();
+    if (j["reverse_tracks"].Bool() && !reverseTracks_) intact = false;
+    specialCar_ = j["special_car"].Bool();
+    extraDifficulty_ = j["extra_difficulty"].Bool();
     // Increment 4b's fields (optional: an older file keeps the first car and no last track).
     const int c = j["car"].Int(defaults.car);
     car = c >= 0 && c < kMaxCars ? c : defaults.car;
@@ -144,7 +164,7 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     // Increment 5b's record tables (optional: an older file keeps the fresh tables). A table with a bad row (no positive
     // time, rows out of order, not five rows) stays fresh; a bad name reads as the fresh name.
     const Json& tables = j["records"];
-    bool intact = !j.Has("records") || tables.IsArray();
+    if (j.Has("records") && !tables.IsArray()) intact = false;
     bool seen[kLayouts] = {};
     for (size_t k = 0; k < tables.Size(); ++k)
     {

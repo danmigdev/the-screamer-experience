@@ -247,6 +247,7 @@ public:
     const S1TrackChoice& S1TrackState() const { return s1Track_; }
     // Test only: show all installed layouts for this process without granting a profile award.
     void SetS1ReverseTest(bool enabled) { s1ReverseTest_ = enabled; }
+    void UnlockS1ForSession() { s1Profile_.UnlockAllForSession(); }
     // The name of original layout n (1..12) from the user's TRACKDAT.TXT (a stand-in when the pack has none).
     std::string S1TrackName(int track) const;
     // The installed content track of original track n (the first one of the S1 index tracks; null: not installed).
@@ -529,7 +530,8 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l);
 
 // --menu-test FILE: runs a test script against the real settings logic and content index, no
 // window or GPU. Returns the exit code (0 = every expectation met).
-int RunMenuTest(const std::wstring& script, const std::wstring& indexPath, const std::wstring& settingsPath);
+int RunMenuTest(const std::wstring& script, const std::wstring& indexPath, const std::wstring& settingsPath,
+                bool unlockS1 = false);
 // --menu-preview DIR: CPU previews of every screen at width x height (src/FrontendTest.cpp).
 int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, unsigned width, unsigned height,
                    const std::wstring& backdrop, const std::wstring& records);

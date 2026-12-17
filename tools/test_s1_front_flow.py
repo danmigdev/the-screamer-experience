@@ -103,14 +103,30 @@ class S1FrontFlowTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def menu_test(self, script, index):
-        r = run('--menu-test', script, '--content-index', index, '--settings', self.root/'settings.json')
+    def menu_test(self, script, index, *options):
+        r = run('--menu-test', script, '--content-index', index, '--settings', self.root/'settings.json', *options)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
         self.assertRegex(r.stdout + r.stderr, r'Menu test .* \d+ checks, 0 failed')
         return r
 
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)
+
+    def test_developer_unlocks_last_one_launch(self):
+        folder = self.root/'unlocks'
+        folder.mkdir()
+        index = write_index(folder/'_tse_index.json', str(self.root/'content/frontend'/fe.MANIFEST),
+                            ('MAP1', 'MAP5', 'MAP1I'))
+        script = folder/'unlocks.txt'
+        script.write_text(
+            'expect profile tracks 3\nexpect profile layouts 12\n'
+            'expect profile special-car on\nexpect profile extra-difficulty on\n'
+            'accept\nexpect command launch\nrace\nmenu\naccept\ntick 0.55\naccept\n'
+            'expect s1-row 3\nexpect key track1\nexpect no-key track2\n'
+            'right\ntick 1.1\nexpect key track5\nright\ntick 1.1\nexpect key track7\n'
+            's1-award-league 1\nrelaunch\nexpect profile tracks 4\nexpect profile layouts 4\n'
+            'expect profile special-car off\nexpect profile extra-difficulty off\n', encoding='ascii')
+        self.menu_test(script, index, '--s1-unlock-all')
 
     def test_development_index_with_generated_content(self):
         from test_content_index import TOOL, write_generated

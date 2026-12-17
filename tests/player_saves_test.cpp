@@ -135,6 +135,14 @@ static bool Test(const fs::path& dir)
     std::ofstream(fs::path(partial)) << badTable;
     CHECK(readPlayer.Load(partial) && readPlayer.name == "XYZ");
     CHECK(readPlayer.Save(partial) && Bytes(partial + L".bak") == badTable);
+    const auto awards = (dir / "awards.json").wstring();
+    const std::string badAward = R"({"format":"tse-s1-profile","tracks":4,"special_car":true,"extra_difficulty":1})";
+    std::ofstream(fs::path(awards)) << badAward;
+    CHECK(readPlayer.Load(awards) && readPlayer.HasSpecialCar() && !readPlayer.HasExtraDifficulty());
+    readPlayer.UnlockAllForSession();
+    CHECK(readPlayer.Save(awards) && Bytes(awards + L".bak") == badAward);
+    CHECK(readPlayer.Load(awards) && readPlayer.UnlockedTracks() == 4 && readPlayer.HasSpecialCar() &&
+          !readPlayer.HasExtraDifficulty());
 
     const auto ghost = (dir / "lap.ghost").wstring();
     GhostLap lap, readLap;

@@ -3,7 +3,7 @@
 // Screamer 1's own profile (S1-072): a fresh original-style profile kept in the remaster's profile folder, next to
 // settings.json (owner decision 5: the original's CONFIG/CHOICE.DAT is never read). Increment 2 keeps the attract
 // rotation in it, increment 3 the original options, increment 4a the player's name and the track unlock level, increment
-// 4b the last car and track; the records and the championship join it in later increments.
+// 4b the last car and track. The record tables and independent unlock awards are optional.
 //
 // The attract rotation (measured on the original: a fresh profile's first attract race runs on track 1, each new
 // attract on the next track, through all six): attractTrack is the original track number (1..6) of the next attract.
@@ -49,8 +49,20 @@ struct S1Profile
     static constexpr int kFreshTracks = 3;
     std::string name = kFreshName;
     int tracks = kFreshTracks; // 1..6
+
+    // Earned awards. The championship and cheats share these operations.
+    void UnlockTracks(int level = kTracks);
+    void UnlockReverseTracks() { UnlockTracks(); reverseTracks_ = true; }
+    void UnlockSpecialCar() { specialCar_ = true; }
+    void UnlockExtraDifficulty() { extraDifficulty_ = true; }
     void AwardLeague(int league); // 1..4, called on victory only. Awards cannot be lost or earned twice.
-    int UnlockedTracks() const { return reverseTracks_ ? kLayouts : std::clamp(tracks, 1, kTracks); }
+
+    // Effective access. The developer override is never serialized.
+    void UnlockAllForSession() { unlockAllForSession_ = true; }
+    bool HasReverseTracks() const { return reverseTracks_ || unlockAllForSession_; }
+    bool HasSpecialCar() const { return specialCar_ || unlockAllForSession_; }
+    bool HasExtraDifficulty() const { return extraDifficulty_ || unlockAllForSession_; }
+    int UnlockedTracks() const { return HasReverseTracks() ? kLayouts : std::clamp(tracks, 1, kTracks); }
     // The last NORMAL GAME race (S1-072 increment 4b; the original keeps the last car): the car (the user's CARDAT.TXT
     // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..12; 0 = none
     // yet: TRACK SELECTION opens on the settings' last S1 track, as before). Older files have neither: the fresh values.
@@ -79,6 +91,9 @@ struct S1Profile
 
 private:
     bool reverseTracks_ = false;
+    bool specialCar_ = false;
+    bool extraDifficulty_ = false;
+    bool unlockAllForSession_ = false;
     bool Apply(const class Json& j, bool* unknownDifficulty);
 };
 

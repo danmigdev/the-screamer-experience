@@ -192,9 +192,11 @@ struct Options
     int s1MenuLine = 0;
     // CAR SELECTION alone (--s1-menu --s1-menu-page car): the .scrm whose race cars it shows (S1-072 increment 4b).
     std::wstring s1Cars;           // --s1-cars FILE.scrm
+    // Hidden developer checks. Neither option grants a saved award.
+    bool s1TestReverse = false;
+    bool s1UnlockAll = false;
     // Screamer 1's NORMAL GAME race after its LOADING picture (increment 4b; the front end passes it): the track's
     // layout (1..12), whose forward LOADnH stays up until the race is ready, fades out, then the race fades in.
-    bool s1TestReverse = false;    // Developer check, never persisted in the profile.
     int s1RaceStart = 0;           // --s1-race-start N
     // PLAY AGAIN?'s YES (increment 5a): the same race again without its LOADING picture (black, then the fade-in).
     bool s1RaceAgain = false;      // --s1-race-again
@@ -509,6 +511,11 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         if (a == L"--s1-test-reverse")
         {
             o.s1TestReverse = true;
+            continue;
+        }
+        if (a == L"--s1-unlock-all")
+        {
+            o.s1UnlockAll = true;
             continue;
         }
         if (a == L"--s1-race-start" && next(v))
@@ -4186,6 +4193,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
     if (!cli.race.records.empty()) fe.recordsFile = cli.race.records;
     fe.Init(haveIndex ? &index : nullptr, &settings, settingsPath);
     fe.SetS1ReverseTest(cli.s1TestReverse);
+    if (cli.s1UnlockAll) fe.UnlockS1ForSession();
     std::vector<std::wstring> base = FrontendBaseArgs(argc, argv);
     if (settings.fullscreen && std::find(base.begin(), base.end(), L"--fullscreen") == base.end()) base.push_back(L"--fullscreen");
     Platform platform;
@@ -4315,7 +4323,7 @@ int wmain(int argc, wchar_t** argv)
         {
             CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
             const int rc = !opt.menuTest.empty()
-                               ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile)
+                               ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile, opt.s1UnlockAll)
                                : RunMenuPreview(opt.menuPreview, opt.contentIndex, opt.width, opt.height, opt.menuBackdrop,
                                                 opt.race.records);
             CoUninitialize();
