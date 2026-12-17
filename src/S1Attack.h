@@ -56,6 +56,7 @@ struct S1GhostHeader
     std::string trackFile;
     uint64_t trackBytes = 0;
     std::string carId;
+    bool manual = false;
     int carModel = 0;       // the car's model in the .scrm (--player-car)
     int slot = s1attack::kFirstSlot;
     double total = 0.0;     // the run's time (s): from the first crossing of the line to the finish

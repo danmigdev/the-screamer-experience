@@ -1,0 +1,116 @@
+"""Synthetic car paint, lamp states, cockpit colours and HD material validation."""
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import export_track
+import hd_textures as hd
+import s1_paint as paint
+from test_animation_integration import FRAMES, SIZE, STATIC, synthetic_track, write_synthetic_hd
+
+ALTERNATE = 96
+
+
+def cockpit(colour):
+    head = struct.pack('<4s6I', b'SCKP', 2, 1, 1, 3, 3, 0)
+    part = struct.pack('<32s4I12f', b'synthetic', 0, 1, 0, 3, *([0.] * 12))
+    vertices = bytearray(48 * 3)
+    struct.pack_into('<I', vertices, 48 + 32, colour)
+    return head + bytes(256) + part + vertices + struct.pack('<3I', 0, 1, 2)
+
+
+def write_synthetic_paint(content, track):
+    base = cockpit(0xff2671af)
+    (content / (track + '_cockpit.bin')).write_bytes(base)
+    data = paint.encode(track, 0, 256, 9, [(STATIC, SIZE, ALTERNATE)], base, cockpit(0xff77c923))
+    (content / (track + '_hd_paint.bin')).write_bytes(data)
+    return data
+
+
+class PaintTests(unittest.TestCase):
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.root = Path(private.name)
+        self.path = self.root / 'MAP1_hd_paint.bin'
+        self.cockpit = self.root / 'MAP1_cockpit.bin'
+        self.data = write_synthetic_paint(self.root, 'MAP1')
+
+    def test_frame_groups_preserve_lamp_state(self):
+        tables = [[11] * 4 + [27] * 4, [41, 41, 42, 42, 49, 49, 50, 50],
+                  [65, 65, 66, 67, 69, 69, 70, 71], [79] * 4, [81] * 8]
+        data = bytearray(384)
+        offsets = []
+        for i, frames in enumerate(tables):
+            offsets.append(i * 16)
+            row = 96 + i * 40
+            struct.pack_into('<4i', data, offsets[-1], export_track.MAT_SOLID, row, 7, 7)
+            struct.pack_into('<2i' + 'i' * len(frames), data, row, len(frames), 0, *frames)
+        materials = export_track.Materials(data, bytes(768))
+        self.assertEqual(paint.frame_pairs(materials, offsets),
+                         {(11, SIZE): 27, (41, SIZE): 49, (42, SIZE): 50, (65, SIZE): 69, (66, SIZE): 70})
+        struct.pack_into('<i', data, 96 + 4 * 40 + 8, 11)
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            paint.frame_pairs(materials, offsets)
+
+    def test_paired_layout_keys_and_sparse_colour(self):
+        self.assertEqual(len(self.data), paint.HEADER.size + 2 * paint.ROW.size)
+        self.assertEqual(paint.ROW.unpack_from(self.data, -paint.ROW.size), (1, 0xff2671af, 0xff77c923))
+        for track in ('MAP1', 'MAP1I'):
+            self.assertEqual(paint.read(self.path, track, 256, 9, self.cockpit),
+                             [((STATIC, SIZE), (ALTERNATE, SIZE))])
+        for track, width, height in (('MAP2', 256, 9), ('MAP1', 255, 9), ('MAP1', 256, 10)):
+            with self.assertRaisesRegex(ValueError, 'header'):
+                paint.read(self.path, track, width, height, self.cockpit)
+
+    def test_rejects_malformed_and_mismatched_cockpit_changes(self):
+        for pos, value in ((4, 9), (16, 1), (28, 0), (32, 99), (36, 0xffffffff), (48, 9 * 256),
+                           (48, STATIC), (52, 3), (56, 1), (60, 0xff2671af)):
+            data = bytearray(self.data)
+            struct.pack_into('<I', data, pos, value)
+            self.path.write_bytes(data)
+            with self.subTest(pos=pos), self.assertRaises(ValueError):
+                paint.read(self.path, 'MAP1', 256, 9, self.cockpit)
+        for data in (self.data[:5], self.data[:-1], self.data + b'x'):
+            self.path.write_bytes(data)
+            with self.assertRaises(ValueError):
+                paint.read(self.path, 'MAP1', 256, 9, self.cockpit)
+        base = cockpit(44)
+        for pos in (70, 28 + 256 + 96, len(base) - 1):
+            changed = bytearray(base)
+            changed[pos] ^= 1
+            with self.assertRaisesRegex(ValueError, 'geometry'):
+                paint.encode('MAP1', 0, 256, 9, [(STATIC, SIZE, ALTERNATE)], base, changed)
+
+    def test_hd_includes_the_second_paint_only_when_requested(self):
+        scene = self.root / 'MAP1.scrm'
+        scene.write_bytes(synthetic_track())
+        old, _, _, sequences = hd.load_scrm(scene)
+        new, _, usage, animations = hd.load_scrm(scene, self.path)
+        self.assertEqual(set(new) - set(old), {(ALTERNATE, SIZE)})
+        self.assertEqual(usage[(STATIC, SIZE)], usage[(ALTERNATE, SIZE)])
+        self.assertEqual(sequences, animations)
+        write_synthetic_hd(self.root, 'MAP1', second_paint=ALTERNATE)
+        metadata = json.loads((self.root / 'MAP1_hd_materials.json').read_bytes())
+        args = (scene, self.root / 'MAP1_hd.bin', metadata, metadata['atlas_size'])
+        self.assertEqual(hd.validate_animations(*args, paint=self.path), 1)
+        with self.assertRaisesRegex(ValueError, 'HD'):
+            hd.validate_animations(*args)
+
+    def test_refuses_unrelated_or_animated_replacement_keys(self):
+        scene = self.root / 'MAP1.scrm'
+        scene.write_bytes(synthetic_track())
+        for base, alternate in ((122, ALTERNATE), (FRAMES[0], ALTERNATE), (STATIC, FRAMES[1])):
+            data = bytearray(self.data)
+            paint.ROW.pack_into(data, paint.HEADER.size, base, SIZE, alternate)
+            self.path.write_bytes(data)
+            with self.subTest(base=base, target=alternate), self.assertRaisesRegex(ValueError, 'scene car'):
+                hd.load_scrm(scene, self.path)
+
+
+if __name__ == '__main__':
+    unittest.main()

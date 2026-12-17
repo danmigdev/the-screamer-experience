@@ -69,6 +69,12 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     hd.trackFile = h.Str();
     hd.carId = h.Str();
     hd.name = h.Str();
+    if (headerBytes == h.at + 4)
+    {
+        if (h.U32() != 1) return false;
+        hd.manual = true;
+    }
+    if (h.at != headerBytes) return false;
     r.at += headerBytes;
     out.frames = r.U32();
     out.parts = r.U32();
@@ -217,6 +223,7 @@ bool S1Ghost::Save(const std::wstring& path, std::string* error, const ContentTr
     head.Str(header.trackFile);
     head.Str(header.carId);
     head.Str(header.name);
+    if (header.manual) head.U32(1);
     Writer file;
     file.Raw(kMagic, 8);
     file.U32(s1attack::kVersion);

@@ -79,6 +79,7 @@ bool ParseRaceArg(int argc, wchar_t** argv, int& i, RaceOptions& o)
         return true;
     };
     if (a == L"--player") o.player = true;
+    else if (a == L"--s1-manual") o.manual = true;
     else if (a == L"--autopilot") o.player = o.autopilot = true;
     else if (a == L"--input-script" && value()) { o.inputScript = v; o.player = true; }
     else if (a == L"--host" && value()) { o.host = WideToUtf8(v); o.player = true; }
@@ -541,10 +542,11 @@ bool RaceSession::SelectDrivingModel()
         return false;
     }
     if (!original) LogWarn("[race] classic driving data for %s used on track file %s", data->track.c_str(), track.c_str());
-    const ClassicCarSpec* car = data->Find(opt_.carModel, true);
+    const ClassicCarSpec* car = data->Find(opt_.carModel, !opt_.manual);
     if (!car)
     {
-        LogError("[race] classic driving data %s has no automatic-gearbox record for car model %d", file.c_str(),
+        LogError("[race] classic driving data %s has no %s-gearbox record for car model %d", file.c_str(),
+                 opt_.manual ? "manual" : "automatic",
                  opt_.carModel);
         return false;
     }
@@ -565,10 +567,10 @@ bool RaceSession::SelectDrivingModel()
     LogInfo("[race] classic camera: %s",
             classicCamera_ ? ClassicViewName(classicCam_.View()) : "the race's chase camera");
     SetUpKnockProps(*scene_, opt_.trackFile, classicData_->area);
-    LogInfo("[race] driving model: classic S1 (car model %d, record %d, automatic, %d gears, top speed %.2f m/s, "
+    LogInfo("[race] driving model: classic S1 (car model %d, record %d, %s, %d gears, top speed %.2f m/s, "
             "redline %.0f rpm, grip %.2f), track %s, %zu slide zones, %zu road polygons (%zu rough), %zu wall lines, "
             "data %s",
-            car->model, car->index, car->gears, car->vmax, car->redline, car->grip, classicData_->track.c_str(),
+            car->model, car->index, car->automatic ? "automatic" : "manual", car->gears, car->vmax, car->redline, car->grip, classicData_->track.c_str(),
             classicData_->zones.size(), classicData_->area.PolygonCount(), classicData_->area.RoughCount(),
             classicData_->area.Walls().size(), file.c_str());
     return true;
@@ -1294,6 +1296,14 @@ double RaceSession::Advance(double frameDt, bool paused)
         LogInfo("[race] GO: race clock %.4f s at wall %.4f s -> clock zero at wall %.4f s", clock_, now, now - clock_);
 
     if (frameInput_.reset && localSlot_ >= 0 && phase_ == net::kRace && !finished_) ResetToRoad();
+
+    if (classic_ && opt_.manual && phase_ == net::kRace && !paused && !finished_ &&
+        !opt_.autopilot && !testDriver_ && !frameInput_.reset)
+    {
+        // Only a direction still held at green counts. A released grid tap has expired.
+        const bool atGreen = phaseBefore == net::kCountdown && !input_.HasScript();
+        classic_->QueueShift(atGreen ? frameInput_.gearHeld : frameInput_.gearStep);
+    }
 
     // Scripted runs: the car's state every 2 s of race time, for the logs.
     if ((opt_.autopilot || input_.HasScript() || testDriver_) && driver_ && phase_ == net::kRace && clock_ >= nextStateLog_)

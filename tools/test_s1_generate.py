@@ -17,6 +17,7 @@ import s1_drive_data
 import s1_frontend
 import s1_generate as generation
 from test_animation_integration import synthetic_track, write_synthetic_hd
+from test_s1_paint import ALTERNATE, write_synthetic_paint
 from test_hud_assets import write_minimal_hud
 from test_s1_poses import synthetic_poses
 from test_s1_props import synthetic_props
@@ -73,9 +74,9 @@ class GenerationTests(unittest.TestCase):
             for layout in (track, track+'I'):
                 (content/(layout+'_props.bin')).write_bytes(synthetic_props(layout))
         elif stage == 'hd':
-            write_synthetic_hd(content, track)
+            write_synthetic_hd(content, track, second_paint=ALTERNATE)
         elif stage == 'cockpit':
-            (content/(track+'_cockpit.bin')).write_bytes(b'SCKP'+struct.pack('<I', 2)+b'Synthetic cockpit.\n')
+            write_synthetic_paint(content, track)
         elif stage == 'reverse':
             import s1_reverse
             base = generation.graphics_track(track)
@@ -138,7 +139,7 @@ class GenerationTests(unittest.TestCase):
             result = self.generate()
         for t in generation.TRACKS:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
-            self.assertEqual(calls, ['export', 'hd', 'cockpit', 'drive', 'scenery', 'cameras', 'hud', 'props'])
+            self.assertEqual(calls, ['export', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props'])
         for t in generation.REVERSED:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
             self.assertEqual(calls, ['reverse', 'drive', 'cameras'])
@@ -156,6 +157,8 @@ class GenerationTests(unittest.TestCase):
         self.assertNotIn('edition', receipt['recipe'])
         names = {row['path'] for row in receipt['files']}
         self.assertIn('MAP1_lights.bin', names)
+        self.assertEqual({name for name in names if name.endswith('_hd_paint.bin')},
+                         {track+'_hd_paint.bin' for track in generation.TRACKS})
         self.assertEqual([r['props'] for r in receipt['tracks']], [t+'_props.bin' for t in generation.LAYOUTS])
         self.assertIn('generation.json', names)
         for row in receipt['files']:
@@ -493,7 +496,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '38'), (generation.CPU_RECIPE_PATH, '39')):
+        for path, version in ((generation.RECIPE_PATH, '39'), (generation.CPU_RECIPE_PATH, '40')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1031,7 +1034,8 @@ class GenerationTests(unittest.TestCase):
             original = generation.load_recipe(path)
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
-                           dict(animated_textures=False), dict(props=False), dict(inputs=original['inputs'][::-1])):
+                           dict(animated_textures=False), dict(props=False), dict(manual_paint=False),
+                           dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
                 self.write_recipe()
                 with self.assertRaises(ValueError):
@@ -1043,22 +1047,31 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
-        for path, old, props, timed in (
+        for path, old, props, timed, sets in (
                 (generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json', 's1_tracks_realesrgan_v36.json',
-                 's1_tracks_realesrgan_v37.json'),
+                 's1_tracks_realesrgan_v37.json', 's1_tracks_realesrgan_v38.json'),
                 (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json', 's1_tracks_cpu_v37.json',
-                 's1_tracks_cpu_v38.json')):
+                 's1_tracks_cpu_v38.json', 's1_tracks_cpu_v39.json')):
             previous = json.loads(path.with_name(old).read_bytes())
             current = json.loads(path.with_name(props).read_bytes())
             awards = json.loads(path.with_name(timed).read_bytes())
-            for before, after in ((current, awards), (awards, generation.load_recipe(path))):
+            columns = json.loads(path.with_name(sets).read_bytes())
+            for before, after in ((current, awards), (awards, columns)):
                 self.assertEqual(int(before['version']) + 1, int(after['version']))
                 self.assertEqual(before.keys(), after.keys())
                 self.assertEqual({k for k in after if before[k] != after[k]}, {'version', 'id', 'tools'})
                 self.assertEqual(before['tools'].keys(), after['tools'].keys())
                 self.assertEqual({n for n in after['tools'] if before['tools'][n] != after['tools'][n]},
                                  {'s1_generate.py', 's1_props.py'})
-            for legacy in (props, timed):
+            paint = generation.load_recipe(path)
+            self.assertEqual(int(paint.pop('version')), int(columns.pop('version')) + 1)
+            self.assertEqual(paint.pop('id').rsplit('-v', 1)[0], columns.pop('id').rsplit('-v', 1)[0])
+            self.assertIs(paint.pop('manual_paint'), True)
+            paint['tools'].pop('s1_paint.py')
+            for name in ('cockpit3d.py', 's1_generate.py', 's1_reverse.py', 'hd_textures.py'):
+                self.assertNotEqual(paint['tools'].pop(name), columns['tools'].pop(name))
+            self.assertEqual(paint, columns)
+            for legacy in (props, timed, sets):
                 with self.assertRaisesRegex(ValueError, 'historical'):
                     generation.load_recipe(path.with_name(legacy))
             self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))

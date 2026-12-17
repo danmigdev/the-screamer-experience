@@ -902,6 +902,67 @@ ClassicTrackArea RingArea(float radius, float halfWidth, float rough = 0.0f, int
     return area;
 }
 
+void TestManualGearbox()
+{
+    auto car = GenericCar();
+    car.automatic = false;
+    ClassicCore c(car, Geometry());
+    c.Reset(0, 0, 0, 0);
+    const auto pedal = Keys(1, 0, 0);
+    DriveInput grid = pedal;
+    grid.startHold = true;
+    const auto flat = Ground(0);
+    for (int i = 0; i < 120; ++i) c.Step(grid, flat, kDt, i == 30 ? 1 : 0);
+    for (int i = 0; i < 100; ++i) c.Step(pedal, flat, kDt);
+    Check(!c.Gear() && !c.Speed() && c.Rpm() > 0.9f * car.redline, "manual: free revs after a released grid press");
+    c.Step(pedal, flat, kDt, 1);
+    Check(c.Gear() == 1 && c.Launching(), "manual: an upshift at green engages a revved launch");
+    for (int i = 0; i < 450; ++i) c.Step(pedal, flat, kDt);
+    const float first = c.Speed();
+    Check(c.Gear() == 1 && first > 0 && c.Rpm() >= 0.99f * car.redline, "manual: first stays at the redline");
+    c.Step(pedal, flat, kDt, 1);
+    Check(c.Gear() == 2 && c.Rpm() < 0.9f * car.redline, "manual: revs fall at the new ratio");
+    for (int i = 0; i < 350; ++i) c.Step(pedal, flat, kDt);
+    Check(c.Gear() == 2 && c.Speed() > first * 1.2f, "manual: second runs faster");
+    c.Step(pedal, flat, kDt, -1);
+    for (int i = 0; i < 120; ++i) c.Step(pedal, flat, kDt);
+    Check(c.Gear() == 1 && std::fabs(c.Speed() - first) < 0.2f, "manual: a downshift sheds excess speed");
+    for (int i = 0; i < 10; ++i) c.Step(pedal, flat, kDt, -1);
+    Check(c.Gear() == 0 && c.Speed() < first && c.Speed() > 0, "manual: rolling in neutral, no reverse");
+    for (int i = 0; i < 10; ++i) c.Step(pedal, flat, kDt, 1);
+    Check(c.Gear() == car.gears, "manual: upper bound");
+    for (int i = 0; i < 50; ++i) c.Step(pedal, flat, kDt);
+    Check(c.Gear() == car.gears, "manual: no automatic kickdown");
+    for (int i = 0; i < 300; ++i) c.Step(Keys(0, 1, 0), flat, kDt);
+    Check(!c.Gear() && !c.Speed(), "manual: braking to rest returns to neutral");
+    c.Step({}, flat, kDt, 1);
+    Check(!c.Gear(), "manual: a gear does not stay engaged without power at rest");
+
+    Ring ring(90.0f, 10.0f);
+    ClassicDrivingModel model(ring.road, car, Geometry(), {});
+    const auto& start = ring.road.Line()[0];
+    model.Reset(start.pos, start.fwd, 0);
+    model.Step(grid, 1.0f);
+    model.QueueShift(1);
+    model.Step(pedal, kDt * 0.25f);
+    Check(!model.Core().Gear(), "manual: substep press waits");
+    model.Step(pedal, kDt * 3);
+    Check(model.Core().Gear() == 1, "manual: one press across slow and fast frames");
+    model.QueueShift(1);
+    model.QueueShift(1);
+    model.Step(pedal, kDt * 2);
+    Check(model.Core().Gear() == 3, "manual: distinct presses survive between frames");
+    model.QueueShift(1);
+    model.Reset(start.pos, start.fwd, 0);
+    model.Step(pedal, kDt * 3);
+    Check(!model.Core().Gear(), "manual: reset clears a pending shift");
+    ClassicDrivingModel automatic(ring.road, GenericCar(), Geometry(), {});
+    automatic.Reset(start.pos, start.fwd, 0);
+    automatic.QueueShift(1);
+    automatic.Step(pedal, kDt);
+    Check(!automatic.Core().Gear(), "automatic: ignore shift presses");
+}
+
 void TestS1Assists()
 {
     Ring ring(90.0f, 10.0f);
@@ -3331,6 +3392,7 @@ int main()
     TestBrakeLock();
     TestWallResponse();
     TestS1Assists();
+    TestManualGearbox();
     TestRoadContact();
     TestTrackArea();
     TestWallsInModel();

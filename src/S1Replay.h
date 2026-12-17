@@ -121,6 +121,7 @@ struct S1ReplayHeader
     std::string carId;            // the player's car (the content index's id)
     int cars = 0;                 // cars in the race (opponents + 1)
     int playerSlot = 0;           // the player's grid slot
+    bool manual = false;
     int playerModel = 0;          // the player's car model (--player-car)
     int laps = 0;
     int difficulty = 1;

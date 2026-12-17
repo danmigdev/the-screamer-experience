@@ -1282,7 +1282,14 @@ struct S1AttackFlow
         }
         if (!ghost.Empty())
         {
-            s.ConfigureGhost(s.ModelIndexOf(size_t(ghost.header.carModel)), ScreamerScene::GhostStyle::S1Attack);
+            const size_t model = s.ModelIndexOf(size_t(ghost.header.carModel));
+            if (!s.SelectGhostPaint(opt.track, model, ghost.header.manual))
+            {
+                LogWarn("[s1-attack] the ghost's paint is missing");
+                ghost.Clear();
+                return;
+            }
+            s.ConfigureGhost(model, ScreamerScene::GhostStyle::S1Attack);
             LogInfo("[s1-attack] against the ghost of %s (%.2f s, car model %d, from grid place %d): %zu frames over %.2f s",
                     ghost.header.name.c_str(), ghost.header.total, ghost.header.carModel, ghost.header.slot + 1, ghost.Frames(),
                     ghost.LastClock() - ghost.FirstClock());
@@ -1340,6 +1347,7 @@ struct S1AttackFlow
         rec.header.trackBytes = race.trackBytes;
         rec.header.carId = race.carId;
         rec.header.carModel = race.playerModel;
+        rec.header.manual = race.manual;
         rec.header.slot = opt.race.gridLine >= 0 ? opt.race.gridLine : s1attack::kFirstSlot;
         rec.header.total = total;
         rec.header.name = race.name;
@@ -1379,6 +1387,7 @@ S1ReplayHeader S1RaceReplayHeader(const Options& opt, const ScreamerScene& s, co
     h.cars = int(s.CarCount());
     h.playerSlot = int(std::min(s.followCar_, s.CarCount() > 0 ? s.CarCount() - 1 : 0));
     h.playerModel = std::max(0, opt.playerCar);
+    h.manual = opt.race.manual;
     h.laps = opt.race.laps > 0 ? opt.race.laps : 3;
     h.difficulty = opt.race.difficulty;
     h.name = name;
@@ -2265,6 +2274,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (S1Replay::ReadHeader(opt.s1Replay, h))
             {
                 propLayout = h.propLayout;
+                opt.race.manual = h.manual;
                 rivalDifficulty = ClassicDifficultyLetter(size_t(h.difficulty));
             }
         }
@@ -2339,6 +2349,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         scene = std::move(s);
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
         screamer->LoadCockpits(opt.cockpit, opt.track);
+        if (opt.race.manual && !screamer->SelectManualPaint(opt.track, size_t(std::max(0, opt.race.playerSlot))))
+        {
+            LogError("[s1] the selected car requires a matching second paint and cockpit");
+            return 1;
+        }
         if (!opt.s1SceneryLog.empty() && !screamer->OpenSceneryLog(opt.s1SceneryLog))
         {
             LogError("Cannot write the scenery log");

@@ -26,8 +26,7 @@ with their sounds and options, and name, track and car selection. NORMAL GAME in
 the original start lights, HUD, end screen and PLAY AGAIN? prompt. You can also watch
 replays, browse VIEW RECORDS and race in TIME ATTACK.
 
-Work remains on CONE CARNAGE and SLALOM, the championship, cheats and the other cars
-with the manual gearbox. Race sounds, commentary, the CD player screen and the original
+The installed Shadow has automatic and manual entries. Other standard cars are pending. Race sounds, commentary, the CD player screen and the original
 FM music when no CD image is present are also pending. The
 [Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
 original with its status here.
@@ -102,7 +101,13 @@ opens all six reverse layouts. Championship play is still pending, so these awar
 currently be exercised through the [developer checks](docs/DEVELOPING_WITH_YOUR_COPY.md#3-index-the-content-and-run-a-race).
 Each direction keeps separate records, replays and TIME ATTACK ghosts. The intro cycles
 through the forward circuits.
-The Shadow uses the automatic gearbox. Screamer 1's profile (the name, the options, the records, the
+With freshly generated content, choose the second Shadow in **CAR SELECTION** for the
+manual gearbox and its alternate paint. It starts in neutral. Hold Accelerate and **Left Alt**
+or **RB** through green to engage first. Release and press again for each upshift. Use **Left Ctrl**
+or **LB** to shift down. Going below first selects neutral. You can change these inputs under
+**SETTINGS > CONTROLS**. Older installations keep their automatic entry until content is regenerated.
+
+Screamer 1's profile (the name, the options, the records, the
 kept replays and the TIME ATTACK ghosts) is the remaster's own; the original's save file is never
 read.
 

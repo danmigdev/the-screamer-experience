@@ -127,7 +127,7 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
                    ("pattern", "<u4"), ("base", "<u4"), ("size", "<u4")])
 
 
-def load_scrm(path):
+def load_scrm(path, paint=None):
     """-> mats {(texBase, texSize): alpha tested anywhere}, atlas, usage {key: stats}, frame sequences.
     usage: area (m^2) and the fractions of it on floors (normal up), ceilings, walls, car
     bodies, wheels; texels per m^2 (original resolution); alpha / mixed use."""
@@ -155,8 +155,12 @@ def load_scrm(path):
 
     # Per-triangle usage, keyed by the first vertex (a polygon shares one material).
     kind = np.zeros(len(tri), np.int32)
-    for start, count, k, _ in parts:
+    paint_sources = set()
+    for start, count, k, owner in parts:
         kind[start // 3:(start + count) // 3] = k
+        if paint is not None and owner == 0 and k in (1, 4, 5):
+            ids = tri[start // 3:(start + count) // 3].ravel()
+            paint_sources.update(np.unique(key[ids[textured[ids]]]).tolist())
     v0 = tri[:, 0]
     sel = textured[v0]
     tri, kind, v0 = tri[sel], kind[sel], v0[sel]
@@ -205,6 +209,19 @@ def load_scrm(path):
         for fk in seq[1:]:
             mats.setdefault(fk, mats[(base, size)])
             usage.setdefault(fk, usage.get((base, size)))
+    if paint is not None:
+        import s1_paint
+
+        stem = os.path.splitext(path)[0]
+        layout = os.path.basename(stem).upper()
+        # A different paint is a static choice. Keep its HD material independent of the scenery frame tables.
+        animated = {key for sequence in frames.values() for key in sequence}
+        for original, alternate in s1_paint.read(paint, layout, aw, ah, stem + '_cockpit.bin'):
+            if ((original[0] << 32 | original[1]) not in paint_sources or original not in usage
+                    or original in animated or alternate in animated):
+                raise ValueError('Second paint does not match the scene car')
+            mats.setdefault(alternate, mats[original])
+            usage.setdefault(alternate, usage[original])
     return mats, atlas, usage, frames
 
 
@@ -287,7 +304,7 @@ def _frame_only(frames):
     return {fk for seq in frames.values() for fk in seq[1:]} - frames.keys()
 
 
-def validate_animations(scrm_path, table_path, metadata, atlas_size):
+def validate_animations(scrm_path, table_path, metadata, atlas_size, paint=None):
     """Check a generated S1 SCHD v2 against the scene, decoded sidecar and PNG size.
 
     The shader adds the current frame to the first record for each animated key.
@@ -295,7 +312,7 @@ def validate_animations(scrm_path, table_path, metadata, atlas_size):
     Return the number of animated materials (zero for a static scene).
     """
     try:
-        mats, _, _, frames = load_scrm(os.fspath(scrm_path))
+        mats, _, _, frames = load_scrm(os.fspath(scrm_path), paint)
         with open(table_path, "rb") as stream:
             data = stream.read(24 + MAX_MATERIALS * 28 + 1)
     except (OSError, SystemExit, struct.error, IndexError, OverflowError) as error:
@@ -465,7 +482,7 @@ def main(*, upscale_runner=None, upscaler_identity=None, argv=None):
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.join(out_dir, track + "_hd")
     t0 = time.time()
-    mats, atlas, usage, frames = load_scrm(scrm)
+    mats, atlas, usage, frames = load_scrm(scrm, option(args, "--paint", None))
     keys = sorted(mats)
     print("%s: %d textured materials" % (scrm, len(keys)))
     # The remaster's own classes of some materials, named by their index in the track's .MLB.

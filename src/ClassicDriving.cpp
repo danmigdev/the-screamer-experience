@@ -1023,7 +1023,7 @@ DriveInput S1DrivingAssists::Apply(DriveInput player, const ClassicCore& car, co
     return player;
 }
 
-void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float dt)
+void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float dt, int shift)
 {
     if (dt <= 0.0f) return;
     const bool accelerate = in.throttle > kAccelerateOn;
@@ -1058,6 +1058,19 @@ void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float 
         Tumble(dt);
         moveSpeed_ = speed_;
         return;
+    }
+
+    if (!car_.automatic && !in.startHold && shift != 0)
+    {
+        const int next = std::clamp(gear_ + (shift > 0 ? 1 : -1), 0, car_.gears);
+        if (next != gear_)
+        {
+            // A revved start uses the same wheelspin as first in the automatic.
+            // Any other gear change couples the new ratio to the moving wheels.
+            launch_ = gear_ == 0 && next == 1 && accelerate && rpm_ > kLaunchRpm * car_.grip &&
+                      speed_ < kLaunchSpeed;
+            gear_ = next;
+        }
     }
 
     // The launch ends when its speed is reached, the revs are down or Accelerate is let go [6.2].
@@ -1374,6 +1387,7 @@ void ClassicDrivingModel::CarContact(float pushX, float pushZ, bool response, fl
 
 void ClassicDrivingModel::Reset(const XMFLOAT3& pos, const XMFLOAT3& fwd, float speed)
 {
+    shifts_.clear();
     const uint32_t hits = cur_.st.wallHits;
     cur_.st = DriveState{};
     cur_.st.wallHits = hits;
@@ -1449,7 +1463,10 @@ void ClassicDrivingModel::Tick(const DriveInput& given)
 {
     const DriveInput in = inputHook ? inputHook(given) : given; // tests: the test driver's keys
     prev_ = cur_;
-    core_.Step(in, ground_, kStep);
+    if (in.startHold) shifts_.clear();
+    const int shift = shifts_.empty() ? 0 : shifts_.front();
+    if (shift) shifts_.pop_front();
+    core_.Step(in, ground_, kStep, shift);
     EnterZones();
     Walls();
     if (contactHook) contactHook(kStep); // other cars [5, 6.11]

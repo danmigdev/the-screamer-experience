@@ -196,6 +196,12 @@ void TestFile()
     Check(s1attack::GhostFile(dir, 12) != s1attack::GhostFile(dir, 6), "last reversed ghost is distinct");
     const S1Ghost g = MakeRun(600, 6);
     std::string err;
+    S1Ghost manual = MakeRun(120, 6), readManual;
+    manual.header.manual = true;
+    const auto second = s1attack::GhostFile(dir, 2);
+    Check(manual.Save(second, &err) && readManual.Load(second, &err) && readManual.header.manual &&
+          readManual.header.carModel == manual.header.carModel, "manual ghost preserves its paint and model", err);
+    std::filesystem::remove(second);
     Check(g.Save(file, &err), "saved", err);
     Check(g.savedBytes > 0 && g.savedBytes < 600u * 6u * 64u, "compressed", std::to_string(g.savedBytes));
     S1Ghost back;

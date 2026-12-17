@@ -136,6 +136,14 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     hd.carId = h.Str();
     hd.name = h.Str();
     const bool layout = version == s1replay::kVersion;
+    // Manual runs extend the sized header before the optional layout and its CRC.
+    // Automatic runs retain their byte layout, including old no-prop recordings.
+    constexpr size_t layoutBytes = 4 + 4 + 8 + 4; // layout, count, signature, CRC
+    if (headerBytes == h.at + 4 + (layout ? layoutBytes : 0))
+    {
+        if (h.U32() != 1) return false;
+        hd.manual = true;
+    }
     if (layout)
     {
         hd.propLayout = h.U32();
@@ -414,6 +422,7 @@ bool S1Replay::Save(const std::wstring& path, std::string* error) const
     head.Str(h.trackFile);
     head.Str(h.carId);
     head.Str(h.name);
+    if (h.manual) head.U32(1);
     if (layout)
     {
         head.U32(h.propLayout);

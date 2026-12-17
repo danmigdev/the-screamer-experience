@@ -44,22 +44,23 @@ def synthetic_track(animated=True):
             + atlas.tobytes() + struct.pack('<I', 4) + bytes(4 * 16))
 
 
-def write_synthetic_hd(content, track, base='cpu-bicubic'):
+def write_synthetic_hd(content, track, base='cpu-bicubic', *, second_paint=None):
     """The three matching HD files for synthetic_track(), without running a converter."""
     stem = Path(content) / (track + '_hd')
-    keys = sorted(set(FRAMES) | {STATIC})
+    stills = (STATIC,) if second_paint is None else (STATIC, second_paint)
+    keys = sorted(set(FRAMES) | set(stills))
     image = Image.new('RGBA', (8192, 64))
-    table = bytearray(struct.pack('<4s5I', b'SCHD', 2, 4, *image.size, len(FRAMES) + 1))
+    table = bytearray(struct.pack('<4s5I', b'SCHD', 2, 4, *image.size, len(FRAMES) + len(stills)))
     materials = []
-    for index, address in enumerate((*FRAMES, STATIC)):
+    for index, address in enumerate((*FRAMES, *stills)):
         x = 16 + keys.index(address) * 64
         rect = [x, 16, 32, 32]
         image.paste((address, 37, 127, 255), (x, 16, x + 32, 48))
-        info = hd.FLAG_COVERAGE if address != STATIC else 0
+        info = hd.FLAG_COVERAGE if address not in stills else 0
         if index == 0:
             info |= hd.FLAG_FRAMES | ((len(FRAMES) - 1) << 16)
         table += struct.pack('<7I', address, SIZE, *rect, info)
-        if index in (0, len(FRAMES)):
+        if index == 0 or index >= len(FRAMES):
             materials.append(dict(index=index, base=address, size=SIZE, rect=rect, info=info))
     metadata = dict(format='SCHD-materials', version=1, track=track, scale=4, atlas=stem.name + '.png',
                     atlas_size=list(image.size), base=base, materials=materials)
