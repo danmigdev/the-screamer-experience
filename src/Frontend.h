@@ -254,6 +254,7 @@ public:
     const S1TrackChoice& S1TrackState() const { return s1Track_; }
     // Test only: show all installed layouts for this process without granting a profile award.
     void SetS1ReverseTest(bool enabled) { s1ReverseTest_ = enabled; }
+    void SetChampionshipTestResults(const s1championship::TestResults& results) { forcedResults_ = results; }
     void UnlockS1ForSession() { s1Profile_.UnlockAllForSession(); }
     // The name of original layout n (1..12) from the user's TRACKDAT.TXT (a stand-in when the pack has none).
     std::string S1TrackName(int track) const;
@@ -462,6 +463,7 @@ private:
     mutable S1TypedWords s1TypedWords_;
     S1TypedWords::Handler s1WordHandler_;
     S1Profile s1Profile_;
+    s1championship::TestResults forcedResults_;
     bool s1ReverseTest_ = false;
     std::wstring s1ProfilePath_;
     double s1Idle_ = 0.0;   // seconds on the S1 main page since it opened or since the last input

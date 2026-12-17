@@ -1234,6 +1234,134 @@ void TypedWords()
     }
 }
 
+void Championship()
+{
+    using namespace s1championship;
+    const League sample{38, 3, 'A'};
+    const League strict{54, 1, 'B'};
+    const Progress start{};
+    const auto third = Decide(start, sample, {3, 15345});
+    Check(third.outcome == Outcome::Advance && third.standings.Total() == 5 && third.resume.Track() == 2,
+          "third place earns five and opens the second course");
+    const auto second = Decide(third.resume, sample, {2, 14137});
+    Check(second.outcome == Outcome::Advance && second.standings.Total() == 12 && second.resume.Track() == 3,
+          "second place earns seven more");
+    const auto win = Decide(second.resume, sample, {1, 14220});
+    Check(win.outcome == Outcome::Advance && win.standings.Total() == 21, "first place earns nine more");
+    const auto abort = Decide(second.resume, sample, {});
+    Check(abort.outcome == Outcome::Aborted && abort.standings.Track() == 3 && abort.resume.Total() == 12,
+          "escape leaves standings and saved race untouched");
+    const auto timeout = Decide(third.resume, sample, {kGrid, 0});
+    Check(timeout.outcome == Outcome::Lost && timeout.standings.rows.size() == 2 &&
+          timeout.standings.rows.back().hundredths == 0 && timeout.standings.Total() == 5 &&
+          timeout.resume.Track() == 2, "expiry shows a temporary last row and retries the lost race");
+    for (int p = 4; p <= kGrid; ++p)
+    {
+        const auto loss = Decide(start, sample, {p, 15137});
+        Check(loss.outcome == Outcome::Lost && !loss.standings.Total() && loss.resume.Track() == 1,
+              "finishing outside qualifying places loses even with enough races left");
+    }
+    Check(Decide(start, strict, {2, 14998}).outcome == Outcome::Lost, "requiring a win rejects a second");
+    const Progress duel{kLeagues - 1, {}};
+    const auto finalRules = Rules(duel.league);
+    const auto expired = Decide(duel, finalRules, {kGrid, 0});
+    Check(finalRules.opponents == 1 && expired.outcome == Outcome::Lost &&
+          expired.standings.rows.front().place == kGrid && expired.standings.Total() == 0,
+          "a duel still uses the general timeout marker");
+    Check(Decide(duel, finalRules, {3, 7800}).outcome == Outcome::Invalid,
+          "a two-car race cannot finish third");
+    Progress just{};
+    for (int i = 0; i < 4; ++i) just = Decide(just, sample, {3, 7800 + i}).resume;
+    Check(just.Track() == 5 && just.Total() == 20, "two remaining wins still reach the exact target");
+    const auto early = Decide(just, sample, {2, 8721});
+    Check(early.outcome == Outcome::Lost && early.standings.Total() == 27 && early.resume.Track() == 5,
+          "out of reach with a race remaining, previous score preserved");
+    const auto last = Decide(just, sample, {1, 7890});
+    const auto shortfall = Decide(last.resume, sample, {2, 8675});
+    Check(shortfall.outcome == Outcome::Lost && shortfall.resume.Track() == 6 &&
+          shortfall.standings.Total() == 36, "loss on last race, can try again");
+    const auto qualified = Decide(shortfall.resume, sample, {1, 7898});
+    Check(qualified.outcome == Outcome::WonLeague && qualified.standings.Total() == 38 &&
+          qualified.resume.league == 1 && qualified.resume.Track() == 1, "target met exactly");
+    Progress progress{};
+    for (int l = 0; l < kLeagues; ++l)
+        for (int r = 0; r < kRounds; ++r)
+        {
+            Check(progress.league == l && progress.Track() == r + 1, "race order");
+            const auto next = Decide(progress, Rules(l), {1, 6000 + r});
+            Check(next.outcome == (r + 1 < kRounds ? Outcome::Advance :
+                  l + 1 < kLeagues ? Outcome::WonLeague : Outcome::WonAll), "complete championship");
+            progress = next.resume;
+        }
+    Check(progress.Complete() && progress.Restorable() && !progress.Playable(finalRules) &&
+          Decide(progress, finalRules, {1, 9000}).outcome == Outcome::Invalid,
+          "a completed career has a victory screen but no seventh race");
+    S1Profile champion, restored;
+    champion.championship = progress;
+    const auto victory = champion.ToJson();
+    Check(restored.FromJson(victory) && restored.championship.Complete() &&
+          restored.ToJson() == victory, "resume the final picture after saving");
+    Progress damaged = progress;
+    damaged.rows.back().place = 2;
+    Check(!damaged.Restorable(), "a second place cannot complete the final league");
+    damaged.rows.back() = {1, 0};
+    Check(!damaged.Restorable(), "a winning row needs a valid time");
+    damaged = progress;
+    --damaged.league;
+    Check(!damaged.Restorable(), "only the final league can keep a full table");
+    damaged = progress;
+    damaged.rows.push_back({1, 6500});
+    Check(!damaged.Restorable(), "reject a seventh result");
+    Check(Decide(start, sample, {-1, 42}).outcome == Outcome::Invalid &&
+          Decide(start, sample, {1, 0}).outcome == Outcome::Invalid &&
+          Decide(start, sample, {kGrid + 1, 42}).outcome == Outcome::Invalid &&
+          Decide(start, sample, {0, 100}).outcome == Outcome::Invalid &&
+          Decide(start, sample, {3, 600000}).outcome == Outcome::Invalid &&
+          Decide(third.resume, strict, {1, 100}).outcome == Outcome::Invalid &&
+          Decide(start, {60, 2, 'Z'}, {1, 100}).outcome == Outcome::Invalid, "reject impossible data");
+
+    TestResults forced;
+    Result result;
+    Check(!forced.Take(result) && forced.Parse(L"escape,timeout,10,3,1") &&
+          forced.Take(result) && !result.place && !result.hundredths &&
+          forced.Take(result) && result.place == kGrid && !result.hundredths &&
+          forced.Take(result) && result.place == kGrid && result.hundredths > 0 &&
+          forced.Take(result) && result.place == 3 && forced.Take(result) && result.place == 1 &&
+          !forced.Take(result), "test input queue consumed once, then return to real results");
+    for (const auto* bad : {L"", L"0", L"11", L"01", L"1,", L"2,,1", L"1,quit", L" 3", L"-1"})
+        Check(!forced.Parse(bad) && !forced.Take(result), "reject malformed test input");
+
+    S1Profile profile;
+    profile.name = "XYZ";
+    profile.speech = false;
+    const auto old = profile.ToJson();
+    Check(old.find("championship") == std::string::npos, "older profiles need no new fields");
+    profile.championship = second.resume;
+    profile.championship.league = 1;
+    const auto text = profile.ToJson();
+    S1Profile saved;
+    Check(saved.FromJson(text) && saved.championship.Track() == 3 && saved.championship.league == 1 &&
+          saved.championship.Total() == 12 && saved.championship.rows.back().hundredths == 14137 &&
+          saved.ToJson() == text, "round trip positions, league and times");
+    Check(saved.FromJson(old) && saved.championship.Track() == 1 && saved.championship.league == 0 &&
+          saved.ToJson() == old, "an older file clears stale progress");
+    for (const auto& pair : {std::pair<std::string, std::string>{"15345", "-1"}, {"15345", "123.5"},
+                             {"15345", "0"}, {"15345", "null"}, {"15345", "1e10"},
+                             {"\"league\": 1", "\"league\": 4"}, {"\"position\": 3", "\"position\": 0"}})
+    {
+        std::string bad = text;
+        const auto at = bad.find(pair.first);
+        if (at != std::string::npos) bad.replace(at, pair.first.size(), pair.second);
+        Check(at != std::string::npos && saved.FromJson(bad) && saved.ToJson() == old,
+              "bad progress leaves other profile fields intact");
+    }
+    profile.championship.league = kLeagues - 1;
+    Check(profile.ToJson() == old, "a nonwinning duel cannot become a resume point");
+    profile.championship = qualified.resume;
+    Check(saved.FromJson(profile.ToJson()) && saved.championship.league == 1 && saved.championship.Track() == 1,
+          "a new league keeps its number even before the first score");
+}
+
 int main()
 {
     TypedWords();
@@ -1252,6 +1380,7 @@ int main()
     TrackRow();
     ProfileSelect();
     ProfileUnlocks();
+    Championship();
     ReverseLayouts();
     CarData();
     CarRow();

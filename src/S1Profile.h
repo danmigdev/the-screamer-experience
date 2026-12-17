@@ -11,6 +11,7 @@
 // every attract runs on MAP1 while the counter still moves on.
 
 #include "S1Records.h"
+#include "S1Championship.h"
 
 #include <algorithm>
 #include <string>
@@ -23,6 +24,7 @@ struct S1Profile
 {
     static constexpr int kTracks = 6; // forward tracks, also the attract and VIEW RECORDS rotation
     static constexpr int kLayouts = 2 * kTracks;
+    s1championship::Progress championship;
     int attractTrack = 1; // 1..6
     // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, the second difficulty,
     // LAP NUMBER 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID,
