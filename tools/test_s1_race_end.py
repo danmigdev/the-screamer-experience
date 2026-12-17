@@ -119,7 +119,7 @@ class S1RaceEndRunTests(unittest.TestCase):
     def test_finished_first_shows_its_line(self):
         line = self.summary('finish_first')
         self.assertIn('finished, position 1', line)
-        self.assertRegex(line, r'end lines: \[[^\]]+ @120\] \[[^\]]+ @180\] \[\d\d:\d\d:\d\d @240\]')
+        self.assertRegex(line, r'end lines: \[[^\]]+ @124\] \[[^\]]+ @180\] \[\d\d:\d\d:\d\d @240\]')
 
     def race_rows(self, name):
         return [r for r in self.rows[name] if r['start_phase'] in ('2', '3') and r['paused'] == '0']

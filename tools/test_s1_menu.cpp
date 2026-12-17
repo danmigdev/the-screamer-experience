@@ -1301,6 +1301,19 @@ void Championship()
     const auto victory = champion.ToJson();
     Check(restored.FromJson(victory) && restored.championship.Complete() &&
           restored.ToJson() == victory, "resume the final picture after saving");
+    S1Profile pending;
+    pending.OfferLeagueAwards(kLeagues);
+    Check(pending.UnlockedTracks() == S1Profile::kLayouts && pending.HasSpecialCar() &&
+          pending.HasExtraDifficulty(), "final rewards are live at victory");
+    Check(restored.FromJson(pending.ToJson()) && !restored.HasSpecialCar() &&
+          !restored.HasExtraDifficulty() && !restored.HasReverseTracks(), "ordinary edits do not commit awards");
+    pending.SaveCareer(progress);
+    Check(restored.FromJson(pending.ToJson()) && restored.championship.Complete() &&
+          restored.HasSpecialCar() && restored.HasExtraDifficulty() && restored.HasReverseTracks(),
+          "a normal save commits the victory and all awards");
+    restored.SaveCareer({});
+    Check(!restored.championship.Complete() && restored.HasSpecialCar() &&
+          restored.HasExtraDifficulty() && restored.HasReverseTracks(), "new careers keep awards");
     Progress damaged = progress;
     damaged.rows.back().place = 2;
     Check(!damaged.Restorable(), "a second place cannot complete the final league");

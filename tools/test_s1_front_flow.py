@@ -164,6 +164,229 @@ class S1FrontFlowTests(unittest.TestCase):
         # cycling and their persistence in the S1 profile (tests/menu/s1_menu.txt).
         self.menu_test(REPO/'tests/menu/s1_menu.txt', self.full)
 
+    def career_path(self, results, steps):
+        script = self.root / (self._testMethodName + '.txt')
+        start = ['accept', 'expect command launch', 'race', 'menu', 'down', 'accept',
+                 'accept', 'tick 0.55', 'accept', 'expect screen S1 LEAGUE WELCOME']
+        script.write_text('\n'.join(start + steps) + '\n', encoding='ascii')
+        self.menu_test(script, self.full, '--s1-championship-results', results)
+
+    def test_career_win_and_resume(self):
+        # Tie the target exactly. The opening time-out gets a retry on the same grid.
+        steps = ['accept', 'accept', 'expect command launch', 'race', 'expect screen S1 PLAY AGAIN',
+                 'tick 0.35', 'accept', 'tick 0.55', 'expect command launch', 'expect kind s1championship']
+        for n, total in enumerate((5, 10, 15, 24, 33, 42), 1):
+            if n > 1:
+                steps += ['expect screen S1 NEXT RACE', 'accept', 'accept', 'expect command launch',
+                          f'expect arg --s1-race-start {n}']
+            steps += ['race', f'expect standings 1 {n} {total}', 'accept']
+        steps += ['expect screen S1 LEAGUE WON', 'back', 'expect screen S1 LEAGUE WON',
+                  'accept', 'expect screen S1 LEAGUE WELCOME', 'accept', 'accept', 'expect command launch',
+                  'expect arg --s1-race-start 1', 'expect arg --difficulty B', 'relaunch',
+                  'expect profile career-league 2', 'expect profile career-track 1', 'expect profile career-points 0',
+                  'expect profile tracks 4', 'accept', 'expect command launch', 'race', 'menu', 'down',
+                  'accept', 'down', 'accept', 'tick 0.55', 'accept', 'expect screen S1 LEAGUE WON',
+                  'accept', 'expect screen S1 LEAGUE WELCOME', 'accept', 'accept', 'expect command launch',
+                  'expect arg --difficulty B', 'expect arg --s1-race-start 1', 'race',
+                  'expect screen S1 PLAY AGAIN', 'tick 0.35', 'down', 'accept', 'tick 0.55',
+                  'expect command menu', 'menu', 'expect screen S1 LEAGUE WELCOME', 'accept', 'accept',
+                  'expect command launch', 'race', 'expect standings 2 1 9', 'accept', 'expect screen S1 NEXT RACE']
+        self.career_path('timeout,3,3,3,1,1,1,escape,1', steps)
+
+    def test_career_qualification_still_requires_the_sixth_race(self):
+        steps = []
+        for n, total in enumerate((9, 18, 27, 36, 43), 1):
+            steps += ['accept', 'accept', 'expect command launch', 'race', f'expect standings 1 {n} {total}',
+                      'accept', 'expect screen S1 NEXT RACE']
+        steps += ['accept', 'accept', 'expect command launch', 'expect arg --s1-race-start 6',
+                  'race', 'expect screen S1 PLAY AGAIN', 'tick 0.35', 'down', 'accept', 'tick 0.55',
+                  'expect command menu', 'menu', 'expect standings 1 6 43', 'accept',
+                  'expect screen S1 LEAGUE LOST', 'accept', 'expect key championship', 'relaunch',
+                  'expect profile tracks 3', 'expect profile career-track 6', 'expect profile career-points 43']
+        steps += ['accept', 'expect command launch', 'race', 'menu', 'down', 'accept', 'down', 'accept',
+                  'tick 0.55', 'accept', 'expect standings 1 5 43', 'accept', 'accept', 'accept',
+                  'expect command launch', 'expect arg --s1-race-start 6', 'race', 'tick 0.35', 'down',
+                  'accept', 'tick 0.55', 'expect command menu', 'menu', 'expect screen S1 NEXT RACE',
+                  'accept', 'expect screen S1 CAR ROW', 'back', 'expect screen S1 NEXT RACE',
+                  'back', 'expect key championship', 'expect profile career-points 43']
+        self.career_path('1,1,1,1,2,timeout,escape', steps)
+
+    def test_promotion_before_car_confirmation_does_not_replace_the_save(self):
+        steps = []
+        for n in range(1, 7):
+            steps += ['accept', 'accept', 'expect command launch', 'race', f'expect standings 1 {n} {9 * n}', 'accept']
+        steps += ['expect screen S1 LEAGUE WON', 'accept', 'expect screen S1 LEAGUE WELCOME',
+                  'relaunch', 'expect profile career-league 1', 'expect profile career-track 6',
+                  'expect profile career-points 45', 'expect profile tracks 3', 'accept', 'expect command launch',
+                  'race', 'menu', 'down', 'accept', 'down', 'accept', 'tick 0.55', 'accept',
+                  'expect standings 1 5 45', 'accept', 'expect screen S1 NEXT RACE']
+        self.career_path('1,1,1,1,1,1', steps)
+
+    def test_return_to_selector_saves_live_promotion(self):
+        steps = []
+        for n in range(1, 7):
+            steps += ['accept', 'accept', 'expect command launch', 'race', f'expect standings 1 {n} {9 * n}', 'accept']
+        steps += ['expect screen S1 LEAGUE WON', 'accept', 'expect screen S1 LEAGUE WELCOME', 'back',
+                  'expect key championship', 'up', 'accept', 'tick 0.55', 'accept', 'expect s1-row 4',
+                  'expect profile tracks 3', 'expect profile layouts 4', 'back', 'back', 'back',
+                  'expect command menu', 'menu', 'relaunch', 'expect profile tracks 4',
+                  'expect profile career-league 2', 'expect profile career-track 1']
+        self.career_path('1,1,1,1,1,1', steps)
+
+    def test_ordinary_race_saves_live_progress(self):
+        steps = ['accept', 'accept', 'expect command launch', 'race', 'expect standings 1 1 9',
+                 'accept', 'expect screen S1 NEXT RACE', 'back', 'expect key championship', 'up',
+                 'accept', 'tick 0.55', 'accept', 'accept', 'accept', 'expect command launch',
+                 'relaunch', 'expect profile career-points 9', 'expect profile career-track 2']
+        self.career_path('1', steps)
+
+    @staticmethod
+    def won_leagues(clocks, exact_third=False):
+        steps = []
+        for league, clock in enumerate(clocks, 1):
+            steps += ['expect screen S1 LEAGUE WELCOME']
+            for track in range(1, 7):
+                points = track * 9 - (4 if exact_third and league == 3 and track >= 3 else 0)
+                steps += ['accept', 'expect screen S1 CAR ROW', 'accept', 'expect command launch',
+                          'expect kind s1championship', f'expect arg --s1-race-start {track}',
+                          f'expect arg --difficulty {clock}', 'expect arg --laps 3', 'race',
+                          'expect arg --opponents 9', 'expect arg --player-slot 9',
+                          f'expect standings {league} {track} {points}', 'accept']
+                if track < 6:
+                    steps += ['expect screen S1 NEXT RACE']
+            steps += ['expect screen S1 LEAGUE WON', 'accept']
+        return steps
+
+    def last_duel(self):
+        steps = self.won_leagues('ABC')
+        steps += ['expect screen S1 LEAGUE WELCOME']
+        for n in range(1, 7):
+            steps += ['accept', 'expect screen S1 CAR ROW', 'accept', 'expect command launch',
+                      'expect arg --opponents 1', 'expect arg --player-slot 1', 'expect arg --laps 3',
+                      'expect arg --difficulty E', f'expect arg --s1-race-start {n}', 'race']
+            if n < 6:
+                steps += [f'expect standings 4 {n} {n * 9}', 'accept', 'expect screen S1 NEXT RACE']
+        return steps
+
+    def test_last_duel_loss_still_shows_its_points(self):
+        steps = self.last_duel()
+        steps += ['expect standings 4 6 52', 'accept', 'expect screen S1 LEAGUE LOST', 'accept',
+                  'expect key championship', 'relaunch', 'expect profile career-league 4',
+                  'expect profile career-track 6', 'expect profile career-points 45',
+                  'expect profile layouts 6', 'expect profile special-car off',
+                  'expect profile extra-difficulty off']
+        self.career_path('1,' * 23 + '2', steps)
+
+    def test_perfect_table_before_acknowledgement_preserves_prior_save(self):
+        steps = self.last_duel()
+        steps += ['expect standings 4 6 54', 'relaunch', 'expect profile career-league 4',
+                  'expect profile career-track 6', 'expect profile career-points 45',
+                  'expect profile layouts 6', 'expect profile special-car off',
+                  'expect profile extra-difficulty off', 'accept', 'expect command launch', 'race', 'menu',
+                  'down', 'accept', 'down', 'accept', 'tick 0.55', 'accept', 'expect standings 4 5 45',
+                  'accept', 'expect screen S1 NEXT RACE', 'accept', 'accept', 'expect command launch',
+                  'expect arg --s1-race-start 6']
+        self.career_path('1,' * 23 + '1', steps)
+
+    def victory(self):
+        return self.last_duel() + [
+            'expect standings 4 6 54', 'accept', 'expect screen S1 CHAMPION', 'accept',
+            'expect key championship', 'expect profile layouts 12', 'expect profile special-car on',
+            'expect profile extra-difficulty on']
+
+    def test_closing_at_main_after_victory_keeps_last_start(self):
+        steps = self.victory()
+        steps += ['relaunch', 'expect profile career-league 4', 'expect profile career-track 6',
+                  'expect profile career-points 45', 'expect profile layouts 6',
+                  'expect profile special-car off', 'expect profile extra-difficulty off']
+        self.career_path('1,' * 23 + '1', steps)
+
+    def test_exit_after_victory_saves_final_picture_and_awards(self):
+        steps = self.victory()
+        steps += ['back', 'expect command menu', 'menu', 'relaunch', 'expect profile career-league 4',
+                  'expect profile career-points 54', 'expect profile layouts 12',
+                  'expect profile special-car on', 'expect profile extra-difficulty on', 'accept',
+                  'expect command launch', 'race', 'menu', 'down', 'accept', 'down', 'accept',
+                  'tick 0.55', 'accept', 'expect screen S1 CHAMPION', 'accept', 'expect key championship',
+                  'accept', 'up', 'accept', 'tick 0.55', 'accept', 'expect screen S1 LEAGUE WELCOME', 'back',
+                  'expect key championship', 'expect profile layouts 12', 'expect profile special-car on',
+                  'expect profile extra-difficulty on']
+        self.career_path('1,' * 23 + '1', steps)
+
+    def test_duel_loss_resumes_with_the_wins_before_it(self):
+        steps = self.won_leagues('ABC')
+        for n, total in enumerate((9, 18, 25), 1):
+            steps += ['accept', 'accept', 'expect command launch', 'expect arg --opponents 1',
+                      'expect arg --difficulty E', f'expect arg --s1-race-start {n}',
+                      'race', f'expect standings 4 {n} {total}', 'accept']
+        steps += ['expect screen S1 LEAGUE LOST', 'accept', 'expect key championship', 'relaunch',
+                  'expect profile career-league 4', 'expect profile career-points 18',
+                  'expect profile career-track 3', 'accept', 'expect command launch', 'race', 'menu',
+                  'down', 'accept', 'down', 'accept', 'tick 0.55', 'accept', 'expect standings 4 2 18',
+                  'accept', 'expect screen S1 NEXT RACE', 'accept', 'accept', 'expect command launch',
+                  'expect arg --opponents 1', 'expect arg --s1-race-start 3']
+        self.career_path('1,' * 20 + '2', steps)
+
+    def test_duel_second_earns_seven_and_loses_the_league(self):
+        steps = self.won_leagues('ABC')
+        steps += ['expect screen S1 LEAGUE WELCOME', 'accept', 'accept', 'expect command launch',
+                  'expect arg --opponents 1', 'expect arg --player-slot 1', 'race', 'expect standings 4 1 7',
+                  'accept', 'expect screen S1 LEAGUE LOST', 'accept', 'expect key championship',
+                  'relaunch', 'expect profile career-league 4', 'expect profile career-track 1',
+                  'expect profile career-points 0']
+        self.career_path('1,' * 18 + '2', steps)
+
+    def test_exact_promotion_to_duel_and_expiry(self):
+        steps = self.won_leagues('ABC', exact_third=True)
+        steps += ['expect screen S1 LEAGUE WELCOME', 'accept', 'accept', 'expect command launch',
+                  'expect arg --opponents 1', 'expect arg --player-slot 1', 'expect arg --difficulty E',
+                  'expect arg --s1-race-start 1', 'expect arg --laps 3', 'race', 'expect screen S1 PLAY AGAIN',
+                  'tick 0.35', 'down', 'accept', 'tick 0.55', 'expect command menu', 'menu',
+                  'expect standings 4 1 0', 'accept', 'expect screen S1 LEAGUE LOST', 'accept',
+                  'expect key championship', 'relaunch', 'expect profile career-league 4',
+                  'expect profile career-track 1', 'expect profile tracks 6', 'accept', 'expect command launch',
+                  'race', 'menu', 'down', 'accept', 'down', 'accept', 'tick 0.55', 'accept',
+                  'expect screen S1 LEAGUE WON', 'accept', 'expect screen S1 LEAGUE WELCOME']
+        self.career_path('1,' * 14 + '3,1,1,1,timeout', steps)
+
+    def test_third_league_can_still_reach_exact_target_after_a_third_place(self):
+        steps = self.won_leagues('AB')
+        steps += ['expect screen S1 LEAGUE WELCOME']
+        for n, total in enumerate((9, 18, 23, 30), 1):
+            steps += ['accept', 'accept', 'expect command launch', 'expect arg --difficulty C',
+                      f'expect arg --s1-race-start {n}', 'race', f'expect standings 3 {n} {total}', 'accept']
+            steps += ['expect screen S1 NEXT RACE' if n < 4 else 'expect screen S1 LEAGUE LOST']
+        steps += ['accept', 'expect key championship', 'relaunch', 'expect profile career-league 3',
+                  'expect profile career-track 4', 'expect profile career-points 23', 'expect profile tracks 5']
+        self.career_path('1,' * 14 + '3,2', steps)
+
+    def test_second_league_eliminates_a_podium_out_of_reach(self):
+        steps = []
+        for n in range(1, 7):
+            steps += ['accept', 'accept', 'expect command launch', 'race', f'expect standings 1 {n} {9 * n}', 'accept']
+        steps += ['expect screen S1 LEAGUE WON', 'accept', 'expect screen S1 LEAGUE WELCOME']
+        for n, total in enumerate((5, 10, 19, 24), 1):
+            steps += ['accept', 'accept', 'expect command launch', 'expect arg --difficulty B',
+                      f'expect arg --s1-race-start {n}', 'race', f'expect standings 2 {n} {total}', 'accept']
+            steps += ['expect screen S1 NEXT RACE' if n < 4 else 'expect screen S1 LEAGUE LOST']
+        steps += ['accept', 'expect key championship', 'relaunch', 'expect profile career-league 2',
+                  'expect profile career-track 4', 'expect profile career-points 19', 'expect profile tracks 4']
+        self.career_path('1,1,1,1,1,1,3,3,1,3', steps)
+
+    def test_career_target_out_of_reach(self):
+        steps = []
+        for n in range(1, 5):
+            steps += ['accept', 'accept', 'expect command launch', 'race',
+                      f'expect standings 1 {n} {n * 5}', 'accept']
+            steps += ['expect screen S1 NEXT RACE' if n < 4 else 'expect screen S1 LEAGUE LOST']
+        steps += ['accept', 'expect key championship', 'expect profile career-track 4',
+                  'expect profile career-points 15']
+        self.career_path('3,3,3,3', steps)
+
+    def test_career(self):
+        self.menu_test(REPO/'tests/menu/s1_career.txt', self.full,
+                       '--s1-championship-results', 'escape,3,timeout,2,4')
+
     def test_s1_menu_sounds_and_option_effects(self):
         # S1-072 increment 3b: the original menu's sounds of every action of the pages, and LAP NUMBER, DIFF., DETAIL and
         # MUSIC on the S1 sessions started from the pages (tests/menu/s1_options.txt).

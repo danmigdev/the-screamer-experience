@@ -123,6 +123,9 @@ std::vector<bool> ContinuedRows(const std::vector<uint8_t>& atlas, unsigned atla
 bool S1FrontView::Prepare(const FrontEndPack& pack, bool picture, std::string* error, const char* pictureName)
 {
     pack_ = &pack;
+    champWords_ = pack.TextLines("CHAMP.TXT");
+    const auto menu = pack.TextLines("MENU.TXT");
+    careerPrompt_ = menu.size() > 56 ? menu[56] : std::string();
     attract_ = pack.Font("ATTRH.FNT/0");
     menuFont_ = pack.Font("MENUH.FNT/2"); // the face nearest the letter cubes; else the bank's first
     smallFont_ = pack.Font("MENUH.FNT/0");
@@ -573,6 +576,81 @@ void S1FrontView::RecordsLine(OverlayFrame& out, const FrontEndFont& font, int p
             x += float(font.Advance(c));
         }
     }
+}
+
+void S1FrontView::BuildCareer(OverlayFrame& out, const FontAtlas& font, s1championship::Page page,
+                              const s1championship::Progress& progress, bool prompt, unsigned width, unsigned height) const
+{
+    using namespace s1championship;
+    if (!merged_ || !smallFont_) return;
+    texW_ = font.width;
+    texH_ = font.height;
+    const S1Frame f = S1Frame::For(width, height);
+    const int pal = pack_->PaletteIndex("CHAMP" + std::to_string(s1championship::Picture(page, progress.league)) + "H.PCX");
+    const int palette = pal >= 0 ? pal : pagePalette_;
+    auto word = [&](size_t i) { return i < champWords_.size() ? champWords_[i] : std::string(); };
+    auto centre = [&](const FrontEndFont& face, const std::string& text, int y, int ramp = 2) {
+        float w = 0;
+        for (unsigned char c : text) w += float(face.Advance(c));
+        Text(out, face, palette, ramp, text, S1CentredX(w - 1) + 1, float(y), 1.0f, f);
+    };
+    if (page == Page::Standings)
+    {
+        const auto& solid = font.Get(char(127));
+        const float u = (solid.u0 + solid.u1) * 0.5f, v = (solid.v0 + solid.v1) * 0.5f;
+        for (int i = 0; i < s1recview::kBoxSteps; ++i)
+            Quad(out.hud, f.X(32), f.Y(72), f.X(608), f.Y(344), u, v, u, v, XMFLOAT4(0, 0, 0, 1 - s1race::kDarken));
+        centre(*menuFont_, word(12 + progress.league * 2), 4);
+        auto at = [&](const std::string& text, int x, int y) {
+            Text(out, *smallFont_, palette, 15, text, float(x), float(y), 1.0f, f);
+        };
+        auto cells = [&](const std::string& text, int x, int y) {
+            for (unsigned char c : text)
+            {
+                at(std::string(1, char(c)), x + (20 - int(smallFont_->Advance(c))) / 2, y);
+                x += 20;
+            }
+        };
+        auto two = [](int value) { return std::to_string(100 + value % 100).substr(1); };
+        at(word(2), 57, 96);
+        at(word(0), 177, 96);
+        at(word(4), 341, 96);
+        at(word(6), 493, 96);
+        for (int i = 0; i < kRounds; ++i)
+        {
+            const int y = 124 + i * 28;
+            const Result* r = size_t(i) < progress.rows.size() ? &progress.rows[i] : nullptr;
+            const int t = r ? r->hundredths : 0;
+            at("-" + std::to_string(i + 1) + "-", 77, y);
+            cells(r ? std::to_string(r->place) : "-", 177, y);
+            cells(r ? two(t / 6000) + "." + two(t / 100 % 60) + "." + two(t) : "--.--.--", 281, y);
+            cells(r ? std::to_string(r->Points()) : "-", 533, y);
+        }
+        at(word(10), 315, 300);
+        at(":", 504, 300);
+        cells(two(progress.Total()), 514, 300);
+        centre(*smallFont_, word(8) + ":" + std::to_string(Rules(progress.league).target), 348, 15);
+    }
+    else if (page == Page::Complete)
+    {
+        centre(*menuFont_, word(50), 64);
+        centre(*menuFont_, word(51), 102);
+        centre(*menuFont_, word(55), 254);
+        centre(*menuFont_, word(56), 292);
+    }
+    else if (page == Page::Lost || page == Page::Won)
+    {
+        const int first = page == Page::Lost ? 58 : 32 + 4 * progress.league;
+        const int lines = page == Page::Won && progress.league == 2 ? 6 : 3;
+        for (int i = 0; i < lines; ++i) centre(*menuFont_, word(first + i), 64 + 38 * i);
+    }
+    else
+    {
+        const int first = page == Page::Next ? 47 : 20 + progress.league * 3;
+        centre(*titleFont_, word(first), 64);
+        centre(*titleFont_, word(first + 1), 124);
+    }
+    if (prompt) centre(*smallFont_, careerPrompt_, 380);
 }
 
 void S1FrontView::BuildRecords(OverlayFrame& out, const FontAtlas& font, const RecordsLayer& l, const std::string& hint,

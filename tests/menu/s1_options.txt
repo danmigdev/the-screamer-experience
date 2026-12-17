@@ -85,8 +85,12 @@ down
 up
 up
 expect sound line line
-accept                           # the championship itself: increment 8
-expect sound none
+accept
+expect sound leave
+tick 0.55
+expect screen S1 NAME RING
+back
+expect sound page
 back
 expect sound page
 # NORMAL GAME: the pages are left for the game (MENU4); the quick race takes LAP NUMBER, DIFF., DETAIL and MUSIC.

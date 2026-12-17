@@ -34,8 +34,8 @@ constexpr double kLeaveFade = 0.5;
 constexpr size_t kPositionWord = 0, kFirstOrdinal = 1, kGreat = 11, kPlayAgain = 19, kYes = 20, kNo = 21, kTimeOver = 22;
 // The big font's lines (frame units of the 640 x 400 screen: the top of the glyph cells), each centred as the race screen
 // centres its texts (CentredX). Measured: TIME OVER and "<ordinal> POSITION" at 180, the total time at 240; PLAY AGAIN?
-// at 104, YES at 184, NO at 244. GREAT! (first place only) was not reached under DOSBox: the line pitch above (inferred).
-constexpr float kEndLineY = 180.0f, kEndTimeY = 240.0f, kGreatY = 120.0f;
+// at 104, YES at 184, NO at 244. The first-place line is at 124 in both measured wins (#136).
+constexpr float kEndLineY = 180.0f, kEndTimeY = 240.0f, kGreatY = 124.0f;
 constexpr float kAskY = 104.0f, kYesY = 184.0f, kNoY = 244.0f;
 // The big font's colours: ramp kLitRamp of the race palette (the end texts, the question, the chosen word lit), the
 // other word and the chosen one's dim half through ramp kDimRamp.

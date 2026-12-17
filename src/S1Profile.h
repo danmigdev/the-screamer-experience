@@ -54,6 +54,9 @@ struct S1Profile
 
     // Earned awards. The championship and cheats share these operations.
     void UnlockTracks(int level = kTracks);
+    // Awards are available immediately, before the next race or normal exit saves them.
+    void OfferLeagueAwards(int league);
+    void SaveCareer(const s1championship::Progress& progress);
     void UnlockReverseTracks() { UnlockTracks(); reverseTracks_ = true; }
     void UnlockSpecialCar() { specialCar_ = true; }
     void UnlockExtraDifficulty() { extraDifficulty_ = true; }
@@ -61,10 +64,10 @@ struct S1Profile
 
     // Effective access. The developer override is never serialized.
     void UnlockAllForSession() { unlockAllForSession_ = true; }
-    bool HasReverseTracks() const { return reverseTracks_ || unlockAllForSession_; }
-    bool HasSpecialCar() const { return specialCar_ || unlockAllForSession_; }
-    bool HasExtraDifficulty() const { return extraDifficulty_ || unlockAllForSession_; }
-    int UnlockedTracks() const { return HasReverseTracks() ? kLayouts : std::clamp(tracks, 1, kTracks); }
+    bool HasReverseTracks() const { return reverseTracks_ || offeredTracks_ == kLayouts || unlockAllForSession_; }
+    bool HasSpecialCar() const { return specialCar_ || offeredBonuses_ || unlockAllForSession_; }
+    bool HasExtraDifficulty() const { return extraDifficulty_ || offeredBonuses_ || unlockAllForSession_; }
+    int UnlockedTracks() const { return HasReverseTracks() ? kLayouts : std::clamp(std::max(tracks, offeredTracks_), 1, kTracks); }
     // The last NORMAL GAME race (S1-072 increment 4b; the original keeps the last car): the car (the user's CARDAT.TXT
     // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..12; 0 = none
     // yet: TRACK SELECTION opens on the settings' last S1 track, as before). Older files have neither: the fresh values.
@@ -92,6 +95,8 @@ struct S1Profile
     static std::wstring PathFor(const std::wstring& settingsPath);
 
 private:
+    int offeredTracks_ = 0;
+    bool offeredBonuses_ = false;
     bool reverseTracks_ = false;
     bool specialCar_ = false;
     bool extraDifficulty_ = false;

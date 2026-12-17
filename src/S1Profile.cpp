@@ -48,6 +48,30 @@ void S1Profile::UnlockTracks(int level)
     if (level >= 1 && level <= kTracks) tracks = std::max(tracks, level);
 }
 
+void S1Profile::OfferLeagueAwards(int league)
+{
+    if (league <= 0 || league > s1championship::kLeagues) return;
+    const bool finalWin = league == s1championship::kLeagues;
+    if (finalWin) offeredBonuses_ = true;
+    const int level = finalWin ? kLayouts : kFreshTracks + league;
+    if (reverseTracks_ || level <= std::max(tracks, offeredTracks_)) return;
+    offeredTracks_ = level;
+}
+
+void S1Profile::SaveCareer(const s1championship::Progress& progress)
+{
+    championship = progress;
+    tracks = std::max(tracks, std::min(kTracks, offeredTracks_));
+    if (offeredTracks_ == kLayouts) reverseTracks_ = true;
+    offeredTracks_ = 0;
+    if (offeredBonuses_)
+    {
+        UnlockSpecialCar();
+        UnlockExtraDifficulty();
+        offeredBonuses_ = false;
+    }
+}
+
 void S1Profile::AwardLeague(int league)
 {
     constexpr int finalLeague = kTracks - kFreshTracks + 1;

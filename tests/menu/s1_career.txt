@@ -1,0 +1,200 @@
+# Pass --s1-championship-results escape,3,timeout,2,4.
+# Start directly from a fresh profile and take RESUME without a prior finish.
+accept
+expect command launch
+race
+menu
+down
+accept
+down
+accept
+tick 0.55
+expect screen S1 NAME RING
+back
+expect key resume
+back
+expect key championship
+accept
+expect key resume
+accept
+tick 0.55
+accept
+expect screen S1 LEAGUE WELCOME
+back
+expect key championship
+accept
+up
+expect key new
+accept
+tick 0.55
+accept
+expect screen S1 LEAGUE WELCOME
+accept
+expect screen S1 CAR ROW
+back
+expect screen S1 LEAGUE WELCOME
+accept
+accept
+expect command launch
+expect kind s1championship
+expect arg --s1-race-start 1
+expect arg --laps 3
+expect arg --difficulty A
+expect arg --opponents 9
+expect no-arg --s1-replay-out
+race
+expect screen S1 PLAY AGAIN
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+expect backdrop --s1-menu
+menu
+expect screen S1 LEAGUE WELCOME
+expect profile career-track 1
+
+# Completing the first race skips the replay and the retry question.
+accept
+accept
+expect command launch
+race
+expect screen S1 STANDINGS
+expect standings 1 1 5
+expect profile career-track 1
+expect profile career-points 0
+back
+expect screen S1 STANDINGS
+accept
+expect screen S1 NEXT RACE
+accept
+back
+expect screen S1 NEXT RACE
+accept
+accept
+expect command launch
+expect arg --s1-race-start 2
+race
+expect screen S1 PLAY AGAIN
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect screen S1 STANDINGS
+accept
+expect screen S1 LEAGUE LOST
+back
+expect screen S1 LEAGUE LOST
+accept
+expect key championship
+expect profile career-track 2
+expect profile career-points 5
+
+# Leave the process, resume the lost race, retry it and lose the next one.
+relaunch
+accept
+expect command launch
+race
+menu
+down
+accept
+down
+accept
+tick 0.55
+accept
+expect screen S1 STANDINGS
+accept
+expect screen S1 NEXT RACE
+accept
+accept
+expect command launch
+expect arg --s1-race-start 2
+race
+expect screen S1 STANDINGS
+expect profile career-track 2
+expect profile career-points 5
+accept
+accept
+accept
+expect command launch
+expect arg --s1-race-start 3
+race
+expect screen S1 STANDINGS
+expect profile career-track 3
+expect profile career-points 12
+accept
+expect screen S1 LEAGUE LOST
+accept
+expect key championship
+
+# Cancelling a new name preserves Resume. Confirming it resets only the current run.
+accept
+up
+accept
+tick 0.55
+back
+down
+accept
+tick 0.55
+accept
+expect screen S1 STANDINGS
+accept
+back
+expect key championship
+accept
+up
+accept
+tick 0.55
+accept
+expect screen S1 LEAGUE WELCOME
+back
+accept
+down
+accept
+tick 0.55
+accept
+expect screen S1 LEAGUE WELCOME
+accept
+relaunch
+expect profile career-points 12
+accept
+expect command launch
+race
+menu
+down
+accept
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --s1-race-start 1
+relaunch
+expect profile career-points 0
+expect profile career-track 1
+
+# No queued results remain. Supply the racing session's regular result.
+accept
+expect command launch
+race
+menu
+down
+accept
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+race
+s1-result finished 3 103.22 31.65 180 2
+expect backdrop --s1-menu
+menu
+expect standings 1 1 7
+accept
+expect screen S1 NEXT RACE
+relaunch
+expect profile career-points 0
