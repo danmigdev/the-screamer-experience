@@ -185,6 +185,14 @@ void TestAcceleration()
 
 void TestKeySteering()
 {
+    // Sample the documented speed curve independently of steering input and key easing.
+    const ClassicCarSpec car = GenericCar();
+    const ClassicCore probe(car, Geometry());
+    const float degrees = 180.0f / kPi;
+    Check(std::fabs(probe.SteerLock(0.0f) * degrees - 18.0f) < 1e-4f &&
+              std::fabs(probe.SteerLock(0.25f * car.vmax) * degrees - 9.5f) < 1e-4f &&
+              std::fabs(probe.SteerLock(car.vmax) * degrees - 1.0f) < 1e-4f,
+          "steering lock at rest, one quarter speed and top speed is 18, 9.5 and 1 degree");
     // A steering key: the target is the full lock at once, and only the model eases (base 0.90
     // per 1/50 s, time constant 0.19 s). Standing still, so the lock stays 18 deg.
     for (float rate : {30.0f, 50.0f, 60.0f, 120.0f})
@@ -570,6 +578,23 @@ void TestNoSlideWithoutFactor()
 void TestSlideOnset()
 {
     ClassicCore probe(GenericCar(), Geometry());
+    // Compare both turn directions on two distinct synthetic stretches. A full stick
+    // reaches lock immediately so key easing cannot move the onset to another stretch.
+    for (float factor : {0.72f, 1.35f})
+    {
+        const float limit = SlideOnsetSpeed(probe, factor);
+        for (float side : {-1.0f, 1.0f})
+        {
+            auto slides = [&](float speed) {
+                ClassicCore sample(GenericCar(), Geometry());
+                sample.Reset(0, 0, 0, speed);
+                sample.Step(Stick(0, 0, side), Ground(factor), ClassicDrivingModel::kStep);
+                return sample.Sliding();
+            };
+            Check(!slides(0.97f * limit) && slides(1.03f * limit),
+                  "slide factor %.2f, turn %+.0f, onset within 3 percent of %.2f m/s", factor, side, limit);
+        }
+    }
     const float vStar = SlideOnsetSpeed(probe, 1.0f);
     // Full throttle and full right lock from below the limit: the car accelerates until the load
     // passes the limit, then the power is cut and it hovers at the grip limit.
@@ -1216,7 +1241,6 @@ void TestSidecar()
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 3, "ratios": [1, 2]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": 0, "tunnel": false}]})", "fewer ratios than gears"},
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": -5, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": 0, "tunnel": false}]})", "negative top speed"},
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": []})", "no zones"},
-        {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": -1, "tunnel": false}]})", "negative slide factor"},
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": 0, "tunnel": false}], "walls": []})", "no road polygons"},
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": 0, "tunnel": false}], "road": {"polygons": [{"rough": false, "points": [0, 0, 1, 0, 1]}]}, "walls": []})", "odd number of coordinates"},
         {R"({"format": "tse-s1-drive-data", "version": 3, "cars": [{"index": 0, "model": 0, "automatic": true, "vmax_mps": 50, "redline_rpm": 8000, "grip": 1, "pull": 900, "gears": 1, "ratios": [1]}], "zones": [{"x": 0, "z": 0, "radius_m": 1, "k": 0, "tunnel": false}], "road": {"polygons": [{"rough": false, "points": [0, 0, 1, 0, 1, 1]}]}, "walls": [{"points": [0, 0, 1, 1], "road_side": [1, 1]}]})", "road_side count"},
@@ -1239,6 +1263,12 @@ void TestSidecar()
     }
     ClassicDriveData d;
     std::string e;
+    std::string negativeSlide = good;
+    const std::string factor = R"("k": 0.7)";
+    negativeSlide.replace(negativeSlide.find(factor), factor.size(), R"("k": -1)");
+    const bool badFactorLoaded = Load(negativeSlide.c_str(), d, e);
+    Check(!badFactorLoaded && e.find("zone 0: k") != std::string::npos, "negative slide factor rejected at its zone (%s)", e.c_str());
+    e.clear();
     const bool loaded = LoadClassicDriveData(TempFile(L"tse_classic_driving_missing.json"), d, e);
     Check(!loaded && !e.empty(), "sidecar refused: missing file (%s)", e.c_str());
 }
@@ -2208,6 +2238,49 @@ void TestWallsInModel()
     Check(none, "without the drivable area there are no walls");
 }
 
+void TestTwoProbeWall()
+{
+    // Characterize the remaster's rule. One side of the car crosses a straight wall at
+    // one end and a bevel at the other. Combining the pushes per axis would add a z kick.
+    Strip strip;
+    const ClassicDrawnBox box{0.0f, 0.0f, 0.9f, 2.0f, 1.2f};
+    for (int side : {-1, 1})
+    {
+        for (bool frontBevel : {false, true})
+        {
+            const float edge = 5.0f * side, wide = 5.6f * side;
+            ClassicWallLine wall;
+            wall.points = {{frontBevel ? edge : wide, -5}, {edge, 0}, {frontBevel ? wide : edge, 5}};
+            wall.roadSide = {int8_t(side), int8_t(side)};
+            ClassicRoadPolygon road;
+            road.points = {{0, -5}, wall.points[0], wall.points[1], wall.points[2], {0, 5}};
+            ClassicTrackArea area;
+            area.Build({road}, {wall});
+            ClassicDrivingModel car(strip.road, OtherCar(), Geometry(), {}, &area);
+            ClassicDrivingModel free(strip.road, OtherCar(), Geometry(), {});
+            for (auto* model : {&car, &free})
+            {
+                model->SetDrawnBox(box);
+                model->Reset({4.55f * side, 0, 0}, {0, 0, 1}, 5.0f);
+                model->Step(Input(0, 0, 0), kTick);
+            }
+            const float x = free.Core().X() + side * box.halfW;
+            const float dz = frontBevel ? box.halfL : -box.halfL;
+            const auto straight = area.PushOut(x, free.Core().Z() - dz);
+            const auto bevel = area.PushOut(x, free.Core().Z() + dz);
+            const auto& hit = car.LastWall();
+            Check(hit.hit && hit.side == side && hit.corners == (side < 0 ? 5 : 10) && straight.found && bevel.found &&
+                      std::fabs(straight.x) > std::hypot(bevel.x, bevel.z) && std::fabs(bevel.z) > 0.01f,
+                  "two wall probes on side %d, bevel at %s, contact mask %u", side, frontBevel ? "front" : "rear",
+                  unsigned(hit.corners));
+            const float dx = car.Core().X() - free.Core().X(), dzCar = car.Core().Z() - free.Core().Z();
+            Check(std::fabs(dx - straight.x) < 1e-5f && std::fabs(dzCar) < 1e-5f &&
+                      std::fabs(hit.speedAfter - hit.speedBefore) < 1e-5f,
+                  "two wall probes use the deeper push (%.4f, %.4f m), bevel z %.4f m", dx, dzCar, bevel.z);
+        }
+    }
+}
+
 void TestRoughGround()
 {
     const float toSpec = 0.0001f * 256.0f * 256.0f;
@@ -2599,8 +2672,14 @@ void TestCheckpointClock()
     // Running out: time up at zero, stays at zero; a stopped clock does not move.
     ClassicCheckpointClock out;
     out.Start(30.0f, {true, false});
-    for (int i = 0; i < 751 && !out.TimeUp(); ++i) out.Step(kTick, -1);
+    int lastSecond = 0;
+    for (int i = 0; i < 751 && !out.TimeUp(); ++i)
+    {
+        out.Step(kTick, -1);
+        if (out.Left() < 1.0f && !out.TimeUp()) ++lastSecond;
+    }
     Check(out.TimeUp() && out.Left() == 0.0f, "clock: time up after 15 s");
+    Check(std::fabs(lastSecond * kTick - 1.0f) <= kTick, "clock displays zero for %.2f s before expiry", lastSecond * kTick);
     out.Step(kTick, 0);
     Check(!out.TimeUp() && std::fabs(out.Left() - 30.0f) < 1e-4f, "clock: reaching the line still refills it (%.2f s)", out.Left());
     out.Stop();
@@ -3517,6 +3596,7 @@ int main()
     TestTrackArea();
     TestBoundaryCorrections();
     TestWallsInModel();
+    TestTwoProbeWall();
     TestRoughGround();
     TestCarCircles();
     TestSidecar();
