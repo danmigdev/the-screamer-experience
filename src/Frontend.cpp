@@ -1,5 +1,6 @@
 #include "Frontend.h"
 
+#include "ClassicDriving.h"
 #include "Common.h"
 #include "FrontEndPack.h"
 #include "Installation.h"
@@ -636,6 +637,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
 void Frontend::Pop()
 {
     const ScreenId from = Screen();
+    if (from == ScreenId::S1Track) showTrackNotice_ = false;
     if (from == ScreenId::S1Champ) careerFocus_ = Focus();
     if (from == ScreenId::S1Special) s1SpecialFocus_ = Focus();
     if (!stack_.empty()) stack_.pop_back();
@@ -1072,6 +1074,11 @@ void Frontend::OpenS1Track(int current)
     for (size_t i = 0; i < row.size(); ++i)
         if (row[i] == current) index = int(i);
     s1Track_.Open(row, index);
+    if (!row.empty() && s1Profile_.TakeTrackNotice())
+    {
+        showTrackNotice_ = true;
+        if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+    }
 }
 
 // ENTER on the track row (every track it shows is installed and unlocked): CAR SELECTION on that track's cars (increment
@@ -1081,6 +1088,7 @@ void Frontend::S1TrackEnter()
     const int track = s1Track_.Track();
     const ContentTrack* t = S1InstalledTrack(track);
     if (!t) return; // an empty row (no S1 track installed): nothing to choose
+    showTrackNotice_ = false;
     s1CarTrack_ = -1;
     for (size_t k = 0; k < index_->tracks.size(); ++k)
         if (&index_->tracks[k] == t) s1CarTrack_ = int(k);
@@ -1133,12 +1141,11 @@ const ContentTrack* Frontend::S1LikelyCarTrack() const
     return nullptr;
 }
 
-// CAR SELECTION's row: the user's CARDAT entries in order, as many as the profile's unlock level offers (a fresh one:
-// the first twelve, the Bullet locked; measured), of which the drivable ones only (owner decision 9, 2026-12-04: what
-// cannot be raced is not shown; today the Shadow automatic alone).
+// CAR SELECTION shows drivable CARDAT entries in order. The car award
+// extends the installed player list by the final automatic entry.
 std::vector<int> Frontend::S1RowCars() const
 {
-    const int cars = std::min(int(S1Cars().size()), s1car::kFreshCars);
+    const int cars = std::min(int(S1Cars().size()), s1car::kFreshCars + (s1Profile_.HasSpecialCar() ? 1 : 0));
     std::vector<int> row;
     for (int k = 0; k < cars; ++k)
         if (S1CarDrivable(k)) row.push_back(k);
@@ -1154,15 +1161,27 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
     const std::vector<S1CarStats>& cars = S1Cars();
     const ContentTrack* t = S1CarTrack();
     if (!t || t->sets.empty() || entry < 0 || size_t(entry) >= cars.size()) return no("not in the track's content");
-    if (cars[size_t(entry)].special) return no("locked");
+    const auto& set = t->sets.front();
+    if (entry == s1car::kFreshCars || cars[size_t(entry)].special)
+    {
+        if (!s1Profile_.HasSpecialCar() || entry != s1car::kFreshCars || !cars[size_t(entry)].special)
+            return no("locked");
+        if (cars[size_t(entry)].manual) return no("a manual gearbox");
+        if (set.s1SpecialCar.empty()) return no("its race model is not installed");
+        ClassicDriveData data;
+        std::string error;
+        if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(s1car::kSpecialModel, true))
+            return no("the track has no automatic driving data for this model");
+        return true;
+    }
     // Its HD race model in the track's installed content (the set's cars name the .scrm's models by their part).
     char part[16];
     std::snprintf(part, sizeof(part), "auto%02d", s1car::Model(entry));
     bool installed = false;
-    for (const std::string& id : t->sets[0].cars)
+    for (const std::string& id : set.cars)
         if (const ContentCar* c = index_->Car(id)) installed = installed || c->part == part;
     if (!installed) return no("its HD race model is not installed");
-    if (t->sets[0].drivingData.empty()) return no("the track has no classic driving data");
+    if (set.drivingData.empty()) return no("the track has no classic driving data");
     // The manual gearbox (gear up / down, one gear per press) is not in the classic model yet.
     if (cars[size_t(entry)].manual) return no("a manual gearbox");
     return true;
@@ -1658,7 +1677,7 @@ std::vector<MenuRow> Frontend::S1OptionsRows() const
     const char* hint = "Kept in Screamer 1's profile; it applies to the races started from these pages";
     std::vector<MenuRow> rows;
     rows.push_back(Button("detail", S1Word(s1words::kDetail + size_t(std::clamp(p.detail, 0, 2))), hint));
-    rows.push_back(Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(p.difficulty, 0, 2))), hint));
+    rows.push_back(Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(p.difficulty, 0, 3))), hint));
     rows.push_back(Button("laps", S1Word(s1words::kLaps + size_t(p.LapIndex())), hint));
     rows.push_back(Button("speech", S1Word(s1words::kSpeech + (p.speech ? 1u : 0u)), hint));
     rows.push_back(Button("music", S1Word(s1words::kMusic + (p.music ? 1u : 0u)), hint));

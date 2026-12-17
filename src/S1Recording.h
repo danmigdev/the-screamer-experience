@@ -20,7 +20,7 @@ S1Mismatch CheckS1Recording(const ContentTrack* installed, const Header& h, int 
         !GetFileAttributesExW(set.file.c_str(), GetFileExInfoStandard, &fa) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
         ((uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) != h.trackBytes)
         return S1Mismatch::Track;
-    if (model < 0 || size_t(model) >= set.cars.size() || set.cars[size_t(model)] != h.carId)
+    if (h.carId.empty() || set.RecordingCar(model) != h.carId)
         return S1Mismatch::Car;
     return S1Mismatch::None;
 }

@@ -6,6 +6,8 @@
 
 #include <DirectXMath.h>
 
+#include "S1RaceGrid.h"
+
 #include <string>
 #include <vector>
 
@@ -29,6 +31,14 @@ struct ContentTrack
         std::wstring cameras;     // the original S1 camera posts of the track (installed index, S1-072); empty: none
         std::wstring hud;         // the race screen's HUD art table, GAME_hud.bin next to the track (S1-072 inc. 5b)
         std::wstring props;       // optional per-layout race props
+        // Installed S1 indexes list the first player car. The award body is
+        // carried by the same track at its original, non-contiguous ordinal.
+        std::string s1SpecialCar;
+        std::string RecordingCar(int model) const
+        {
+            if (model >= 0 && size_t(model) < cars.size()) return cars[size_t(model)];
+            return model == s1car::kSpecialModel ? s1SpecialCar : std::string();
+        }
     };
     std::string id, game, title, subtitle, variant, base, sky;
     float lengthM = 0.0f;

@@ -13,6 +13,7 @@
 #include "S1Profile.h"
 #include "S1Records.h"
 #include "S1Replay.h"
+#include "S1RaceGrid.h"
 
 #include <cmath>
 #include <cstdio>
@@ -179,6 +180,7 @@ void TestFile()
     const std::wstring dir = TempDir();
     const std::wstring path = dir + L"\\race.s1rp";
     S1Replay r = MakeRace(1800, 10); // 30 s
+    r.header.difficulty = 'E' - 'A';
     std::string err;
     Check(r.Save(path, &err), "the replay is written", err);
     Check(r.savedBytes > 0 && r.savedBytes < r.RawBytes() / 2, "it is compressed to less than half",
@@ -198,6 +200,16 @@ void TestFile()
     }
     Check(same, "every frame, car, contact and prop bit for bit");
     const S1ReplayHeader& h = q.header;
+    Check(h.difficulty == r.header.difficulty, "the kept difficulty survives a later profile change");
+    const auto rivals = s1car::RivalGrid(size_t(h.cars), size_t(h.playerSlot), size_t(h.playerModel), char('A' + h.difficulty));
+    Check(rivals.size() == size_t(h.cars), "one body per grid slot on the highest difficulty");
+    for (size_t k = 0; k < rivals.size(); ++k)
+        Check(rivals[k] == size_t(k == size_t(h.playerSlot) ? h.playerModel : s1car::kSpecialModel),
+              "player and rival do not share an ordinal when the grid exceeds the model count");
+    Check(s1car::RivalGrid(4, 0, s1car::kSpecialModel, 'E') == std::vector<size_t>(4, s1car::kSpecialModel),
+          "the extra car can race its peers");
+    Check(s1car::RivalGrid(1, 0, 0, 'E').empty() && s1car::RivalGrid(10, 9, 0, 'C').empty() &&
+              s1car::RivalGrid(4, 4, 1, 'E').empty(), "solo ghosts, ordinary difficulty and invalid slots keep the default roster");
     Check(h.track == 2 && h.trackId == "test-track" && h.trackFile == "TEST.scrm" && h.trackBytes == 123456 && h.carId == "test-car" &&
               h.cars == 10 && h.playerSlot == 9 && h.playerModel == 1 && h.laps == 3 && h.finished && h.position == 4 &&
               h.total == 98.76 && h.bestLap == 31.5 && h.overClock == r.header.overClock && h.name == "ABC",

@@ -25,12 +25,12 @@ int Pick(const std::string& v, const char* const* names, int count, int fallback
 }
 
 // The OPTIONS' difficulty (0..2) of its difficulty file's letter (s1difficulty::File), either case; -1 for anything else.
-int DifficultyOfLetter(const Json& v)
+int DifficultyOfLetter(const Json& v, bool extra)
 {
     const std::string& s = v.String(); // empty for a value that is not a string
     if (s.size() != 1) return -1;
     const char c = char(std::toupper(static_cast<unsigned char>(s[0])));
-    for (int d = 0; d < 3; ++d)
+    for (int d = 0; d < (extra ? 4 : 3); ++d)
         if (c == s1difficulty::File(d)) return d;
     return -1;
 }
@@ -45,7 +45,9 @@ int S1Profile::LapIndex() const
 
 void S1Profile::UnlockTracks(int level)
 {
-    if (level >= 1 && level <= kTracks) tracks = std::max(tracks, level);
+    if (level <= tracks || level > kTracks) return;
+    tracks = level;
+    trackNotice_ = true;
 }
 
 void S1Profile::OfferLeagueAwards(int league)
@@ -56,6 +58,7 @@ void S1Profile::OfferLeagueAwards(int league)
     const int level = finalWin ? kLayouts : kFreshTracks + league;
     if (reverseTracks_ || level <= std::max(tracks, offeredTracks_)) return;
     offeredTracks_ = level;
+    offeredNotice_ = true;
 }
 
 void S1Profile::SaveCareer(const s1championship::Progress& progress)
@@ -70,6 +73,8 @@ void S1Profile::SaveCareer(const s1championship::Progress& progress)
         UnlockExtraDifficulty();
         offeredBonuses_ = false;
     }
+    trackNotice_ = trackNotice_ || offeredNotice_;
+    offeredNotice_ = false;
 }
 
 void S1Profile::AwardLeague(int league)
@@ -93,7 +98,7 @@ std::string S1Profile::ToJson() const
     j.Set("version", kVersion);
     j.Set("attract_track", attractTrack);
     j.Set("detail", kDetail[std::clamp(detail, 0, 2)]);
-    j.Set("difficulty", std::string(1, s1difficulty::File(difficulty)));
+    j.Set("difficulty", std::string(1, s1difficulty::File(difficulty == 3 && !extraDifficulty_ ? 0 : difficulty)));
     j.Set("laps", kLaps[LapIndex()]);
     j.Set("speech", speech);
     j.Set("music", music);
@@ -102,6 +107,8 @@ std::string S1Profile::ToJson() const
     if (reverseTracks_) j.Set("reverse_tracks", true);
     if (specialCar_) j.Set("special_car", true);
     if (extraDifficulty_) j.Set("extra_difficulty", true);
+    if (shortcutDifficulty_ && difficulty == 3) j.Set("selected_extra", true);
+    if (trackNotice_) j.Set("track_notice", true);
     j.Set("car", std::clamp(car, 0, kMaxCars - 1));
     // A temporary test override must not turn a reverse selection into a different forward track on disk.
     j.Set("track", track >= 1 && track <= (reverseTracks_ ? kLayouts : kTracks) ? track : 0);
@@ -174,7 +181,7 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     const S1Profile defaults;
     detail = Pick(j["detail"].String(), kDetail, 3, defaults.detail);
     // The difficulty: its file's letter. Anything else is not converted: the default (an increment 2 file has none).
-    const int d = DifficultyOfLetter(j["difficulty"]);
+    const int d = DifficultyOfLetter(j["difficulty"], j["extra_difficulty"].Bool());
     difficulty = d >= 0 ? d : defaults.difficulty;
     if (d < 0 && j.Has("difficulty") && unknownDifficulty) *unknownDifficulty = true;
     laps = j["laps"].Int(defaults.laps);
@@ -188,12 +195,14 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     const double level = j["tracks"].Number();
     bool intact = !j.Has("tracks") || (level >= 1 && level <= kTracks && int(level) == level);
     tracks = intact && j.Has("tracks") ? int(level) : defaults.tracks;
-    for (const char* key : {"reverse_tracks", "special_car", "extra_difficulty"})
+    for (const char* key : {"reverse_tracks", "special_car", "extra_difficulty", "track_notice", "selected_extra"})
         if (j.Has(key) && !j[key].IsBool()) intact = false;
     reverseTracks_ = tracks == kTracks && j["reverse_tracks"].Bool();
     if (j["reverse_tracks"].Bool() && !reverseTracks_) intact = false;
     specialCar_ = j["special_car"].Bool();
     extraDifficulty_ = j["extra_difficulty"].Bool();
+    shortcutDifficulty_ = j["selected_extra"].Bool() && extraDifficulty_ && difficulty == 3;
+    trackNotice_ = j["track_notice"].Bool() && tracks > kFreshTracks;
     // Increment 4b's fields (optional: an older file keeps the first car and no last track).
     const int c = j["car"].Int(defaults.car);
     car = c >= 0 && c < kMaxCars ? c : defaults.car;

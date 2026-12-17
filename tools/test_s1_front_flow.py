@@ -228,9 +228,11 @@ class S1FrontFlowTests(unittest.TestCase):
             steps += ['accept', 'accept', 'expect command launch', 'race', f'expect standings 1 {n} {9 * n}', 'accept']
         steps += ['expect screen S1 LEAGUE WON', 'accept', 'expect screen S1 LEAGUE WELCOME', 'back',
                   'expect key championship', 'up', 'accept', 'tick 0.55', 'accept', 'expect s1-row 4',
-                  'expect profile tracks 3', 'expect profile layouts 4', 'back', 'back', 'back',
+                  'expect profile tracks 3', 'expect profile layouts 4', 'expect s1-notice on', 'back', 'back', 'back',
                   'expect command menu', 'menu', 'relaunch', 'expect profile tracks 4',
-                  'expect profile career-league 2', 'expect profile career-track 1']
+                  'expect profile career-league 2', 'expect profile career-track 1',
+                  'accept', 'expect command launch', 'race', 'menu', 'accept', 'tick 0.55', 'accept',
+                  'expect s1-row 4', 'expect s1-notice off']
         self.career_path('1,1,1,1,1,1', steps)
 
     def test_ordinary_race_saves_live_progress(self):
@@ -311,6 +313,14 @@ class S1FrontFlowTests(unittest.TestCase):
                   'accept', 'up', 'accept', 'tick 0.55', 'accept', 'expect screen S1 LEAGUE WELCOME', 'back',
                   'expect key championship', 'expect profile layouts 12', 'expect profile special-car on',
                   'expect profile extra-difficulty on']
+        self.career_path('1,' * 23 + '1', steps)
+
+    def test_final_notice_consumed_before_normal_exit(self):
+        steps = self.victory()
+        steps += ['up', 'accept', 'tick 0.55', 'accept', 'expect s1-notice on', 'back', 'back',
+                  'back', 'expect command menu', 'menu', 'relaunch', 'expect profile layouts 12',
+                  'accept', 'expect command launch', 'race', 'menu', 'accept', 'tick 0.55', 'accept',
+                  'expect s1-notice off']
         self.career_path('1,' * 23 + '1', steps)
 
     def test_duel_loss_resumes_with_the_wins_before_it(self):

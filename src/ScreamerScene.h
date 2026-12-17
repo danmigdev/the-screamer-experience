@@ -397,7 +397,9 @@ public:
     // behind the opponents, in the last grid slot, whose model is that slot's index modulo the models): model m takes
     // place i (models i and m swap). PutModelFirst(m) is PutModelAt(0, m).
     bool PutModelAt(size_t i, size_t m);
+    bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty);
     size_t OriginalModel(size_t car) const;
+    bool HasDashboard() const;
     size_t ModelCount() const { return models_.size(); }
     void SetLaps(int laps) { telemetry_.laps = laps > 0 ? laps : telemetry_.laps; }
     float orbitSpeed_ = 0.45f; // orbit camera, rad/s (--orbit-speed; the menu backdrop turns slowly)
@@ -670,7 +672,8 @@ private:
     std::vector<CarState> cars_;
     std::vector<size_t> carDrawStart_; // first draw (body) of each car; wheels follow
     size_t carDrawsEnd_ = 0;           // end of the cars' draws (the ghost, then the debris pool follow)
-    std::vector<size_t> modelOrder_;   // PutModelFirst: model index -> index in the .scrm
+    std::vector<size_t> modelOrder_;   // grid model index -> original index in the .scrm
+    void RefreshCarContacts(size_t swappedA = SIZE_MAX, size_t swappedB = SIZE_MAX);
     int ghostModel_ = -1;              // ConfigureGhost
     GhostStyle ghostStyle_ = GhostStyle::TimeTrial;
     size_t ghostDrawStart_ = 0, ghostDrawCount_ = 0;

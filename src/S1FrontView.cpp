@@ -764,6 +764,8 @@ void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const Se
     }
     else
     {
+        if (smallerFont_ && !s.trackNotice.empty())
+            Text(out, *smallerFont_, palette, 2, s.trackNotice, 177.0f, 64.0f, 1.0f, f);
         if (!s.trackName.empty())
             Text(out, *menuFont_, palette, kSelectColour, s.trackName, 320.0f - 0.5f * Width(*menuFont_, s.trackName),
                  kTrackNameY, 1.0f, f);

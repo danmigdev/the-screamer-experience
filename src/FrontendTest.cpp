@@ -613,6 +613,11 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const std::string want = w.size() > 2 ? w[1] + " " + w[2] : (w.size() > 1 ? w[1] : "");
                 if (got != want) fail(l, "the name is '" + got + "'");
             }
+            else if (what == "s1-notice")
+            {
+                const bool on = w.size() > 1 && w[1] == "on";
+                if (on != fe.S1TrackNotice()) fail(l, on ? "no course announcement" : "unexpected course announcement");
+            }
             else if (what == "standings")
             {
                 const auto& table = fe.Standings();

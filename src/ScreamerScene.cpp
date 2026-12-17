@@ -1,6 +1,7 @@
 #include "ScreamerScene.h"
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
+#include "S1RaceGrid.h"
 
 #include <algorithm>
 #include <cctype>
@@ -608,24 +609,55 @@ bool ScreamerScene::PutModelAt(size_t i, size_t m)
         for (size_t k = 0; k < models_.size(); ++k) modelOrder_.push_back(k);
     std::swap(models_[i], models_[m]);
     std::swap(modelOrder_[i], modelOrder_[m]);
-    // Tyre contacts and wall clearance must follow the selected model, not its old slot.
+    RefreshCarContacts(i, m);
+    if (i == 0) LogInfo("Front end: car slot 0 drives car model %zu (models 0 and %zu swapped)", m, m);
+    else LogInfo("Front end: car model %zu takes place %zu of the model list (models %zu and %zu swapped)", m, i, i, m);
+    return true;
+}
+
+bool ScreamerScene::TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty)
+{
+    auto order = s1car::RivalGrid(cars_.size(), playerSlot, playerModel, difficulty);
+    if (order.empty() || !draws_.empty() || !modelOrder_.empty()) return false;
+    // One descriptor per slot keeps the player independent of any earlier
+    // car sharing its modulo index. Mesh ranges still refer to shared data.
+    std::vector<CarModel> grid;
+    grid.reserve(order.size());
+    for (size_t model : order)
+    {
+        if (model >= models_.size() || !models_[model].body.indexCount) return false;
+        grid.push_back(models_[model]);
+    }
+    models_ = std::move(grid);
+    modelOrder_ = std::move(order);
+    RefreshCarContacts();
+    LogInfo("[s1] extra difficulty: %zu rivals, player slot %zu drives model %zu", cars_.size() - 1, playerSlot, playerModel);
+    return true;
+}
+
+void ScreamerScene::RefreshCarContacts(size_t swappedA, size_t swappedB)
+{
+    // Tyre contacts and wall clearance follow the selected models.
     BuildSuspension();
     susp_.clear();
     leanScale_.clear();
     bodyBounds_.clear();
     if (!world_.Empty())
         for (size_t k = 0; k < paths_.size(); ++k)
-            if (k % models_.size() == i || k % models_.size() == m)
+            if (swappedA == SIZE_MAX || k % models_.size() == swappedA || k % models_.size() == swappedB)
                 MeasureRoom(world_, paths_[k], physicsLegacy_ ? 1.4f : std::max(1.4f, models_[k % models_.size()].roof + 0.05f), 0.0f);
-    if (i == 0) LogInfo("Front end: car slot 0 drives car model %zu (models 0 and %zu swapped)", m, m);
-    else LogInfo("Front end: car model %zu takes place %zu of the model list (models %zu and %zu swapped)", m, i, i, m);
-    return true;
 }
 
 size_t ScreamerScene::OriginalModel(size_t car) const
 {
     const size_t m = models_.empty() ? 0 : car % models_.size();
     return m < modelOrder_.size() ? modelOrder_[m] : m;
+}
+
+bool ScreamerScene::HasDashboard() const
+{
+    return !models_.empty() && !carDrawStart_.empty() &&
+           cockpits_.Model(OriginalModel(std::min(followCar_, carDrawStart_.size() - 1))) != nullptr;
 }
 
 void ScreamerScene::CarPoseDraws(size_t car, std::vector<size_t>& out) const
@@ -1472,10 +1504,10 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             DrawItem glass = body;
             glass.mesh = m.glass;
             glass.flags = kDrawCarGlass;
-            glass.extra = XMFLOAT4(float(k % models_.size()), -1.0f, 0.0f, 0.0f);
+            glass.extra = XMFLOAT4(float(OriginalModel(k)), -1.0f, 0.0f, 0.0f);
             glassDraw_.push_back(draws_.size());
             draws_.push_back(glass);
-            if (const CockpitModel* cm = cockpits_.Model(k % models_.size())) AppendCockpitDraws(*cm, body, draws_);
+            if (const CockpitModel* cm = cockpits_.Model(OriginalModel(k))) AppendCockpitDraws(*cm, body, draws_);
         }
         carDrawsEnd_ = draws_.size();
         if (ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
@@ -1779,7 +1811,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
     {
         // Driver's eye, with the head moved by the g-forces; the camera rolls with the car.
         const DrawItem& body = draws_[carDrawStart_[follow]];
-        if (const CockpitModel* cm = cockpits_.Model(follow % models_.size()))
+        if (const CockpitModel* cm = cockpits_.Model(OriginalModel(follow)))
             camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_);
         else
             camera_ = InteriorCameraFromCabin(body.cabin, body.world, interiorFov_);
@@ -1851,7 +1883,7 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
     for (size_t k = 0; k < cars; ++k)
     {
         const CarState& c = cars_[k];
-        const size_t model = k % models_.size();
+        const size_t model = OriginalModel(k);
         const DrawItem& body = draws_[carDrawStart_[k]];
         CockpitInput in;
         in.instruments = lampsOn_; // the dash lights come on with the headlights (lighting-weather)
@@ -1961,7 +1993,8 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
     if (!draws_.empty()) return false; // too late: the draws exist
     if (cockpits_.Load(cp, vertices_, indices_, atlas_, atlasW_, atlasH_))
     {
-        if (!modelOrder_.empty()) cockpits_.Reorder(modelOrder_); // --player-car swapped the models
+        // Cockpits and wiper constants stay in file order. A ten-car grid
+        // can use the same body many times, including beyond the wiper table.
         for (size_t m = 0; m < std::min<size_t>(cockpits_.Count(), RainInfo::kMaxModels); ++m)
         {
             const CockpitModel* c = cockpits_.Model(m);
