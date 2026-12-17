@@ -50,6 +50,18 @@ SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: the
 and cannot be selected. SETTINGS covers graphics (quality preset, upscaling with DLSS, vsync,
 display), HUD and camera, time of day and weather, assists, controls, audio and the menu backdrop.
 
+Open **SETTINGS > CONTROLS** to change acceleration, braking, left, right and the two
+gear controls. Select an action, then press a key or pad button, squeeze a trigger or move
+a stick past halfway. Esc cancels. Reusing a primary input swaps the two assignments.
+Reserved shortcuts and conflicts with a second key or button are rejected. Replacing a
+default input removes its alternative on that device. **Restore defaults** resets all
+six actions and the pad dead zone. The menus keep their usual controls.
+
+**Pad deadzone** ignores movement near the centre of either stick. Classic driving then
+checks its own dead band on the remaining raw positions. Arcade driving rescales the
+remaining travel before applying its steering curve. This slider leaves keys and triggers
+unchanged.
+
 In the game selector, open **SETTINGS > ASSISTS** to enable steering or braking help for
 Screamer 1 races. Both start off. Steering help nudges the car toward the racing line when
 you ease off the steering. Braking help lifts the accelerator and brakes lightly for bends.
@@ -443,8 +455,8 @@ tracks. `--no-env-damage` turns it off, Shift+Backspace restores the track, a re
 
 ### The player's car and the driving models
 
-`--player` puts you in car 1 (the AI drives the others) after a 3 s countdown: arrows / WASD,
-Space handbrake, R back to the road; or an XInput pad (RT / LT, left stick, B handbrake, Y
+`--player` puts you in car 1 (the AI drives the others) after a 3 s countdown. The defaults are arrows / WASD,
+Space for the handbrake and R to reset, or an XInput pad (RT / LT, left stick, B handbrake, Y
 reset). On an original S1 track whose content has the classic driving data (`--driving-data
 FILE`, which the installed `tse.exe` and its menus add) the car drives with the classic S1
 model; otherwise, and with `--driving arcade`, the driving model is arcade
