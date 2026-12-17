@@ -74,6 +74,38 @@ void CheckBankedTurn()
     Expect(SuspensionTravelBlend(climb, level, stroke, reach) == 0.0f, "a uniform rise needs only heave");
 }
 
+void CheckKnockOnBank()
+{
+    // A quarter turn without lateral motion puts the bank along the wheelbase.
+    // The sprung body still has its previous roll when the first stop loads.
+    constexpr float bank = .19f, radius = .35f, bump = .07f, droop = .11f;
+    for (float slope : {-bank, bank})
+    {
+        Fixture road;
+        road.Quad(-3, 3, -3, 3, 0, slope);
+        road.Build();
+        const float c = 1.0f / std::sqrt(1.0f + slope * slope), s = slope * c;
+        float current[4], fitted[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = i % 2 ? .8f : -.8f, z = i < 2 ? 1.6f : -1.6f;
+            float height = 0;
+            Expect(road.world.TyreSupport({x, z * s, z * c}, {1, 0, 0}, {0, c, -s}, {0, s, c},
+                                          -.15f, .15f, radius, height), "wheel supported after the knock");
+            fitted[i] = height - radius;
+            current[i] = fitted[i] + slope * z - bank * x;
+        }
+        const auto lift = [&] { return *std::max_element(current, current + 4) - bump; };
+        Expect(lift() > ScreamerScene::kBodyCheckLimit, "the old tilt would lift the shell clear of the chassis");
+        const float blend = SuspensionTravelBlend(current, fitted, bump + droop, bump + .12f);
+        for (int i = 0; i < 4; ++i) current[i] += blend * (fitted[i] - current[i]);
+        const float heave = lift();
+        Expect(std::fabs(heave) <= ScreamerScene::kBodyCheckLimit, "body stays on the chassis after a yaw impulse");
+        for (float offset : current)
+            Expect(offset - heave >= -droop - 1e-6f, "no wheel hangs above the bank at full droop");
+    }
+}
+
 void CheckSlidingVerge()
 {
     Fixture shoulder;
@@ -186,6 +218,7 @@ int main()
     Expect(!flat.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, 0, height),
            "invalid radius rejected");
     CheckBankedTurn();
+    CheckKnockOnBank();
     CheckSlidingVerge();
     std::puts("PASS: tyre support, banked turns and sliding verges (no game assets or GPU)");
     return 0;
