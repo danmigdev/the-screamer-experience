@@ -4,6 +4,26 @@
 #include <algorithm>
 #include <cmath>
 
+// Signed separation from a parked car at the expected pass, positive to the right.
+// The approach tangent can point across the racing line on a bend. Keep its estimate
+// if the point sampled ahead misses the car along the line or is on another level.
+inline float S1ParkedSide(const DirectX::XMFLOAT3& parked, const DirectX::XMFLOAT3& line,
+                          const DirectX::XMFLOAT3& forward, float lateral, float length, float fallback)
+{
+    const float dx = parked.x - line.x, dz = parked.z - line.z;
+    if (std::fabs(parked.y - line.y) > 3.0f || std::fabs(dx * forward.x + dz * forward.z) > length)
+        return fallback;
+    return dx * forward.z - dz * forward.x - lateral;
+}
+
+// Choose early if only one side stays open past the parked car. Current wall
+// clearance still takes priority when the driver steers towards that side.
+inline bool S1PreferPassingLeft(float left, float right, float exitLo, float exitHi, bool onLeft)
+{
+    const bool leftOpen = left >= exitLo, rightOpen = right <= exitHi;
+    return leftOpen != rightOpen ? leftOpen : onLeft;
+}
+
 // A line can run outside the drivable faces for a whole bend. Find room
 // for the car on the same road, then ease onto that parallel line before
 // the verge. The input is a closed line sampled in metres, with its final

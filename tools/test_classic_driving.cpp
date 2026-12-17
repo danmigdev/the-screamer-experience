@@ -2649,6 +2649,27 @@ void TestDifficulty()
         for (auto& point : points) point.y = 8.0f;
         Check(!S1KeepLineOnRoad(road, 1, points, dist, other), "a different road underneath is not a repair");
     }
+    for (float sign : {-1.0f, 1.0f})
+    {
+        // A bend puts the parked car on the opposite side of the passing line.
+        const DirectX::XMFLOAT3 parked = {sign * 4, 0, 20}, line = {sign * 6, 0, 20};
+        const float side = S1ParkedSide(parked, line, {0, 0, 1}, sign, 5, sign * 3);
+        Check(side == -sign * 3, "parked car: choose the side at the pass, including the rival's offset");
+        const DirectX::XMFLOAT3 bend = {0.6f * sign, 0, 0.8f};
+        Check(std::fabs(S1ParkedSide(parked, line, bend, 0, 5, sign * 4) + sign * 1.6f) < 1e-5f,
+              "parked car: measure across an oblique line");
+        Check(S1ParkedSide(parked, {sign * 6, 0, 10}, bend, 0, 5, sign * 4) == sign * 4,
+              "parked car: keep the approach estimate when the bend turns away");
+        Check(S1ParkedSide(parked, {sign * 6, 7, 20}, bend, 0, 5, sign * 4) == sign * 4,
+              "parked car: ignore a line over a bridge");
+    }
+    Check(S1PreferPassingLeft(-4, 3, -5, 2, false), "parked car: the right lane closes beyond the pass");
+    Check(!S1PreferPassingLeft(-3, 4, -2, 5, true), "parked car: the left lane closes beyond the pass");
+    for (bool onLeft : {true, false})
+    {
+        Check(S1PreferPassingLeft(-4, 3, -4, 3, onLeft) == onLeft, "parked car: either side fits");
+        Check(S1PreferPassingLeft(-4, 3, -2, 2, onLeft) == onLeft, "parked car: no clear exit to favour");
+    }
     S1RivalPace pack;
     d.zones = {{0, 0, 3, 0, false, false, 1}, {0, 20, 3, 1, false, false, 0.75f}, {0, 40, 4, 0, false, false, 2}};
     Check(!pack.Configure(d, 1, 3, 1) && !pack.At(0), "averages alone retain legacy AI");
