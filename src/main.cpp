@@ -1380,7 +1380,7 @@ S1ReplayHeader S1RaceReplayHeader(const Options& opt, const ScreamerScene& s, co
                     (trackId.empty() && _wcsicmp(set.file.c_str(), file.c_str()) == 0))
                 {
                     h.trackId = t.id;
-                    if (size_t(h.playerModel) < set.cars.size()) h.carId = set.cars[size_t(h.playerModel)];
+                    h.carId = set.RecordingCar(h.playerModel);
                 }
     }
     return h;
@@ -2240,14 +2240,22 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (opt.opponents >= 0) s->maxCars_ = size_t(opt.opponents) + 1; // --opponents (front end)
         s->originalAnim_ = opt.originalAnim;   // before Load: the waterfalls back to the flipbook
         std::wstring propFile;
+        char rivalDifficulty = 0;
         if (!opt.s1Replay.empty())
         {
             S1ReplayHeader h;
-            if (S1Replay::ReadHeader(opt.s1Replay, h)) propLayout = h.propLayout;
+            if (S1Replay::ReadHeader(opt.s1Replay, h))
+            {
+                propLayout = h.propLayout;
+                rivalDifficulty = ClassicDifficultyLetter(size_t(h.difficulty));
+            }
         }
         else if (opt.s1RaceStart > 0 && opt.race.player && opt.race.host.empty() && opt.race.join.empty())
+        {
+            rivalDifficulty = ClassicDifficultyLetter(size_t(opt.race.difficulty));
             propLayout = opt.race.challenge == S1Challenge::Carnage ? s1replay::kCarnageProps
                        : opt.race.challenge == S1Challenge::Slalom ? s1replay::kSlalomProps : s1replay::kNormalProps;
+        }
         if (propLayout)
         {
             ContentIndex own;
@@ -2268,7 +2276,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         const size_t playerAt = (opt.race.player || !opt.s1Replay.empty()) && opt.race.playerSlot > 0 &&
                                         size_t(opt.race.playerSlot) < s->CarCount() &&
                                         s->ModelCount() > 0 ? size_t(opt.race.playerSlot) % s->ModelCount() : 0;
-        if ((opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
+        if (!s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar), rivalDifficulty) &&
+            (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
         s->orbitSpeed_ = opt.orbitSpeed;
         if (opt.flipCars) s->carFacing_ = -s->carFacing_;
         s->followCar_ = static_cast<size_t>(std::max(0, opt.follow));
@@ -3521,7 +3530,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             const bool s1ReplayShown = s1Run.Shows() || s1ReplaySession;
             if (showHud && !s1Asked && !s1ReplayShown)
             {
-                hud.interior = cameraMode == CameraMode::Interior; // the dashboard shows speed and revs
+                hud.interior = cameraMode == CameraMode::Interior && screamer->HasDashboard();
                 CarTelemetry tel = screamer->Telemetry();
                 if (s1Attack.on && race) tel.position = s1Attack.Position(race->Clock(), race->Progress()); // 7a: 2 while the ghost leads
                 if (s1RaceStart && race) race->S1Hud(tel);
@@ -3922,6 +3931,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 mf = s1Row.Frame();
                 layer.screen = 3;
                 layer.title = s1words::kTrackTitle < s1MenuWords.size() ? s1MenuWords[s1words::kTrackTitle] : std::string();
+                if (link && link->fe->S1TrackNotice() && s1words::kNewTrack < s1MenuWords.size())
+                    layer.trackNotice = s1MenuWords[s1words::kNewTrack];
                 layer.trackName = link ? link->fe->S1TrackName(row.Track())
                                 : row.Track() >= 1 && size_t(row.Track()) <= s1TrackWords.size() ? s1TrackWords[size_t(row.Track() - 1)]
                                                                                               : std::string();

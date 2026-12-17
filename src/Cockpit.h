@@ -150,14 +150,6 @@ public:
               std::vector<uint8_t>& atlas, UINT atlasW, UINT& atlasH);
     size_t Count() const { return models_.size(); }
     const CockpitModel* Model(size_t m) const { return m < models_.size() && models_[m].valid ? &models_[m] : nullptr; }
-    // The scene's car models were reordered (front end, --player-car): model k is file model order[k].
-    void Reorder(const std::vector<size_t>& order)
-    {
-        std::vector<CockpitModel> moved(order.size());
-        for (size_t k = 0; k < order.size(); ++k)
-            if (order[k] < models_.size()) moved[k] = models_[order[k]];
-        models_.swap(moved);
-    }
 
 private:
     std::vector<CockpitModel> models_;

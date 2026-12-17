@@ -81,7 +81,7 @@ namespace s1words
 {
 constexpr size_t kMain = 0;             // the main page's five lines
 constexpr size_t kDetail = 5;           // LOW, MID, HI
-constexpr size_t kDifficulty = 8;       // ROOKIE, NORMAL, PRO (the unlockable ones after them are not offered)
+constexpr size_t kDifficulty = 8;       // three ordinary choices, then the bonus level
 constexpr size_t kLaps = 13;            // 3, 5, 10, 25
 constexpr size_t kSpeech = 17;          // OFF, ON
 constexpr size_t kMusic = 19;           // OFF, ON

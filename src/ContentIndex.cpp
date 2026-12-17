@@ -3,6 +3,8 @@
 #include "Common.h"
 #include "Json.h"
 
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -41,6 +43,43 @@ bool Exists(const std::wstring& p)
     const DWORD a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
+
+// Inspect just the SCRM part table. Old installed indexes are inventoried
+// and cannot be rewritten when a profile grants access to the extra model.
+std::string SpecialCar(const ContentTrack::CarSet& set, const ContentIndex& index)
+{
+    constexpr size_t model = s1car::kSpecialModel;
+    if (set.drivingData.empty() || set.cars.empty()) return {};
+    char part[16];
+    std::snprintf(part, sizeof(part), "auto%02d", s1car::kSpecialModel);
+    std::string id = std::string("s1_") + part;
+    if (set.cars.size() > model)
+    {
+        const ContentCar* car = index.Car(set.cars[model]);
+        if (!car || car->part != part) return {};
+        id = car->id;
+    }
+    std::ifstream input(set.file, std::ios::binary | std::ios::ate);
+    const std::streamoff bytes = input.tellg();
+    input.seekg(0);
+    uint32_t header[15] = {};
+    input.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (!input || std::memcmp(header, "SCRM", 4) || (header[1] != 4 && header[1] != 5) ||
+        !header[2] || header[4] > 100000 || header[5] != 256 || !header[6]) return {};
+    const uint64_t buffers = 60ull + 64ull * header[4] + 48ull * header[2] + 4ull * header[3] + 1024ull * header[6];
+    if (bytes < 0 || uint64_t(bytes) < buffers) return {};
+    for (uint32_t i = 0; i < header[4]; ++i)
+    {
+        uint32_t record[16] = {};
+        input.read(reinterpret_cast<char*>(record), sizeof(record));
+        if (!input) return {};
+        if (record[10] == 1 && record[11] == model && record[9] && record[9] % 3 == 0 &&
+            uint64_t(record[8]) + record[9] <= header[3] && !std::memcmp(record, part, std::strlen(part) + 1))
+            return id;
+    }
+    return {};
+}
+
 // A route can be offered only when all its branches have been exported.
 bool HasCourseAssets(const std::wstring& course)
 {
@@ -210,6 +249,7 @@ bool ContentIndex::Load(const std::wstring& file, std::string* error)
             if (!s["hud"].String().empty()) cs.hud = Resolve(dir, s["hud"].String());
             if (!s["props"].String().empty()) cs.props = Resolve(dir, s["props"].String());
             for (const Json& c : s["cars"].Items()) cs.cars.push_back(c.String());
+            if (tr.game == "s1") cs.s1SpecialCar = SpecialCar(cs, *this);
             tr.sets.push_back(std::move(cs));
         }
         for (const Json& p : t["outline"].Items())

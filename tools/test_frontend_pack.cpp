@@ -513,6 +513,44 @@ void TestContentIndex(const fs::path& root)
     const bool reloaded = ci.Load(index.wstring(), &error);
     Check(reloaded && ci.frontEnd.empty(), "a missing pack is not offered");
 }
+
+void TestSpecialCar(const fs::path& root)
+{
+    const auto index = root / "bonus-index.json";
+    const auto track = root / "bonus.scrm";
+    std::ofstream(index) << R"({"format":"openscreamer-content-index","version":1,
+        "tracks":[{"id":"test","game":"s1","sets":[{"file":"bonus.scrm","cars":["base"],"driving_data":"drive.json"}]}]})";
+    const auto unchanged = Sha256(index);
+    auto inspect = [&](unsigned owner, unsigned first, unsigned count, unsigned kind) {
+        std::vector<uint8_t> bytes = {'S', 'C', 'R', 'M'};
+        for (auto v : {5u, 3u, 6u, 1u, 256u, 1u, 1u}) Put32(bytes, v);
+        bytes.resize(60);
+        char part[16];
+        std::snprintf(part, sizeof(part), "auto%02d", s1car::kSpecialModel);
+        PutName(bytes, part);
+        for (auto v : {first, count, kind, owner}) Put32(bytes, v);
+        bytes.resize(60 + 64 + 3 * 48 + 6 * 4 + 256 * 4);
+        WriteBytes(track, bytes);
+        ContentIndex ci;
+        const bool ok = ci.Load(index.wstring()) && ci.tracks.size() == 1 && ci.tracks.front().sets.size() == 1;
+        Check(ok, "the older index still loads");
+        return ok ? ci.tracks.front().sets.front() : ContentTrack::CarSet{};
+    };
+    const auto valid = inspect(s1car::kSpecialModel, 3, 3, 1);
+    Check(valid.cars.size() == 1 && valid.RecordingCar(0) == "base" && valid.RecordingCar(1).empty(),
+          "the ordinary roster stays unchanged, with no intermediate selectable cars");
+    Check(!valid.s1SpecialCar.empty() && valid.RecordingCar(s1car::kSpecialModel) == valid.s1SpecialCar,
+          "a body beyond the declared roster retains its file ordinal");
+    fs::resize_file(track, 60 + 64);
+    ContentIndex truncated;
+    Check(truncated.Load(index.wstring()) && truncated.tracks.size() == 1 && truncated.tracks.front().sets.size() == 1 &&
+              truncated.tracks.front().sets.front().s1SpecialCar.empty(), "a part table without geometry is unavailable");
+    Check(inspect(1, 0, 3, 1).s1SpecialCar.empty(), "a matching part at the wrong ordinal is rejected");
+    Check(inspect(s1car::kSpecialModel, 0, 3, 2).s1SpecialCar.empty(), "a wheel alone cannot be selected");
+    Check(inspect(s1car::kSpecialModel, 0, 0, 1).s1SpecialCar.empty(), "an empty body is unavailable");
+    Check(inspect(s1car::kSpecialModel, 4, 3, 1).s1SpecialCar.empty(), "a body outside the index buffer is unavailable");
+    Check(Sha256(index) == unchanged, "discovery leaves the installed index intact");
+}
 } // namespace
 
 int main()
@@ -525,6 +563,7 @@ int main()
     TestValidPack(root);
     TestRejections(root);
     TestContentIndex(root);
+    TestSpecialCar(root);
     std::error_code ec;
     fs::remove_all(root, ec);
     CoUninitialize();

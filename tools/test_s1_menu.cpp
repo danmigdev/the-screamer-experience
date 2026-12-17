@@ -1375,6 +1375,43 @@ void Championship()
           "a new league keeps its number even before the first score");
 }
 
+void TrackGrants()
+{
+    S1Profile p;
+    Check(!p.TakeTrackNotice(), "no announcement at first boot");
+    for (int l = 1; l <= s1championship::kLeagues; ++l)
+    {
+        p.AwardLeague(l);
+        Check(p.FromJson(p.ToJson()) && p.TakeTrackNotice(), "new course survives shutdown until track selection");
+        p.AwardLeague(l);
+        Check(!p.TakeTrackNotice() && p.FromJson(p.ToJson()) && !p.TakeTrackNotice(),
+              "same grant and later visit are silent");
+    }
+    p.track = 10;
+    p.SelectForwardTracks();
+    Check(!p.HasReverseTracks() && p.UnlockedTracks() == 6 && p.track == 0, "forward selection clears a reversed choice");
+    p.UnlockReverseTracks();
+    Check(p.TakeTrackNotice() && p.UnlockedTracks() == 12, "reverse layouts reappear with an announcement");
+    p.difficulty = 2;
+    p.NextDifficulty();
+    Check(p.difficulty == 3 && p.FromJson(p.ToJson()) && p.difficulty == 3, "earned bonus difficulty is selectable");
+    p.NextDifficulty();
+    Check(!p.difficulty && p.HasExtraDifficulty(), "earned difficulty remains available");
+    S1Profile quick;
+    quick.SelectExtraDifficulty();
+    quick.SelectExtraDifficulty();
+    Check(quick.FromJson(quick.ToJson()) && quick.difficulty == 3 && quick.HasExtraDifficulty(),
+          "a repeated shortcut selects the bonus entry across starts");
+    for (int i = 0; i < 6; ++i)
+    {
+        quick.NextDifficulty();
+        Check(quick.difficulty == i % 3 && !quick.HasExtraDifficulty(), "leaving the shortcut returns to the ordinary choices");
+    }
+    p.SelectExtraDifficulty();
+    p.NextDifficulty();
+    Check(p.HasExtraDifficulty(), "shortcut does not remove a league award");
+}
+
 int main()
 {
     TypedWords();
@@ -1393,6 +1430,7 @@ int main()
     TrackRow();
     ProfileSelect();
     ProfileUnlocks();
+    TrackGrants();
     Championship();
     ReverseLayouts();
     CarData();

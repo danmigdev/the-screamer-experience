@@ -136,6 +136,18 @@ void TestRegeneration()
     auto& h = run.header;
     h.trackBytes = 5;
     auto match = [&] { return CheckS1Recording(&track, h, h.carModel); };
+    {
+        auto special = h;
+        special.carModel = s1car::kSpecialModel;
+        special.carId = "bonus";
+        set.s1SpecialCar = special.carId;
+        Check(CheckS1Recording(&track, special, special.carModel) == S1Mismatch::None,
+              "extra car at its original model index can play a ghost");
+        Check(CheckS1Recording(&track, special, 1) == S1Mismatch::Car, "the second row is not a model ordinal");
+        set.s1SpecialCar.clear();
+        Check(CheckS1Recording(&track, special, special.carModel) == S1Mismatch::Car,
+              "a pack without the extra body rejects the saved run");
+    }
     Check(match() == S1Mismatch::None && run.Save(file, nullptr, &track), "matching file regardless of folder or case");
     bool ok = false;
     const auto first = s1file::ReadAll(file, ok);

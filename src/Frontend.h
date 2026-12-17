@@ -19,6 +19,7 @@
 #include "Settings.h"
 
 #include <array>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -253,6 +254,7 @@ public:
     // TRACK SELECTION: the row's layouts (1..12: the unlocked ones that are installed, owner decision 9), the
     // current one, the slide's input gate.
     const S1TrackChoice& S1TrackState() const { return s1Track_; }
+    bool S1TrackNotice() const { return showTrackNotice_ && std::fmod(age_, 0.64) < 0.32; }
     // Test only: show all installed layouts for this process without granting a profile award.
     void SetS1ReverseTest(bool enabled) { s1ReverseTest_ = enabled; }
     void SetChampionshipTestResults(const s1championship::TestResults& results) { forcedResults_ = results; }
@@ -486,6 +488,7 @@ private:
     bool resumeCareer_ = false;
     bool forcedRace_ = false;
     s1championship::TestResults forcedResults_;
+    bool showTrackNotice_ = false;
     bool s1ReverseTest_ = false;
     std::wstring s1ProfilePath_;
     double s1Idle_ = 0.0;   // seconds on the S1 main page since it opened or since the last input

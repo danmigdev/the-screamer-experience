@@ -28,8 +28,8 @@ struct S1Profile
     int attractTrack = 1; // 1..6
     // The original's OPTIONS (S1-072 increment 3a), with the original's defaults: HI DETAIL, the second difficulty,
     // LAP NUMBER 3, SPEECH ON, MUSIC ON. ENTER steps each to its next value, round (measured): DETAIL 0 LOW, 1 MID,
-    // 2 HI; DIFFICULTY the OPTIONS' three values in their order, 0..2 (the file keeps their difficulty files' letters,
-    // A / B / C: s1difficulty below); laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions started from
+    // 2 HI; DIFFICULTY the OPTIONS' three regular values and the bonus choice (the file keeps their difficulty files' letters,
+    // A / B / C / E: s1difficulty below); laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions started from
     // the S1 pages: Frontend::S1SessionArgs and the namespaces below.
     int detail = 2;
     int difficulty = 1;
@@ -39,7 +39,17 @@ struct S1Profile
     static constexpr int kLaps[4] = {3, 5, 10, 25};
     int LapIndex() const; // 0..3
     void NextDetail() { detail = (detail + 1) % 3; }
-    void NextDifficulty() { difficulty = (difficulty + 1) % 3; }
+    void NextDifficulty()
+    {
+        difficulty = difficulty == 3 ? 0 : (difficulty + 1) % (HasExtraDifficulty() && (!shortcutDifficulty_ || offeredBonuses_) ? 4 : 3);
+        if (shortcutDifficulty_) extraDifficulty_ = shortcutDifficulty_ = false;
+    }
+    void SelectExtraDifficulty()
+    {
+        if (!extraDifficulty_ && !offeredBonuses_) shortcutDifficulty_ = true;
+        extraDifficulty_ = true;
+        difficulty = 3;
+    }
     void NextLaps() { laps = kLaps[(LapIndex() + 1) % 4]; }
     // The player's name and the track unlock level (S1-072 increment 4a). The name: three letters A..Z, entered on the
     // ENTER YOUR NAME ring; a fresh profile's is GRA (measured: a fresh copy of the original shows it; none of the
@@ -57,9 +67,27 @@ struct S1Profile
     // Awards are available immediately, before the next race or normal exit saves them.
     void OfferLeagueAwards(int league);
     void SaveCareer(const s1championship::Progress& progress);
-    void UnlockReverseTracks() { UnlockTracks(); reverseTracks_ = true; }
+    void UnlockReverseTracks()
+    {
+        UnlockTracks();
+        if (!reverseTracks_) trackNotice_ = true;
+        reverseTracks_ = true;
+    }
+    void SelectForwardTracks()
+    {
+        UnlockTracks();
+        reverseTracks_ = false;
+        offeredTracks_ = std::min(offeredTracks_, kTracks);
+        if (track > kTracks) track = 0;
+    }
+    bool TakeTrackNotice()
+    {
+        const bool pending = trackNotice_ || offeredNotice_;
+        trackNotice_ = offeredNotice_ = false;
+        return pending;
+    }
     void UnlockSpecialCar() { specialCar_ = true; }
-    void UnlockExtraDifficulty() { extraDifficulty_ = true; }
+    void UnlockExtraDifficulty() { extraDifficulty_ = true; shortcutDifficulty_ = false; }
     void AwardLeague(int league); // 1..4, called on victory only. Awards cannot be lost or earned twice.
 
     // Effective access. The developer override is never serialized.
@@ -95,6 +123,9 @@ struct S1Profile
     static std::wstring PathFor(const std::wstring& settingsPath);
 
 private:
+    bool trackNotice_ = false;
+    bool offeredNotice_ = false;
+    bool shortcutDifficulty_ = false;
     int offeredTracks_ = 0;
     bool offeredBonuses_ = false;
     bool reverseTracks_ = false;
@@ -132,7 +163,7 @@ inline bool ShowsScenery(int detail, float depth)
 // file E, stays locked); the race takes the letter (--difficulty), and the profile's file keeps it.
 namespace s1difficulty
 {
-inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : 'C'; }
+inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : d == 3 ? 'E' : 'C'; }
 } // namespace s1difficulty
 
 // The original layout number of an index track: 1..6 for MAPn, 7..12 for MAPnI, else 0.

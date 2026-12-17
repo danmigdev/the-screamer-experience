@@ -71,6 +71,7 @@ public:
         std::string name;
         int position = 0;
         std::string trackName;
+        std::string trackNotice;
         bool left = false, right = false;
         int lit = 0; // the arrow of the last move lit (-1 left, +1 right; measured 0.4 s)
         std::string carName, transmission, maxSpeedLabel, gripLabel, accelLabel;

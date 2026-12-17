@@ -13,6 +13,7 @@
 // units (256 per metre), angles in radians, times in seconds (the original's 50 frames per second).
 
 #include "S1Menu.h"
+#include "S1RaceGrid.h"
 
 #include <string>
 #include <vector>
@@ -101,11 +102,6 @@ constexpr float kEyeBack = 128.0f;
 // a move is not taken and a held key moves once (measured); the gate's length is the track row's (inferred: kLit).
 constexpr double kLit = 0.4;
 constexpr double kGate = kLit;
-// The roster: the user's CARDAT.TXT entries in order (six models, each an automatic then a manual, then the Bullet); a
-// fresh profile's row stops at the twelfth (measured on a fresh copy: the Bullet locked, out of reach and never in
-// view).
-constexpr int kModels = 7;
-constexpr int kFreshCars = 12;
 inline int Model(int entry) { return entry / 2; }
 inline int Paint(int entry) { return entry % 2; }
 // The share of the slide done t seconds after the press (the track row's slide, measured again on the cars).
