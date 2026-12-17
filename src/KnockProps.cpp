@@ -148,13 +148,71 @@ void KnockProps::Build(std::vector<Vertex>& vertices, std::vector<uint32_t>& ind
     }
 }
 
+bool KnockProps::Append(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, const S1Props& data,
+                        const std::vector<S1PropPlacement>& layout)
+{
+    // The validated file bounds each model. Bound the total collision work for instances too.
+    uint64_t points = 0;
+    for (const auto& place : layout)
+        if (place.supported) points += data.models[place.model].indexCount;
+    if (points > 3000000) return false;
+    const auto vertexStart = uint32_t(vertices.size()), indexStart = uint32_t(indices.size());
+    vertices.insert(vertices.end(), data.vertices.begin(), data.vertices.end());
+    indices.reserve(indices.size() + data.indices.size());
+    for (uint32_t index : data.indices) indices.push_back(vertexStart + index);
+    for (size_t n = 0; n < layout.size(); ++n)
+    {
+        const auto& place = layout[n];
+        if (!place.supported) continue;
+        Prop p;
+        p.placement = uint32_t(n);
+        p.name = "course object " + std::to_string(n);
+        p.base = place.base;
+        p.yaw = place.yaw;
+        p.mesh = data.models[place.model];
+        p.triangleCount = p.mesh.indexCount / 3;
+        p.height = 0.01f;
+        p.vertices.reserve(p.mesh.indexCount);
+        for (uint32_t j = 0; j < p.mesh.indexCount; ++j)
+        {
+            const XMFLOAT3& v = data.vertices[data.indices[p.mesh.indexStart + j]].pos;
+            p.vertices.push_back(v);
+            p.height = std::max(p.height, v.y);
+            p.halfW = std::max(p.halfW, std::fabs(v.x));
+            p.halfL = std::max(p.halfL, std::fabs(v.z));
+        }
+        p.mesh.indexStart += indexStart;
+        p.radius = std::hypot(p.halfW, p.halfL);
+        props_.push_back(std::move(p));
+    }
+    return true;
+}
+
 bool KnockProps::Reaches(size_t i, float cx, float cy, float cz, float rx, float rz, float fx, float fz, float halfW,
-                         float halfL) const
+                         float halfL, bool opponent) const
 {
     const Prop& p = props_[i];
+    if (opponent && p.Loose()) return false;
     if (p.state != Prop::State::Standing || std::fabs(cy - p.base.y) > 3.0f) return false;
     const float rl = std::max(1e-6f, std::sqrt(rx * rx + rz * rz)), fl = std::max(1e-6f, std::sqrt(fx * fx + fz * fz));
     const float dx = p.base.x - cx, dz = p.base.z - cz;
+    if (p.Loose())
+    {
+        // A wide, thin sign beside the road must not reach into the lane like a disc.
+        const float reach = halfL + halfW + p.radius;
+        if (std::fabs(dx) > reach || std::fabs(dz) > reach) return false;
+        rx /= rl;
+        rz /= rl;
+        fx /= fl;
+        fz /= fl;
+        const float c = std::cos(p.yaw), s = std::sin(p.yaw);
+        auto separate = [&](float x, float z) {
+            const float car = halfW * std::fabs(x * rx + z * rz) + halfL * std::fabs(x * fx + z * fz);
+            const float prop = p.halfW * std::fabs(x * c - z * s) + p.halfL * std::fabs(x * s + z * c);
+            return std::fabs(x * dx + z * dz) > car + prop;
+        };
+        return !separate(rx, rz) && !separate(fx, fz) && !separate(c, -s) && !separate(s, c);
+    }
     const float lx = (dx * rx + dz * rz) / rl, lz = (dx * fx + dz * fz) / fl;
     const float qx = std::max(-halfW, std::min(halfW, lx)), qz = std::max(-halfL, std::min(halfL, lz));
     return (lx - qx) * (lx - qx) + (lz - qz) * (lz - qz) <= p.radius * p.radius;
@@ -180,6 +238,13 @@ void KnockProps::Knock(size_t i, float dirX, float dirZ, float speed, uint32_t c
     p.bounces = 0;
     p.knockedBy = car;
     p.knockedAt = time;
+    if (p.Loose())
+    {
+        // Design fit to the short hop at low speed and tumbling flight at racing speed (#132).
+        const float travel = std::clamp(speed * 0.35f, 1.0f, 24.0f);
+        p.velocity = {dirX * travel, std::clamp(speed * 0.12f, 1.5f, 6.0f), dirZ * travel};
+        p.rate = std::clamp(2.0f * travel / p.height, 5.0f, 19.0f);
+    }
 }
 
 int KnockProps::Meets(const Prop& p, const std::vector<XMFLOAT3>& pts, float angle, const GroundFn& ground,
@@ -202,12 +267,86 @@ int KnockProps::Meets(const Prop& p, const std::vector<XMFLOAT3>& pts, float ang
     return 0;
 }
 
+static XMMATRIX LoosePose(const KnockProps::Prop& p, float angle, const XMFLOAT3& offset)
+{
+    const float h = 0.5f * p.height;
+    return XMMatrixRotationY(p.yaw) * XMMatrixTranslation(0, -h, 0) *
+           XMMatrixRotationAxis(XMLoadFloat3(&p.axis), angle) *
+           XMMatrixTranslation(p.base.x + offset.x, p.base.y + h + offset.y, p.base.z + offset.z);
+}
+
+void KnockProps::StepLoose(Prop& p, float dt, const GroundFn& ground, const WallFn& wall)
+{
+    const XMFLOAT3 previous = p.offset;
+    const float oldAngle = p.angle;
+    p.angle += p.rate * dt;
+    p.velocity.y -= kGravity * dt;
+    XMStoreFloat3(&p.offset, XMLoadFloat3(&p.offset) + dt * XMLoadFloat3(&p.velocity));
+
+    // Sweep each point from its last location. Use the lowest clearance on slopes and at kerbs.
+    const XMMATRIX from = LoosePose(p, oldAngle, previous);
+    auto clearance = [&](bool sweep) {
+        const XMMATRIX to = LoosePose(p, p.angle, p.offset);
+        float lift = -1e9f;
+        for (const XMFLOAT3& v : p.vertices)
+        {
+            XMFLOAT3 q;
+            XMStoreFloat3(&q, XMVector3TransformCoord(XMLoadFloat3(&v), to));
+            if (sweep && wall)
+            {
+                XMFLOAT3 a;
+                XMStoreFloat3(&a, XMVector3TransformCoord(XMLoadFloat3(&v), from));
+                if (wall(a, q))
+                {
+                    p.offset = previous;
+                    p.angle = oldAngle;
+                    p.velocity.x *= -kBounce;
+                    p.velocity.z *= -kBounce;
+                    p.rate *= -kBounce;
+                    p.contactKind = 2;
+                    return 0.0f;
+                }
+            }
+            float y = p.base.y;
+            if (ground && !ground(q.x, q.z, q.y, y)) y = p.base.y;
+            lift = std::max(lift, y + kGap - q.y);
+        }
+        return lift;
+    };
+    p.contactKind = 0;
+    const float lift = clearance(true);
+    if (!p.contactKind)
+    {
+        if (lift <= 0.0f) return;
+        p.offset.y += lift;
+        if (p.velocity.y > 0) return;
+        p.contactKind = 1;
+        p.velocity.x *= 0.5f;
+        p.velocity.z *= 0.5f;
+        p.velocity.y *= -kBounce;
+        p.rate *= 0.5f;
+    }
+    p.contactAngle = p.angle;
+    if (++p.bounces >= kMaxBounces || (p.contactKind == 1 && p.velocity.y < kRestRate))
+    {
+        p.state = Prop::State::Down;
+        p.rate = 0;
+        p.velocity = {};
+        p.offset.y += clearance(false);
+    }
+}
+
 void KnockProps::Step(float dt, const GroundFn& ground, const WallFn& wall)
 {
     if (!(dt > 0.0f)) return;
     for (Prop& p : props_)
     {
         if (p.state != Prop::State::Falling) continue;
+        if (p.Loose())
+        {
+            StepLoose(p, dt, ground, wall);
+            continue;
+        }
         if (!p.sorted)
         {
             // Points that meet the ground or a wall while it stands (under an overhang, beside a
@@ -283,18 +422,20 @@ float KnockProps::Clear(const Prop& p, const std::vector<XMFLOAT3>& pts, float a
 XMMATRIX KnockProps::World(size_t i) const
 {
     const Prop& p = props_[i];
+    if (p.Loose()) return LoosePose(p, p.angle, p.offset);
     if (p.angle == 0.0f) return XMMatrixIdentity();
     const XMMATRIX turn = XMMatrixRotationQuaternion(XMQuaternionRotationAxis(XMLoadFloat3(&p.axis), p.angle));
     return XMMatrixTranslation(-p.base.x, -p.base.y, -p.base.z) * turn * XMMatrixTranslation(p.base.x, p.base.y, p.base.z);
 }
 
-void KnockProps::SetPose(size_t i, Prop::State state, const XMFLOAT3& axis, float angle)
+void KnockProps::SetPose(size_t i, Prop::State state, const XMFLOAT3& axis, float angle, const XMFLOAT3& offset)
 {
     if (i >= props_.size()) return;
     Prop& p = props_[i];
     p.state = state;
     p.axis = axis;
     p.angle = angle;
+    p.offset = offset;
     p.rate = 0.0f;
 }
 
@@ -303,6 +444,8 @@ void KnockProps::Reset()
     for (Prop& p : props_)
     {
         p.state = Prop::State::Standing;
+        p.velocity = p.offset = {};
+        p.contactKind = 0;
         p.angle = p.rate = p.contactAngle = 0.0f;
         p.bounces = 0;
         p.knockedBy = ~0u;

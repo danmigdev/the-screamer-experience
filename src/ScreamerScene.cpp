@@ -278,7 +278,7 @@ bool ScreamerScene::LoadScenery(const std::wstring& scrmPath)
     return true;
 }
 
-bool ScreamerScene::Load(const std::wstring& path)
+bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
 {
     std::ifstream f(path, std::ios::binary);
     if (!f)
@@ -388,6 +388,8 @@ bool ScreamerScene::Load(const std::wstring& path)
             return false;
         }
     }
+    // Check against the original SCRM dimensions before animated scenery extends the atlas.
+    const UINT trackHeight = atlasH_;
     if (r.ok && !LoadScenery(path)) return false;
     if (!flipbooks_.empty())
     {
@@ -396,6 +398,19 @@ bool ScreamerScene::Load(const std::wstring& path)
         LogInfo("Flipbooks: %zu animated textures, %zu vertices", flipbooks_.size(), fv);
     }
     LoadHdPack(path);
+    courseProps_ = {};
+    propLayout_ = 0;
+    if (!propFile.empty())
+    {
+        std::string id = WideToUtf8(std::filesystem::path(path).stem().wstring()), error;
+        for (char& ch : id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        if (!LoadS1Props(propFile, id, atlasW_, trackHeight, courseProps_, error) ||
+            !AttachS1PropHd(courseProps_, hd_, error))
+        {
+            LogError("[race] %s", error.c_str());
+            return false;
+        }
+    }
     LoadFixtureLights(path); // tunnel light fixtures (feat/props3d)
 
     for (uint32_t i = 0; i < pathCount && r.ok; ++i)
@@ -1178,6 +1193,7 @@ void ScreamerScene::ResetSimulation()
     if (knock_.Count() > 0) // knock-over props standing again, their lights on
     {
         knock_.Reset();
+        propCues_ = 0;
         UpdateKnockLights();
     }
     telemetry_.bestLap = 0.0f;

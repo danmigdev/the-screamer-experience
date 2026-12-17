@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -23,20 +24,40 @@ constexpr char kMagic[8] = {'T', 'S', 'E', 'S', '1', 'R', 'P', 'L'};
 static_assert(sizeof(S1ReplayFrame) == 32, "frame record");
 static_assert(sizeof(S1ReplayCar) == 148, "car record");
 static_assert(sizeof(ContactEvent) == 44, "contact record");
-static_assert(sizeof(S1ReplayProp) == 24, "prop record");
+constexpr size_t kLegacyPropBytes = offsetof(S1ReplayProp, offset);
+static_assert(kLegacyPropBytes == 24 && sizeof(S1ReplayProp) == 36, "v1 and v2 prop records");
 constexpr uint32_t kMaxFrames = 60u * 60u * 60u; // an hour at 60 per second
 constexpr uint32_t kMaxCars = 64;
 constexpr uint32_t kMaxEvents = 4000000;
 
 savefile::State ReplayState(const std::wstring& path)
 {
-    return savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1replay::kVersion,
-                                 [&] { return S1Replay{}.LoadChecked(path, nullptr); });
+    // CheckBinary recognises one exact version. A readable v1 recording must
+    // never be moved aside as damaged when a new race is saved.
+    auto validate = [&] { return S1Replay{}.LoadChecked(path, nullptr); };
+    const auto state = savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1replay::kLegacyVersion, validate);
+    return state == savefile::State::Newer ? savefile::CheckBinary(path, kMagic, sizeof(kMagic), s1replay::kVersion, validate)
+                                           : state;
 }
 
 bool WriteReplay(const std::wstring& path, const std::vector<uint8_t>& bytes)
 {
     return savefile::WriteBytes(path, bytes.data(), bytes.size(), [&] { return ReplayState(path); });
+}
+
+bool ValidLayout(const S1ReplayHeader& h)
+{
+    return h.propLayout >= s1replay::kNormalProps && h.propLayout <= s1replay::kSlalomProps &&
+           h.propCount <= 65536 && h.propSignature != 0;
+}
+
+bool ValidPose(const S1ReplayProp& p, const S1ReplayHeader& h)
+{
+    if (p.state > 2 || !std::isfinite(p.angle)) return false;
+    for (float v : p.axis)
+        if (!std::isfinite(v)) return false;
+    if (!h.propLayout) return p.offset.x == 0 && p.offset.y == 0 && p.offset.z == 0;
+    return p.index < h.propCount && std::isfinite(p.offset.x) && std::isfinite(p.offset.y) && std::isfinite(p.offset.z);
 }
 
 // The parts of a file: the header and the counts, and where the payload starts.
@@ -58,9 +79,9 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
         return false;
     }
     const uint32_t version = r.U32();
-    if (!r.ok || version != s1replay::kVersion)
+    if (!r.ok || (version != s1replay::kLegacyVersion && version != s1replay::kVersion))
     {
-        Fail(error, "replay file version " + std::to_string(version) + " (this program reads version " +
+        Fail(error, "replay file version " + std::to_string(version) + " (this program reads versions 1 to " +
                         std::to_string(s1replay::kVersion) + ")");
         return false;
     }
@@ -88,6 +109,19 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     hd.trackFile = h.Str();
     hd.carId = h.Str();
     hd.name = h.Str();
+    const bool layout = version == s1replay::kVersion;
+    if (layout)
+    {
+        hd.propLayout = h.U32();
+        hd.propCount = h.U32();
+        hd.propSignature = h.U64();
+        const uint32_t crc = h.U32();
+        if (!h.ok || !ValidLayout(hd) || crc != Crc32(h.p, h.at - 4))
+        {
+            Fail(error, "damaged replay file (prop layout)");
+            return false;
+        }
+    }
     r.at += headerBytes;
     out.frames = r.U32();
     out.cars = r.U32();
@@ -98,11 +132,12 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     out.crc = r.U32();
     out.payload = r.at;
     const uint64_t want = uint64_t(out.frames) * sizeof(S1ReplayFrame) + uint64_t(out.frames) * out.cars * sizeof(S1ReplayCar) +
-                          uint64_t(out.contacts) * sizeof(ContactEvent) + uint64_t(out.props) * sizeof(S1ReplayProp);
-    if (!h.ok || !r.ok || hd.track < 1 || hd.track > S1Profile::kLayouts || hd.cars < 1 || hd.cars > int(kMaxCars) || out.cars != uint32_t(hd.cars) ||
+                          uint64_t(out.contacts) * sizeof(ContactEvent) +
+                          uint64_t(out.props) * (layout ? sizeof(S1ReplayProp) : kLegacyPropBytes);
+    if (!h.ok || h.at != headerBytes || !r.ok || hd.track < 1 || hd.track > S1Profile::kLayouts || hd.cars < 1 || hd.cars > int(kMaxCars) || out.cars != uint32_t(hd.cars) ||
         hd.playerSlot < 0 || hd.playerSlot >= hd.cars || hd.playerModel < 0 || out.frames < 2 || out.frames > kMaxFrames ||
         out.contacts > kMaxEvents || out.props > kMaxEvents || out.raw != want || out.packed == 0 ||
-        out.payload + out.packed != data.size() || !std::isfinite(hd.total) || !std::isfinite(hd.bestLap) ||
+        out.packed != data.size() - out.payload || !std::isfinite(hd.total) || !std::isfinite(hd.bestLap) ||
         !std::isfinite(hd.overClock))
     {
         Fail(error, "damaged replay file (counts)");
@@ -113,6 +148,20 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
 } // namespace
 
 // ---- recording -----------------------------------------------------------------------------------------------------
+
+bool S1ReplayProp::Update(uint32_t newState, const DirectX::XMFLOAT3& newAxis, float newAngle,
+                          const DirectX::XMFLOAT3& newOffset)
+{
+    if (state == newState && angle == newAngle && axis[0] == newAxis.x && axis[1] == newAxis.y && axis[2] == newAxis.z &&
+        offset.x == newOffset.x && offset.y == newOffset.y && offset.z == newOffset.z) return false;
+    state = newState;
+    angle = newAngle;
+    axis[0] = newAxis.x;
+    axis[1] = newAxis.y;
+    axis[2] = newAxis.z;
+    offset = newOffset;
+    return true;
+}
 
 void S1Replay::Clear()
 {
@@ -278,8 +327,16 @@ bool S1Replay::Save(const std::wstring& path, std::string* error) const
         Fail(error, "nothing recorded");
         return false;
     }
-    // The raw payload: frames, cars, contacts, props.
-    std::vector<uint8_t> raw(r.RawBytes());
+    const bool layout = r.header.propLayout != 0;
+    if ((layout && !ValidLayout(r.header)) ||
+        std::any_of(r.props_.begin(), r.props_.end(), [&](const S1ReplayProp& p) { return !ValidPose(p, r.header); }))
+    {
+        Fail(error, "invalid replay prop layout or pose");
+        return false;
+    }
+    // Preserve the original wire format, compression input and CRC for legacy races.
+    const size_t omitted = layout ? 0 : r.props_.size() * (sizeof(S1ReplayProp) - kLegacyPropBytes);
+    std::vector<uint8_t> raw(r.RawBytes() - omitted);
     size_t at = 0;
     auto put = [&](const void* p, size_t n) {
         if (n) std::memcpy(raw.data() + at, p, n);
@@ -288,7 +345,8 @@ bool S1Replay::Save(const std::wstring& path, std::string* error) const
     put(r.frames_.data(), r.frames_.size() * sizeof(S1ReplayFrame));
     put(r.cars_.data(), r.cars_.size() * sizeof(S1ReplayCar));
     put(r.contacts_.data(), r.contacts_.size() * sizeof(ContactEvent));
-    put(r.props_.data(), r.props_.size() * sizeof(S1ReplayProp));
+    if (layout) put(r.props_.data(), r.props_.size() * sizeof(S1ReplayProp));
+    else for (const auto& p : r.props_) put(&p, kLegacyPropBytes);
     const uint32_t crc = Crc32(raw.data(), raw.size());
     const size_t frameBytes = r.frames_.size() * sizeof(S1ReplayFrame), carBytes = r.cars_.size() * sizeof(S1ReplayCar);
     Pack(raw.data(), frameBytes, sizeof(S1ReplayFrame) / 4);
@@ -330,9 +388,16 @@ bool S1Replay::Save(const std::wstring& path, std::string* error) const
     head.Str(h.trackFile);
     head.Str(h.carId);
     head.Str(h.name);
+    if (layout)
+    {
+        head.U32(h.propLayout);
+        head.U32(h.propCount);
+        head.U64(h.propSignature);
+        head.U32(Crc32(head.b.data(), head.b.size()));
+    }
     Writer file;
     file.Raw(kMagic, 8);
-    file.U32(s1replay::kVersion);
+    file.U32(layout ? s1replay::kVersion : s1replay::kLegacyVersion);
     file.U32(uint32_t(head.b.size()));
     file.Raw(head.b.data(), head.b.size());
     file.U32(uint32_t(r.frames_.size()));
@@ -419,16 +484,23 @@ savefile::State S1Replay::LoadChecked(const std::wstring& path, std::string* err
     get(frames_.data(), frameBytes);
     get(cars_.data(), carBytes);
     get(contacts_.data(), contacts_.size() * sizeof(ContactEvent));
-    get(props_.data(), props_.size() * sizeof(S1ReplayProp));
+    if (p.header.propLayout) get(props_.data(), props_.size() * sizeof(S1ReplayProp));
+    else for (auto& prop : props_) get(&prop, kLegacyPropBytes); // value-initialised offset stays zero
     carCount_ = p.cars;
     // The frames' order and their events must hold together (a file that passed the checksum but was made wrong).
     bool sane = true;
+    size_t nextProp = 0;
     for (size_t i = 0; i < frames_.size() && sane; ++i)
     {
         const S1ReplayFrame& f = frames_[i];
         sane = std::isfinite(f.clock) && std::isfinite(f.sceneTime) && (i == 0 || f.clock > frames_[i - 1].clock) &&
-               uint64_t(f.firstContact) + f.contacts <= contacts_.size() && uint64_t(f.firstProp) + f.props <= props_.size();
+               uint64_t(f.firstContact) + f.contacts <= contacts_.size() && f.firstProp == nextProp &&
+               uint64_t(f.firstProp) + f.props <= props_.size();
+        nextProp += f.props;
     }
+    if (nextProp != props_.size()) sane = false;
+    for (const S1ReplayProp& prop : props_)
+        if (!ValidPose(prop, p.header)) sane = false;
     for (const S1ReplayCar& c : cars_)
         if (sane && !(std::isfinite(c.pos[0]) && std::isfinite(c.pos[1]) && std::isfinite(c.pos[2]))) sane = false;
     for (const ContactEvent& e : contacts_)

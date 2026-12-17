@@ -1342,6 +1342,7 @@ S1ReplayHeader S1RaceReplayHeader(const Options& opt, const ScreamerScene& s, co
 {
     S1ReplayHeader h;
     h.track = std::clamp(opt.s1RaceStart, 1, S1Profile::kLayouts);
+    h.propLayout = s.PropLayout();
     const size_t slash = opt.track.find_last_of(L"/\\");
     h.trackFile = WideToUtf8(slash == std::wstring::npos ? opt.track : opt.track.substr(slash + 1));
     WIN32_FILE_ATTRIBUTE_DATA fa = {};
@@ -1424,6 +1425,11 @@ int RunS1ReplayHeadless(const Options& opt, ScreamerScene& s)
     if (!rec.Load(opt.s1Replay, &err))
     {
         LogError("[s1-replay] %s: %s (refused)", WideToUtf8(opt.s1Replay).c_str(), err.c_str());
+        return 1;
+    }
+    if (!s.MatchesProps(rec.header))
+    {
+        LogError("[s1-replay] the recorded course objects do not match this track (refused)");
         return 1;
     }
     if (rec.CarCount() != s.CarCount())
@@ -2111,6 +2117,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
 
     // Load content first so a bad file fails before any device is created.
+    uint32_t propLayout = 0;
     std::unique_ptr<IScene> scene;
     ScreamerScene* screamer = nullptr; // original content: drives HUD and smoke
     CourseScene* course = nullptr;     // coast-to-coast course: legs, forks, clock
@@ -2190,7 +2197,27 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         s->physicsLegacy_ = opt.physicsLegacy; // before Load: it cleans the racing lines
         if (opt.opponents >= 0) s->maxCars_ = size_t(opt.opponents) + 1; // --opponents (front end)
         s->originalAnim_ = opt.originalAnim;   // before Load: the waterfalls back to the flipbook
-        if (!opt.track.empty() && !s->Load(opt.track)) return 1;
+        std::wstring propFile;
+        if (!opt.s1Replay.empty())
+        {
+            S1ReplayHeader h;
+            if (S1Replay::ReadHeader(opt.s1Replay, h)) propLayout = h.propLayout;
+        }
+        else if (opt.s1RaceStart > 0 && opt.race.player && opt.race.host.empty() && opt.race.join.empty())
+            propLayout = s1replay::kNormalProps;
+        if (propLayout)
+        {
+            ContentIndex own;
+            const auto* index = SessionIndex(opt, link, own);
+            if (index || opt.contentIndex.empty()) propFile = ResolveS1PropsPath(index, opt.track);
+            if (!opt.s1Replay.empty() && !propFile.empty())
+            {
+                if (opt.race.drivingData.empty() && index) opt.race.drivingData = index->DrivingDataFor(opt.track);
+                if (opt.race.drivingData.empty() && !index)
+                    opt.race.drivingData = std::filesystem::path(opt.track).replace_extension().wstring() + L"_drive.json";
+            }
+        }
+        if (!opt.track.empty() && !s->Load(opt.track, propFile)) return 1;
         if ((!opt.trackPack.empty() || !opt.carPacks.empty()) &&
             !s->LoadPacks(opt.trackPack, opt.carPacks, opt.packCarsOnly))
             return 1;
@@ -2343,6 +2370,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         WideToUtf8(opt.race.drivingData).c_str());
         }
         if (!race->Init(*screamer, opt.race)) return 1;
+        if (propLayout && race->S1ClocksOn() && !screamer->BuildCourseProps(propLayout)) return 1;
+    }
+    else if (screamer && propLayout && !opt.s1Replay.empty() && !opt.race.drivingData.empty())
+    {
+        if (!RaceSession::SetUpReplayLamps(*screamer, opt.track, opt.race.drivingData) ||
+            !screamer->BuildCourseProps(propLayout)) return 1;
     }
     // Screamer 1's TIME ATTACK run (increment 7a): its ghost's draws before the scene's first update.
     S1AttackFlow s1Attack;
@@ -2729,13 +2762,20 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     std::vector<S1SoundRow> s1SoundTable;
     bool s1Sounds = false;
     MusicOptions musicOptions = opt.music;
-    musicOptions.effects = (s1PageSession || s1MenuScene) && s1ViewOk;
+    const bool propSounds = s1RaceStart && screamer && screamer->PropLayout();
+    musicOptions.effects = (s1PageSession || s1MenuScene || propSounds) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
         if (audioOffline) music.StartOffline(musicOptions, track, musicScripted);
         else music.Start(musicOptions, track, musicScripted);
         if (musicOptions.effects && music.Active())
         {
             std::string err;
+            if (propSounds)
+            {
+                s1Sounds = LoadS1PropSounds(s1Pack, music, &err);
+                if (!s1Sounds) LogWarn("[race] no course object sounds: %s", err.c_str());
+                return;
+            }
             s1Sounds = LoadS1MenuSounds(s1Pack, music, s1SoundTable, &err);
             if (s1Sounds) LogInfo("[s1-menu] the original menu sounds: MENU1-9 and MENU.DTR's SOUND_FX (%zu rows)", s1SoundTable.size());
             else LogWarn("[s1-menu] no menu sounds: %s", err.c_str());
@@ -2880,10 +2920,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (s1ReplaySession)
         {
             std::string err;
-            if (!s1Rec.Load(opt.s1Replay, &err) || s1Rec.CarCount() != screamer->CarCount())
+            if (!s1Rec.Load(opt.s1Replay, &err) || s1Rec.CarCount() != screamer->CarCount() ||
+                !screamer->MatchesProps(s1Rec.header))
             {
                 LogError("[s1-replay] %s: %s (refused)", WideToUtf8(opt.s1Replay).c_str(),
-                         err.empty() ? "its cars are not this race's" : err.c_str());
+                         err.empty() ? "the cars or course objects differ" : err.c_str());
                 s1ReplayFailed = true;
                 s1Rec.Clear();
             }
@@ -3292,6 +3333,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         renderer.sceneryTime = sceneryTime;
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
+        if (propSounds && s1Sounds)
+            for (auto count = screamer->TakePropCues(); count; --count)
+                music.PlayEffect(S1PropCue(false));
         if (s1ShowReplay && s1ReplayCam.Ready())
         {
             // Its camera: the player's car from the replay posts; each cut (the start, a post change) restarts the history.

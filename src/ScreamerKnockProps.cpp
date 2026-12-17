@@ -61,6 +61,29 @@ size_t ScreamerScene::BuildKnockProps(const std::vector<KnockPropSource>& source
     return knock_.Count();
 }
 
+bool ScreamerScene::BuildCourseProps(uint32_t layout)
+{
+    if (!layout || courseProps_.models.empty()) return true; // legacy content
+    if (propLayout_ || !draws_.empty()) return false;
+    const auto* places = layout == s1replay::kNormalProps ? &courseProps_.normal
+                       : layout == s1replay::kCarnageProps ? &courseProps_.carnage
+                       : layout == s1replay::kSlalomProps ? &courseProps_.slalom : nullptr;
+    const size_t lamps = knock_.Count();
+    if (!places || !knock_.Append(vertices_, indices_, courseProps_, *places))
+    {
+        LogError("[race] invalid course object layout");
+        return false;
+    }
+    propLayout_ = layout;
+    LogInfo("[race] course objects: layout %u, %zu of %zu placed after %zu lamps", layout,
+            knock_.Count() - lamps, places->size(), lamps);
+    // Geometry now lives in the static buffers. Gate indices refer to the original placement numbers.
+    auto gates = std::move(courseProps_.gates);
+    courseProps_ = {};
+    if (layout == s1replay::kSlalomProps) courseProps_.gates = std::move(gates);
+    return true;
+}
+
 void ScreamerScene::KnockProp(size_t i, float dirX, float dirZ, float speed, size_t car)
 {
     if (i >= knock_.Count() || knock_.Get(i).state != KnockProps::Prop::State::Standing) return;
@@ -68,7 +91,8 @@ void ScreamerScene::KnockProp(size_t i, float dirX, float dirZ, float speed, siz
     const KnockProps::Prop& p = knock_.Get(i);
     LogInfo("Knock-over prop %zu (%s) tipped over by car %zu at %.3f s, %.1f m/s, first rate %.2f rad/s", i,
             p.name.c_str(), car, simTime_, speed, p.rate);
-    UpdateKnockLights();
+    if (p.Loose()) ++propCues_;
+    else UpdateKnockLights();
 }
 
 void ScreamerScene::UpdateKnockLights()
@@ -92,7 +116,7 @@ void ScreamerScene::StepKnockProps(float dt)
         for (size_t i = 0; i < knock_.Count(); ++i)
         {
             if (!knock_.Reaches(i, box.base.x, box.base.y, box.base.z, box.right.x, box.right.z, box.fwd.x, box.fwd.z,
-                                box.halfW, box.halfL))
+                                box.halfW, box.halfL, true))
                 continue;
             const KnockProps::Prop& p = knock_.Get(i);
             const float vx = c.fwd.x * c.v + c.right.x * c.latVel, vz = c.fwd.z * c.v + c.right.z * c.latVel;
@@ -125,6 +149,12 @@ void ScreamerScene::StepKnockProps(float dt)
                     p.contactKind == 1 ? "met the ground" : (p.contactKind == 2 ? "met a wall" : "back upright"),
                     p.contactKind ? p.contactAngle : 0.0f);
         if (before[i] != KnockProps::Prop::State::Falling || p.state != KnockProps::Prop::State::Down) continue;
+        if (p.Loose())
+        {
+            LogInfo("[race] course object %u at rest after %.2f s, displacement (%.2f, %.2f, %.2f) m",
+                    p.placement, simTime_ - p.knockedAt, p.offset.x, p.offset.y, p.offset.z);
+            continue;
+        }
         // At rest: how it lies (every vertex as drawn, away from its foot): the lowest over the
         // drawn ground under it and whether any is beyond a wall seen from its foot.
         const XMMATRIX w = knock_.World(i);

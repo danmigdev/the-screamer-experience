@@ -537,7 +537,7 @@ bool RaceSession::SelectDrivingModel()
     classicCam_.SetView(opt_.classicCamera == "far" ? ClassicView::Far : ClassicView::Near);
     LogInfo("[race] classic camera: %s (key C: near -> far -> the next camera)",
             classicCamera_ ? ClassicViewName(classicCam_.View()) : "the race's chase camera");
-    SetUpKnockProps();
+    SetUpKnockProps(*scene_, opt_.trackFile, classicData_->area);
     LogInfo("[race] driving model: classic S1 (car model %d, record %d, automatic, %d gears, top speed %.2f m/s, "
             "redline %.0f rpm, grip %.2f), track %s, %zu slide zones, %zu road polygons (%zu rough), %zu wall lines, "
             "data %s",
@@ -547,11 +547,24 @@ bool RaceSession::SelectDrivingModel()
     return true;
 }
 
-void RaceSession::SetUpKnockProps()
+bool RaceSession::SetUpReplayLamps(ScreamerScene& scene, const std::wstring& track, const std::wstring& driving)
 {
-    if (!classicData_ || classicData_->area.Empty() || opt_.trackFile.empty()) return;
-    const size_t dot = opt_.trackFile.find_last_of(L'.');
-    const std::wstring path = (dot == std::wstring::npos ? opt_.trackFile : opt_.trackFile.substr(0, dot)) + L"_lamps.json";
+    ClassicDriveData data;
+    std::string error;
+    if (!LoadClassicDriveData(driving, data, error))
+    {
+        LogError("[s1-replay] cannot reconstruct the course: %s", error.c_str());
+        return false;
+    }
+    SetUpKnockProps(scene, track, data.area);
+    return true;
+}
+
+void RaceSession::SetUpKnockProps(ScreamerScene& scene, const std::wstring& track, const ClassicTrackArea& area)
+{
+    if (area.Empty() || track.empty()) return;
+    const size_t dot = track.find_last_of(L'.');
+    const std::wstring path = (dot == std::wstring::npos ? track : track.substr(0, dot)) + L"_lamps.json";
     Json doc;
     std::string error;
     if (!Json::ReadFile(path, doc, &error) || !doc.IsObject())
@@ -560,7 +573,6 @@ void RaceSession::SetUpKnockProps()
         return;
     }
     const Json& list = doc["placements"];
-    const ClassicTrackArea& area = classicData_->area;
     std::vector<KnockPropSource> sources;
     for (size_t i = 0; i < list.Size(); ++i)
     {
@@ -580,13 +592,13 @@ void RaceSession::SetUpKnockProps()
         sources.push_back(src);
     }
     std::vector<std::string> skipped;
-    const size_t made = scene_->BuildKnockProps(sources, &skipped);
+    const size_t made = scene.BuildKnockProps(sources, &skipped);
     LogInfo("[race] knock-over props: %zu of %zu street lamps stand where the original has no collision (on its drivable "
             "area, > %.1f m from its wall lines); %zu made; a car that knocks one over keeps %.2f of its speed",
             sources.size(), list.Size(), kKnockPropWallMargin, made, KnockProps::kKeep);
-    for (size_t i = 0; i < scene_->Knock().Count(); ++i)
+    for (size_t i = 0; i < scene.Knock().Count(); ++i)
     {
-        const KnockProps::Prop& p = scene_->Knock().Get(i);
+        const KnockProps::Prop& p = scene.Knock().Get(i);
         LogInfo("[race] knock-over prop %zu: %s at (%.2f, %.2f, %.2f), foot %.2f m, height %.2f m, %u triangles", i,
                 p.name.c_str(), p.base.x, p.base.y, p.base.z, p.radius, p.height, p.triangleCount);
     }
@@ -1525,7 +1537,7 @@ void RaceSession::ClassicCarContacts(float dt)
     }
     const float lead = ClassicDrivingModel::kStep * std::max(0.0f, 1.0f - classic_->StepFraction());
     // Knock-over props (c7): its drawn box reaching a standing one tips it over, along its travel
-    // and away from it; the speed x KnockProps::kKeep, nothing else.
+    // and away from it. Only a lamp costs speed.
     if (drawn)
         for (size_t i = 0; i < scene_->knock_.Count(); ++i)
         {
@@ -1539,7 +1551,7 @@ void RaceSession::ClassicCarContacts(float dt)
             const float before = me.Speed();
             scene_->KnockProp(i, (sp > 0.1f ? vx / sp : 0.0f) + 0.5f * ax / al, (sp > 0.1f ? vz / sp : 0.0f) + 0.5f * az / al,
                               sp, size_t(localSlot_));
-            classic_->PropHit(KnockProps::kKeep);
+            if (!p.Loose()) classic_->PropHit(KnockProps::kKeep);
             ++propsKnocked_;
             if (testDriver_)
                 LogInfo("[race] test prop %zu knocked over (classic) at race time %.3f s: x %.0f z %.0f units, speed %.2f -> "

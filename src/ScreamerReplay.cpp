@@ -5,6 +5,30 @@
 
 using namespace DirectX;
 
+// A stable FNV-1a fingerprint of the standing instances, including lamp ordering.
+// A texture backend change leaves the same world positions and geometry.
+uint64_t s1replay::PropSignature(const KnockProps& props)
+{
+    uint64_t hash = 14695981039346656037ull;
+    auto add = [&](const auto& value) {
+        const auto* bytes = reinterpret_cast<const unsigned char*>(&value);
+        for (size_t i = 0; i < sizeof(value); ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
+    };
+    for (size_t i = 0; i < props.Count(); ++i)
+    {
+        const auto& p = props.Get(i);
+        add(p.base);
+        add(p.placement);
+        add(p.yaw);
+        add(p.radius);
+        add(p.height);
+        add(p.mesh.indexCount);
+        add(uint32_t(p.vertices.size()));
+        for (const auto& point : p.vertices) add(point);
+    }
+    return hash ? hash : 1;
+}
+
 void ScreamerScene::CaptureReplay(S1Replay& out, double clock, double sceneTime)
 {
     if (!out.Begin(clock, sceneTime, cars_.size())) return;
@@ -50,7 +74,12 @@ void ScreamerScene::CaptureReplay(S1Replay& out, double clock, double sceneTime)
     // This update's contacts (the damage and the environment's marks took them).
     for (const ContactEvent& e : contacts_) out.AddContact(e);
     // The knock-over props that moved since the last recorded frame.
-    if (replaySeen_.size() != knock_.Count())
+    if (out.Frames() == 1 && out.header.propLayout)
+    {
+        out.header.propCount = uint32_t(knock_.Count());
+        out.header.propSignature = s1replay::PropSignature(knock_);
+    }
+    if (out.Frames() == 1 || replaySeen_.size() != knock_.Count())
     {
         replaySeen_.assign(knock_.Count(), S1ReplayProp());
         for (size_t i = 0; i < replaySeen_.size(); ++i) replaySeen_[i].index = uint32_t(i);
@@ -59,16 +88,7 @@ void ScreamerScene::CaptureReplay(S1Replay& out, double clock, double sceneTime)
     {
         const KnockProps::Prop& p = knock_.Get(i);
         S1ReplayProp& seen = replaySeen_[i];
-        const uint32_t state = uint32_t(p.state);
-        if (state == seen.state && p.angle == seen.angle && p.axis.x == seen.axis[0] && p.axis.y == seen.axis[1] &&
-            p.axis.z == seen.axis[2])
-            continue;
-        seen.state = state;
-        seen.angle = p.angle;
-        seen.axis[0] = p.axis.x;
-        seen.axis[1] = p.axis.y;
-        seen.axis[2] = p.axis.z;
-        out.AddProp(seen);
+        if (seen.Update(uint32_t(p.state), p.axis, p.angle, p.offset)) out.AddProp(seen);
     }
 }
 
@@ -85,35 +105,28 @@ void ScreamerScene::ApplyReplay(double t)
     size_t a = 0, b = 0;
     float f = 0.0f;
     r.Locate(replayClock_, a, b, f);
-    if (replayShown_ < 0 || (long long)a < replayShown_)
-    {
-        // From the start: the props standing, the environment's marks gone (the cars' damage repairs itself as the time goes
-        // back: UpdateDamage; the effects clear: Effects::Update).
-        if (knock_.Count() > 0)
-        {
-            knock_.Reset();
-            UpdateKnockLights();
-        }
-        ResetEnvironment();
-        replayShown_ = -1;
-    }
-    // The contacts and props of every recorded frame up to this one (none is lost when frames are passed over).
     bool props = false;
-    for (long long i = replayShown_ + 1; i <= (long long)a; ++i)
-    {
-        const S1ReplayFrame& fr = r.Frame(size_t(i));
-        const ContactEvent* e = r.Contacts(size_t(i));
-        contacts_.insert(contacts_.end(), e, e + fr.contacts);
-        const S1ReplayProp* p = r.Props(size_t(i));
-        for (uint32_t j = 0; j < fr.props; ++j)
-        {
-            knock_.SetPose(p[j].index, KnockProps::Prop::State(p[j].state), XMFLOAT3(p[j].axis[0], p[j].axis[1], p[j].axis[2]),
-                           p[j].angle);
+    const bool advancing = replayShown_ >= 0 && size_t(replayShown_) < a;
+    r.ApplyEvents(a, replayShown_,
+        [&] {
+            // Reset the complete pose before rebuilding from the first recorded change.
+            if (knock_.Count())
+            {
+                knock_.Reset();
+                props = true;
+            }
+            ResetEnvironment();
+        },
+        [&](const ContactEvent& contact) { contacts_.push_back(contact); },
+        [&](const S1ReplayProp& p) {
+            if (advancing && p.index < knock_.Count() && knock_.Get(p.index).Loose() &&
+                knock_.Get(p.index).state == KnockProps::Prop::State::Standing && p.state)
+                ++propCues_;
+            knock_.SetPose(p.index, KnockProps::Prop::State(p.state), XMFLOAT3(p.axis[0], p.axis[1], p.axis[2]),
+                           p.angle, p.offset);
             props = true;
-        }
-    }
+        });
     if (props) UpdateKnockLights();
-    replayShown_ = (long long)a;
     // Every car as recorded (between two frames: interpolated).
     susp_.resize(cars_.size());
     leanScale_.resize(cars_.size(), 1.0f);

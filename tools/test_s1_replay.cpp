@@ -19,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -209,6 +210,11 @@ void TestFile()
     bool read = false;
     const auto bytes = s1file::ReadAll(path, read);
     Check(read && bytes.size() > 40, "the replay is present before corruption");
+    Check(read && bytes.size() > 8 && bytes[8] == 1 && q.header.MatchesProps(0, 0, 0) &&
+              !q.header.MatchesProps(s1replay::kNormalProps, 1, 1) && q.Props(210)[0].offset.x == 0,
+          "legacy recordings stay at version 1 with zero displacement");
+    Check(q.Save(path, &err) && s1file::ReadAll(path, read) == bytes && !Exists(path + L".bak"),
+          "a valid v1 loads and saves byte-identically without being moved aside");
     if (!read || bytes.size() <= 40) return;
     // The compressed block follows the variable header, four counts, two lengths and the checksum.
     s1file::Reader reader{bytes.data(), bytes.size(), 12};
@@ -281,6 +287,138 @@ void TestFile()
     DeleteFileW(path.c_str());
     S1Replay empty;
     Check(!empty.Save(path, &err), "nothing recorded: no file");
+}
+
+// Damage the final prop's displacement while keeping the compressed block and
+// checksum valid, so rejection tests the pose validator itself.
+bool CorruptOffset(std::vector<uint8_t>& file, size_t counts)
+{
+    s1file::Reader reader{file.data(), file.size(), counts};
+    const size_t frames = reader.U32(), cars = reader.U32();
+    reader.at += 8; // contacts and props
+    const size_t expected = size_t(reader.U64());
+    const size_t payload = reader.at + 12; // packed size and checksum
+    std::vector<uint8_t> raw;
+    if (s1file::Inflate(file.data() + payload, file.size() - payload, expected, raw) != savefile::State::Valid) return false;
+    const float bad = std::numeric_limits<float>::infinity();
+    std::memcpy(raw.data() + raw.size() - sizeof(bad), &bad, sizeof(bad));
+
+    COMPRESSOR_HANDLE c = nullptr;
+    if (!CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &c)) return false;
+    std::vector<uint8_t> packed(raw.size() + 1024);
+    SIZE_T got = 0;
+    const BOOL ok = Compress(c, raw.data(), raw.size(), packed.data(), packed.size(), &got);
+    CloseCompressor(c);
+    if (!ok) return false;
+    const size_t frameBytes = frames * sizeof(S1ReplayFrame), stride = cars * sizeof(S1ReplayCar);
+    s1file::Unpack(raw.data(), frameBytes, sizeof(S1ReplayFrame) / 4);
+    s1file::Unpack(raw.data() + frameBytes, frames * stride, stride / 4);
+    s1file::Writer out;
+    out.Raw(file.data(), reader.at);
+    out.U64(got);
+    out.U32(s1file::Crc32(raw.data(), raw.size()));
+    out.Raw(packed.data(), got);
+    file.swap(out.b);
+    return true;
+}
+
+void TestLayoutProps()
+{
+    const auto path = TempDir() + L"\\layout.s1rp";
+    S1Replay race = MakeRace(2, 1);
+    race.header.propLayout = s1replay::kSlalomProps;
+    race.header.propCount = 5;
+    race.header.propSignature = 0x1234567887654321ull;
+    S1ReplayHeader untouched;
+    Check(race.Save(path) && S1Replay::ReadHeader(path, untouched, nullptr, true) &&
+              untouched.MatchesProps(s1replay::kSlalomProps, 5, race.header.propSignature),
+          "a layout with no hits still identifies its standing props");
+    race.header.propLayout = 99;
+    Check(!race.Save(path), "unknown layout refused");
+    race.header.propLayout = s1replay::kSlalomProps;
+    S1ReplayProp seen;
+    seen.index = 4;
+    const XMFLOAT3 axis(0, 0, 1), firstOffset(0.125f, 0.25f, -0.5f), lastOffset(-1.25f, 2.75f, 5);
+    const float spin = 6.0f * XM_2PI + 0.75f;
+    auto append = [&](const XMFLOAT3& offset) {
+        Check(race.Begin(race.LastClock() + 0.05, 0.0, 1), "begin a prop frame");
+        race.AddCar(S1ReplayCar{});
+        if (seen.Update(1, axis, spin, offset)) race.AddProp(seen);
+    };
+    append(firstOffset);
+    append(firstOffset);
+    append(lastOffset);
+    Check(race.Frame(2).props == 1 && race.Frame(3).props == 0 && race.Frame(4).props == 1,
+          "a displacement alone records a new pose and a repeated frame does not");
+    std::string err;
+    Check(race.Save(path, &err), "save translated props", err);
+    S1ReplayHeader quick;
+    Check(S1Replay::ReadHeader(path, quick, &err) && quick.MatchesProps(s1replay::kSlalomProps, 5, race.header.propSignature),
+          "the header identifies a kept replay before the scene is built", err);
+    Check(!quick.MatchesProps(0, 0, 0) && !quick.MatchesProps(s1replay::kNormalProps, 5, quick.propSignature) &&
+              !quick.MatchesProps(quick.propLayout, 6, quick.propSignature) && !quick.MatchesProps(quick.propLayout, 5, 1),
+          "missing, different, resized or reordered layouts cannot receive the recorded poses");
+    S1Replay replay;
+    Check(replay.Load(path, &err), "load translated poses", err);
+    if (replay.Frames() != 5) return;
+    Check(replay.Props(4)[0].angle == spin && !std::memcmp(&replay.Props(4)[0], &seen, sizeof(seen)),
+          "multiple turns and every world displacement component survive a round trip");
+
+    long long shown = -1;
+    S1ReplayProp pose;
+    int resets = 0, updates = 0;
+    auto seek = [&](size_t i) {
+        replay.ApplyEvents(i, shown, [&] { pose = {}; ++resets; }, [](const ContactEvent&) {},
+                           [&](const S1ReplayProp& p) { pose = p; ++updates; });
+    };
+    seek(4);
+    Check(resets == 1 && updates == 2 && !std::memcmp(&pose, &seen, sizeof(seen)), "skipping frames applies both moves");
+    seek(4);
+    Check(updates == 2 && resets == 1, "holding the frame does not apply the translations twice");
+    seek(3);
+    Check(resets == 2 && updates == 3 && !std::memcmp(&pose.offset, &firstOffset, sizeof(firstOffset)), "rewind restores the earlier move");
+    seek(0);
+    Check(resets == 3 && updates == 3 && pose.state == 0 && pose.angle == 0 &&
+              pose.offset.x == 0 && pose.offset.y == 0 && pose.offset.z == 0, "rewind before first hit restores standing pose");
+    seek(4);
+    Check(updates == 5 && !std::memcmp(&pose, &seen, sizeof(seen)), "playing forward again restores the final world offset");
+
+    bool read = false;
+    const auto bytes = s1file::ReadAll(path, read);
+    Check(read && bytes[8] == 2 && replay.Save(path) && !Exists(path + L".bak"), "v2 saves over a valid v2");
+    if (!read) return;
+    s1file::Reader reader{bytes.data(), bytes.size(), 12};
+    const size_t size = reader.U32();
+    const size_t end = 16 + size;
+    auto corrupt = bytes;
+    corrupt[end - 5] ^= 1;
+    WriteFixture(path, corrupt);
+    Check(!S1Replay::ReadHeader(path, quick, &err), "header check covers the layout signature");
+
+    // A caller can forge compatible checksums. Check the index against the actual recorded count.
+    corrupt = bytes;
+    const uint32_t count = 4;
+    std::memcpy(corrupt.data() + end - 16, &count, sizeof(count));
+    const auto crc = s1file::Crc32(corrupt.data() + 16, size - 4);
+    std::memcpy(corrupt.data() + end - 4, &crc, sizeof(crc));
+    WriteFixture(path, corrupt);
+    Check(S1Replay::ReadHeader(path, quick) && !replay.Load(path, &err) && replay.Empty(), "out-of-range prop index refused");
+
+    corrupt = bytes;
+    Check(CorruptOffset(corrupt, end), "build a valid compressed block with an infinite displacement");
+    WriteFixture(path, corrupt);
+    Check(S1Replay::ReadHeader(path, quick) && !replay.Load(path, &err) && replay.Empty() &&
+              err.find("frames") != std::string::npos, "nonfinite displacement rejected after the checksum passes");
+
+    WriteFixture(path, bytes);
+    append(XMFLOAT3(0, std::numeric_limits<float>::quiet_NaN(), 0));
+    Check(!race.Save(path) && s1file::ReadAll(path, read) == bytes, "never save a nonfinite offset over a valid replay");
+    race.Clear();
+    Check(race.header.propLayout == 0 && race.header.propSignature == 0 && race.header.propCount == 0, "clear removes layout");
+    S1Replay legacy = MakeRace(3, 1);
+    Check(legacy.Save(path) && replay.Load(path) && !replay.header.propLayout && !Exists(path + L".bak"),
+          "a legacy race may replace a v2 without a spurious damaged-file backup");
+    DeleteFileW(path.c_str());
 }
 
 void TestRun()
@@ -527,7 +665,7 @@ int main()
     {
         const char* name;
         void (*run)();
-    } tests[] = {{"recording", TestRecording}, {"playback", TestPlayback}, {"file", TestFile}, {"run", TestRun},
+    } tests[] = {{"recording", TestRecording}, {"playback", TestPlayback}, {"file", TestFile}, {"layout props", TestLayoutProps}, {"run", TestRun},
                  {"camera", TestCamera},       {"kept", TestKept},         {"protection", TestKeptProtection},
                  {"profile", TestProfile}};
     for (const auto& t : tests)
