@@ -118,7 +118,7 @@ class CameraStageTests(unittest.TestCase):
         args = generation.stage_arguments('cameras', Path('extract'), Path('content'), Path('empty'), recipe)
         self.assertEqual(args, ['--extract', 'extract', '--track', 'MAP1', '--out', str(Path('content')/'MAP1_cameras.json')])
         self.assertEqual((generation.CAMERAS_FORMAT, generation.CAMERAS_VERSION), (s1_cameras.FORMAT, s1_cameras.VERSION))
-        self.assertEqual(generation.TRACK_STAGES[-2:], ('cameras', 'hud'))   # increment 5b: the HUD art's stage after it
+        self.assertEqual(generation.TRACK_STAGES[-3:], ('cameras', 'hud', 'props'))
         self.assertIn('MAP1/MAP1CAM.SPL', generation.REQUIRED_MEMBERS)
         self.assertIn('MAP1/MAP1RPL.SPL', generation.REQUIRED_MEMBERS)
         import s1_generation_worker as worker

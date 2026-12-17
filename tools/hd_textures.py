@@ -443,8 +443,8 @@ def build_tile(job):
             "max_refl": float(1.0 - core_alpha.min() / 255.0) if info & FLAG_REFLECTIVITY else 0.0}
 
 
-def main(*, upscale_runner=None, upscaler_identity=None):
-    args = sys.argv[1:]
+def main(*, upscale_runner=None, upscaler_identity=None, argv=None):
+    args = sys.argv[1:] if argv is None else argv
     upscale_runner = upscale_runner or run_upscayl
     if not args or args[0].startswith("-"):
         print(__doc__)

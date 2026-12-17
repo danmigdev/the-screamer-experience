@@ -28,6 +28,7 @@ struct ContentTrack
         std::wstring drivingData; // the classic S1 driving data of the content (installed index); empty: none
         std::wstring cameras;     // the original S1 camera posts of the track (installed index, S1-072); empty: none
         std::wstring hud;         // the race screen's HUD art table, GAME_hud.bin next to the track (S1-072 inc. 5b)
+        std::wstring props;       // optional per-layout race props
     };
     std::string id, game, title, subtitle, variant, base, sky;
     float lengthM = 0.0f;
@@ -109,5 +110,6 @@ public:
     std::wstring CamerasFor(const std::wstring& trackFile) const;
     // The race screen's HUD art (GAME_hud.bin, the local generation's) the index lists for a track file, compared likewise.
     std::wstring HudFor(const std::wstring& trackFile) const;
+    std::wstring PropsFor(const std::wstring& trackFile) const;
     std::string Summary() const; // "3 games, 50 tracks, 32 cars, 5 routes"
 };

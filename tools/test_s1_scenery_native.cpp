@@ -1,5 +1,6 @@
 // Invented SMOT and SPOS data. Optionally check locally generated sidecars against their SCRM.
 #include "S1Scenery.h"
+#include "S1Props.h"
 
 #include <cmath>
 #include <cstring>
@@ -278,6 +279,84 @@ void Poses(const fs::path& path)
     corrupt(valid.size() - 4, std::numeric_limits<float>::infinity(), "nonfinite last pose translation");
 }
 
+void Props(const fs::path& path)
+{
+    constexpr size_t vertex = 64, indices = vertex + 3 * 48, model = indices + 12, normal = model + 8;
+    constexpr size_t gates = normal + 4 * 24, rect = gates + 24, pixels = rect + 16;
+    std::string valid(pixels + 64, '\0');
+    valid.replace(0, 4, "SPRP");
+    valid.replace(8, 4, "MAP2");
+    Put(valid, 4, 1u);
+    const uint32_t header[] = {256, 8, 4, 4, 1, 3, 3, 1, 1, 1, 2, 1};
+    std::memcpy(&valid[16], header, sizeof(header));
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const size_t v = vertex + 48 * i;
+        Put(valid, v, i == 1 ? 1.0f : 0.0f);
+        Put(valid, v + 4, i == 2 ? 1.0f : 0.0f);
+        Put(valid, v + 20, 1.0f);
+        Put(valid, v + 32, UINT32_MAX);
+        Put(valid, v + 36, 0x10005u);
+        Put(valid, indices + 4 * i, i);
+    }
+    Put(valid, model + 4, 3u);
+    Put(valid, normal + 48, -1.0f);
+    Put(valid, normal + 72, 1.0f);
+    for (size_t i = 1; i < 4; ++i) Put(valid, normal + 24 * i + 20, 1u);
+    Put(valid, gates + 8, 3.0f);
+    Put(valid, gates + 12, 7u);
+    Put(valid, gates + 20, 1u);
+    Put(valid, rect + 8, 4u);
+    Put(valid, rect + 12, 4u);
+    Put(valid, pixels, 123u);
+
+    S1Props data;
+    std::string error;
+    auto read = [&]() { return LoadS1Props(path.wstring(), "MAP2", 256, 8, data, error); };
+    Check(!read() && data.models.empty(), "missing props file");
+    Write(path, valid);
+    Check(!LoadS1Props(path.wstring(), "MAP2I", 256, 8, data, error), "props track mismatch");
+    Check(!LoadS1Props(path.wstring(), "MAP2", 256, 9, data, error), "props atlas mismatch");
+    Check(read() && data.models.size() == 1 && data.normal.size() == 1 && !data.normal.front().supported &&
+          data.carnage.size() == 1 && data.slalom.size() == 2 && data.gates.size() == 1 &&
+          data.gates.front().bonus == 7, "decoded all prop layouts and gate");
+    HdTexturePack pack;
+    pack.width = 3; pack.height = 1; pack.materials = 1;
+    pack.rgba.resize(12, 8);
+    pack.rects = {0, 0, 1, 1};
+    Check(!AttachS1PropHd(data, pack, error) && pack.height == 1 && data.hd.materials == 1, "HD bounds");
+    pack.width = 8; pack.rgba.resize(32, 8);
+    Check(AttachS1PropHd(data, pack, error) && pack.materials == 2 && pack.height == 5 && pack.rects[5] == 1 &&
+          pack.rgba[31] == 8 && pack.rgba[32] == 123 && data.vertices[0].pattern == 0x20005u,
+          "prop HD tiles appended and rebased");
+    pack = {};
+    Check(read() && AttachS1PropHd(data, pack, error) && data.vertices[0].pattern == 5, "original prop texels");
+    auto reject = [&](const std::string& bytes, const char* reason) {
+        Write(path, bytes);
+        Check(!read() && !error.empty() && data.vertices.empty(), reason);
+    };
+    auto corrupt = [&](size_t offset, auto value, const char* reason) {
+        auto bad = valid;
+        Put(bad, offset, value);
+        reject(bad, reason);
+    };
+    reject(valid.substr(0, valid.size() - 1), "truncated props");
+    reject(valid + "x", "trailing props data");
+    corrupt(4, 2u, "unsupported props version");
+    corrupt(32, UINT32_MAX, "too many prop tiles");
+    corrupt(60, 0x80000001u, "overflowing gate count");
+    corrupt(vertex + 36, 0x20005u, "bad tile");
+    corrupt(vertex + 40, UINT32_MAX, "bad source address");
+    corrupt(indices, 3u, "bad prop index");
+    corrupt(model, 1u, "bad model span");
+    corrupt(normal + 12, std::numeric_limits<float>::quiet_NaN(), "invalid prop heading");
+    corrupt(normal + 16, 1u, "bad model row");
+    corrupt(normal + 20, 2u, "bad support flag");
+    corrupt(gates + 20, 0u, "same post twice");
+    corrupt(gates, 6.0f, "gate outside posts");
+    corrupt(rect + 4, 1u, "bad prop tile origin");
+}
+
 int Generated(const fs::path& motion, const fs::path& scrm, const fs::path& poses = {})
 {
     uint32_t header[15] = {};
@@ -294,6 +373,17 @@ int Generated(const fs::path& motion, const fs::path& scrm, const fs::path& pose
     {
         std::puts(error.c_str());
         return 1;
+    }
+    const auto propFile = scrm.parent_path() / (scrm.stem().wstring() + L"_props.bin");
+    if (fs::exists(propFile))
+    {
+        S1Props props;
+        if (!LoadS1Props(propFile.wstring(), data.track, header[5], header[6], props, error))
+        {
+            std::puts(error.c_str());
+            return 1;
+        }
+        std::printf("  %zu models, %zu gates, %u HD tiles\n", props.models.size(), props.gates.size(), props.hd.materials);
     }
     std::printf("%s: %zu objects, %zu vertices, %zu triangles, %zu extra rows\n", data.track.c_str(),
                 data.objects.size(), data.vertices.size(), data.indices.size() / 3, data.extraRows.size() / 1024);
@@ -370,6 +460,7 @@ int wmain(int argc, wchar_t** argv)
         Check(S1TrackArtStem(name) == name, "other names unchanged");
     SmoothPoses();
     Poses(root / "MAP2_poses.bin");
+    Props(root / "MAP2_props.bin");
     const auto path = root / "MAP2_motion.bin";
     S1Scenery scene;
     std::string error;

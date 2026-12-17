@@ -1,9 +1,11 @@
 #include "Installation.h"
+#include "ContentIndex.h"
 #include "ClassicDriving.h"
 #include "FrontEndPack.h"
 #include "S1Attract.h"
 #include "S1Select.h"
 #include "S1Scenery.h"
+#include "S1Props.h"
 #include "Scene.h"
 #include "Common.h"
 #include "Json.h"
@@ -348,12 +350,12 @@ void TrackContract(const Json& content, const std::vector<File>& files, bool per
         Require(content.Has("motion") && !Contains(files, stem + "_hd.bin") && !Contains(files, stem + "_hd.png"),
                 "A reversed layout requires its matching scenery and shared HD pair");
     Require(cockpit == stem + "_cockpit.bin", "The cockpit must use the matching track-sidecar name");
-    for (const char* key : {"motion", "poses"})
+    for (const char* key : {"motion", "poses", "props"})
     {
         const auto expected = stem + "_" + key + ".bin";
         const bool present = perTrack && content.Has(key);
-        Require(Contains(files, expected) == present, "Scenery inventory must match track paths");
-        if (present) Require(Relative(content[key]) == expected, "Wrong scenery sidecar for " + track);
+        Require(Contains(files, expected) == present, "Sidecar inventory must match track paths");
+        if (present) Require(Relative(content[key]) == expected, "Wrong sidecar for " + track);
     }
     const auto drive = DrivingData(content);
     if (!drive.empty())
@@ -379,13 +381,27 @@ void TrackContract(const Json& content, const std::vector<File>& files, bool per
     }
 }
 
+// Earlier bootstraps require fixed-size track rows and compare the entire installed
+// index with their own reconstruction. They still verify every inventoried file.
+// Restore the optional path only in memory when validating such a version.
+Json WithLegacyProps(const Json& row, const Json& manifest, const std::vector<File>& files)
+{
+    if (!manifest["legacy_props"].Bool()) return row;
+    Require(manifest["format"].String() == "tse-installed-version" && !row.Has("props"),
+            "Unexpected legacy prop mapping");
+    Json result = row;
+    const auto path = fs::u8path(Relative(row["track"])).replace_extension().generic_u8string() + "_props.bin";
+    if (Contains(files, path)) result.Set("props", path);
+    return result;
+}
+
 void ContentContract(const Json& content, const std::vector<File>& files)
 {
     const bool installed = content["format"].String() == "tse-installed-version";
     Require(!content.Has("content_schema") || (installed && content["content_schema"].Number() == 2),
             "Unsupported installed content schema");
     const bool perTrack = HasTrackSets(content);
-    Require(!content.Has("motion") && !content.Has("poses"), "Scenery paths belong in the track list");
+    Require(!content.Has("motion") && !content.Has("poses") && !content.Has("props"), "Sidecars belong in the track list");
     if (perTrack)
     {
         const auto& tracks = content["tracks"];
@@ -407,7 +423,7 @@ void ContentContract(const Json& content, const std::vector<File>& files)
             // Earlier sets have no scenery files. New sets supply both for every track.
             const bool scenery = tracks[0].Has("motion");
             Require(row.IsObject() && row.Has("motion") == scenery && row.Has("poses") == scenery &&
-                    row.Size() == std::size(kTrackPaths) + (scenery ? 2 : 0), "Invalid track entry");
+                    row.Size() == std::size(kTrackPaths) + (scenery ? 2 : 0) + (row.Has("props") ? 1 : 0), "Invalid track entry");
             for (const char* key : kTrackPaths)
                 Require(row[key].IsString(), std::string("Missing track path: ") + key);
             const auto track = Relative(row["track"]);
@@ -422,7 +438,7 @@ void ContentContract(const Json& content, const std::vector<File>& files)
     }
     else Require(!content.Has("tracks"), "Track lists require content schema 2");
     const auto rows = TrackRows(content);
-    for (const auto* row : rows) TrackContract(*row, files, perTrack);
+    for (const auto* row : rows) TrackContract(WithLegacyProps(*row, content, files), files, perTrack);
     const auto front = FrontEnd(content);
     if (!front.empty())
     {
@@ -695,6 +711,20 @@ void TrackHeaders(const fs::path& root, const Json& content, const std::vector<F
 {
     const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
     const auto info = ReadTrackInfo(Child(root, track));
+    if (content.Has("props"))
+    {
+        S1Props props;
+        std::string error;
+        const auto name = fs::u8path(track).stem().u8string();
+        if (!LoadS1Props(Child(root, Relative(content["props"])).wstring(), name,
+                         info.atlasWidth, info.atlasHeight, props, error))
+            throw std::runtime_error(error);
+        if (report)
+        {
+            report->Set("prop_models", int(props.models.size()));
+            report->Set("slalom_gates", int(props.gates.size()));
+        }
+    }
     if (content.Has("motion"))
     {
         S1Scenery scenery;
@@ -785,7 +815,7 @@ void ContentHeaders(const fs::path& root, const Json& content, const std::vector
     for (const auto& row : content["tracks"].Items())
     {
         Json details = Json::MakeObject();
-        TrackHeaders(root, row, &files, report ? &details : nullptr);
+        TrackHeaders(root, WithLegacyProps(row, content, files), &files, report ? &details : nullptr);
         if (report) tracks.Push(details);
     }
     if (report) report->Set("tracks", tracks);
@@ -841,6 +871,7 @@ void Init(const fs::path& root, const fs::path& exe)
     }
     auto metadata = Document("tse-install-root");
     metadata.Set("bootstrap_sha256", expected);
+    metadata.Set("indexed_props", ownHash == expected);
     AtomicWrite(marker, metadata);
     fs::remove(pending);
 }
@@ -852,7 +883,7 @@ Json Ref(const fs::path& root, const std::string& id)
     return receipt["version"];
 }
 
-Json MakeIndex(const fs::path& content, const Json& manifest);
+Json MakeIndex(const fs::path& content, const Json& manifest, bool legacyProps = false);
 
 Json ValidateVersionAt(const fs::path& dir, const Json& ref, SetupInstall* setup = nullptr, Json* report = nullptr)
 {
@@ -927,7 +958,7 @@ std::string InstalledCarTitle(const fs::path& content, const std::string& frontE
 
 // The installed index lives inside content/. Its paths are relative to that directory, unlike version.json.
 // Each circuit gets its own set, sharing the installed first car model and original front-end pack.
-Json MakeIndex(const fs::path& content, const Json& manifest)
+Json MakeIndex(const fs::path& content, const Json& manifest, bool legacyProps)
 {
     const bool installed = manifest["format"].String() == "tse-installed-version";
     const bool perTrack = HasTrackSets(manifest);
@@ -955,6 +986,7 @@ Json MakeIndex(const fs::path& content, const Json& manifest)
         if (!DrivingData(*row).empty()) set.Set("driving_data", relative(DrivingData(*row)));
         if (!Cameras(*row).empty()) set.Set("cameras", relative(Cameras(*row)));
         if (!Hud(*row).empty()) set.Set("hud", relative(Hud(*row)));
+        if (!legacyProps && row->Has("props")) set.Set("props", relative(Relative((*row)["props"])));
         sets.Push(set);
         Json entry = Json::MakeObject();
         entry.Set("id", id); entry.Set("game", "s1");
@@ -1052,7 +1084,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
                 }), "Interrupted version does not match the reviewed input inventory");
         Json index;
         Require(Json::ReadFile(Child(target, "content/_tse_index.json").wstring(), index) &&
-                index.Dump(2) == MakeIndex(Child(target, "content"), content).Dump(2),
+                index.Dump(2) == MakeIndex(Child(target, "content"), content, version["legacy_props"].Bool()).Dump(2),
                 "Interrupted content index differs from inputs");
         Require(Hash(Child(packageRoot, "package.json")) == packageHash && Hash(Child(contentRoot, "content.json")) == contentHash,
                 "Input manifests changed during recovery");
@@ -1070,7 +1102,11 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory, setup);
     CopyFiles(contentRoot, staging, contentFiles, "content/", inventory, setup);
     const auto indexPath = Child(staging, "content/_tse_index.json");
-    AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), content));
+    const auto marker = Child(root, "installation.json");
+    const auto& tracksIn = content["tracks"].Items();
+    const bool legacyProps = std::any_of(tracksIn.begin(), tracksIn.end(), [](const Json& row) { return row.Has("props"); }) &&
+                             fs::exists(marker) && !Read(marker, "tse-install-root")["indexed_props"].Bool();
+    AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), content, legacyProps));
     Json indexRecord = Json::MakeObject();
     indexRecord.Set("path", "content/_tse_index.json");
     indexRecord.Set("sha256", Hash(indexPath));
@@ -1083,6 +1119,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     if (HasTrackSets(content))
     {
         version.Set("content_schema", 2);
+        if (legacyProps) version.Set("legacy_props", true);
         Json tracks = Json::MakeArray();
         for (const auto& source : content["tracks"].Items())
         {
@@ -1090,6 +1127,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
             for (const char* key : kTrackPaths) row.Set(key, "content/" + Relative(source[key]));
             for (const char* key : {"motion", "poses"})
                 if (source.Has(key)) row.Set(key, "content/" + Relative(source[key]));
+            if (source.Has("props") && !legacyProps) row.Set("props", "content/" + Relative(source["props"]));
             tracks.Push(row);
         }
         // An older bootstrap validates these paths and every inventoried hash. Its optional HUD
@@ -1357,6 +1395,66 @@ void StoreCue(const fs::path& root, const fs::path& cue)
     AtomicWrite(marker, metadata);
 }
 } // namespace
+
+std::wstring ResolveS1PropsPath(const ContentIndex* index, const std::wstring& trackFile)
+{
+    if (trackFile.empty()) return {};
+    try
+    {
+        const auto track = fs::absolute(trackFile).lexically_normal();
+        const auto stem = track.stem().wstring();
+        if ((stem.size() != 4 && !(stem.size() == 5 && towupper(stem[4]) == L'I')) ||
+            _wcsnicmp(stem.c_str(), L"MAP", 3) || stem[3] < L'1' || stem[3] > L'6' ||
+            _wcsicmp(track.extension().c_str(), L".scrm")) return {};
+        const auto sibling = track.parent_path() / (stem + L"_props.bin");
+        if (!index)
+        {
+            NoReparse(sibling);
+            return fs::is_regular_file(sibling) ? sibling.wstring() : std::wstring();
+        }
+        // Only an S1 set in this index may request an installed sidecar.
+        bool listed = false;
+        for (const auto& t : index->tracks)
+            if (t.game == "s1")
+                for (const auto& set : t.sets)
+                    if (!_wcsicmp(fs::absolute(set.file).lexically_normal().c_str(), track.c_str()))
+                    {
+                        listed = true;
+                        if (!set.props.empty())
+                        {
+                            if (_wcsicmp(fs::absolute(set.props).lexically_normal().c_str(), sibling.c_str())) return {};
+                            NoReparse(sibling);
+                            return sibling.wstring();
+                        }
+                    }
+        if (!listed || index->path.empty()) return {};
+        const auto content = track.parent_path(), dir = content.parent_path();
+        const auto indexFile = content / "_tse_index.json";
+        if (content.filename() != "content" || dir.parent_path().filename() != "versions" ||
+            _wcsicmp(fs::absolute(index->path).lexically_normal().c_str(), indexFile.c_str())) return {};
+
+        // Older roots can inventory a new file without understanding a new index key.
+        // Authenticate the staged version, this exact index and the matching sidecar.
+        const auto path = Child(dir, "version.json");
+        const auto version = Read(path, "tse-installed-version");
+        if (!version["legacy_props"].Bool()) return {};
+        const auto id = ReleaseId(version["release"]);
+        if (dir.filename().u8string() != id || Hash(path) != Ref(dir.parent_path().parent_path(), id)["sha256"].String())
+            return {};
+        const auto files = Files(version["files"], false);
+        const auto name = "content/" + sibling.filename().u8string();
+        std::vector<File> selected;
+        for (const auto& f : files)
+            if (f.path == "content/_tse_index.json" || f.path == name) selected.push_back(f);
+        if (selected.size() != 2) return {};
+        Verify(dir, selected);
+        return sibling.wstring();
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+}
 
 SetupCd CheckSetupCd(const fs::path& root, const fs::path& originals)
 {

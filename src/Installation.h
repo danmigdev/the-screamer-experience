@@ -3,6 +3,12 @@
 #include <filesystem>
 #include <functional>
 
+class ContentIndex;
+
+// Resolve an S1 layout's optional race props. Pass null for a standalone track.
+// A nonempty path still requires validation by LoadS1Props against the SCRM.
+std::wstring ResolveS1PropsPath(const ContentIndex* index, const std::wstring& trackFile);
+
 struct SetupCd
 {
     std::filesystem::path cue;

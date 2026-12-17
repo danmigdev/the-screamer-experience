@@ -168,6 +168,27 @@ class ContentIndexTests(unittest.TestCase):
         write_json(evidence, dict(format="tse-generation-evidence", schema=1, tracks=records))
         self.assertIn("MAP6I_motion.bin", self.command("--work", self.root, "--out", self.out, ok=False))
 
+    def test_prop_sidecar_in_receipt_and_installed_evidence(self):
+        from test_s1_props import synthetic_props
+        row = write_layout(self.root, "MAP2")
+        row["props"] = "MAP2_props.bin"
+        data = bytearray(synthetic_props("MAP2"))
+        struct.pack_into("<I", data, 20, 1)
+        (self.root / row["props"]).write_bytes(data)
+        receipt = self.root / "content.json"
+        write_json(receipt, dict(format="tse-local-content", schema=2, tracks=[row]))
+        index = self.build()
+        self.assertEqual(index["tracks"][0]["sets"][0]["props"], "../stage outputs/MAP2_props.bin")
+        self.command("--check", self.out)
+        receipt.unlink()
+        record = dict(track="MAP2", driving_data=dict(path=row["driving_data"]), props=dict(path=row["props"]))
+        evidence = self.root / "generation.json"
+        write_json(evidence, dict(format="tse-generation-evidence", schema=1, tracks=[record]))
+        self.assertEqual(self.build()["tracks"], index["tracks"])
+        record["props"] = dict(path="MAP1_props.bin")
+        write_json(evidence, dict(format="tse-generation-evidence", schema=1, tracks=[record]))
+        self.assertIn("MAP2_props.bin", self.command("--work", self.root, "--out", self.out, ok=False))
+
     def test_reverse_receipt_requires_forward_partner_and_layout_specific_sidecars(self):
         forward, reverse = [write_layout(self.root, name) for name in ("MAP1", "MAP1I")]
         receipt = self.root / "content.json"

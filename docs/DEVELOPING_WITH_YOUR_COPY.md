@@ -135,6 +135,7 @@ $env:OMP_NUM_THREADS = $env:OPENBLAS_NUM_THREADS = $env:MKL_NUM_THREADS = '1'
 & $py -I -B tools\s1_scenery.py --extract $extract --track MAP1 --out "$stage\MAP1_motion.bin"
 & $py -I -B tools\s1_cameras.py --extract $extract --track MAP1 --out "$stage\MAP1_cameras.json"
 & $py -I -B tools\hud_assets.py --extract $extract --track MAP1 --out $stage --per-track --cpu-upscale
+& $py -I -B tools\s1_props.py --extract $extract --track MAP1 --out $stage --cpu-upscale
 & $py -I -B tools\s1_reverse.py --extract $extract --track MAP1I --out $stage
 & $py -I -B tools\s1_drive_data.py --extract $extract --track MAP1I --out "$stage\MAP1I_drive.json"
 & $py -I -B tools\s1_cameras.py --extract $extract --track MAP1I --out "$stage\MAP1I_cameras.json"

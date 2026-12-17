@@ -184,7 +184,7 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_tracks_realesrgan_v35.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_tracks_realesrgan_v36.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')
@@ -385,7 +385,7 @@ class RealRecipeContractTests(unittest.TestCase):
         fixture.write_recipe()
         def pretend(stage,extraction,content,work,**unused):
             report = fixture.stage(stage,extraction,content,work,**unused)
-            if stage in ('hd', 'hud', 'frontend'):
+            if stage in ('hd', 'hud', 'props', 'frontend'):
                 report.update(gpu_used=True,upscaler=upscale.identity(fixture.recipe['upscaler'],sample()))
             return report
         with mock.patch.object(generation,'run_stage',side_effect=pretend), mock.patch.object(upscale,'GpuSession'), \

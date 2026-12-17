@@ -19,6 +19,7 @@ import s1_generate as generation
 from test_animation_integration import synthetic_track, write_synthetic_hd
 from test_hud_assets import write_minimal_hud
 from test_s1_poses import synthetic_poses
+from test_s1_props import synthetic_props
 from test_s1_scenery import synthetic_motion
 from test_s1_frontend import write_minimal_pack
 from test_safe_scrdat import archive
@@ -68,6 +69,9 @@ class GenerationTests(unittest.TestCase):
             (content/(track+'_poses.bin')).write_bytes(synthetic_poses(track))
         elif stage == 'scenery':
             (content/(track+'_motion.bin')).write_bytes(synthetic_motion(content, track))
+        elif stage == 'props':
+            for layout in (track, track+'I'):
+                (content/(layout+'_props.bin')).write_bytes(synthetic_props(layout))
         elif stage == 'hd':
             write_synthetic_hd(content, track)
         elif stage == 'cockpit':
@@ -134,11 +138,11 @@ class GenerationTests(unittest.TestCase):
             result = self.generate()
         for t in generation.TRACKS:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
-            self.assertEqual(calls, ['export', 'hd', 'cockpit', 'drive', 'scenery', 'cameras', 'hud'])
+            self.assertEqual(calls, ['export', 'hd', 'cockpit', 'drive', 'scenery', 'cameras', 'hud', 'props'])
         for t in generation.REVERSED:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
             self.assertEqual(calls, ['reverse', 'drive', 'cameras'])
-        self.assertEqual(stages.call_count, 61)
+        self.assertEqual(stages.call_count, 67)
         self.assertEqual(stages.call_args.args[0], 'frontend')
         self.assertFalse(result['activated'])
         self.assertFalse(result['gpu_used'])
@@ -152,6 +156,7 @@ class GenerationTests(unittest.TestCase):
         self.assertNotIn('edition', receipt['recipe'])
         names = {row['path'] for row in receipt['files']}
         self.assertIn('MAP1_lights.bin', names)
+        self.assertEqual([r['props'] for r in receipt['tracks']], [t+'_props.bin' for t in generation.LAYOUTS])
         self.assertIn('generation.json', names)
         for row in receipt['files']:
             self.assertEqual(generation.digest(self.output/row['path']), row['sha256'])
@@ -165,7 +170,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual([r['track'] for r in evidence['tracks']], list(generation.LAYOUTS))
         for t, row in zip(generation.LAYOUTS, evidence['tracks']):
             for key, suffix in (('driving_data', '_drive.json'), ('cameras', '_cameras.json'), ('hud', '_hud.json'),
-                                ('motion', '_motion.bin'), ('poses', '_poses.bin')):
+                                ('motion', '_motion.bin'), ('poses', '_poses.bin'), ('props', '_props.bin')):
                 self.assertEqual(row[key]['path'], t+suffix)
                 self.assertEqual(row[key]['sha256'], generation.digest(self.output/(t+suffix)))
         record = evidence['tracks'][0]['driving_data']
@@ -340,7 +345,8 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(args[-4:], ['--upscayl', 'res', '--model', real['upscaler']['model']])
         import s1_generation_worker as worker
         self.assertEqual(worker.STAGES['frontend'], 's1_frontend.py')
-        self.assertEqual(worker.INFERENCE_STAGES, {'hd': 'hd_textures', 'frontend': 's1_frontend', 'hud': 'hud_assets'})
+        self.assertEqual(worker.INFERENCE_STAGES, {'hd': 'hd_textures', 'frontend': 's1_frontend',
+                                                   'hud': 'hud_assets', 'props': 's1_props'})
         self.assertTrue(set(s1_frontend.REQUIRED) <= set(generation.REQUIRED_MEMBERS))
         self.assertTrue(set(s1_frontend.RACE_REQUIRED) <= set(generation.REQUIRED_MEMBERS))
 
@@ -473,8 +479,8 @@ class GenerationTests(unittest.TestCase):
                 (recipes/'s1_tracks_cpu_v34.json', 's1_tracks_cpu_v33.json', visibility),
                 (recipes/'s1_tracks_realesrgan_v34.json', 's1_tracks_realesrgan_v33.json', mirror),
                 (recipes/'s1_tracks_cpu_v35.json', 's1_tracks_cpu_v34.json', mirror),
-                (generation.RECIPE_PATH, 's1_tracks_realesrgan_v34.json', mirror),
-                (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v35.json', mirror)):
+                (recipes/'s1_tracks_realesrgan_v35.json', 's1_tracks_realesrgan_v34.json', mirror),
+                (recipes/'s1_tracks_cpu_v36.json', 's1_tracks_cpu_v35.json', mirror)):
             with self.subTest(recipe=path.name):
                 previous = json.loads(path.with_name(old).read_bytes())
                 current = json.loads(path.read_bytes())
@@ -487,7 +493,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '35'), (generation.CPU_RECIPE_PATH, '36')):
+        for path, version in ((generation.RECIPE_PATH, '36'), (generation.CPU_RECIPE_PATH, '37')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -496,6 +502,7 @@ class GenerationTests(unittest.TestCase):
                 self.assertEqual(recipe['tracks'], list(generation.LAYOUTS))
                 self.assertIs(recipe['animated_textures'], True)
                 self.assertIs(recipe['moving_scenery'], True)
+                self.assertIs(recipe['props'], True)
                 for t in generation.TRACKS:
                     self.assertIn(f'DATA/{t}.DAT', generation.INPUT_LAYOUT)
                     self.assertIn(f'DATA/{t}I.DAT', generation.INPUT_LAYOUT)
@@ -504,7 +511,7 @@ class GenerationTests(unittest.TestCase):
                     self.assertIn(archive, generation.INPUT_LAYOUT)
                 for name in ('s1_drive_data.py', 'scr3d.py', 'scrmap.py', 'scrspl.py', 'scrtrack.py',
                              's1_generate.py', 's1_generation_worker.py', 's1_frontend.py', 'scrspr.py', 's1_cameras.py',
-                             'hud_assets.py', 's1_scenery.py', 's1_poses.py', 's1_reverse.py'):
+                             'hud_assets.py', 's1_scenery.py', 's1_poses.py', 's1_props.py', 's1_reverse.py'):
                     self.assertIn(name, recipe['tools'])
                 # S1-072 increment 3b: the letter cube's marks by an explicit method of the recipe; increment 5a: the race
                 # screen's font and start lights.
@@ -995,7 +1002,7 @@ class GenerationTests(unittest.TestCase):
             for reason in ('GPU selection failed', 'GPU resource gate', 'Another TSE GPU operation'):
                 work = self.root/reason
                 (work/'logs').mkdir(parents=True)
-                for stage in ('hd','frontend','hud'):
+                for stage in ('hd','frontend','hud','props'):
                     with self.subTest(stage=stage, reason=reason), self.assertRaisesRegex(
                             ValueError, '^'+reason+' during '+stage+'$'):
                         generation.run_stage(stage, self.originals, work/'content', work,
@@ -1024,7 +1031,7 @@ class GenerationTests(unittest.TestCase):
             original = generation.load_recipe(path)
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
-                           dict(animated_textures=False), dict(inputs=original['inputs'][::-1])):
+                           dict(animated_textures=False), dict(props=False), dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
                 self.write_recipe()
                 with self.assertRaises(ValueError):
@@ -1034,6 +1041,21 @@ class GenerationTests(unittest.TestCase):
                 self.assertEqual(args[1:4], [track, 'AUTO00', str(self.output/(track+'.scrm'))])
                 self.assertIn('--roadside-clearance', args)
                 self.assertNotIn('--no-anim', args)
+
+    def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
+        for path, old in ((generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json'),
+                          (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json')):
+            previous = json.loads(path.with_name(old).read_bytes())
+            current = generation.load_recipe(path)
+            self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
+            self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
+            self.assertIs(current.pop('props'), True)
+            current['tools'].pop('s1_props.py')
+            for name in ('s1_generate.py', 's1_generation_worker.py', 'hd_textures.py'):
+                self.assertNotEqual(previous['tools'].pop(name), current['tools'].pop(name))
+            self.assertEqual(previous, current)
+            with self.assertRaisesRegex(ValueError, 'historical'):
+                generation.load_recipe(path.with_name(old))
 
     def test_last_track_corrupt_hd_table_prevents_publication(self):
         def damaged(stage, extraction, content, work, **kwargs):

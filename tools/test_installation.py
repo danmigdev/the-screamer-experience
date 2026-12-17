@@ -1138,6 +1138,68 @@ class TrackSetInstallationTests(unittest.TestCase):
                 shutil.copyfile(path, self.content/path.name)
                 self.local['files'].append(record(self.content, path.name))
 
+    def test_props_are_optional_and_match_layout_in_receipt_version_and_index(self):
+        from test_animation_integration import synthetic_track as animated
+        from test_s1_props import synthetic_props
+
+        self.add_tracks(1, 2)
+        row = self.local['tracks'][0]
+        (self.content/row['track']).write_bytes(animated()[:-64] + synthetic_track()[-64:])
+        row['props'] = 'MAP1_props.bin'
+        self.local['files'].append(dict(path=row['props']))
+        good = synthetic_props('MAP1')
+        for data in (synthetic_props('MAP2'), good[:4]+bytes(4)+good[8:], good[:-1], good):
+            (self.content/row['props']).write_bytes(data)
+            self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
+            self.stage(success=data == good)
+            if data != good:
+                self.assertFalse(self.root.exists())
+        self.activate()
+        version_dir = self.root/'versions/r1'
+        version = json.loads((version_dir/'version.json').read_text())
+        index = json.loads((version_dir/'content/_tse_index.json').read_text())
+        self.assertEqual(version['tracks'][0]['props'], 'content/MAP1_props.bin')
+        self.assertNotIn('props', version['tracks'][1])
+        self.assertEqual(index['tracks'][0]['sets'][0]['props'], 'MAP1_props.bin')
+        self.assertNotIn('props', index['tracks'][1]['sets'][0])
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['tracks'][0]['prop_models'], 1)
+        self.assertEqual(check['tracks'][0]['slalom_gates'], 1)
+
+    def test_upgrade_with_pre_props_bootstrap_keeps_the_old_index_contract(self):
+        from test_animation_integration import synthetic_track as animated
+        from test_s1_props import synthetic_props
+
+        self.add_tracks(1)
+        self.stage()
+        self.activate()
+        marker = self.root/'installation.json'
+        metadata = json.loads(marker.read_text())
+        metadata.pop('indexed_props')
+        write_json(marker, metadata)
+        old = self.root/'versions/r1'
+        old_row = json.loads((old/'version.json').read_text())['tracks'][0]
+        old_set = json.loads((old/'content/_tse_index.json').read_text())['tracks'][0]['sets'][0]
+        row = self.local['tracks'][0]
+        row['props'] = 'MAP1_props.bin'
+        (self.content/row['props']).write_bytes(synthetic_props('MAP1'))
+        (self.content/row['track']).write_bytes(animated()[:-64] + synthetic_track()[-64:])
+        self.local['files'].append(dict(path=row['props']))
+        self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
+        self.save()
+        self.install_generated()
+        new = self.root/'versions'/self.state()['current']['id']
+        manifest = json.loads((new/'version.json').read_text())
+        self.assertIs(manifest['legacy_props'], True)
+        self.assertEqual(manifest['tracks'][0], old_row)
+        self.assertIn('content/'+row['props'], {f['path'] for f in manifest['files']})
+        self.assertEqual(json.loads((new/'content/_tse_index.json').read_text())['tracks'][0]['sets'][0], old_set)
+        self.assertEqual(digest(self.root/'tse.exe'), metadata['bootstrap_sha256'])
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['tracks'][0]['slalom_gates'], 1)
+        self.call('--install-rollback', exe=self.root/'tse.exe')
+        self.assertEqual(self.state()['current']['id'], 'r1')
+
     def test_motion_and_pose_ranges_are_bound_to_the_same_track(self):
         from test_animation_integration import synthetic_track as animated
         from test_s1_poses import synthetic_poses
