@@ -908,7 +908,7 @@ void ClassicCore::Reset(float x, float z, float yaw, float speed)
     sliding_ = spinning_ = brakeSpin_ = false;
     grassLoad_ = 0.0f;
     lateralScale_ = std::sqrt(2.0f);
-    tumble_ = false;
+    tumble_ = takeoff_ = false;
     jumpY_ = jumpV_ = jumpPitch_ = jumpRoll_ = pitchRate_ = rollRate_ = 0.0f;
     landings_ = 0;
     levelFixed_ = false;
@@ -1064,6 +1064,13 @@ void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float 
 
     if (tumble_ && !in.startHold)
     {
+        // The dashboard shows the wall-reduced speed for one update. The further
+        // loss comes as the body lifts off, once for the whole tumble (#65).
+        if (takeoff_)
+        {
+            speed_ *= kCrashKeep;
+            takeoff_ = false;
+        }
         // Crash tumble [feel 6.2]: out of control until the fourth landing. No throttle; the
         // steering is frozen and does not turn the car, which coasts straight on (engine braking
         // and the brake slow it); no grip check, no slide.
@@ -1135,7 +1142,7 @@ void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float 
         // Before the start [6.1]: in neutral, standing; the engine revs toward the throttle.
         speed_ = moveSpeed_ = slide_ = slideVel_ = turnRate_ = load_ = grassLoad_ = body_ = bodyTarget_ = 0.0f;
         lock_ = lockYaw_ = wallYaw_ = launchYaw_ = knockX_ = knockZ_ = 0.0f;
-        launch_ = sliding_ = spinning_ = brakeSpin_ = tumble_ = levelFixed_ = false;
+        launch_ = sliding_ = spinning_ = brakeSpin_ = tumble_ = takeoff_ = levelFixed_ = false;
         jumpY_ = jumpV_ = jumpPitch_ = jumpRoll_ = pitchRate_ = rollRate_ = levelPitch_ = levelRoll_ = 0.0f;
         gear_ = 0;
         throttle_ = throttleIn;
@@ -1253,13 +1260,19 @@ void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float 
     moveSpeed_ = speed_;
 }
 
-void ClassicCore::HitWall(float pushX, float pushZ, float obliqueness, int frontSide)
+float ClassicCore::WallImpact(float pushX, float pushZ, float obliqueness)
 {
     x_ += pushX;
     z_ += pushZ;
     const float s = Clamp(obliqueness, 0.0f, 1.0f);
-    const float impact = speed_;
     speed_ *= 1.0f - kWallSpeedLoss * s;
+    return s;
+}
+
+void ClassicCore::HitWall(float pushX, float pushZ, float obliqueness, int frontSide)
+{
+    const float impact = speed_;
+    const float s = WallImpact(pushX, pushZ, obliqueness);
     const float len = std::sqrt(pushX * pushX + pushZ * pushZ);
     if (len > 1e-6f)
     {
@@ -1293,16 +1306,14 @@ void ClassicCore::Turn(float dyaw)
     yaw_ = WrapAngle(yaw_ + dyaw);
 }
 
-void ClassicCore::Crash(float pushX, float pushZ, float trackYaw)
+void ClassicCore::Crash(float pushX, float pushZ, float trackYaw, float obliqueness)
 {
-    x_ += pushX;
-    z_ += pushZ;
-    speed_ *= kCrashKeep;
+    WallImpact(pushX, pushZ, obliqueness);
     yaw_ = WrapAngle(trackYaw);
     slide_ = slideVel_ = body_ = bodyTarget_ = 0.0f;
     lock_ = lockYaw_ = wallYaw_ = launchYaw_ = turnRate_ = 0.0f;
     sliding_ = spinning_ = brakeSpin_ = launch_ = false;
-    tumble_ = true;
+    tumble_ = takeoff_ = true;
     jumpY_ = jumpPitch_ = jumpRoll_ = 0.0f;
     jumpV_ = kJumpSpeed;
     pitchRate_ = rollRate_ = kTumbleTurn;
@@ -1935,9 +1946,9 @@ void ClassicDrivingModel::Walls()
         wall_.misalignment = off / (0.5f * kPi);
         wall_.crash = !tunnel_ && before * wall_.misalignment > kCrashSpeed * core_.Car().vmax;
     }
-    // A crash replaces the impact response with the tumble [6.10, feel 6.2]. Both take the whole
-    // push (wall lines and drawn walls) and the front corners of either in a wall.
-    if (wall_.crash) core_.Crash(pushX, pushZ, trackYaw);
+    // Both take the wall's push and speed loss. A crash then tumbles instead of
+    // kicking the car away from the wall and turning its nose.
+    if (wall_.crash) core_.Crash(pushX, pushZ, trackYaw, obliqueness);
     else core_.HitWall(pushX, pushZ, obliqueness, int((corners & 2) != 0) - int((corners & 1) != 0));
     wall_.impulse = std::max(0.0f, normalSpeed() - incoming);
     wall_.counted = !inWall_ && before > 0.5f;

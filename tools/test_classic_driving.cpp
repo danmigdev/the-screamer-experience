@@ -1055,7 +1055,7 @@ void TestS1Assists()
     aided.Reset(0, 0, 0, 2.0f);
     Check(same(gas, both.Apply(gas, aided, curve)), "low-speed manoeuvres stay manual");
     aided.Reset(0, 0, 0, 63.0f);
-    aided.Crash(0, 0, 0);
+    aided.Crash(0, 0, 0, 0.5f);
     Check(same(gas, both.Apply(gas, aided, curve)), "no intervention in a tumble");
 }
 
@@ -2465,26 +2465,33 @@ void TestCarCircles()
 
 void TestTumble()
 {
-    // The core's crash: speed x 0.6, heading snapped, the body's flight [feel 6.2, facts WAL-04].
+    // The core's crash: wall impact, then takeoff, then the body's flight.
     ClassicCore core(OtherCar(), Geometry());
     core.Reset(0, 0, 0.4f, 40.0f);
     for (int i = 0; i < 10; ++i) core.Step(Input(1, 0, 0.5f), Ground(0), kTick);
     const float v = core.Speed(), x = core.X();
-    core.Crash(-0.1f, 0.0f, 0.0f);
-    Check(std::fabs(core.Speed() - 0.6f * v) < 1e-4f && core.Yaw() == 0.0f && core.Tumbling() && core.BodyOffset() == 0.0f &&
+    core.Crash(-0.1f, 0.0f, 0.0f, 0.5f);
+    const float impact = core.Speed();
+    Check(std::fabs(impact - 0.55f * v) < 1e-4f && core.Yaw() == 0.0f && core.Tumbling() && core.BodyOffset() == 0.0f &&
               std::fabs(core.X() - (x - 0.1f)) < 1e-5f,
-          "crash: pushed back, speed x 0.6 (%.2f -> %.2f m/s), heading snapped to the track (%.3f rad)", v, core.Speed(),
+          "crash: pushed back, ordinary wall loss (%.2f -> %.2f m/s), heading snapped to the track (%.3f rad)", v, impact,
           core.Yaw());
     std::vector<int> air;
     int steps = 0, inAir = 0, landings = 0;
     float peak = 0.0f, flip = 0.0f, firstFlip = 0.0f;
-    bool straight = true, noThrottle = true, frozen = true, noSlide = true;
+    bool straight = true, noThrottle = true, frozen = true, noSlide = true, coasting = true;
     const float steer = core.SteerAngle();
     while (core.Tumbling() && steps < 500)
     {
         const float yaw = core.Yaw();
+        const float previous = core.Speed();
         core.Step(Input(1, 0, -1), Ground(1), kTick); // full throttle and lock: ignored
         ++steps;
+        if (steps == 1)
+            Check(std::fabs(core.Speed() - 0.6f * impact) < 0.15f && core.TumbleHeight() > 0.0f,
+                  "takeoff keeps 60%% of the wall speed (%.2f -> %.2f m/s)", impact, core.Speed());
+        else
+            coasting &= core.Speed() > 0.9f * previous;
         ++inAir;
         straight &= core.Yaw() == yaw && std::fabs(core.X() - (x - 0.1f)) < 1e-4f;
         noThrottle &= core.Throttle() == 0.0f;
@@ -2507,6 +2514,7 @@ void TestTumble()
     Check(std::fabs(total - 1.624f) <= 1.5f * kTick && !core.Tumbling(), "tumble: over after %.2f s (1.624 s)", total);
     Check(std::fabs(peak * 256.0f - 750.0f) < 4.0f, "tumble: peak height %.0f units (750)", peak * 256.0f);
     Check(std::fabs(firstFlip - 8.42f) < 0.3f, "tumble: %.2f rad turned before the first landing (8.42)", firstFlip);
+    Check(coasting, "the takeoff speed loss never repeats on a rebound");
     Check(straight && noThrottle && frozen && noSlide, "tumble: the car coasts straight on, no throttle, steering frozen, no slide");
     core.Step(Input(1, 0, -1), Ground(0), kTick);
     core.Step(Input(1, 0, -1), Ground(0), kTick);
@@ -2523,11 +2531,12 @@ void TestCrashInModel()
     walls[0].roadSide = {-1};
     walls[1].points = {XMFLOAT2(5, -200), XMFLOAT2(5, 200)};
     walls[1].roadSide = {1};
-    auto run = [&](float angleDeg, float speed, bool tunnel, float& misalignment, bool& tumbled, float& after, float& before) {
+    auto run = [&](float angleDeg, float speed, bool tunnel, float& misalignment, bool& tumbled, float& after, float& before,
+                   float roadYaw = 0.0f) {
         ClassicTrackArea area;
         area.Build({Rect(-5, -200, 5, 200)}, walls);
         std::vector<ClassicDirection> dirs;
-        for (int z = -200; z <= 200; z += 5) dirs.push_back(ClassicDirection{0.0f, float(z), 0.0f});
+        for (int z = -200; z <= 200; z += 5) dirs.push_back(ClassicDirection{0.0f, float(z), roadYaw});
         area.SetDirections(dirs);
         std::vector<ClassicZone> zones(1);
         zones[0].radius = 500.0f;
@@ -2538,21 +2547,27 @@ void TestCrashInModel()
         model.StartRace();
         tumbled = false;
         for (int i = 0; i < 100 && !model.LastWall().hit; ++i)
-        {
-            before = model.Core().Speed();
             model.Step(Input(1, 0, 0), kTick);
-        }
+        before = model.LastWall().speedBefore;
         misalignment = model.LastWall().misalignment;
         tumbled = model.Core().Tumbling() && model.LastWall().crash;
         after = model.Core().Speed();
+        const float expected = before * (1.0f - 0.9f * std::fabs(std::sin(a)));
+        Check(model.LastWall().hit && before > 0.0f && std::fabs(after - expected) < 1e-3f,
+              "impact at %.0f deg to the wall: %.2f -> %.2f m/s, expected %.2f", angleDeg, before, after, expected);
         return model.Core().Yaw();
     };
     float m = 0, after = 0, before = 0;
     bool tumbled = false;
     const float yaw = run(40.0f, 60.0f, false, m, tumbled, after, before);
-    Check(tumbled && std::fabs(m - 40.0f / 90.0f) < 0.01f && std::fabs(after - 0.6f * before) < 0.01f * before && yaw == 0.0f,
-          "crash: 40 deg off the track at %.0f m/s (misalignment %.3f): tumbles (%d), speed x 0.6 (-> %.2f m/s), heading along "
-          "the road (%.4f rad)", before, m, int(tumbled), after, yaw);
+    Check(tumbled && std::fabs(m - 40.0f / 90.0f) < 0.01f && yaw == 0.0f,
+          "crash: 40 deg off the track at %.0f m/s: tumbles on incoming speed and faces along the road", before);
+    const float roadYaw = 12.0f * kPi / 180.0f;
+    const float left = run(-58.0f, 60.0f, false, m, tumbled, after, before, roadYaw);
+    Check(tumbled && std::fabs(m - 70.0f / 90.0f) < 0.01f && std::fabs(left - roadYaw) < 1e-5f,
+          "crash: the wall angle sets the speed loss, the road angle sets the trigger and heading");
+    run(90.0f, 60.0f, false, m, tumbled, after, before);
+    Check(tumbled && std::fabs(after - before * 0.1f) < 1e-3f, "a square hit keeps a tenth of the incoming speed before takeoff");
     run(40.0f, 60.0f, true, m, tumbled, after, before);
     Check(!tumbled && after < before, "no crash in a tunnel: the wall response instead (%.1f -> %.1f m/s)", before, after);
     run(40.0f, 40.0f, false, m, tumbled, after, before);
@@ -2562,7 +2577,7 @@ void TestCrashInModel()
     // While tumbling the walls only push: no response.
     ClassicCore core(OtherCar(), Geometry());
     core.Reset(0, 0, 0, 30.0f);
-    core.Crash(0, 0, 0);
+    core.Crash(0, 0, 0, 0.5f);
     const float v = core.Speed();
     core.Push(-0.3f, 0.0f);
     Check(core.Speed() == v && std::fabs(core.X() + 0.3f) < 1e-6f, "a tumbling car is only pushed out of a wall");

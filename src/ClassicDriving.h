@@ -415,14 +415,14 @@ public:
     // It knocked over a prop (c7, src/KnockProps.h): the speed x keep, nothing else (the original
     // drives through such objects).
     void PropHit(float keep);
-    // Crash tumble [6.10, feel 6.2]: moved back by the wall's push, speed x 0.6, the heading set to
-    // the track direction `trackYaw`, slide, spin, brake lock, wall yaw and the drawn body offset
-    // cleared; the drawn body is thrown up (3000 units/s, gravity 6000) turning over at 12 rad/s in
+    // A crash takes the usual wall push and speed loss, then keeps 60% of that speed on takeoff.
+    // It aligns the car with the track and clears slide, spin, brake lock, wall yaw and body offset.
+    // The drawn body is thrown up (3000 units/s, gravity 6000) turning over at 12 rad/s in
     // pitch and roll (each rate x 0.985 per 1/50 s). At each landing it is set level, bounces at
     // 40 % of its speed and wobbles (pitch -1 rad/s, roll 0.6 rad/s alternating in sign); the fourth
     // landing ends the tumble. Meanwhile the car coasts straight on (no throttle, the steering
     // frozen and not turning the car, no grip check, no wall response).
-    void Crash(float pushX, float pushZ, float trackYaw);
+    void Crash(float pushX, float pushZ, float trackYaw, float obliqueness);
     // Another car touched it [6.11, feel 6.3]: moved by (pushX, pushZ) (m); with response: a
     // knockback of 0.21 v along (dirX, dirZ) (unit, away from the other car), a yaw rate of
     // 0.0002 v rad/s (v in units/s) to `side` (+1 right, -1 left: the side of the other car the
@@ -476,6 +476,7 @@ public:
 private:
     float Engine(float throttle, bool accelerate, float sinPitch, float dt);
     void Move(float dt);
+    float WallImpact(float pushX, float pushZ, float obliqueness); // returns the clamped obliqueness
 
     ClassicCarSpec car_;
     ClassicGeometry geo_;
@@ -501,7 +502,7 @@ private:
     float knockX_ = 0.0f, knockZ_ = 0.0f; // knockback velocity (m/s)
     // Crash tumble: the drawn body's jump (height, vertical speed), its turns and their rates, the
     // landings so far.
-    bool tumble_ = false;
+    bool tumble_ = false, takeoff_ = false;
     float jumpY_ = 0.0f, jumpV_ = 0.0f, jumpPitch_ = 0.0f, jumpRoll_ = 0.0f, pitchRate_ = 0.0f, rollRate_ = 0.0f;
     int landings_ = 0;
     // The level orientation the drawn angles ease to in this flight (a whole number of turns, fixed
