@@ -199,10 +199,12 @@ accept
 tick 0.51
 expect command menu
 menu
-# A ghost kept from the 10th place: the run from the 9th.
+# After a successful second run the next RESUME starts on the opposite side.
 s1-ghost-made 1 9 58.5
 accept
+expect key attack
 accept
+expect key resume
 accept
 tick 0.55
 accept

@@ -1467,7 +1467,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             // The time trial's ghost (src/Ghost.*): body, wheels, glass of its model, in the order
             // of CarPoseDraws; tint.w < 0 = dithered coverage (Scene.hlsl), never ray traced.
             const CarModel& m = models_[size_t(ghostModel_)];
-            const XMFLOAT4 tint(0.82f, 0.92f, 1.12f, -0.45f);
+            const XMFLOAT4 tint = ghostStyle_ == GhostStyle::S1Attack ? XMFLOAT4(1, 1, 1, 1)
+                                                                     : XMFLOAT4(0.82f, 0.92f, 1.12f, -0.45f);
             ghostDrawStart_ = draws_.size();
             DrawItem body = track;
             body.mesh = m.body;

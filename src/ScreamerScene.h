@@ -388,11 +388,16 @@ public:
     void SetLaps(int laps) { telemetry_.laps = laps > 0 ? laps : telemetry_.laps; }
     float orbitSpeed_ = 0.45f; // orbit camera, rad/s (--orbit-speed; the menu backdrop turns slowly)
     // Ghost car of the time trial (src/Ghost.*, src/Race.cpp): before the first Update, draws of
-    // car model m (body, wheels, glass) after the cars' own, hidden until placed; translucent
-    // (dithered coverage, Scene.hlsl) and not ray traced (kDrawGhost). CarPoseDraws: the draws of
+    // car model m (body, wheels, glass) after the cars' own, hidden until placed. The original
+    // attack draws solid bodywork. The modern trial uses dithered coverage. CarPoseDraws: the draws of
     // car k in the same order (the recorder reads their world matrices). PlaceGhost: the ghost
     // drawn at these worlds (nullptr: hidden); cut: no motion vectors from the last pose.
-    void ConfigureGhost(size_t model) { ghostModel_ = int(model); }
+    enum class GhostStyle { TimeTrial, S1Attack };
+    void ConfigureGhost(size_t model, GhostStyle style = GhostStyle::TimeTrial)
+    {
+        ghostModel_ = int(model);
+        ghostStyle_ = style;
+    }
     void CarPoseDraws(size_t car, std::vector<size_t>& out) const;
     void PlaceGhost(const std::vector<DirectX::XMFLOAT4X4>* worlds, bool cut);
     size_t GhostDrawCount() const { return ghostDrawCount_; }
@@ -650,6 +655,7 @@ private:
     size_t carDrawsEnd_ = 0;           // end of the cars' draws (the ghost, then the debris pool follow)
     std::vector<size_t> modelOrder_;   // PutModelFirst: model index -> index in the .scrm
     int ghostModel_ = -1;              // ConfigureGhost
+    GhostStyle ghostStyle_ = GhostStyle::TimeTrial;
     size_t ghostDrawStart_ = 0, ghostDrawCount_ = 0;
     // Post-processing: kDrawCameraCar on the camera car's draws (chase, interior, orbit views);
     // the chase camera's speed FOV (eased share 0..1, time of the last update).

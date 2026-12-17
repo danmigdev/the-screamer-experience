@@ -128,20 +128,16 @@ files, as 3a-6's.
   clock) and NO's page (the main page on SPECIAL MODES); `--s1-pose-log` writes the run's car and the ghost for the
   cross-process checks.
 
-## Open points
+## Follow-up on the open points
 
-- **The ghost's look and car on the original**: session 1 never had the ghost in the chase view (it started beside the player
-  and both drove at full pace). The remaster draws it with its translucent ghost (the time trial's: dithered, not ray traced)
-  and with the car it was recorded with. Session 2 (`dosbox/measure_attack2.py`: the player waits on the grid, the ghost drives
-  ahead; a run on another car) would settle both; it waits for the terminal to be in front with the owner idle.
-- **TRY AGAIN**: its place is inferred (YOU MADE IT!'s line, y 180; the original's end screen draws one line there).
-- **NEW with a ghost kept**: here NEW races without a ghost and its finished run is always kept (it beat no ghost), replacing a
-  faster ghost kept before; session 1 did not show what the original does then.
-- **A second kept run**: the places alternate by the rule measured once (9th without a ghost, the 10th against it); a second
-  keep (the next run from the 9th again) follows from it, not seen.
+[The #33 follow-up](20261217_132212_time_attack_retries.md) documents
+the original's opaque recorded car, result line placement, replacement
+of a faster saved time by a slower completed NEW run, alternating grid
+positions after further saves and the remembered special mode row.
+
+## Remaining observations
+
 - **The ghost after its finish**: it is not drawn after its recording's last frame (the frame its run was over).
-- **SPECIAL MODES' own line kept or not**: with TIME ATTACK alone on the page (owner decision 9) it does not arise; 7b, with three
-  lines again, should measure it (the original's NEW / RESUME keeps its line).
 - **The ghost file's size**: about 0.6 MB for a 50 s run (the original's own file is smaller: it keeps one place a frame).
 
 ## Log
