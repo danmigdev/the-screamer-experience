@@ -770,12 +770,12 @@ DriveInput RaceSession::TestDriverInput(const DriveInput& given)
 
 // The classic model's controls once the race is over for the car [S1 c6]: after the finish line, or
 // once the checkpoint clock has run out and the car has stopped, Accelerate is off and the brake is
-// held (ClassicRaceOverInput); while the clock is out and the car still rolls, only Accelerate is
-// taken away. The steering stays the driver's in every case (no autopilot).
+// held. In the two timed object challenges braking already starts when the clock expires.
+// Other events keep their rolling coast. The player keeps steering in both cases.
 DriveInput RaceSession::ClassicEndControls(const DriveInput& in) const
 {
     if (finished_ || classicTimeOver_) return ClassicRaceOverInput(in);
-    if (classicClock_.TimeUp()) return ClassicTimeOutInput(in);
+    if (classicClock_.TimeUp()) return ClassicTimeOutInput(in, opt_.challenge != S1Challenge::None);
     return in;
 }
 
