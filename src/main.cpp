@@ -5,6 +5,7 @@
 #include "ContentPack.h"
 #include "Installation.h"
 #include "Device.h"
+#include "WindowTiming.h"
 #include "Effects.h"
 #include "EffectsRenderer.h"
 #include "Renderer.h"
@@ -265,7 +266,7 @@ struct SessionLink
 struct WindowState
 {
     bool resized = false;
-    bool minimized = false;
+    WindowTiming timing;
     UINT width = 0;
     UINT height = 0;
     std::vector<UINT> keys;
@@ -802,7 +803,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SIZE:
         g_window.width = LOWORD(lp);
         g_window.height = HIWORD(lp);
-        g_window.minimized = (wp == SIZE_MINIMIZED);
+        g_window.timing.OnSize(wp == SIZE_MINIMIZED);
         g_window.resized = true;
         return 0;
     case WM_KEYDOWN:
@@ -3295,7 +3296,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         g_window.keys.clear();
         if (!running) break;
 
-        if (g_window.minimized)
+        if (g_window.timing.Minimized())
         {
             Sleep(16);
             continue;
@@ -3335,7 +3336,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
-        double dt = double(now.QuadPart - last.QuadPart) / double(freq.QuadPart);
+        double dt = g_window.timing.Elapsed(last.QuadPart, now.QuadPart, freq.QuadPart);
         last = now;
         if (frame > sessionFirstFrame)
         {
