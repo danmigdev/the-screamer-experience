@@ -123,6 +123,9 @@ class S1FrontFlowTests(unittest.TestCase):
         self.assertRegex(r.stdout + r.stderr, r'Menu test .* \d+ checks, 0 failed')
         return r
 
+    def test_controls(self):
+        self.menu_test(REPO/'tests/menu/controls.txt', self.index)
+
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)
 

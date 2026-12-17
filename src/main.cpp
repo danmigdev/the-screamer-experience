@@ -807,7 +807,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_KEYDOWN:
         if ((lp & (1 << 30)) == 0) g_window.keys.push_back(static_cast<UINT>(wp)); // ignore auto-repeat
-        g_menuRaw.keys.push_back(static_cast<UINT>(wp));                           // menus: with repeat
+        if (wp == VK_CONTROL) g_menuRaw.keys.push_back(lp & (1 << 24) ? VK_RCONTROL : VK_LCONTROL);
+        else if (wp == VK_SHIFT) g_menuRaw.keys.push_back(MapVirtualKeyW((lp >> 16) & 255, MAPVK_VSC_TO_VK_EX));
+        else g_menuRaw.keys.push_back(static_cast<UINT>(wp));
         g_menuRaw.repeats.push_back((lp & (1 << 30)) ? 1 : 0);                      // (the S1 car row ignores it)
         return 0;
     case WM_CHAR:
@@ -825,7 +827,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_RBUTTONDOWN: ++g_menuRaw.rightClicks; return 0;
     case WM_MOUSEWHEEL: g_menuRaw.wheel += GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA; return 0;
+    case WM_SYSKEYUP:
+        if (wp == VK_MENU) return 0; // shifting up must not activate a window menu
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_SYSKEYDOWN:
+        if (wp == VK_MENU)
+        {
+            g_menuRaw.keys.push_back(lp & (1 << 24) ? VK_RMENU : VK_LMENU);
+            g_menuRaw.repeats.push_back((lp & (1 << 30)) ? 1 : 0);
+            return 0;
+        }
         // F10 is a system key (menu activation): take it as an ordinary key.
         if (wp == VK_F10)
         {
@@ -3085,7 +3096,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 sceneRow = s1MenuModel.HitTest(g_menuRaw.mouseX, g_menuRaw.mouseY, float(device.Width()), float(device.Height()));
             // Screamer 1's race under its LOADING picture (or PLAY AGAIN?'s black start): ESC waits until the race runs.
             const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
-            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow))
+            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow, fe.BindingControl()))
             {
                 if (sceneRow >= 0 && (e.action == MenuAction::Point || e.action == MenuAction::Click) &&
                     (fe.Screen() != ScreenId::S1Main || s1MenuEntries != fe.S1PageEntries())) continue;

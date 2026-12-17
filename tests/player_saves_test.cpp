@@ -105,6 +105,21 @@ static bool Test(const fs::path& dir)
 {
     const auto settings = (dir / "settings.json").wstring();
     FrontendSettings options, readOptions;
+    using B = DrivingBindings;
+    const auto bindingsFile = (dir / "bindings.json").wstring();
+    CHECK(options.bindings.Assign(B::Throttle, false, 'Q') == B::Result::Assigned);
+    CHECK(options.bindings.Assign(B::GearDown, true, B::RB) == B::Result::Assigned);
+    CHECK(options.Save(bindingsFile) && readOptions.Load(bindingsFile) && readOptions == options);
+    CHECK(readOptions.bindings.pad[B::GearUp] == B::LB && readOptions.bindings.keys[B::Throttle] == 'Q');
+    CHECK(readOptions.FromJson(R"({"controls":{"accelerate":{"key":40,"pad":"RT"}}})"));
+    CHECK(readOptions.bindings.keys == B{}.keys); // duplicate primary
+    CHECK(readOptions.FromJson(R"({"controls":{"accelerate":{"key":69,"pad":"INVALID"}}})"));
+    CHECK(readOptions.bindings.pad == B{}.pad && readOptions.bindings.keys == B{}.keys);
+    CHECK(readOptions.FromJson(R"({"controls":{"accelerate":{"key":69.4,"pad":"A"}}})"));
+    CHECK(readOptions.bindings.keys == B{}.keys);
+    CHECK(readOptions.FromJson(R"({"controls":{"pad_deadzone":0.2}})"));
+    CHECK(readOptions.bindings.keys == B{}.keys && readOptions.bindings.pad == B{}.pad);
+    options = {};
     options.padDeadzone = 0.32f;
     const auto padFile = (dir / "pad.json").wstring();
     CHECK(options.Save(padFile) && readOptions.Load(padFile) && readOptions.padDeadzone == options.padDeadzone);

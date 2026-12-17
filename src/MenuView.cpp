@@ -601,7 +601,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
                 p.TextC(body_, r.value, right - 10 * s, yc + 2 * s, 24 * s, sel ? A(kInk, 0.8f * alpha) : A(kDim, alpha), 1.0f, 0.12f,
                         sel ? 0.0f : 0.5f);
         }
-        else // Choice, Text
+        else // Choice, Text, Binding
         {
             p.TextC(body_, Upper(r.label), x + 18 * s, yc, 23 * s, sel ? A(kInk, 0.85f * alpha) : A(kDim, alpha), 0.0f, 0.14f,
                     sel ? 0.0f : 0.5f);
@@ -1021,10 +1021,12 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         const MenuRow* fr = focus >= 0 && size_t(focus) < rows.size() ? &rows[size_t(focus)] : nullptr;
         if (fr && fr->kind == MenuRow::Kind::Choice) keys.push_back({"< >", "CHANGE"});
         if (fr && fr->kind == MenuRow::Kind::Text) keys.push_back({"TYPE", "EDIT"});
-        if (sc != ScreenId::FirstRun || !fe.Setup().Busy()) keys.push_back({"ENTER / A", "SELECT"});
+        if (!fe.BindingControl() && (sc != ScreenId::FirstRun || !fe.Setup().Busy()))
+            keys.push_back({"ENTER / A", fr && fr->kind == MenuRow::Kind::Binding ? "REMAP" : "SELECT"});
         const bool pause = fe.InRace() && sc == ScreenId::Pause;
         const bool downloading = sc == ScreenId::FirstRun && fe.Setup().Downloading();
-        keys.push_back({pause ? "ESC / START" : "ESC / B", pause ? "RESUME" : downloading ? "CANCEL" : "BACK"});
+        if (fe.BindingControl()) keys.push_back({"ESC / BACK", "CANCEL"});
+        else keys.push_back({pause ? "ESC / START" : "ESC / B", pause ? "RESUME" : downloading ? "CANCEL" : "BACK"});
         float x = l.W - l.L;
         for (auto it = keys.rbegin(); it != keys.rend(); ++it)
         {

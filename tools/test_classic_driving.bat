@@ -11,8 +11,8 @@ call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set "OUT=%ROOT%\build\classic-tests"
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c++17 /EHsc /W4 /permissive- /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
-   /Fo"%OUT%\\" "%ROOT%\tools\test_classic_driving.cpp" "%ROOT%\src\ClassicDriving.cpp" "%ROOT%\src\ClassicCamera.cpp" "%ROOT%\src\ClassicTestDriver.cpp" "%ROOT%\src\DrivingChoice.cpp" "%ROOT%\src\ContentIndex.cpp" "%ROOT%\src\Road.cpp" ^
+   /Fo"%OUT%\\" "%ROOT%\tools\test_classic_driving.cpp" "%ROOT%\src\Input.cpp" "%ROOT%\src\Settings.cpp" "%ROOT%\src\ClassicDriving.cpp" "%ROOT%\src\ClassicCamera.cpp" "%ROOT%\src\ClassicTestDriver.cpp" "%ROOT%\src\DrivingChoice.cpp" "%ROOT%\src\ContentIndex.cpp" "%ROOT%\src\Road.cpp" ^
    "%ROOT%\src\CollisionWorld.cpp" "%ROOT%\src\CarCollision.cpp" "%ROOT%\src\KnockProps.cpp" "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
-   /Fe"%OUT%\test_classic_driving.exe" /link user32.lib ole32.lib || exit /b 1
+   /Fe"%OUT%\test_classic_driving.exe" /link user32.lib ole32.lib xinput.lib || exit /b 1
 "%OUT%\test_classic_driving.exe"
 exit /b %errorlevel%
