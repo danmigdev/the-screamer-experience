@@ -5,7 +5,7 @@
 #include <Xinput.h>
 
 std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                       bool lobby, double dt)
+                                       bool lobby, double dt, int sceneRow)
 {
     std::vector<MenuEvent> out;
     auto push = [&](MenuAction a, bool repeat = false) { out.push_back(MenuEvent{a, 0, -1, 0, repeat}); };
@@ -40,10 +40,10 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             if (c >= 32 && c < 127) out.push_back(MenuEvent{MenuAction::Char, char(c), -1, 0});
 
     // Mouse.
-    if (menuActive && view)
+    if (menuActive && (view || sceneRow >= 0))
     {
         int part = 0;
-        const int row = view->HitTest(raw.mouseX, raw.mouseY, part);
+        const int row = view ? view->HitTest(raw.mouseX, raw.mouseY, part) : sceneRow;
         if (raw.moved && row >= 0) out.push_back(MenuEvent{MenuAction::Point, 0, row, 0});
         for (int i = 0; i < raw.clicks && row >= 0; ++i) out.push_back(MenuEvent{MenuAction::Click, 0, row, part});
         for (int i = 0; i < raw.rightClicks; ++i) push(inRace ? MenuAction::Pause : MenuAction::Back);

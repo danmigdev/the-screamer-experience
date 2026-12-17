@@ -33,6 +33,23 @@ float S1MenuModel::RowY(int i, int n) { return kRowsCentreY + kRowPitch * (0.5f 
 
 float S1MenuModel::LetterX(int k, int length) { return kLetterPitch * (0.5f * float(length - 1) - float(k)); }
 
+int S1MenuModel::HitTest(float x, float y, float width, float height) const
+{
+    if (!open_ || leaveTime_ >= 0.0 || pageTime_ < (behind_ ? kBehindTime : kFrontTime)) return -1;
+    if (x < 0 || y < 0 || x >= width || y >= height) return -1;
+    // Invert the menu camera at the resting plane. The ripple and the turning faces must not move the targets.
+    const float scale = 0.5f * height * kFocalRows / kEyeZ;
+    const float dx = std::fabs(x - 0.5f * width) * kPixelAspect;
+    const float dy = 0.5f * height - y;
+    for (int i = 0; i < int(rows_.size()); ++i)
+    {
+        if (std::fabs(dy - scale * RowY(i, int(rows_.size()))) >= 0.5f * scale * kRowPitch) continue;
+        const auto length = rows_[size_t(i)].text.size();
+        if (dx < 0.5f * scale * kLetterPitch * float(length)) return i;
+    }
+    return -1;
+}
+
 float S1MenuModel::RippleOther(double t, float x, float y)
 {
     return kRipple * float(std::sin(kTwoPi * (t / kRipplePeriod + kRippleX * x + kRippleY * y)));

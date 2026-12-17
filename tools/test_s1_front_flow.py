@@ -95,6 +95,11 @@ class S1FrontFlowTests(unittest.TestCase):
         rotation = cls.root/'rotation'
         rotation.mkdir()
         cls.rotation = write_index(rotation/'_tse_index.json', str(content/'frontend'/fe.MANIFEST), ('MAP1', 'MAP2', 'MAP3'))
+        forward = tuple(f'MAP{i}' for i in range(1, 7))
+        pack = 'frontend/' + fe.MANIFEST
+        cls.full = write_index(content/'full.json', pack, forward)
+        cls.five = write_index(content/'five.json', pack, forward[:-1])
+        cls.mixed = write_index(content/'mixed.json', pack, (*forward[:2], 'MAP3I', *forward[3:]))
         older = cls.root/'older'
         older.mkdir()
         cls.older = write_index(older/'_tse_index.json', str(content/'frontend'/fe.MANIFEST), cameras=False)
@@ -120,11 +125,16 @@ class S1FrontFlowTests(unittest.TestCase):
         shutil.copytree(self.root/'content/frontend', content/'frontend')
         index = self.root/'dev.json'
         subprocess.run([sys.executable, TOOL, '--work', content, '--out', index], check=True, timeout=30)
-        for script in ('s1_boot', 's1_attract', 's1_menu', 's1_car_loading'):
+        for script in ('s1_partial', 's1_attract', 's1_car_loading'):
             self.menu_test(REPO/'tests/menu'/(script + '.txt'), index)
 
+    def test_s1_championship_needs_each_forward_course(self):
+        for index in (self.five, self.mixed):
+            with self.subTest(index=index.name):
+                self.menu_test(REPO/'tests/menu/s1_partial.txt', index)
+
     def test_s1_boot_intro_page_and_back_to_the_selector(self):
-        self.menu_test(REPO/'tests/menu/s1_boot.txt', self.index)
+        self.menu_test(REPO/'tests/menu/s1_boot.txt', self.full)
 
     def test_s1_attract_loop_idle_return_and_profile(self):
         self.menu_test(REPO/'tests/menu/s1_attract.txt', self.index)
@@ -132,12 +142,12 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_s1_menu_pages_options_and_profile(self):
         # The original letter-cube menu's pages (S1-072 increment 3a): every line, no wrap, ESC paths, the options'
         # cycling and their persistence in the S1 profile (tests/menu/s1_menu.txt).
-        self.menu_test(REPO/'tests/menu/s1_menu.txt', self.index)
+        self.menu_test(REPO/'tests/menu/s1_menu.txt', self.full)
 
     def test_s1_menu_sounds_and_option_effects(self):
         # S1-072 increment 3b: the original menu's sounds of every action of the pages, and LAP NUMBER, DIFF., DETAIL and
         # MUSIC on the S1 sessions started from the pages (tests/menu/s1_options.txt).
-        self.menu_test(REPO/'tests/menu/s1_options.txt', self.index)
+        self.menu_test(REPO/'tests/menu/s1_options.txt', self.full)
 
     def test_s1_name_ring_and_track_row(self):
         # S1-072 increment 4a: NORMAL GAME's ENTER YOUR NAME ring and TRACK SELECTION row: the input rules, the sounds,

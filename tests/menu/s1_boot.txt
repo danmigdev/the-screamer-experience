@@ -29,12 +29,13 @@ menu
 expect screen S1 MAIN PAGE
 expect key normal
 expect enabled normal yes
-expect enabled championship yes # increment 3a: every item reacts as the original's (tests/menu/s1_menu.txt)
+expect profile tracks 3         # the championship is available before the player earns the later courses
+expect enabled championship yes
 expect enabled special yes
 expect enabled network yes
 expect enabled options yes
 down
-expect key championship         # no item is skipped any more
+expect key championship
 down
 expect key special
 up

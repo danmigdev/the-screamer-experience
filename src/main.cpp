@@ -2953,12 +2953,19 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                     if (!(s1Start.Active() && !s1Start.RaceRuns() && e.action == MenuAction::Pause)) fe.Handle(e);
             }
             const bool lobby = race && race->HudInfo().banner == RaceHudInfo::Banner::WaitingForPlayers;
-            // Screamer 1's main page has no mouse (as the original): no hit test of the modern menus.
+            // The cube page has its own projection. Never reuse the selector's boxes or a previous page's targets.
             const MenuView* pointer = Frontend::IsS1Scene(fe.Screen()) && s1ViewOk ? nullptr : &menuView;
+            int sceneRow = -1;
+            if (!pointer && fe.Screen() == ScreenId::S1Main && s1MenuPageId == fe.Screen() && s1MenuEntries == fe.S1PageEntries())
+                sceneRow = s1MenuModel.HitTest(g_menuRaw.mouseX, g_menuRaw.mouseY, float(device.Width()), float(device.Height()));
             // Screamer 1's race under its LOADING picture (or PLAY AGAIN?'s black start): ESC waits until the race runs.
             const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
-            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt))
+            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow))
+            {
+                if (sceneRow >= 0 && (e.action == MenuAction::Point || e.action == MenuAction::Click) &&
+                    (fe.Screen() != ScreenId::S1Main || s1MenuEntries != fe.S1PageEntries())) continue;
                 if (!(s1Waiting && e.action == MenuAction::Pause)) fe.Handle(e);
+            }
             // Handle Esc before a completed automatic download can advance to generation.
             setupJob.Update(fe, hwnd, device.Adapter().IsNvidia());
             // The original menu's sounds of the actions just handled (S1 pages; src/S1Sound.h).
