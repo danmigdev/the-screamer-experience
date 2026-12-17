@@ -952,6 +952,7 @@ void RaceSession::LogTestStep()
 
 void RaceSession::PlaceOnGrid()
 {
+    effectContacts_.clear();
     if (localSlot_ < 0 || !driver_) return;
     const LineFrame::Sample g = lines_[size_t(localSlot_)][0];
     driver_->Reset(g.pos, g.fwd, 0.0f);
@@ -1210,6 +1211,7 @@ net::CarSample RaceSession::AiSample(int k) const
 
 double RaceSession::Advance(double frameDt, bool paused)
 {
+    effectContacts_.clear();
     using Role = net::Session::Role;
     const double now = WallNow();
     const Role role = net_.GetRole();
@@ -1582,6 +1584,21 @@ void RaceSession::ClassicCarContacts(float dt)
 {
     classicContactCar_ = -1;
     if (!classic_ || localSlot_ < 0) return;
+    // The scene treats the classic player as an obstacle. Its contact pass only corrects
+    // the pose, so capture the model's real wall response here, before contacts with cars.
+    const auto& wall = classic_->LastWall();
+    if (wall.hit && !wall.tumbling && scene_->CarInWorld(size_t(localSlot_)))
+    {
+        ContactEvent e;
+        e.carA = uint32_t(localSlot_);
+        e.position = wall.point;
+        e.normal = wall.normal;
+        e.relSpeed = wall.closing;
+        e.impulse = wall.impulse;
+        e.type = wall.counted && wall.closing > scene_->contactParams_.impactSpeed ? 1u : 2u;
+        // The wall push itself can make a slow touch look fast in the interpolated tyre poses.
+        if (e.type == 1 || wall.slideSpeed >= kWallScrapeMinSpeed) effectContacts_.push_back(e);
+    }
     const bool tumbling = classic_->Core().Tumbling(); // a tumbling car touches no other car [feel 6.3]
     constexpr float kUnits = 256.0f;                  // world units per metre
     constexpr float kKnockShare = 0.5f;               // the AI car's knock: x the player's speed
@@ -1631,7 +1648,20 @@ void RaceSession::ClassicCarContacts(float dt)
             const float before = me.Speed();
             scene_->KnockProp(i, (sp > 0.1f ? vx / sp : 0.0f) + 0.5f * ax / al, (sp > 0.1f ? vz / sp : 0.0f) + 0.5f * az / al,
                               sp, size_t(localSlot_));
-            if (!p.Loose()) classic_->PropHit(KnockProps::kKeep);
+            if (!p.Loose())
+            {
+                classic_->PropHit(KnockProps::kKeep);
+                // Only standing street lamps get this one-shot contact. Loose course
+                // objects (cones, signs and gates) have no evidence of a metal impact.
+                ContactEvent e;
+                e.carA = uint32_t(localSlot_);
+                e.normal = {-ax / al, 0.0f, -az / al};
+                e.position = {p.base.x + e.normal.x * p.radius, p.base.y + 0.4f, p.base.z + e.normal.z * p.radius};
+                e.relSpeed = std::max(0.0f, -vx * e.normal.x - vz * e.normal.z);
+                e.impulse = (1.0f - KnockProps::kKeep) * e.relSpeed;
+                e.type = 1;
+                effectContacts_.push_back(e);
+            }
             else if (scoring && opt_.challenge != S1Challenge::None)
                 AwardChallenge(p.placement, challenge_.Hit(p.placement), false);
             ++propsKnocked_;
@@ -1818,6 +1848,8 @@ CameraMode RaceSession::NextCamera(CameraMode mode)
 void RaceSession::AfterSceneUpdate(CameraMode mode, double frameDt)
 {
     CountContacts();
+    if (!effectContacts_.empty())
+        effectContacts_.insert(effectContacts_.begin(), scene_->Contacts().begin(), scene_->Contacts().end());
     using Role = net::Session::Role;
     const double now = WallNow();
     // The frame step of Advance (real time in a network session).

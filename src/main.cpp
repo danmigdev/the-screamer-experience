@@ -3660,8 +3660,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 if (version != effectsGround) effects.SetGroundParts(parts), effectsGround = version;
             }
             effects.Update(paused ? 0.0f : static_cast<float>(dt), simTime, screamer->Tyres(), screamer->Emitters(),
-                           SceneContacts(*screamer), screamer->Thrusters(), screamer->Camera(),
-                           static_cast<uint32_t>(screamer->followCar_));
+                           race ? race->EffectContacts() : SceneContacts(*screamer), screamer->Thrusters(),
+                           screamer->Camera(), static_cast<uint32_t>(screamer->followCar_));
         }
         if (screamer && font.width > 0)
         {
@@ -4410,6 +4410,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
 
     if (race) race->Shutdown(); // says goodbye to the other players
+    if (effects.settings.log && effects.Stats().frames) effects.LogSummary();
     effectsRenderer.Shutdown();
     renderer.Shutdown();
     if (ownPlatform)

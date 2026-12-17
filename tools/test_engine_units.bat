@@ -46,4 +46,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\cabin_seat_test.cpp" "%ROOT%\src\Cockpit.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\cabin_seat_test.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\cabin_seat_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\contact_sparks_test.cpp" "%ROOT%\src\Effects.cpp" "%ROOT%\src\Common.cpp" ^
+   "%ROOT%\src\Waterfalls.cpp" /Fe"%OUT%\contact_sparks_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\contact_sparks_test.exe" || exit /b 1
 exit /b 0

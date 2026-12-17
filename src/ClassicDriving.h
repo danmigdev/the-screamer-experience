@@ -601,7 +601,7 @@ public:
     // checkpoint clock).
     int MarkerInside() const;
 
-    // The road-edge contact of the last fixed step (test logs).
+    // The road-edge contact of the last fixed step (test logs and visual effects).
     struct WallContact
     {
         bool hit = false;       // a corner probe was in a wall this step
@@ -611,6 +611,9 @@ public:
         float push = 0.0f;      // m
         float obliqueness = 0.0f;
         float speedBefore = 0.0f, speedAfter = 0.0f; // m/s
+        DirectX::XMFLOAT3 point = {}, normal = {}; // first swept contact or the corner at a course line
+        float closing = 0.0f, impulse = 0.0f;     // incoming speed and outward speed change along the normal (m/s)
+        float slideSpeed = 0.0f;                  // speed along the wall before its response (m/s)
         // The crash condition [6.10]: speed x misalignment with the track direction (0..1 for
         // 0..90 deg) over 0.3 vmax outside tunnels: the car tumbles (no wall response).
         bool crash = false;
@@ -634,7 +637,8 @@ private:
     // horizontal push out of them (up to six rounds), the first contact's wall direction (unit)
     // and which of the box's corners it is at (1 front left, 2 front right, 4 rear left, 8 rear
     // right). Positional only; false without a contact.
-    bool DrawnWallPush(float dx, float dz, float& pushX, float& pushZ, float& lineX, float& lineZ, uint8_t& corners) const;
+    bool DrawnWallPush(float dx, float dz, float& pushX, float& pushZ, float& lineX, float& lineZ, uint8_t& corners,
+                       ClassicWallHit* first = nullptr) const;
     // The same along the step's path (from the last step's place to the core's moved by (dx, dz)) in
     // parts of at most kSweepStep, each part out of the drawn walls before the next: a post or a leg
     // thinner than a step's travel (1.5 m at top speed) is met at its edge, not found inside the box.
@@ -643,7 +647,7 @@ private:
     // turnBack: set when even that place is in a wall with this step's heading (the turn reaches
     // into it): the caller keeps the last step's heading.
     bool DrawnWallSweep(float dx, float dz, float& pushX, float& pushZ, float& lineX, float& lineZ, uint8_t& corners,
-                        bool* turnBack = nullptr) const;
+                        ClassicWallHit& first, bool* turnBack = nullptr) const;
     static constexpr float kSweepStep = 0.25f; // m
     // The drawn box seen from above: in a tumble the plan extents of its turned corners (height:
     // the highest corner over the road plane, the jump included).

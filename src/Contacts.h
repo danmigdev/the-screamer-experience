@@ -3,6 +3,9 @@
 #include <cstdint>
 #include <DirectXMath.h>
 
+// Visual wall scrapes require sliding along the barrier (m/s).
+constexpr float kWallScrapeMinSpeed = 2.0f;
+
 // Contact between a car and another car or the environment, reported by the collision step
 // (one entry per contact per simulation step). Shared by physics, effects and damage.
 struct ContactEvent
