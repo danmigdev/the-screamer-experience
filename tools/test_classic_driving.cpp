@@ -2052,6 +2052,36 @@ void TestTrackArea()
     Check(p.found && std::fabs(p.z + (1.0f + inside)) < 1e-5f, "the far wall pushes back toward its own road side (%.4f)", p.z);
 }
 
+// Characterize two large corrections from the boundary audit (#183). These document the
+// current solver while the original's response at the same locations is still unmeasured.
+void TestBoundaryCorrections()
+{
+    // The driving surface extends beyond a wall line. Walls checks At before PushOut,
+    // so the whole rough strip is traversable until the first corner leaves the strip.
+    ClassicWallLine line;
+    line.points = {XMFLOAT2(5, -10), XMFLOAT2(5, 10)};
+    line.roadSide = {1};
+    ClassicTrackArea verge;
+    verge.Build({Rect(-5, -10, 5, 10), Rect(5, -10, 7, 10, true)}, {line});
+    const auto across = verge.PushOut(7.5f, 0.0f);
+    Check(verge.At(6.5f, 0.0f) == ClassicSurface::Rough && verge.At(7.5f, 0.0f) == ClassicSurface::Off &&
+              across.found && across.x < -2.5f && std::fabs(across.z) < 1e-5f,
+          "leaving a rough verge beyond the line pushes all the way across it (%.3f, %.3f)", across.x, across.z);
+
+    // At a bend a short return has the nearer midpoint. The finite road edge is much closer,
+    // but the midpoint rule resolves along the road instead of back across the road.
+    ClassicWallLine bend;
+    bend.points = {XMFLOAT2(-20, 0), XMFLOAT2(0, 0), XMFLOAT2(0, -1)};
+    bend.roadSide = {1, 1};
+    ClassicTrackArea turn;
+    turn.Build({Rect(-20, 0, 0, 5), Rect(0, -1, 5, 5)}, {bend});
+    const auto along = turn.PushOut(-2.0f, -0.5f);
+    const float gap = turn.WallLineDistance(-2.0f, -0.5f);
+    Check(turn.At(-2.0f, -0.5f) == ClassicSurface::Off && std::fabs(gap - 0.5f) < 1e-5f &&
+              along.found && along.x > 2.0f && std::fabs(along.z) < 1e-5f,
+          "a short return can push along the road despite a nearer edge (%.3f, %.3f)", along.x, along.z);
+}
+
 // A straight flat road model along +z (x -6..6, z -250..250) for the heights.
 struct Strip
 {
@@ -3395,6 +3425,7 @@ int main()
     TestManualGearbox();
     TestRoadContact();
     TestTrackArea();
+    TestBoundaryCorrections();
     TestWallsInModel();
     TestRoughGround();
     TestCarCircles();
