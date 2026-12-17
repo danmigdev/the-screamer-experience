@@ -1780,6 +1780,13 @@ void Frontend::EnterS1Result()
     if (!folder.empty() && s1Profile_.Save(s1ProfilePath_)) s1kept::Prune(folder, launched_.s1Track, records, before);
 }
 
+void Frontend::SaveS1RaceView(S1RaceView view)
+{
+    if (s1Profile_.raceView.key == view.key && s1Profile_.raceView.radar == view.radar) return;
+    s1Profile_.raceView = view;
+    if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+}
+
 std::wstring Frontend::S1ReplayFolder() const
 {
     if (s1ProfilePath_.empty()) return std::wstring();
@@ -2253,7 +2260,7 @@ std::vector<MenuRow> Frontend::PageRows() const
         rows.push_back(Choice("music", "MUSIC", kMusicNames, IndexOf(kMusic, s.music), "Original: the CD tracks from your game's CD image"));
         std::vector<std::string> vol;
         for (int k = 0; k <= 100; k += 10) vol.push_back(std::to_string(k));
-        rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "M mutes, + / - in the race"));
+        rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "Mute with OEM 3 + M in S1 races, M elsewhere"));
         rows.push_back(Info("SOUND EFFECTS", "LATER (AUDIO IS THE LAST PHASE)"));
     }
     else // menu

@@ -338,6 +338,19 @@ void Profile()
     Check(old.FromJson("{\"format\": \"tse-s1-profile\", \"version\": 1, \"attract_track\": 4}"), "an increment 2 file reads");
     Check(old.attractTrack == 4 && old.detail == 2 && old.difficulty == 1 && old.laps == 3 && old.speech && old.music,
           "an increment 2 file: the options at the original's defaults");
+    Check(old.raceView.Camera() == ClassicView::Near && old.raceView.radar == 1, "an older profile opens near at first zoom");
+    const ClassicView views[] = {ClassicView::Bumper, ClassicView::Cockpit, ClassicView::Near, ClassicView::Far};
+    const int zooms[] = {2, 3, 0, 1};
+    for (int i = 0; i < 4; ++i)
+    {
+        p.raceView.key = i + 1;
+        p.raceView.NextRadar();
+        Check(q.FromJson(p.ToJson()) && q.raceView.Camera() == views[i] && q.raceView.radar == zooms[i],
+              "the selected view and radar step survive a profile round trip");
+    }
+    Check(q.FromJson(R"({"format":"tse-s1-profile","race_view":1.5,"radar":-2})") &&
+              q.raceView.Camera() == ClassicView::Near && q.raceView.radar == 1,
+          "invalid camera and radar fields fall back independently");
     S1Profile bad;
     Check(bad.FromJson("{\"format\": \"tse-s1-profile\", \"laps\": 7, \"detail\": \"ultra\", \"speech\": 1}") && bad.laps == 3 &&
               bad.detail == 2 && bad.speech,

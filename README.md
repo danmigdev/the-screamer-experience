@@ -397,8 +397,8 @@ In Screamer 1's races the HUD and its clocks follow the original: the start ligh
 one red and two red at 2-second steps and turn green at 6 seconds, when the race starts; the
 checkpoint countdown is the classic model's own clock, with the bonus time of the chosen
 difficulty; TOTAL and LAP TIME run from the first crossing of the line; BEST LAP starts at the
-track's lap record; POSITION shows 10 on the grid. What still differs: the radar has one fixed zoom
-(M is the music's mute) and turns with the car's direction of motion. Elsewhere the first HUD's
+track's lap record. POSITION shows 10 on the grid. The radar turns with the car's direction
+of motion. Press M to cycle through 1×, 2×, 3× and off. Elsewhere the first HUD's
 approximations remain: without the classic model the countdown adds time at three splits per lap,
 and in a race without a player car the start lights show green for the first two seconds (with
 `--player` they follow the race's countdown: red, red, green at GO). In a coast-to-coast course
@@ -429,7 +429,14 @@ opponent racing lines (the remaster's kinematic model: steering, body roll and p
 wheelspin, tyre smoke); the camera and the HUD follow car 1. Screamer 1's NORMAL GAME puts nine
 opponents ahead of the player, as the original.
 
-Keys: C chase / trackside / orbit / interior camera, H HUD, P pause, F1 cycle DLSS modes,
+In local Screamer 1 races, F1 selects the bumper, F2 the 3D cockpit, F3 the near chase
+and F4 the far chase. Wait for the camera to arrive before changing views again.
+C visits the trackside and orbit cameras and returns to the selected view.
+Races launched from the menus save the view and radar zoom in the Screamer 1 profile.
+Hold OEM 3 (the grave accent key on a US keyboard) with F1 through F4 or M to use
+the renderer shortcuts or mute music in these races.
+
+The general controls are C for camera, H for HUD, P for pause, F1 to cycle DLSS modes,
 F2 vsync, F3 debug views, F6 original nearest texels vs bilinear, F7 ray-traced shadows,
 F8 original / HD textures, F9 ray-traced reflections (car paint, glass, reflective HD texels),
 G glass look, V wind strength, B grass, K motion blur, J bloom, U post effects, M music mute,

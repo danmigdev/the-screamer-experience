@@ -13,6 +13,7 @@
 // camera after each of its fixed 50 Hz steps, so the bases apply exactly once per update.
 
 #include "Scene.h"
+#include "S1RaceView.h"
 
 // The car as the chase camera reads it after a simulation step.
 struct ClassicCarView
@@ -22,13 +23,6 @@ struct ClassicCarView
     float heading = 0.0f;     // travel heading (rad, engine yaw); the drawn body offset is not part of it
     float pitch = 0.0f;       // road slope along the heading (rad, + = uphill)
     float roll = 0.0f;        // road bank across the heading (rad, + = right side higher)
-};
-
-enum class ClassicView
-{
-    Near,  // default chase view
-    Far,   // far chase view
-    Crash, // low chase during a crash tumble (the tumble is not implemented yet)
 };
 
 struct ClassicViewGeometry
@@ -68,6 +62,10 @@ public:
     // Changes the view: the old pose's difference from the new one is blended out (angles fast,
     // position slowly). The same view does nothing; view == current returns false.
     bool Switch(ClassicView view, const ClassicCarView& car);
+    // User requests in an S1 race are locked out during a glide. The crash camera can interrupt it.
+    bool SelectS1(ClassicView view, const ClassicCarView& car);
+    bool FirstPerson() const { return view_ == ClassicView::Bumper || view_ == ClassicView::Cockpit; }
+    bool Interior() const { return view_ == ClassicView::Cockpit && !s_.blending; }
     // Changes the view without a blend (the next Snap places it).
     void SetView(ClassicView view) { view_ = view; }
 
@@ -91,4 +89,5 @@ public:
 private:
     ClassicView view_;
     State s_;
+    float glideLeft_ = 0.0f;
 };

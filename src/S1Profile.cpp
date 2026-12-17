@@ -102,6 +102,8 @@ std::string S1Profile::ToJson() const
     j.Set("laps", kLaps[LapIndex()]);
     j.Set("speech", speech);
     j.Set("music", music);
+    if (raceView.key >= 1 && raceView.key <= 4 && raceView.key != S1RaceView{}.key) j.Set("race_view", raceView.key);
+    if (raceView.radar >= 0 && raceView.radar <= 3 && raceView.radar != S1RaceView{}.radar) j.Set("radar", raceView.radar);
     j.Set("name", ValidName(name) ? name : std::string(kFreshName));
     j.Set("tracks", std::clamp(tracks, 1, kTracks));
     if (reverseTracks_) j.Set("reverse_tracks", true);
@@ -188,6 +190,9 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     laps = kLaps[LapIndex()];
     speech = j["speech"].IsBool() ? j["speech"].Bool() : defaults.speech;
     music = j["music"].IsBool() ? j["music"].Bool() : defaults.music;
+    const double view = j["race_view"].Number(-1), radar = j["radar"].Number(-1);
+    if (view >= 1 && view <= 4 && view == int(view)) raceView.key = int(view);
+    if (radar >= 0 && radar <= 3 && radar == int(radar)) raceView.radar = int(radar);
     // Increment 4a's fields (optional: an older file keeps the fresh name and three tracks).
     const std::string nm = j["name"].String();
     name = ValidName(nm) ? nm : defaults.name;

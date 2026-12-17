@@ -103,6 +103,7 @@ public:
     bool RaytracingAvailable() const { return rtSupported_; }
     float jitterSignDlss = 1.0f; // debug: flips the jitter sign passed to DLSS only
     bool jitterEnabled = true;
+    bool hideCameraCar = false; // first-person glide and bumper. The car still casts shadows and reflects.
     bool hdTextures = true; // HD texture pack when the scene has one (F8)
     bool crowdAnimation = true; // spectators (pattern 9) posed in the vertex shader; false = rest pose
     WaterfallSettings waterfalls; // falling water and pools (patterns 10, 11; shaders/Water.hlsli)

@@ -21,6 +21,7 @@
 #include "HoleCheck.h"
 #include "Overlay.h"
 #include "Race.h"
+#include "DrivingChoice.h"
 #include "VideoWriter.h"
 #include "EnvironmentTools.h"
 #include <filesystem>
@@ -372,6 +373,8 @@ void PrintUsage()
         "Keys: F1 mode, F2 vsync, F3 debug view, F4 flip DLSS jitter sign, F5 jitter on/off,\n"
         "      F6 nearest/bilinear texels, F7 ray-traced shadows, F9 ray-traced reflections,\n"
         "      G glass look, C camera (chase, trackside, orbit, interior), P pause, Esc quit\n"
+        "      Local S1 races use F1 bumper, F2 cockpit, F3 near, F4 far, M radar, C extra views.\n"
+        "      Hold OEM 3 (grave on US keyboards) for the renderer shortcuts F1-F4 and music mute M.\n"
         "  --no-rt                  start with ray-traced shadows off\n"
         "  --no-reflections         start with ray-traced reflections off (F9 toggles)\n"
         "  --no-glass               start without the glass look (G toggles): car windows and building\n"
@@ -3049,6 +3052,19 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
     int s1RaceFrame = 0; // the race session's frames (the end's frame count)
 
+    // Keep an explicit command-line camera until the player requests a race view.
+    const bool s1Keys = race && !race->Networked() &&
+                        (s1RaceStart || DrivingChoiceIsS1Track(DrivingChoiceTrackStem(opt.track)));
+    S1RaceView raceView;
+    bool usingRaceView = false;
+    if (s1Keys && link)
+    {
+        raceView = link->fe->S1Prof().raceView;
+        usingRaceView = race->SelectS1Camera(raceView.Camera(), true);
+        hud.radarZoom = raceView.radar;
+    }
+    uint32_t cameraResets = s1Keys ? race->CameraResets() : 0;
+
     bool running = true;
     while (running)
     {
@@ -3155,6 +3171,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 }
                 else if (c.kind == K::Camera)
                 {
+                    usingRaceView = false;
                     cameraMode = c.value == "interior" ? CameraMode::Interior : c.value == "trackside" ? CameraMode::Static
                                : c.value == "orbit"    ? CameraMode::Orbit    : CameraMode::Chase;
                     renderer.ResetHistory();
@@ -3182,8 +3199,33 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (s1ReplaySession && fe.TakeS1ReplayLeave()) s1Run.Leave();
         }
 
+        // OEM 3 (grave on US keyboards) is outside the assignable driving controls.
+        const bool s1Shortcuts = s1Keys && !(GetKeyState(VK_OEM_3) & 0x8000);
         for (UINT key : g_window.keys)
         {
+            if (s1Shortcuts && ((key >= VK_F1 && key <= VK_F4) || key == 'M'))
+            {
+                if (paused || (s1Start.Active() && !s1Start.RaceRuns()) || s1Flow.end.Active() || s1Run.Active()) continue;
+                if (key == 'M')
+                {
+                    raceView.NextRadar();
+                    hud.radarZoom = raceView.radar;
+                    LogInfo("[s1-race] radar zoom %d", hud.radarZoom);
+                }
+                else
+                {
+                    S1RaceView requested = raceView;
+                    requested.key = int(key - VK_F1) + 1;
+                    const bool cut = !usingRaceView && cameraMode != CameraMode::Chase;
+                    if (race->SelectS1Camera(requested.Camera(), cut))
+                    {
+                        raceView = requested;
+                        usingRaceView = true;
+                        renderer.ResetHistory();
+                    }
+                }
+                continue;
+            }
             switch (key)
             {
             case VK_ESCAPE:
@@ -3254,6 +3296,20 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 LogInfo("Glass look %s", renderer.glass ? "on" : "off");
                 break;
             case 'C': // the race may step through views of its own first (the classic chase views)
+                if (s1Keys)
+                {
+                    if (paused || (s1Start.Active() && !s1Start.RaceRuns()) || s1Flow.end.Active() ||
+                        s1Run.Active() || race->S1CameraBusy()) break;
+                    if (cameraMode == CameraMode::Orbit)
+                        usingRaceView = race->SelectS1Camera(raceView.Camera(), true);
+                    else
+                    {
+                        cameraMode = cameraMode == CameraMode::Static ? CameraMode::Orbit : CameraMode::Static;
+                        usingRaceView = false;
+                    }
+                    renderer.ResetHistory();
+                    break;
+                }
                 cameraMode = race ? race->NextCamera(cameraMode)
                                   : static_cast<CameraMode>((static_cast<int>(cameraMode) + 1) % static_cast<int>(CameraMode::Count));
                 renderer.ResetHistory();
@@ -3295,7 +3351,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             default: break;
             }
         }
-        for (UINT key : g_window.keys) music.OnKey(key); // M mute, N next song, + / - volume
+        for (UINT key : g_window.keys)
+            if (key != 'M' || !s1Shortcuts) music.OnKey(key);
         // The music pauses with the game; under Screamer 1's PLAY AGAIN? the race's song plays on (measured: the CD goes on
         // until the race is left, increment 5a).
         const bool s1Asking = link && link->fe->Screen() == ScreenId::S1PlayAgain;
@@ -3429,8 +3486,15 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                           s1Rec.Empty() ? 0.0 : race->Clock() - s1Rec.FirstClock();
         if (screamer) screamer->SetScenery(sceneryTime, opt.s1Detail);
         renderer.sceneryTime = sceneryTime;
+        const bool endCamera = s1Flow.end.Active() && s1Flow.cameraReady;
+        if (usingRaceView)
+        {
+            const CameraMode next = endCamera ? CameraMode::Chase : race->S1CameraMode();
+            if (cameraMode != next) renderer.ResetHistory();
+            cameraMode = next;
+        }
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
-        if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
+        if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, usingRaceView && (paused || s1Held) ? 0.0 : dt);
         if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
@@ -3528,6 +3592,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             }
             if (s1Asking && race->HudInfo().finished && !s1Attack.on && !challenge) saveReplay(); // PLAY AGAIN? over a finished race: its replay
             ++s1RaceFrame;
+        }
+        if (s1Keys)
+        {
+            const bool hideCar = usingRaceView && !s1ShowReplay && cameraMode == CameraMode::Chase &&
+                                 (!endCamera || !s1Flow.camera.Arrived()) && race->HideS1CameraCar(endCamera);
+            if (renderer.hideCameraCar != hideCar || cameraResets != race->CameraResets()) renderer.ResetHistory();
+            renderer.hideCameraCar = hideCar;
+            cameraResets = race->CameraResets();
         }
         if (s1Attract)
         {
@@ -4247,6 +4319,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
 
     device.WaitIdle();
+    if (s1Keys && link) link->fe->SaveS1RaceView(raceView);
     if (hole && holeSamples)
         LogInfo("Hole check summary (%s): %zu frames, %zu with holes, %zu hole pixels, worst %zu (%s)",
                 WideToUtf8(opt.holeCheck).c_str(), holeSamples, holeViews, holePixels, holeWorst, holeWorstName.c_str());
