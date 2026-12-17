@@ -19,6 +19,7 @@
 #include "Settings.h"
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -121,12 +122,13 @@ struct FrontendCommand
 struct LaunchRequest
 {
     std::vector<std::wstring> args; // engine command line of the session (no executable)
-    std::string kind;               // quick | timetrial | worldtour | host | join | backdrop | s1intro
+    std::string kind;               // Includes s1attack, s1carnage and s1slalom for the three special modes.
     std::string summary;            // "QUICK RACE  TRACK 1  CAR 3  3 LAPS" (loading screen, logs)
     std::string trackId, carId, routeId;
     // Screamer 1's race started from CAR SELECTION: layout 1..12 (0 = another race), the player's name.
     int s1Track = 0;
     std::string playerName;
+    bool IsS1Special() const { return kind == "s1attack" || kind == "s1carnage" || kind == "s1slalom"; }
     std::string CommandLine() const; // args joined, quoted where needed (logs, the plan)
 };
 
@@ -272,8 +274,7 @@ public:
     bool S1CarDrivable(int entry, std::string* why = nullptr) const;
     // The LOADING screen's layout (1..12; 0: none).
     int S1LoadingTrack() const { return Screen() == ScreenId::S1Loading ? launch_.s1Track : 0; }
-    // The race session is Screamer 1's NORMAL GAME race started from CAR SELECTION (increment 5a): ESC is PLAY AGAIN? (the
-    // original has no pause menu), its end is the original's end screen and PLAY AGAIN? (no results screen).
+    // Races started from CAR SELECTION use the original retry prompt on ESC and after the end screen.
     bool S1Race() const { return inRace_ && launched_.s1Track > 0 && launched_.kind != "s1replay"; }
     // PLAY AGAIN? (increment 5a, src/S1RaceEnd.h): main.cpp opens it when the end screen's 5 s are over (ESC in the race
     // opens it here). The race stops at once; kAskDelay later the question is up; UP / DOWN choose (silent), ENTER leaves
@@ -320,13 +321,8 @@ public:
     int CheckS1Replays(int track, bool full);
     // The lap record of layout n (1..12): the BEST LAP clock's start of a race from CAR SELECTION.
     double S1LapRecord(int track) const { return s1Profile_.Records(track).LapRecord(); }
-    // Screamer 1's SPECIAL MODES (S1-072 increment 7a, src/S1Attack.h; measured on the original). The main page's SPECIAL
-    // MODES opens its page (MENU1; TIME ATTACK alone until increment 7b brings CONE CARNAGE and SLALOM: owner decision 9),
-    // TIME ATTACK its NEW / RESUME page (MENU1), which keeps its chosen line; ESC goes back one page (MENU1). NEW and RESUME leave the pages (MENU4) for the name, track and
-    // car screens (ESC on the name ring: back to NEW / RESUME), then LOADING and the run (kind "s1attack"): one lap, alone,
-    // NEW without a ghost, RESUME against the track's kept ghost (none without a readable file). At the end screen's end a run
-    // that beat its ghost is kept as the track's ghost (main.cpp: SetS1AttackKept), then PLAY AGAIN? (no replay): YES the same
-    // run again against the ghost now kept, NO the main page on SPECIAL MODES. Records are not entered.
+    // SPECIAL MODES keeps its chosen line. The two prop modes go straight to the name ring.
+    // Only TIME ATTACK opens NEW / RESUME, records a ghost and can race one on retry.
     bool S1AttackRun() const { return inRace_ && launched_.kind == "s1attack"; }
     // The track's kept ghost (s1_ghost_t<n>.s1gh in the profile's folder) and whether it can be raced against now: its file
     // whole and of this version, its track's .scrm installed as it was, its car in that track's content.
@@ -399,6 +395,7 @@ private:
     LaunchRequest BuildS1Intro(const ContentTrack& t) const;
     // Screamer 1's intro over the attract race of the rotation's next track; the rotation moves on and is saved.
     void LaunchS1Attract();
+    void LeaveS1Pages(const std::string& destination);
     bool MenuOpensInS1() const;              // the next menu session opens on the S1 main page
     const std::vector<std::string>& S1MenuWords() const; // the user's MENU.TXT lines (pack), cached
     void CommonArgs(std::vector<std::wstring>& a) const;
@@ -413,7 +410,7 @@ private:
     std::vector<MenuRow> S1NameRows() const;
     std::vector<MenuRow> S1TrackRows() const;
     // TRACK SELECTION's row (the original numbers of the tracks it shows) and where it starts.
-    std::vector<int> S1RowTracks() const;
+    std::vector<int> S1RowTracks(bool requireProps = false) const;
     void OpenS1Track(int current);
     // ENTER on the track row: CAR SELECTION on the chosen track's cars (increment 4b), or refused (not installed).
     void S1TrackEnter();
@@ -425,10 +422,8 @@ private:
     // The NORMAL GAME race of the car row's track and car: the classic race with the S1 OPTIONS' laps, difficulty, DETAIL
     // and MUSIC, nine opponents, the player behind them (the original's grid), the track's own sky.
     LaunchRequest BuildS1Normal(const ContentTrack& t, int entry) const;
-    // TIME ATTACK's run of the car row's track and car (increment 7a): the classic race of one lap, alone, from the grid slot
-    // the ghost leaves (S1AttackSetUp), with the S1 OPTIONS' difficulty, DETAIL and MUSIC, the start lights, LOADING, the
-    // BEST LAP clock at the ghost's time; withGhost: against the track's kept ghost (when usable).
-    LaunchRequest BuildS1Attack(const ContentTrack& t, int entry, bool withGhost) const;
+    // Each special mode starts one lap alone from the same grid slot unless racing a ghost.
+    LaunchRequest BuildS1Special(const ContentTrack& t, int entry) const;
     const std::vector<std::string>& S1TrackNames() const; // the user's TRACKDAT.TXT names (pack), cached
     std::vector<MenuRow> WorldRows() const;
     std::vector<MenuRow> SetupRows() const;
@@ -471,7 +466,7 @@ private:
     std::wstring s1ProfilePath_;
     double s1Idle_ = 0.0;   // seconds on the S1 main page since it opened or since the last input
     double s1Leave_ = -1.0; // the page's fade-out (idle return, leaving for a game screen): seconds into it (< 0: none)
-    std::string s1LeaveTo_; // the game screen the fade-out leads to ("normal", "attack", "records"); empty: the idle return
+    std::string s1LeaveTo_; // mode key or records during fade-out, empty on the idle return
     std::vector<S1Sfx> sounds_; // the original menu's sounds not yet taken (TakeSound)
     void Sound(S1Sfx s) { sounds_.push_back(s); }
     // The value of an argument of a command line (added when it is not there yet); SetArgs: pairs of them.
@@ -506,9 +501,10 @@ private:
     std::array<std::string, s1records::kRows> s1ReplayHints_;
     bool s1ReplayLeave_ = false;
     void S1RecordsEnter();
-    // Increment 7a: the game the name, track and car screens lead to ("normal", "attack"), RESUME chosen, the kept line of
-    // TIME ATTACK's NEW / RESUME, whether the run just ended was kept as the ghost.
+    // The chosen mode survives leaving the pages for the name ring and both selection rows.
     std::string s1Game_ = "normal";
+    int s1SpecialFocus_ = 0;
+    mutable std::array<std::optional<bool>, S1Profile::kLayouts> s1PropSupport_{};
     bool s1AttackResume_ = false;
     std::string s1GhostLine_;
     int s1AttackFocus_ = 0;

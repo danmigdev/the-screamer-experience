@@ -429,6 +429,7 @@ void PrintUsage()
         "  --s1-replay FILE         a kept S1 replay (VIEW RECORDS): with --track, --opponents, --player-slot, --player-car\n"
         "                           and --s1-race-start N as the race had them (with --sim-only S: headless, its checks)\n"
         "  --s1-pose-log FILE       with the S1 race or replay headless: every car's place and drawn body per frame (CSV)\n"
+        "  --s1-carnage | --s1-slalom  solo S1 object challenge on a track with special checkpoint times\n"
         "  --s1-attack              with --s1-race-start: the S1 TIME ATTACK run (one lap, alone: --opponents 0, --grid-line)\n"
         "  --s1-attack-ghost FILE   its ghost (the kept run it races against); --s1-attack-out FILE where a run that beats it\n"
         "                           is kept at the end screen's end (then PLAY AGAIN?, no replay)\n"
@@ -557,6 +558,12 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         if (a == L"--s1-pose-log" && next(v))
         {
             o.s1PoseLog = v;
+            continue;
+        }
+        if (a == L"--s1-carnage" || a == L"--s1-slalom")
+        {
+            if (o.race.challenge != S1Challenge::None) return false;
+            o.race.challenge = a == L"--s1-carnage" ? S1Challenge::Carnage : S1Challenge::Slalom;
             continue;
         }
         if (a == L"--s1-attack")
@@ -1592,7 +1599,9 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
     Frontend fe;
     fe.Init(nullptr, &settings, std::wstring());
     LaunchRequest launched;
-    launched.kind = attack.on ? "s1attack" : "quick";
+    const bool challenge = opt.race.challenge != S1Challenge::None;
+    const bool cones = opt.race.challenge == S1Challenge::Carnage;
+    launched.kind = attack.on ? "s1attack" : challenge ? (cones ? "s1carnage" : "s1slalom") : "quick";
     launched.s1Track = std::max(1, opt.s1RaceStart);
     launched.args = {L"--track", opt.track, L"--s1-race-start", std::to_wstring(launched.s1Track)};
     if (attack.on) // TIME ATTACK (increment 7a): its run's own arguments (PLAY AGAIN?'s YES keeps or changes them)
@@ -1602,6 +1611,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         if (!opt.s1AttackOut.empty()) launched.args.insert(launched.args.end(), {L"--s1-attack-out", opt.s1AttackOut});
         if (!opt.s1AttackGhost.empty()) launched.args.insert(launched.args.end(), {L"--s1-attack-ghost", opt.s1AttackGhost});
     }
+    if (challenge) launched.args.push_back(cones ? L"--s1-carnage" : L"--s1-slalom");
     if (opt.s1RaceAgain) launched.args.push_back(L"--s1-race-again");
     fe.EnterRace(launched);
     const std::vector<std::pair<double, MenuAction>> keys = S1RaceKeys(opt.s1RaceKeys);
@@ -1736,7 +1746,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         }
         else
         {
-            s.SetScenery(attack.on ? race.Clock() + opt.race.countdown : rec.Empty() ? 0.0 : race.Clock() - rec.FirstClock(),
+            s.SetScenery(launched.IsS1Special() ? race.Clock() + opt.race.countdown : rec.Empty() ? 0.0 : race.Clock() - rec.FirstClock(),
                           opt.s1Detail);
             s.Update(simT, CameraMode::Chase);
             race.AfterSceneUpdate(CameraMode::Chase, kStep);
@@ -1772,7 +1782,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
             }
         }
         // The race recorded as drawn (its running frames).
-        if (!held && !paused && !run.Active() && !attack.on)
+        if (!held && !paused && !run.Active() && !launched.IsS1Special())
         {
             const size_t before = rec.Frames();
             s.CaptureReplay(rec, race.Clock(), simT);
@@ -1787,7 +1797,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                 S1PoseRows(poses, "race", race.Clock(), s);
             }
         }
-        if (paused && !saved && race.HudInfo().finished && !attack.on) saveReplay(); // PLAY AGAIN? over a finished race: its replay
+        if (paused && !saved && race.HudInfo().finished && !launched.IsS1Special()) saveReplay(); // PLAY AGAIN? over a finished race: its replay
         const RaceHudInfo info = race.HudInfo();
         // The start lights on the race's clock.
         const int light = S1StartLight(info.raceClock);
@@ -1907,7 +1917,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                         }
                     want.insert(want.end(), {name, value});
                 };
-                if (!attack.on) // its BEST LAP clock: the last race's best lap when it was finished, else as it stood (5b)
+                if (!launched.IsS1Special()) // its BEST LAP clock: the last race's best lap when it was finished, else as it stood (5b)
                     want.insert(want.end(), {L"--s1-best-lap", std::to_wstring(S1NextLapToBeat(race.S1Result()))});
                 else if (attack.kept) // TIME ATTACK (7a): against the run just kept, from the other of the last two places
                 {
@@ -1924,7 +1934,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                 fe.EnterMenu();
                 menuOk = fe.Screen() == ScreenId::S1Main;
                 // After a TIME ATTACK run the main page on SPECIAL MODES (increment 7a, measured).
-                if (attack.on) menuOk = menuOk && fe.Focus() >= 0 && size_t(fe.Focus()) < fe.Rows().size() && fe.Rows()[size_t(fe.Focus())].key == "special";
+                if (launched.IsS1Special()) menuOk = menuOk && fe.Focus() >= 0 && size_t(fe.Focus()) < fe.Rows().size() && fe.Rows()[size_t(fe.Focus())].key == "special";
                 LogInfo("[s1-race] %.3f s: PLAY AGAIN? NO: the menu opens on %s", t, fe.Title().c_str());
             }
             else command = "other";
@@ -1955,7 +1965,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
     {
         const double minutes = rec.Length() / 60.0;
         const bool finished = flow.end.Active() && flow.end.Finished();
-        if (finished && askFrame >= 0 && !run.Active() && !attack.on) fail("no replay after the finished race", 0.0);
+        if (finished && askFrame >= 0 && !run.Active() && !launched.IsS1Special()) fail("no replay after the finished race", 0.0);
         if (!finished && replayStart >= 0) fail("a replay after a race that was not finished", 0.0);
         if (replayStart >= 0 && askFrame >= 0 && std::abs((replayStart - askFrame) - int(std::lround(s1replay::kFadeOut * 60.0))) > 1)
             fail("the replay did not start after the 0.5 s fade-out", 0.0);
@@ -1995,7 +2005,17 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
     }
     // The end screen.
     std::string lines;
-    if (flow.end.Active() && attack.on)
+    if (flow.end.Active() && challenge)
+    {
+        const auto& score = race.Challenge();
+        const auto result = score.EndLines(words, flow.end.Finished());
+        for (const auto& x : result) lines += " [" + x.text + " @" + std::to_string(int(x.y)) + "]";
+        if (!words.empty() && result.size() != 1) fail("missing challenge result", 0.0);
+        if (replayStart >= 0 || rec.Frames()) fail("unexpected challenge replay", 0.0);
+        LogInfo("[s1-special] %s: %zu/%zu, %zu objects down, perfect %s", cones ? "cones" : "gates",
+                score.Score(), score.Targets(), score.Hits(), flow.end.Finished() && score.Perfect() ? "yes" : "no");
+    }
+    else if (flow.end.Active() && attack.on)
     {
         // TIME ATTACK (increment 7a): YOU MADE IT! after a run that beat the ghost (or ran without one), TRY AGAIN after a slower
         // one, TIME OVER out of time; a run kept exactly when it beat the ghost, from its own grid place, with its time; no replay.
@@ -2116,6 +2136,22 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         return 1;
     }
 
+    const bool challenge = opt.race.challenge != S1Challenge::None;
+    if (challenge)
+    {
+        if (opt.s1Attack || !opt.s1Replay.empty() || opt.s1RaceStart <= 0 || opt.track.empty() || !opt.race.host.empty() ||
+            !opt.race.join.empty() || opt.race.timeTrial || !opt.course.empty() || !opt.trackPack.empty())
+        {
+            LogError("[s1-special] choose one solo mode on a Screamer 1 track");
+            return 1;
+        }
+        opt.opponents = 0;
+        opt.race.player = true;
+        opt.race.playerSlot = 0;
+        opt.race.laps = 1;
+        opt.race.gridLine = s1attack::kFirstSlot;
+        opt.race.s1LapToBeat = 0.0;
+    }
     // Load content first so a bad file fails before any device is created.
     uint32_t propLayout = 0;
     std::unique_ptr<IScene> scene;
@@ -2204,7 +2240,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (S1Replay::ReadHeader(opt.s1Replay, h)) propLayout = h.propLayout;
         }
         else if (opt.s1RaceStart > 0 && opt.race.player && opt.race.host.empty() && opt.race.join.empty())
-            propLayout = s1replay::kNormalProps;
+            propLayout = opt.race.challenge == S1Challenge::Carnage ? s1replay::kCarnageProps
+                       : opt.race.challenge == S1Challenge::Slalom ? s1replay::kSlalomProps : s1replay::kNormalProps;
         if (propLayout)
         {
             ContentIndex own;
@@ -2370,7 +2407,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         WideToUtf8(opt.race.drivingData).c_str());
         }
         if (!race->Init(*screamer, opt.race)) return 1;
-        if (propLayout && race->S1ClocksOn() && !screamer->BuildCourseProps(propLayout)) return 1;
+        if (!challenge && propLayout && race->S1ClocksOn() && !screamer->BuildCourseProps(propLayout)) return 1;
     }
     else if (screamer && propLayout && !opt.s1Replay.empty() && !opt.race.drivingData.empty())
     {
@@ -3327,7 +3364,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             sceneryTime = clock - s1Rec.FirstClock();
         }
         else if (s1RaceStart && race)
-            sceneryTime = s1Attack.on ? race->Clock() + opt.race.countdown :
+            sceneryTime = (challenge || s1Attack.on) ? race->Clock() + opt.race.countdown :
                           s1Rec.Empty() ? 0.0 : race->Clock() - s1Rec.FirstClock();
         if (screamer) screamer->SetScenery(sceneryTime, opt.s1Detail);
         renderer.sceneryTime = sceneryTime;
@@ -3336,6 +3373,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (propSounds && s1Sounds)
             for (auto count = screamer->TakePropCues(); count; --count)
                 music.PlayEffect(S1PropCue(false));
+        if (challenge && race && s1Sounds)
+            for (auto count = race->TakeGateCues(); count; --count)
+                music.PlayEffect(S1PropCue(true));
         if (s1ShowReplay && s1ReplayCam.Ready())
         {
             // Its camera: the player's car from the replay posts; each cut (the start, a post change) restarts the history.
@@ -3365,7 +3405,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (link) link->fe->SetS1RaceResult(race->S1Result()); // the records and PLAY AGAIN?'s next race (increment 5b)
             // The race recorded as drawn, frame by frame while it runs (increment 6); a TIME ATTACK run (increment 7a) has no
             // replay: its ghost at the run's clock instead, and its car recorded as drawn until it is over.
-            if (s1Running && !s1Attack.on) screamer->CaptureReplay(s1Rec, race->Clock(), simTime);
+            if (s1Running && !s1Attack.on && !challenge) screamer->CaptureReplay(s1Rec, race->Clock(), simTime);
             if (s1Attack.on)
             {
                 const RaceHudInfo runNow = race->HudInfo();
@@ -3421,7 +3461,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 s1OverClock = race->Clock();
                 s1Attack.Over(s1Flow.end.Finished(), race->S1Result().total); // TIME ATTACK: beaten or not (increment 7a)
             }
-            if (s1Asking && race->HudInfo().finished && !s1Attack.on) saveReplay(); // PLAY AGAIN? over a finished race: its replay
+            if (s1Asking && race->HudInfo().finished && !s1Attack.on && !challenge) saveReplay(); // PLAY AGAIN? over a finished race: its replay
             ++s1RaceFrame;
         }
         if (s1Attract)
@@ -3509,6 +3549,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                     s1View.BuildRaceLights(overlay, font, S1StartLight(raceHud.raceClock), device.Width(), device.Height());
                 if (s1Flow.end.Active() && !s1Asked)
                     s1View.BuildEndScreen(overlay, font,
+                                          challenge ? race->Challenge().EndLines(s1GameText, s1Flow.end.Finished()) :
                                           s1Attack.on ? s1Attack.EndLines(s1GameText, s1Flow.end.Finished()) // 7a: YOU MADE IT!, ...
                                                       : S1EndScreenLines(s1GameText, s1Flow.end.Finished(), s1Flow.end.Position(),
                                                                          s1Flow.end.Total()),

@@ -360,6 +360,7 @@ public:
         propCues_ = 0;
         return count;
     }
+    float SpecialSeconds(size_t file) const { return file < courseProps_.seconds.size() ? courseProps_.seconds[file] : 0; }
     const std::vector<S1PropGate>& CourseGates() const { return courseProps_.gates; }
     bool MatchesProps(const S1ReplayHeader& h) const
     {

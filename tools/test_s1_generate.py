@@ -493,7 +493,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '36'), (generation.CPU_RECIPE_PATH, '37')):
+        for path, version in ((generation.RECIPE_PATH, '37'), (generation.CPU_RECIPE_PATH, '38')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1043,10 +1043,17 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
-        for path, old in ((generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json'),
-                          (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json')):
+        for path, old, props in ((generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json', 's1_tracks_realesrgan_v36.json'),
+                                 (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json', 's1_tracks_cpu_v37.json')):
             previous = json.loads(path.with_name(old).read_bytes())
-            current = generation.load_recipe(path)
+            current = json.loads(path.with_name(props).read_bytes())
+            clocks = generation.load_recipe(path)
+            self.assertEqual(int(current['version']) + 1, int(clocks['version']))
+            self.assertEqual({key for key, value in clocks.items() if current[key] != value}, {'version', 'id', 'tools'})
+            self.assertEqual({name for name, value in clocks['tools'].items() if current['tools'][name] != value},
+                             {'s1_generate.py', 's1_props.py'})
+            with self.assertRaisesRegex(ValueError, 'historical'):
+                generation.load_recipe(path.with_name(props))
             self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))
             self.assertEqual(previous.pop('id').rsplit('-v', 1)[0], current.pop('id').rsplit('-v', 1)[0])
             self.assertIs(current.pop('props'), True)

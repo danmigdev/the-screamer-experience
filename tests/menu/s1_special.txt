@@ -1,6 +1,5 @@
 # Front-end test: Screamer 1's SPECIAL MODES page and TIME ATTACK (S1-072 increment 7a), as measured on the original under
-# DOSBox. The main page's SPECIAL MODES opens its page (MENU1): TIME ATTACK alone (CONE CARNAGE and SLALOM, the original's
-# other two lines, are not shown until increment 7b brings them: owner decision 9, 2026-12-04); ESC goes back to the main page
+# DOSBox. This legacy index has no timed prop layouts, so the page opens with TIME ATTACK alone. ESC returns to the main page
 # on SPECIAL MODES (MENU1). TIME ATTACK opens its NEW / RESUME page (MENU1), whose lines move with MENU2 and stop at the ends,
 # and which keeps its chosen line; ESC there goes back to SPECIAL MODES on TIME ATTACK (MENU1). NEW and RESUME leave the pages
 # (MENU4, the 0.5 s pull-back) for the name ring; ESC on it goes back to NEW / RESUME (MENU1); then the track and car screens,
@@ -29,7 +28,7 @@ expect screen S1 SPECIAL MODES PAGE
 expect sound page                  # MENU1: a page opens (no pull-back: s1-leaving no)
 expect s1-leaving no
 expect key attack
-expect no-key cones                # owner decision 9: not shown until increment 7b
+expect no-key cones                # No compatible sidecar in this test
 expect no-key slalom
 up                                 # one line: nothing moves, silent
 down

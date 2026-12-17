@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,7 @@ CAMERAS = {'format': 'tse-s1-cameras', 'version': 1, 'track': 'MAP1', 'sources':
            'attract': [{'id': 0, 'x': 1.0, 'y': 2.0, 'z': 3.0, 'close_in': 0}, {'id': 1, 'x': 9.0, 'y': 2.5, 'z': 80.0, 'close_in': 1}]}
 
 
-def write_index(path, frontend, s1_bases=('MAP1',), cameras=True):
+def write_index(path, frontend, s1_bases=('MAP1',), cameras=True, props=None):
     """Build an index with invented track bytes for the recording checks and optional camera posts."""
     games, tracks, cars = [], [], []
     rows = [('s1', 'SCREAMER (1995)', 1995, base) for base in s1_bases]
@@ -67,6 +68,9 @@ def write_index(path, frontend, s1_bases=('MAP1',), cameras=True):
         if gid == 's1':  # the classic driving data's path (the menus only pass it on)
             (path.parent/(base + '_drive.json')).write_text('{}', encoding='utf-8')
             carset['driving_data'] = base + '_drive.json'
+            if props and base in props:
+                carset['props'] = base + '_props.bin'
+                (path.parent/carset['props']).write_bytes(props[base])
         tracks.append(dict(id=tid, game=gid, title='TRACK ' + base, base=base, variant='original', sky='day',
                            sets=[carset], lines=10, grid=10, length_m=2000.0))
     index = {'format': 'openscreamer-content-index', 'version': 1, 'games': games, 'tracks': tracks, 'cars': cars,
@@ -189,11 +193,32 @@ class S1FrontFlowTests(unittest.TestCase):
         self.menu_test(REPO/'tests/menu/s1_replay.txt', self.index)
 
     def test_s1_special_modes_and_time_attack(self):
-        # S1-072 increment 7a: SPECIAL MODES' page (TIME ATTACK alone until 7b: owner decision 9), TIME ATTACK's NEW / RESUME
+        # A legacy installation still has the original solo time trial. Exercise its NEW / RESUME
         # page, its sounds, kept line and ESC paths, the run's arguments (one lap, alone, the grid place, the ghost, the BEST
         # LAP clock), PLAY AGAIN?'s YES and NO, the kept ghost's checks with invented ghost files
         # (tests/menu/s1_special.txt; MAP1 with the first model and its driving data is installed here).
         self.menu_test(REPO/'tests/menu/s1_special.txt', self.index)
+
+    def test_s1_special_layouts(self):
+        # Only the version and timing header is needed to exercise the menu. The race loader checks the geometry.
+        def timed(base):
+            return struct.pack('<4sI8s12I5f', b'SPRP', 2, base.encode('ascii'), 64, 64, 32, 32, 1, 3, 3, 1, 1, 1, 2, 1,
+                               26.25, 19.75, 12.5, 11.25, 7.5)
+
+        def check(folder, script, props):
+            path = self.root/folder
+            path.mkdir()
+            index = write_index(path/'_tse_index.json', str(self.root/'content'/'frontend'/fe.MANIFEST),
+                                tuple(props), props=props)
+            self.menu_test(REPO/'tests/menu'/script, index)
+
+        legacy = struct.pack('<4sI', b'SPRP', 1) + timed('MAP1')[8:64]
+        check('timed', 's1_cones.txt', {'MAP1': timed('MAP1')})
+        check('mixed', 's1_cones_filtered.txt', {
+            'MAP1': legacy, 'MAP2': timed('MAP2'), 'MAP3': timed('MAP3')[:-4] + struct.pack('<f', 0),
+            'MAP4': timed('MAP4')})
+        check('old', 's1_special.txt', {'MAP1': legacy})
+        check('short', 's1_special.txt', {'MAP1': timed('MAP1')[:-1]})
 
     def test_menu_sounds_over_the_menu_song(self):
         # The music player's offline mix of the pack's nine (invented) samples over a synthetic full-scale song (no CD

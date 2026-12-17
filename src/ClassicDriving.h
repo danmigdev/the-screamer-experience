@@ -99,6 +99,7 @@ public:
     // One fixed step of racing: dt counts down, then the marker the car is in (-1: none).
     // Returns true when the clock was refilled in this step.
     bool Step(float dt, int marker);
+    void Award(unsigned seconds) { if (Running()) left_ += float(seconds); }
     void Stop() { stopped_ = true; }
     float Left() const { return left_; }
     bool Started() const { return started_; }
