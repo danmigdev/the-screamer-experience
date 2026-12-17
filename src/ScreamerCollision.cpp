@@ -3,6 +3,7 @@
 // (Contacts()), the room to the walls for the AI, and the --crash-test scenario. The driving
 // itself (ScreamerScene::Step) stays the kinematic racing-line model.
 #include "ScreamerScene.h"
+#include "S1RivalLine.h"
 
 #include <cmath>
 #include <cstring>
@@ -527,6 +528,7 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
     } ahead[16];
     int threats = 0;
     float stoppedGap = 1e9f, stoppedOffset = 0.0f, stoppedWidth = 0.0f;
+    bool parkedPlayer = false;
     float push = 0.0f; // sideways move away from the cars around (m, + = right)
     for (size_t j = 0; j < cars_.size(); ++j)
     {
@@ -536,15 +538,24 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         const XMFLOAT2 other = dimensions(j);
         const XMVECTOR d = XMLoadFloat3(&o.pos) - XMLoadFloat3(&c.pos);
         const float along = XMVectorGetX(XMVector3Dot(d, fk));
-        const float side = XMVectorGetX(XMVector3Dot(d, rk));
+        float side = XMVectorGetX(XMVector3Dot(d, rk));
         const float width = footprint.x + other.x + kSideMargin;
         const float length = footprint.y + other.y + kNoseMargin;
         if (std::fabs(along) > length + 80.0f || std::fabs(side) > width + 25.0f) continue;
+        const bool stoppedAhead = rivalPace_.At(k) && o.v < 2.0f && along > 0.0f &&
+                                  along < length + std::max(3.0f, c.v * 1.5f);
+        const bool parked = stoppedAhead && j == rivalPlayer_ && o.v == 0.0f;
+        if (parked)
+        {
+            // Use the same estimate for choosing a side and deciding whether braking is necessary.
+            const PathFrame pass = SamplePath(paths_[c.path], c.s + along);
+            side = S1ParkedSide(o.pos, pass.pos, pass.fwdFlat, c.lateral, length, side);
+        }
         // A stopped car can occupy the racing line for another whole lap.
         // Reserve room beside the nearest such car before following its speed.
-        if (rivalPace_.At(k) && o.v < 2.0f && along > 0.0f && along < stoppedGap &&
-            along < length + std::max(3.0f, c.v * 1.5f) && std::fabs(side) < width + 1.0f)
+        if (stoppedAhead && along < stoppedGap && std::fabs(side) < width + 1.0f)
         {
+            parkedPlayer = parked;
             stoppedGap = along;
             stoppedOffset = c.lateral + side;
             // Leave steering room beyond the predicted clearance. At
@@ -608,7 +619,8 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         c.slip + c.yawOfs + (k < latSteer_.size() ? SteerYaw(c.v, latSteer_[k]) : 0.0f);
     const float reach = footprint.x * std::fabs(std::cos(yaw)) + footprint.y * std::fabs(std::sin(yaw));
     float roomLo, roomHi;
-    LateralRoom(paths_[c.path], c.s, 6.0f + 0.8f * std::max(c.v, 0.0f), reach, roomLo, roomHi); // ~1 s ahead
+    const float roomAhead = 6.0f + 0.8f * std::max(c.v, 0.0f);
+    LateralRoom(paths_[c.path], c.s, roomAhead, reach, roomLo, roomHi); // ~1 s ahead
     const float lo = std::max(-kMaxLateral, roomLo), hi = std::min(kMaxLateral, roomHi);
     float desired = out.crowded ? c.lateral + push : 0.0f;
     if (roomLo > roomHi) desired = 0.5f * (roomLo + roomHi); // narrower than the car: the middle
@@ -625,7 +637,16 @@ ScreamerScene::Manners ScreamerScene::RacingManners(size_t k, const XMFLOAT3* li
         // Once boxed in, the usual line-offset limit can pin a car forever
         // even on an empty straight. Use only the space between the walls.
         const float left = stoppedOffset - stoppedWidth, right = stoppedOffset + stoppedWidth;
-        if (left >= roomLo && (right > roomHi || c.lateral <= stoppedOffset))
+        bool preferLeft = c.lateral <= stoppedOffset;
+        if (parkedPlayer)
+        {
+            // Look through the pass with the car straightened. Using its current steering
+            // angle here can make a clear lane seem blocked halfway through the manoeuvre.
+            float exitLo, exitHi;
+            LateralRoom(paths_[c.path], c.s + stoppedGap, roomAhead, footprint.x, exitLo, exitHi);
+            preferLeft = S1PreferPassingLeft(left, right, exitLo, exitHi, preferLeft);
+        }
+        if (left >= roomLo && (right > roomHi || preferLeft))
             desired = std::clamp(std::min(desired, left), roomLo, roomHi);
         else if (right <= roomHi)
             desired = std::clamp(std::max(desired, right), roomLo, roomHi);
