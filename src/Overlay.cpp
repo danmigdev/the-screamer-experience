@@ -820,8 +820,8 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         p.Text(3, 2, buf, 16.0f, 112.0f + 32.0f * float(i), kBevelText);
     }
 
-    // Radar (zoom option 1): window 144x144 at (8, 248) darkened to 75 %, nose up around
-    // (80, 320); 1 pixel = units * 96 / 65536 = 2.67 m. The track's walls (the walls MAPn.MMP
+    // Radar: window 144x144 at (8, 248) darkened to 75 %, nose up around
+    // (80, 320). At zoom 1 a pixel spans 2.67 m. The track's walls (the walls MAPn.MMP
     // lists for the radar) in white; without them two walls either side of the racing line.
     // Opponents: sprite 5 at (78, 318) + offset + (dx, dy), player: sprite 4 at (76, 316),
     // clipped to the window (the game's sprite placement, a few pixels right of and below
@@ -845,10 +845,10 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         radarPos_ = me;
         radarCar_ = follow;
     }
-    if (!cars.empty() && (!trackWalls.empty() || line.size() > 8))
+    if (radarZoom && !cars.empty() && (!trackWalls.empty() || line.size() > 8))
     {
         constexpr float rx0 = 8.0f, ry0 = 248.0f, rx1 = 152.0f, ry1 = 392.0f, cx = 80.0f, cy = 320.0f;
-        constexpr float k = 96.0f * 256.0f / 65536.0f; // original pixels per metre
+        const float k = float(radarZoom) * (96.0f * 256.0f / 65536.0f); // original pixels per metre
         constexpr float halfRoad = 5.5f;               // metres either side of the racing line
         p.Fill(rx0, ry0, rx1, ry1, XMFLOAT4(0.0f, 0.0f, 0.0f, 0.25f));
         float fx = radarDir_.x, fz = radarDir_.y;

@@ -1440,6 +1440,7 @@ void Renderer::Render(const IScene& scene, float time)
         if (opaque) cmd->SetPipelineState(cabin ? cabinPso : worldPso);
     };
     auto drawItem = [&](const DrawItem& item, bool opaque = false) {
+        if (hideCameraCar && (item.flags & kDrawCameraCar)) return;
         if (reflectCabin) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.world;

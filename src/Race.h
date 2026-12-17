@@ -138,6 +138,12 @@ public:
     // The camera after `mode` (key C). With the classic model's chase views the near view goes to
     // the far one first (blended, as the original's view switch), then on to the next mode.
     CameraMode NextCamera(CameraMode mode);
+    // The local S1 race keeps the driver's selection separate from temporary and debug cameras.
+    bool SelectS1Camera(ClassicView view, bool snap);
+    bool S1CameraBusy() const { return classicCrashView_ || classicCam_.Current().blending; }
+    CameraMode S1CameraMode() const { return classicCam_.Interior() ? CameraMode::Interior : CameraMode::Chase; }
+    bool HideS1CameraCar(bool endCamera) const;
+    uint32_t CameraResets() const { return classic_ ? classic_->Resets() : resets_; }
     // Screamer 1's NORMAL GAME race clocks (RaceOptions::s1Clocks, increment 5b): on, the HUD's values (S1Hud: LAP n,
     // POSITION, TOTAL, LAP TIME, BEST LAP; the telemetry's own clock kept in t.clock for the HUD's easing), the race's
     // result for the records and PLAY AGAIN? (S1Result), the clock of the first crossing of the line (< 0: not yet).
@@ -189,7 +195,8 @@ private:
     void ClassicClockStep();
     void LogTestStep();
     void SnapClassicCamera();
-    void UpdateClassicCamera();
+    void UpdateClassicCamera(float dt);
+    ClassicCarView CameraCar() const;
     void UpdateInterpDelay(int k, double dt);
     void WheelRadii(int k, float& front, float& rear) const;
     net::CarSample LocalSample() const;
@@ -290,6 +297,7 @@ private:
     // The classic chase camera (--driving classic): updated after every fixed step of the model,
     // shown between its last two states; snapped at the start and after a reset.
     bool classicCamera_ = false; // used for the chase view
+    bool s1ViewSelected_ = false;
     ClassicChaseCamera classicCam_;
     ClassicChaseCamera::State classicCamPrev_, classicCamCur_;
     bool classicCamReady_ = false;

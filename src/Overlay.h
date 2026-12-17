@@ -100,6 +100,7 @@ public:
     // Interior view: the cockpit's own gauges show speed and revs, so the speed / rev panel is
     // left out (the original game drew its outside-view tachometer only outside the car).
     bool interior = false;
+    int radarZoom = 1; // 0 off, 1..3 magnification in the original window
     void Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t, const ScreamerScene& scene,
                UINT width, UINT height) const;
     // Original HUD (faithful layout, upscaled art); without it Build draws the GDI HUD.

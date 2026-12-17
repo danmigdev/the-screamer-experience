@@ -349,6 +349,7 @@ public:
     void SetS1AttackKept(bool kept) { s1AttackKept_ = kept; }
     // Screamer 1's own profile (s1_profile.json next to the settings): the attract rotation.
     const S1Profile& S1Prof() const { return s1Profile_; }
+    void SaveS1RaceView(S1RaceView view);
     std::wstring S1ProfilePath() const { return s1ProfilePath_; }
     const ContentIndex* Index() const { return index_; }
     bool BindingControl() const { return binding_ >= 0; }

@@ -1456,7 +1456,7 @@ ClassicCarView FlatCar(float x, float z, float heading)
 
 void TestCameraGeometry()
 {
-    for (ClassicView view : {ClassicView::Near, ClassicView::Far, ClassicView::Crash})
+    for (ClassicView view : {ClassicView::Near, ClassicView::Far, ClassicView::Crash, ClassicView::Bumper, ClassicView::Cockpit})
     {
         const ClassicViewGeometry g = ClassicViewParams(view);
         ClassicChaseCamera cam(view);
@@ -1587,6 +1587,35 @@ void TestCameraBlend()
     ClassicChaseCamera::Pose p = ClassicChaseCamera::PoseOf(s, ClassicView::Near, 0, 0);
     Check(std::fabs(p.point.z - fresh.Current(car).point.z - 1300.0f / 256.0f) < 1e-5f, "blend offsets add to the pose");
     Check(!fresh.Switch(ClassicView::Near, car), "switching to the view shown does nothing");
+}
+
+void TestS1Views()
+{
+    const ClassicCarView car = FlatCar(6.0f, 20.0f, 0.0f);
+    ClassicChaseCamera cam;
+    cam.Snap(car);
+    const float z = cam.Current(car).point.z;
+    Check(cam.SelectS1(ClassicView::Bumper, car) && cam.Current().blending && cam.FirstPerson() &&
+              std::fabs(z - cam.Current(car).point.z) < 1e-5f, "F1 starts its glide at the current pose");
+    for (int i = 0; i < 83; ++i) cam.Step(car, kTick);
+    Check(!cam.SelectS1(ClassicView::Far, car) && !cam.Interior(), "ignore a key during the glide");
+    cam.Step(car, 0.0f);
+    Check(cam.Current().blending, "a pause freezes the view change");
+    cam.Step(car, kTick);
+    const auto eye = ClassicChaseCamera::ToEngine(cam.Current(car)).eye;
+    Check(!cam.Current().blending && cam.View() == ClassicView::Bumper && cam.Current(car).pitch == 0.0f &&
+              eye.x == car.x && eye.z == car.z - 0.5f && eye.y == car.height + ClassicViewParams(ClassicView::Near).up,
+          "the level bumper eye settles at the measured setback");
+    Check(cam.SelectS1(ClassicView::Cockpit, car) && cam.Interior(), "F2 from F1 adds the interior immediately");
+    Check(cam.SelectS1(ClassicView::Far, car) && !cam.Interior(), "F4 leaves the interior");
+    cam.Step(car, kTick);
+    cam.Snap(car);
+    Check(!cam.Current().blending && cam.View() == ClassicView::Far, "a reset cancels the glide at the selected view");
+    Check(cam.SelectS1(ClassicView::Cockpit, car) && !cam.Interior(), "keep the cockpit off during the approach");
+    for (int i = 0; i < 93; ++i) cam.Step(car, kTick);
+    Check(cam.Interior() && cam.SelectS1(ClassicView::Near, car), "a completed approach opens the cockpit and releases input");
+    cam.Switch(ClassicView::Crash, car);
+    Check(cam.View() == ClassicView::Crash && !cam.SelectS1(ClassicView::Cockpit, car), "a tumble overrides a user glide");
 }
 
 // The camera reads the travel heading only: a spin turns the drawn body, not the view.
@@ -3322,6 +3351,7 @@ int main()
     TestCameraGeometry();
     TestCameraFollowing();
     TestCameraBlend();
+    TestS1Views();
     TestCameraIgnoresBody();
     TestHeadingConversion();
     TestRefPoints();

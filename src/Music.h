@@ -58,7 +58,7 @@ bool CanUseSetupCd(const std::wstring& cue);
     "  --music-play-test S      headless: play S seconds to the default audio device\n" \
     "  --music-from-end S       start the first song S seconds before its end (to hear it loop)\n" \
     "  --s1-sound-test OUT.wav  headless: the original S1 menu sounds (the content's pack) over the menu song, checked\n" \
-    "  Music keys: M mute, N next song, + / - volume; the music pauses with P\n"
+    "  Mute with OEM 3 + M in local S1 races, M elsewhere. N next song, + / - volume, P pause\n"
 // --music-test / --music-play-test: no window, no GPU. COM must be initialised. Returns the exit code.
 int RunMusicTest(const MusicOptions& o, const std::wstring& track);
 constexpr int kMusicRate = 48000; // the player's mix rate

@@ -562,7 +562,7 @@ bool RaceSession::SelectDrivingModel()
             car->rearAxle, car->halfTrack);
     classicCamera_ = opt_.classicCamera != "engine";
     classicCam_.SetView(opt_.classicCamera == "far" ? ClassicView::Far : ClassicView::Near);
-    LogInfo("[race] classic camera: %s (key C: near -> far -> the next camera)",
+    LogInfo("[race] classic camera: %s",
             classicCamera_ ? ClassicViewName(classicCam_.View()) : "the race's chase camera");
     SetUpKnockProps(*scene_, opt_.trackFile, classicData_->area);
     LogInfo("[race] driving model: classic S1 (car model %d, record %d, automatic, %d gears, top speed %.2f m/s, "
@@ -1714,30 +1714,77 @@ void RaceSession::ClassicCarContacts(float dt)
     }
 }
 
+ClassicCarView RaceSession::CameraCar() const
+{
+    if (classic_) return classic_->View();
+    // An older installation can supply S1 tracks without classic driving data.
+    const auto& c = scene_->cars_[size_t(localSlot_)];
+    return {c.pos.x, c.pos.z, c.pos.y, std::atan2(c.fwd.x, c.fwd.z), std::asin(Clamp(c.fwd.y, -1.0f, 1.0f)),
+            std::atan2(c.right.y, c.up.y)};
+}
+
 // Placed directly [S1 feel 1]: race start, reset, entering the chase view.
 void RaceSession::SnapClassicCamera()
 {
-    classicCam_.Snap(classic_->View());
+    if (s1ViewSelected_ && classicCrashView_ && classic_ && !classic_->Core().Tumbling())
+    {
+        classicCam_.SetView(classicViewBeforeCrash_);
+        classicCrashView_ = false;
+    }
+    classicCam_.Snap(CameraCar());
     classicCamPrev_ = classicCamCur_ = classicCam_.Current();
-    classicCamResets_ = classic_->Resets();
+    classicCamResets_ = CameraResets();
     classicCamReady_ = true;
 }
 
 // Shown between the camera's last two updates, at the car's interpolated position (the camera's
 // horizontal place has no lag of its own: the car stays on the optical axis).
-void RaceSession::UpdateClassicCamera()
+void RaceSession::UpdateClassicCamera(float dt)
 {
-    if (!camInit_ || !classicCamReady_ || classicCamResets_ != classic_->Resets())
+    if (!camInit_ || !classicCamReady_ || classicCamResets_ != CameraResets())
     {
         SnapClassicCamera();
         camInit_ = true;
     }
-    const ClassicChaseCamera::State s =
-        ClassicChaseCamera::Lerp(classicCamPrev_, classicCamCur_, Clamp(classic_->StepFraction(), 0.0f, 1.0f));
-    const DriveState& st = classic_->State();
+    if (!classic_) classicCam_.Step(CameraCar(), dt);
+    const ClassicChaseCamera::State s = classic_
+        ? ClassicChaseCamera::Lerp(classicCamPrev_, classicCamCur_, Clamp(classic_->StepFraction(), 0.0f, 1.0f))
+        : classicCam_.Current();
+    const DriveState& st = driver_->State();
     classicPose_ = ClassicChaseCamera::PoseOf(s, classicCam_.View(), st.pos.x, st.pos.z);
     scene_->camera_ = ClassicChaseCamera::ToEngine(classicPose_);
     classicCamShown_ = true;
+}
+
+bool RaceSession::SelectS1Camera(ClassicView view, bool snap)
+{
+    if (!driver_ || localSlot_ < 0 || int(scene_->followCar_) != localSlot_ || classicCrashView_) return false;
+    if (snap || !classicCamReady_ || !classicCamera_)
+    {
+        classicCam_.SetView(view);
+        SnapClassicCamera();
+    }
+    else
+    {
+        if (!classicCam_.SelectS1(view, CameraCar())) return false;
+        classicCamPrev_ = classicCamCur_ = classicCam_.Current();
+    }
+    s1ViewSelected_ = classicCamera_ = camInit_ = true;
+    LogInfo("[s1-race] view %s", ClassicViewName(view));
+    return true;
+}
+
+bool RaceSession::HideS1CameraCar(bool endCamera) const
+{
+    // Called for exterior rendering. Keep the final approach frame clear until the next
+    // frame actually draws the 3D cockpit, even if a simulation step just completed the glide.
+    if (!endCamera && classicCam_.FirstPerson()) return true;
+    if ((!endCamera && !classicCam_.Current().blending) || localSlot_ < 0) return false;
+    // The eye can still be inside the body as it flies out to a chase view or the finish camera.
+    const auto box = scene_->CarBox(size_t(localSlot_));
+    const auto& eye = scene_->Camera().eye;
+    const float dx = eye.x - box.base.x, dz = eye.z - box.base.z;
+    return dx * dx + dz * dz < box.halfL * box.halfL + box.halfW * box.halfW;
 }
 
 CameraMode RaceSession::NextCamera(CameraMode mode)
@@ -1765,8 +1812,8 @@ void RaceSession::AfterSceneUpdate(CameraMode mode, double frameDt)
     // The frame step of Advance (real time in a network session).
     const float dt = static_cast<float>(net_.GetRole() == Role::None ? frameDt : frameDt_);
     classicCamShown_ = false;
-    if (mode == CameraMode::Chase && classic_ && classicCamera_ && int(scene_->followCar_) == localSlot_)
-        UpdateClassicCamera();
+    if (mode == CameraMode::Chase && classicCamera_ && int(scene_->followCar_) == localSlot_)
+        UpdateClassicCamera(dt);
     else if (mode == CameraMode::Chase) UpdateCamera(dt);
     else camInit_ = false;
 
@@ -2009,6 +2056,7 @@ void RaceSession::WriteTrace(double now)
                          static_cast<unsigned long long>(classic_->Steps()));
             if (classicCamShown_)
                 std::fprintf(trace_, ",%s,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f",
+                             classicCam_.FirstPerson() ? ClassicViewName(classicCam_.View()) :
                              classicCam_.View() == ClassicView::Far ? "far" : classicCam_.View() == ClassicView::Crash ? "crash" : "near",
                              classicPose_.point.x,
                              classicPose_.point.y, classicPose_.point.z, classicPose_.yaw, classicPose_.pitch,

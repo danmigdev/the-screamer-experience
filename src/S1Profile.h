@@ -12,6 +12,7 @@
 
 #include "S1Records.h"
 #include "S1Championship.h"
+#include "S1RaceView.h"
 
 #include <algorithm>
 #include <string>
@@ -36,6 +37,7 @@ struct S1Profile
     int laps = 3;
     bool speech = true;
     bool music = true;
+    S1RaceView raceView;
     static constexpr int kLaps[4] = {3, 5, 10, 25};
     int LapIndex() const; // 0..3
     void NextDetail() { detail = (detail + 1) % 3; }

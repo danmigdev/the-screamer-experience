@@ -14,6 +14,23 @@ constexpr float kEasingRate = 50.0f; // bases are per 1/50 s
 constexpr ClassicViewGeometry kNear = {1300.0f / kUnitsPerMetre, 300.0f / kUnitsPerMetre, 0.188496f};
 constexpr ClassicViewGeometry kFar = {1700.0f / kUnitsPerMetre, 300.0f / kUnitsPerMetre, 0.125664f};
 constexpr ClassicViewGeometry kCrash = {1400.0f / kUnitsPerMetre, 100.0f / kUnitsPerMetre, 0.125664f};
+constexpr ClassicViewGeometry kBumper = {0.0f, kNear.up, 0.0f};
+
+// Seconds to the stable view in the original's native recordings (#39, 20261217_195622).
+// The two first-person views have the same road projection before the cockpit overlay.
+float GlideSeconds(ClassicView from, ClassicView to)
+{
+    const bool toFar = to == ClassicView::Far;
+    if (to == ClassicView::Bumper || to == ClassicView::Cockpit)
+    {
+        if (from == ClassicView::Near) return 1.68f;
+        if (from == ClassicView::Far) return 1.86f;
+        return 0.0f;
+    }
+    if (from == ClassicView::Bumper) return toFar ? 1.94f : 1.91f;
+    if (from == ClassicView::Cockpit) return toFar ? 2.00f : 1.97f;
+    return toFar ? 1.28f : 1.30f;
+}
 
 // Following [2.2].
 constexpr float kAngleBase = 0.905f;  // yaw, pitch and roll
@@ -47,11 +64,14 @@ DirectX::XMFLOAT3 Comb(const DirectX::XMFLOAT3& a, float ka, const DirectX::XMFL
 
 ClassicViewGeometry ClassicViewParams(ClassicView view)
 {
+    if (view == ClassicView::Bumper || view == ClassicView::Cockpit) return kBumper;
     return view == ClassicView::Far ? kFar : view == ClassicView::Crash ? kCrash : kNear;
 }
 
 const char* ClassicViewName(ClassicView view)
 {
+    if (view == ClassicView::Bumper) return "bumper";
+    if (view == ClassicView::Cockpit) return "cockpit";
     return view == ClassicView::Far ? "chase far" : view == ClassicView::Crash ? "crash" : "chase near";
 }
 
@@ -61,6 +81,7 @@ float ClassicChaseCamera::AxisRaise() { return std::atan(kAxisBelowCentrePx / kF
 
 void ClassicChaseCamera::Snap(const ClassicCarView& car)
 {
+    glideLeft_ = 0.0f;
     const ClassicViewGeometry g = ClassicViewParams(view_);
     s_ = State{};
     s_.yaw = Wrap(car.heading);
@@ -91,15 +112,32 @@ void ClassicChaseCamera::Step(const ClassicCarView& car, float dt)
         s_.offRoll *= ka;
         s_.offset = Comb(s_.offset, kp, s_.offset, 0.0f);
         const float end = kBlendPositionEnd * dt;
-        if (std::fabs(s_.offYaw) < kBlendAngleEnd && std::fabs(s_.offPitch) < kBlendAngleEnd &&
-            std::fabs(s_.offRoll) < kBlendAngleEnd && std::fabs(s_.offset.x) < end && std::fabs(s_.offset.y) < end &&
-            std::fabs(s_.offset.z) < end)
+        const bool settled = std::fabs(s_.offYaw) < kBlendAngleEnd && std::fabs(s_.offPitch) < kBlendAngleEnd &&
+                             std::fabs(s_.offRoll) < kBlendAngleEnd && std::fabs(s_.offset.x) < end &&
+                             std::fabs(s_.offset.y) < end && std::fabs(s_.offset.z) < end;
+        const bool timed = glideLeft_ > 0.0f;
+        if (timed) glideLeft_ -= dt;
+        if (timed ? glideLeft_ <= 1e-5f : settled)
         {
             s_.offYaw = s_.offPitch = s_.offRoll = 0.0f;
             s_.offset = DirectX::XMFLOAT3(0.0f, 0.0f, 0.0f);
             s_.blending = false;
         }
     }
+}
+
+bool ClassicChaseCamera::SelectS1(ClassicView view, const ClassicCarView& car)
+{
+    if (s_.blending || view == view_ || view == ClassicView::Crash || view_ == ClassicView::Crash) return false;
+    const float seconds = GlideSeconds(view_, view);
+    if (seconds == 0.0f)
+    {
+        view_ = view; // F1 and F2 share the pose, including any eased road slope and heading.
+        return true;
+    }
+    Switch(view, car);
+    glideLeft_ = seconds;
+    return true;
 }
 
 bool ClassicChaseCamera::Switch(ClassicView view, const ClassicCarView& car)
