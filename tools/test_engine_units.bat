@@ -38,4 +38,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src"
    "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\player_saves_test.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\player_saves_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\window_timing_test.cpp" ^
+   /Fe"%OUT%\window_timing_test.exe" || exit /b 1
+"%OUT%\window_timing_test.exe" || exit /b 1
 exit /b 0
