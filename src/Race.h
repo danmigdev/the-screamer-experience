@@ -115,7 +115,7 @@ public:
     ~RaceSession();
     bool Init(ScreamerScene& scene, const RaceOptions& opt);
     static bool SetUpReplayLamps(ScreamerScene& scene, const std::wstring& track, const std::wstring& driving);
-    void SetWindow(HWND hwnd) { input_.SetWindow(hwnd); }
+    void SetWindow(HWND hwnd, const FrontendSettings& settings) { input_.SetWindow(hwnd, settings); }
     // Input, network and race clock for this frame; returns the scene time to simulate to.
     double Advance(double frameDt, bool paused);
     // After scene Update: chase camera, network send, statistics.

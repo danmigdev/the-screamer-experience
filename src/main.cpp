@@ -2660,8 +2660,17 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     HWND hwnd = platform->hwnd;
     StreamlineDlss& dlss = platform->dlss;
     Device& device = platform->device;
-    if (race) race->SetWindow(hwnd);
-    if (course) course->SetWindow(hwnd);
+    auto configureDriving = [&](const FrontendSettings& settings) {
+        if (race) race->SetWindow(hwnd, settings);
+        if (course) course->SetWindow(hwnd, settings);
+    };
+    if (link) configureDriving(link->fe->Settings());
+    else if (race || course)
+    {
+        FrontendSettings settings;
+        if (!opt.settingsFile.empty()) settings.Load(opt.settingsFile);
+        configureDriving(settings);
+    }
 
     // Time of day and weather: lighting, sky, fog, car lamps, rain (EnvironmentTools.cpp).
     EnvironmentFrame lighting;
@@ -3126,9 +3135,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                                : c.value == "orbit"    ? CameraMode::Orbit    : CameraMode::Chase;
                     renderer.ResetHistory();
                 }
-                else if (c.kind == K::Settings) // what applies at once: HUD, vsync
+                else if (c.kind == K::Settings) // Apply controls, HUD and vsync immediately.
                 {
                     const FrontendSettings& s = fe.Settings();
+                    configureDriving(s);
                     vsync = s.vsync;
                     if (!link->backdrop) showHud = s.hud != "off";
                     hud.SetFlat(s.hud == "flat");

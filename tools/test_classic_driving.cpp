@@ -7,6 +7,7 @@
 
 #include "CarCollision.h"
 #include "ClassicDriving.h"
+#include "DrivingSticks.h"
 #include "ClassicTestDriver.h"
 #include "CollisionWorld.h"
 #include "Common.h"
@@ -240,6 +241,30 @@ void TestKeySteering()
 
 void TestStickSteering()
 {
+    for (float setting : {0.10f, 0.24f, 0.40f})
+    {
+        const int cutoff = int(std::lround(32767.0f * setting));
+        for (int delta : {-1, 0, 1})
+        {
+            const int16_t v = int16_t(cutoff + delta);
+            const auto sticks = DrivingSticks::Read(v, -v, -v, v, setting);
+            const auto positive = sticks.leftX;
+            Check((positive.curved > 0) == (delta > 0) && (positive.linear > 0) == (delta > 0),
+                  "pad: movement starts immediately after the configured cutoff");
+            Check(positive.linear == -sticks.rightX.linear && positive.linear == sticks.rightY.linear &&
+                      positive.linear == -sticks.leftY.linear && positive.curved == -sticks.rightX.curved &&
+                      positive.curved == sticks.rightY.curved && positive.curved == -sticks.leftY.curved,
+                  "pad: both sticks and signs use the same threshold");
+            if (delta > 0)
+                Check(ClassicAxis(positive.linear) == float(v) / 32767.0f, "classic pad keeps its linear position");
+        }
+    }
+    const auto ends = DrivingSticks::Read(-32768, 32767, 2700, -2700, 0.05f);
+    Check(ends.leftX.linear == -1 && ends.leftX.curved == -1 && ends.leftY.linear == 1 && ends.leftY.curved == 1,
+          "pad: both physical endpoints saturate");
+    Check(ends.rightX.linear > 0 && ClassicAxis(ends.rightX.linear) == 0,
+          "classic pad still applies its own threshold");
+
     // Dead zone below 102 of 1023, clamp at full scale, no response curve; odd.
     Check(ClassicAxis(0.0f) == 0.0f && ClassicAxis(0.09f) == 0.0f && ClassicAxis(-0.0996f) == 0.0f &&
               ClassicAxis(0.1f) == 0.1f && ClassicAxis(-0.5f) == -0.5f && ClassicAxis(1.4f) == 1.0f &&

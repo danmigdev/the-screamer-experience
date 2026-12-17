@@ -83,7 +83,7 @@ public:
     ScreamerScene& Cars() { return *cars_; }
     const ScreamerScene& Cars() const { return *cars_; }
     void SetPlayerIntent(int arm); // 0 left, 1 right (keys in spectator mode)
-    void SetWindow(HWND hwnd) { playerInput_.SetWindow(hwnd); }
+    void SetWindow(HWND hwnd, const FrontendSettings& settings) { playerInput_.SetWindow(hwnd, settings); }
     bool PlayerDrives() const { return playerDriver_ != nullptr; }
     bool CarVisible(size_t car) const { return car < carVisible_.size() && carVisible_[car]; }
     // Legs in slots now: (leg index, drawable) per leg slot.

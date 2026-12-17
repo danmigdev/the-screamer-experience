@@ -2239,7 +2239,7 @@ std::vector<MenuRow> Frontend::PageRows() const
         std::vector<std::string> dz;
         for (int k = 10; k <= 40; k += 2) dz.push_back("0." + std::to_string(k));
         rows.push_back(Choice("deadzone", "PAD DEADZONE", dz, int(std::lround((s.padDeadzone - 0.10f) / 0.02f)),
-                              "Stick dead zone (stored; the driving uses the XInput default for now)"));
+                              "Ignore stick movement inside this range while driving"));
     }
     else if (page_ == "audio")
     {
