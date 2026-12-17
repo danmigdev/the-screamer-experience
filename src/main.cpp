@@ -1283,9 +1283,15 @@ struct S1AttackFlow
             const size_t model = s.ModelIndexOf(size_t(ghost.header.carModel));
             if (!s.SelectGhostPaint(opt.track, model, ghost.header.manual))
             {
-                LogWarn("[s1-attack] the ghost's paint is missing");
-                ghost.Clear();
-                return;
+                // Older content can have the same car without its optional finish. Dropping
+                // that rival would let a slower solo lap overwrite the faster recording.
+                if (!ghost.header.manual || !s.SelectGhostPaint(opt.track, model, false))
+                {
+                    LogWarn("[s1-attack] cannot select the ghost car");
+                    ghost.Clear();
+                    return;
+                }
+                LogWarn("[s1-attack] missing manual paint, using the same car's standard paint");
             }
             s.ConfigureGhost(model, ScreamerScene::GhostStyle::S1Attack);
             LogInfo("[s1-attack] against the ghost of %s (%.2f s, car model %d, from grid place %d): %zu frames over %.2f s",

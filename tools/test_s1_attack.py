@@ -53,6 +53,7 @@ class S1AttackRunTests(unittest.TestCase):
         ('resume', ['--autopilot', '--grid-line', '9', '--sim-only', '95'], 'new', 'no'),
         ('alone9', ['--autopilot', '--grid-line', '9', '--s1-best-lap', '0', '--sim-only', '95'], None, 'no'),
         ('slower', ['--autopilot', '--grid-line', '9', '--sim-only', '95'], 'fast', 'yes'),
+        ('manual', ['--autopilot', '--grid-line', '9', '--sim-only', '95'], 'manual_fast', 'yes'),
         ('timeover', ['--grid-line', '9', '--sim-only', '40'], 'new', 'no'),
         ('esc', ['--grid-line', '9', '--sim-only', '20', '--s1-race-keys', '12:pause,13:back'], 'new', None),
     ]
@@ -72,9 +73,16 @@ class S1AttackRunTests(unittest.TestCase):
                 data = bytearray((d/'new.s1gh').read_bytes())
                 struct.pack_into('<d', data, TOTAL_AT, 1.0)
                 (d/'fast.s1gh').write_bytes(bytes(data))
+            if ghost == 'manual_fast':
+                # The optional last header word identifies the manual car's paint.
+                data = bytearray((d/'fast.s1gh').read_bytes())
+                size = struct.unpack_from('<I', data, 12)[0]
+                struct.pack_into('<I', data, 12, size + 4)
+                data[16+size:16+size] = struct.pack('<I', 1)
+                (d/'manual_fast.s1gh').write_bytes(data)
             if ghost:
                 g = d/(ghost + '.s1gh')
-                if name in ('slower', 'timeover', 'esc'):
+                if name in ('slower', 'manual', 'timeover', 'esc'):
                     # The menu reads and writes the same file. Keep the original to compare after the run.
                     target = d/(name + '.s1gh')
                     target.write_bytes(g.read_bytes())
@@ -181,6 +189,16 @@ class S1AttackRunTests(unittest.TestCase):
         self.assertIn('--grid-line 9', launch)
         self.assertIn('slower.s1gh', launch.split('--s1-attack-ghost', 1)[1])
         self.assertIn('--s1-race-again', launch)
+
+    def test_faster_manual_ghost_survives_with_or_without_the_second_paint(self):
+        _, attack = self.summary('manual')
+        self.assertIn('the run did not beat it', attack)
+        self.assertEqual(self.poses['manual']['ghost'], self.poses['resume']['ghost'])
+        self.assertEqual((self.dir/'manual.s1gh').read_bytes(), (self.dir/'manual_fast.s1gh').read_bytes())
+        _, out = self.out['manual']
+        self.assertEqual("using the same car's standard paint" in out, not (CONTENT/'MAP1_hd_paint.bin').exists())
+        launch = next(l for l in out.splitlines() if 'PLAY AGAIN? YES' in l and 'tse.exe' in l)
+        self.assertIn('manual.s1gh', launch.split('--s1-attack-ghost', 1)[1])
 
     def test_escape_during_result_keeps_the_same_lap(self):
         line, attack = self.summary('early')
