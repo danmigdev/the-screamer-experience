@@ -18,6 +18,9 @@ bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector
 bool LoadS1PropSounds(const FrontEndPack& pack, MusicPlayer& player, std::string* error);
 S1SoundCue S1PropCue(bool gate);
 
+// The live race's own engine loop can be available independently of the contact samples.
+bool LoadS1EngineSound(const FrontEndPack& pack, MusicPlayer& player, std::string* error);
+
 // --s1-sound-test OUT.wav (no window, no GPU; COM initialised): every action's cue (S1Sfx) played in turn by the music
 // player's offline mix over the menu song at full volume (the user's CD image; without it a synthetic full-scale
 // stand-in decoded through the player's "new songs" path), next to the same mix without the cues. Written to OUT.wav

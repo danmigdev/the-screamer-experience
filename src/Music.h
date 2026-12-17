@@ -91,6 +91,7 @@ public:
     // mute key do not touch them.
     void SetEffectSample(int number, std::vector<float> mono);
     void PlayEffect(const S1SoundCue& cue);
+    void SetEngine(float rpm01, bool running);
     // Offline: no audio device; the caller pulls the mix (--audio-capture recordings, the sound test). Same options and
     // mix as Start.
     bool StartOffline(const MusicOptions& o, const std::wstring& track, bool scriptedRun);

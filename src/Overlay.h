@@ -127,6 +127,7 @@ private:
     // Original HUD state, advanced by the race clock: eased rev needle, checkpoint countdown,
     // radar heading (direction of the followed car's motion).
     mutable float clock_ = -1.0f;
+    mutable float needleClock_ = 0.0f;
     mutable float needle_ = 0.0f;
     mutable int segment_ = -1;
     mutable float countdown_ = 0.0f;

@@ -189,6 +189,38 @@ void Mixer()
     Near(Peak(out, 0), 1.6, 0.02, "two sounds add up");
 }
 
+void EngineLoop()
+{
+    SfxMixer m;
+    m.SetEngine(1.0f, true);
+    Check(m.Active() == 0, "missing engine sample is silent");
+    m.SetSample(SfxMixer::kEngineSample, Sine(200.0, 0.04, 0.8));
+    std::vector<float> out(48000 * 2);
+    auto measure = [&](float rpm, bool run) {
+        std::fill(out.begin(), out.end(), 0.0f);
+        for (size_t i = 0; i < 48000; i += 480)
+        {
+            m.SetEngine(rpm, run);
+            m.Mix(out.data() + 2 * i, 480, 0.5f);
+        }
+        return ZeroCrossingHz(out, 0, 1000, 47000, 48000);
+    };
+    Near(measure(0.0f, true), 100.0, 2.0, "idle loops at half the source pitch");
+    Near(Peak(out, 1), 0.14, 0.002, "the loop shares the effects master");
+    Near(measure(0.5f, true), 292.3, 2.0, "partial pedal with continuous phase");
+    Near(measure(1.0f, true), 484.6, 2.0, "full revs before green");
+    Near(measure(0.0f, true), 100.0, 2.0, "release returns to idle");
+    m.SetSample(1, {0.5f});
+    for (int i = 0; i <= SfxMixer::kMaxVoices; ++i) m.Play({1, 1.0f});
+    Near(measure(1.0f, true), 484.6, 2.0, "short cues cannot evict the loop");
+    Check(m.Active() == 1, "the engine survives the cues");
+    measure(1.0f, false);
+    Check(Peak(out, 0) == 0.0 && Peak(out, 1) == 0.0 && !m.Active(), "engine is silent while paused");
+    m.SetEngine(1.0f, true);
+    m.StopAll();
+    Check(!m.Active(), "StopAll also stops the engine");
+}
+
 void Limiter()
 {
     const size_t L = PeakLimiter::kLookAhead;
@@ -255,6 +287,7 @@ int main()
     Table();
     Decode();
     Mixer();
+    EngineLoop();
     Limiter();
     std::printf("S1 menu sounds: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

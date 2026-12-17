@@ -1153,6 +1153,12 @@ void MusicPlayer::PlayEffect(const S1SoundCue& cue)
     if (effects_) sfx_.Play(cue);
 }
 
+void MusicPlayer::SetEngine(float rpm01, bool running)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (effects_) sfx_.SetEngine(rpm01, running);
+}
+
 size_t MusicPlayer::SfxSampleLength(int number)
 {
     std::lock_guard<std::mutex> lock(mutex_);

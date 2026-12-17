@@ -342,6 +342,8 @@ void RaceSession::Shutdown()
         scene_->onStep = nullptr;
         scene_->onReset = nullptr;
         scene_->onExternalContact = nullptr;
+        scene_->onTelemetry = nullptr;
+        scene_->onCockpit = nullptr;
     }
     net_.Shutdown();
     if (trace_) std::fclose(trace_);
@@ -360,6 +362,7 @@ void RaceSession::SetLocalSlot(int slot)
     scene_->followCar_ = size_t(slot);
     wheelbase_ = scene_->models_[size_t(slot) % scene_->models_.size()].wheelbase;
     classic_ = nullptr;
+    scene_->onCockpit = nullptr;
     if (classicCar_)
     {
         // The model's wheels in the chassis frame (+Z forward): turning geometry, corner probes,
@@ -405,9 +408,15 @@ void RaceSession::SetLocalSlot(int slot)
             const ClassicCore& c = classic_->Core();
             t.speedKmh = float(ClassicReadout(c.Speed())); // the panel's digits [feel 8]
             t.gear = c.Gear();                             // 0 = neutral
-            t.rpm01 = Clamp(c.Rpm() / std::max(1.0f, c.Car().redline), 0.0f, 1.0f); // tachometer: 0..redline
+            t.rpm01 = EngineRpm01();
             t.checkpointClock = classicClock_.Started() ? classicClock_.Left() : -1.0f; // the countdown at the top
         };
+        if (s1ClocksOn_)
+            scene_->onCockpit = [this](size_t car, CockpitInput& in) {
+                if (!classic_ || int(car) != localSlot_) return;
+                in.rpm01 = EngineRpm01();
+                in.gear = classic_->Core().Gear();
+            };
         driver_ = std::move(classic);
         LogInfo("[race] classic geometry (the original model's wheel anchors): wheelbase %.4f m, axles %+.3f / %+.3f m, "
                 "half track %.3f m (the drawn model: axles %+.3f / %+.3f m, half track %.3f m)",
@@ -856,13 +865,20 @@ void RaceSession::S1ClocksStep()
     }
 }
 
+float RaceSession::EngineRpm01() const
+{
+    if (!classic_) return 0.0f;
+    const ClassicCore& c = classic_->Core();
+    return Clamp(c.Rpm() / std::max(1.0f, c.Car().redline), 0.0f, 1.0f);
+}
+
 void RaceSession::S1Hud(CarTelemetry& t) const
 {
     if (!s1ClocksOn_) return;
     const double now = std::max(0.0, clock_);
     // The grid already shows the full checkpoint allowance before green.
     if (!classicClock_.Started()) t.checkpointClock = ClassicCheckpointClock::kStart;
-    t.clock = t.totalTime; // the HUD's needle eases on the running clock
+    t.clock = t.totalTime; // the scene clock keeps the checkpoint display still on the grid
     t.totalTime = float(s1Clocks_.Total(now));
     t.lapTime = float(s1Clocks_.LapTime(now));
     t.bestLap = float(s1Clocks_.LapToBeat());

@@ -2853,19 +2853,26 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     bool s1Sounds = false;
     MusicOptions musicOptions = opt.music;
     const bool propSounds = s1RaceStart && screamer && screamer->PropLayout();
-    musicOptions.effects = (s1PageSession || s1MenuScene || propSounds) && s1ViewOk;
+    const bool engineSound = s1RaceStart && race && race->S1ClocksOn();
+    bool engineReady = false;
+    musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
         if (audioOffline) music.StartOffline(musicOptions, track, musicScripted);
         else music.Start(musicOptions, track, musicScripted);
         if (musicOptions.effects && music.Active())
         {
             std::string err;
+            if (engineSound)
+            {
+                engineReady = LoadS1EngineSound(s1Pack, music, &err);
+                if (!engineReady) LogWarn("[race] no engine sound: %s", err.c_str());
+            }
             if (propSounds)
             {
                 s1Sounds = LoadS1PropSounds(s1Pack, music, &err);
                 if (!s1Sounds) LogWarn("[race] no course object sounds: %s", err.c_str());
-                return;
             }
+            if (engineSound || propSounds) return;
             s1Sounds = LoadS1MenuSounds(s1Pack, music, s1SoundTable, &err);
             if (s1Sounds) LogInfo("[s1-menu] the original menu sounds: MENU1-9 and MENU.DTR's SOUND_FX (%zu rows)", s1SoundTable.size());
             else LogWarn("[s1-menu] no menu sounds: %s", err.c_str());
@@ -3424,6 +3431,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         renderer.sceneryTime = sceneryTime;
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
+        if (engineReady)
+            music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
+                            !s1ShowReplay && !race->HudInfo().finished);
         if (propSounds && s1Sounds)
             for (auto count = screamer->TakePropCues(); count; --count)
                 music.PlayEffect(S1PropCue(false));

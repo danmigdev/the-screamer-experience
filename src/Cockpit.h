@@ -116,6 +116,8 @@ struct CockpitInput
     float dt = 0.0f;
     float speed = 0.0f; // m/s
     float kmh = 0.0f;
+    float rpm01 = -1.0f; // live engine fraction of redline, negative for the speed estimate
+    int gear = 0;        // live engine, 0 in neutral
     float aLong = 0.0f; // m/s^2, + = accelerating
     float aLat = 0.0f;  // m/s^2, + = turning right
     float steer = 0.0f; // road-wheel angle, rad, + = right

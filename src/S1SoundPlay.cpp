@@ -32,6 +32,19 @@ bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector
     return true;
 }
 
+bool LoadS1EngineSound(const FrontEndPack& pack, MusicPlayer& player, std::string* error)
+{
+    const FrontEndMember* m = pack.Sound("AUTOMOTO.RAW");
+    std::vector<uint8_t> data;
+    if (!m || !FrontEndPack::ReadMember(*m, data, 8u << 20) || data.empty())
+    {
+        if (error) *error = "missing or unreadable AUTOMOTO.RAW";
+        return false;
+    }
+    player.SetEffectSample(SfxMixer::kEngineSample, DecodePcmU8(data.data(), data.size()));
+    return true;
+}
+
 bool LoadS1PropSounds(const FrontEndPack& pack, MusicPlayer& player, std::string* error)
 {
     const char* names[] = {"HIT_0.RAW", "DOOR.RAW"};

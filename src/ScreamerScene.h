@@ -441,6 +441,7 @@ public:
     // The followed car's gauges from its driver's own model (the classic S1 model: its speed readout,
     // gear and revs), applied over the telemetry computed from its speed; none = unchanged.
     std::function<void(size_t car, CarTelemetry& telemetry)> onTelemetry;
+    std::function<void(size_t car, CockpitInput& input)> onCockpit; // live player gauges, including neutral revs
     bool hideThrusterLamps_ = false; // the effects draw a flame instead of the lit exhaust frame
 
     // Screamer 1's replay (S1-072 increment 6, src/S1Replay.h, src/ScreamerReplay.cpp). CaptureReplay, after an Update: this

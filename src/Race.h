@@ -149,6 +149,7 @@ public:
         return count;
     }
     bool S1ClocksOn() const { return s1ClocksOn_; }
+    float EngineRpm01() const; // local player's tachometer and engine loop
     void S1Hud(CarTelemetry& t) const;
     S1RaceResult S1Result() const;
     const S1RaceClocks& S1Clocks() const { return s1Clocks_; }

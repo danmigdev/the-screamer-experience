@@ -697,17 +697,21 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
     // State follows the race clock (t.clock when TOTAL shows another one: Screamer 1's race); a jump backwards (restart)
     // or a long gap resets it.
     const float now = t.clock >= 0.0f ? t.clock : t.totalTime;
+    // The local S1 engine revs while the scene clock, checkpoint display and radar stay on the grid.
+    const float needleNow = t.clock >= 0.0f && race_ && race_->raceClock < 0.0f ? race_->raceClock : now;
     const float needleTarget = std::clamp(t.rpm01, 0.0f, 1.0f) * kPi; // rpm / maxrpm * pi, clamped
     float dt = now - clock_;
-    if (clock_ < 0.0f || dt < 0.0f || dt > 1.0f)
+    float needleDt = needleNow - needleClock_;
+    if (clock_ < 0.0f || dt < 0.0f || dt > 1.0f || needleDt < 0.0f || needleDt > 1.0f)
     {
         needle_ = needleTarget;
         segment_ = -1;
         radarCar_ = SIZE_MAX;
         radarHeading_ = false;
-        dt = 0.0f;
+        dt = needleDt = 0.0f;
     }
     clock_ = now;
+    needleClock_ = needleNow;
     const bool instrumentsShown = !interior && instruments;
 
     std::vector<OverlayVertex> shadow, main;
@@ -764,9 +768,9 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
     // Eased like the game's, with factor 0x5a of its per-frame-rate table: each frame
     // v = target + (v - target) * 0.95 ^ (50 / (fps + 1)), fps = trunc(1 / frame time), about
     // 8 % of the gap left after a second (eased inside the car too: no jump when leaving it).
-    if (dt > 0.0f)
+    if (needleDt > 0.0f)
     {
-        const float fps = std::floor(1.0f / dt + 1e-3f);
+        const float fps = std::floor(1.0f / needleDt + 1e-3f);
         needle_ = needleTarget + (needle_ - needleTarget) * std::pow(0.95f, 50.0f / (fps + 1.0f));
     }
     const float angle = needle_ - 2.0f;
