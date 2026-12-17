@@ -504,6 +504,16 @@ private:
     void AutoGear();
 };
 
+// Optional remaster controls applied to a human driver's input before
+// ClassicCore processes it. Guidance comes from the player's racing line.
+struct S1DrivingAssists
+{
+    bool steering = false;
+    bool braking = false;
+    bool Enabled() const { return steering || braking; }
+    DriveInput Apply(DriveInput player, const ClassicCore& car, const DriveInput& guide) const;
+};
+
 // The classic model on the track: the planar core plus the road (height and tilt under the
 // wheels from the road model, the slide-factor zones of the markers) and the contact world (the
 // drivable area: walls, rough ground). Without an area (tests) there are no walls and no grass.

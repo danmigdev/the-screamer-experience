@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <limits>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -419,6 +420,9 @@ void RaceSession::SetLocalSlot(int slot)
         for (ScreamerScene::CarState& c : scene_->cars_) c.ownContacts = false; // the contact pass for every car
     }
     autopilot_.SetLine(&lines_[size_t(slot)]);
+    // Human assistance uses the curve planner without a straight-line speed cap.
+    if (s1ClocksOn_ && !opt_.autopilot && opt_.s1Assists.Enabled())
+        autopilot_.maxSpeed = std::numeric_limits<float>::max();
     PlaceOnGrid();
     camInit_ = false;
     LogInfo("[race] you drive car %d (P%d), grid position at %.1f m along the line", slot, slot + 1,
@@ -1367,7 +1371,18 @@ void RaceSession::OnStep(float dt)
                 autopilot_.gripScale = scene_->GripScale();
                 in = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
             }
-            else in = frameInput_.raw;
+            else
+            {
+                in = frameInput_.raw;
+                in.steer = opt_.effects.Steering(in.steer);
+                if (opt_.s1Assists.Enabled() && s1ClocksOn_ && !finished_ && !classicTimeOver_ &&
+                    !classicClock_.TimeUp() && !testDriver_ && !input_.HasScript() && !driver_->State().airborne)
+                {
+                    autopilot_.gripScale = scene_->GripScale();
+                    const DriveInput guide = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
+                    in = opt_.s1Assists.Apply(in, classic_->Core(), guide);
+                }
+            }
             in = ClassicEndControls(in);
         }
         else if (finished_ || opt_.autopilot)
@@ -1376,7 +1391,7 @@ void RaceSession::OnStep(float dt)
             in = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
         }
         else in = frameInput_.drive;
-        if (!opt_.autopilot) in.steer = opt_.effects.Steering(in.steer);
+        if (!classic_ && !opt_.autopilot) in.steer = opt_.effects.Steering(in.steer);
         const float speedBefore = driver_->State().speed;
         const uint32_t hitsBefore = driver_->State().wallHits;
         // Wet road: the scene's grip scale (the Environment's wetness, as for the AI cars).

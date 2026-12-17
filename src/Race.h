@@ -70,6 +70,7 @@ struct RaceOptions
     // clocks and position stopped when the race is over. Needs the classic model (the line is its marker 0).
     S1Challenge challenge = S1Challenge::None;
     S1RaceEffects effects;
+    S1DrivingAssists s1Assists;
     bool s1Clocks = false;
     double s1LapToBeat = -1.0;
     bool Enabled() const { return player || !host.empty() || !join.empty(); }

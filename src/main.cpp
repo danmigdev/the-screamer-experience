@@ -2429,6 +2429,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         // Screamer 1's NORMAL GAME race (S1-072 increment 5b): the original's race clocks (TOTAL from the line, the laps
         // at the line, BEST LAP from the lap to beat, the HUD stopped at the race's end).
         opt.race.s1Clocks = opt.s1RaceStart > 0;
+        if (link && !link->backdrop && opt.race.s1Clocks && opt.race.player && opt.race.host.empty() && opt.race.join.empty())
+        {
+            const auto& settings = link->fe->Settings();
+            opt.race.s1Assists = {settings.s1SteeringAssist, settings.s1BrakingAssist};
+        }
         // The content's classic S1 driving data (src/DrivingChoice.*): a race started with a content
         // index (the installed tse.exe passes its version's) and without --driving-data takes the
         // data the index lists for its track file. The menus pass --driving-data themselves.

@@ -1,0 +1,30 @@
+# Optional player aids belong to Screamer 1. Old placeholders are hidden.
+select settings
+accept
+select assists
+accept
+expect screen ASSISTS
+expect row STEERING ASSIST = OFF
+expect row BRAKING ASSIST = OFF
+expect no-key traction
+select steer
+right
+expect row STEERING ASSIST = ON
+expect row BRAKING ASSIST = OFF
+select brake
+right
+expect row BRAKING ASSIST = ON
+back
+roundtrip
+expect setting assists.s1_steering true
+expect setting assists.s1_braking true
+select assists
+accept
+select steer
+left
+expect row STEERING ASSIST = OFF
+expect row BRAKING ASSIST = ON
+back
+roundtrip
+expect setting assists.s1_steering false
+expect setting assists.s1_braking true

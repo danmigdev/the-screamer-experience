@@ -901,6 +901,75 @@ ClassicTrackArea RingArea(float radius, float halfWidth, float rough = 0.0f, int
     return area;
 }
 
+void TestS1Assists()
+{
+    Ring ring(90.0f, 10.0f);
+    auto car = GenericCar();
+    car.grip = 0.3f;
+    ClassicDrivingModel model(ring.road, car, Geometry(), {});
+    const auto& line = ring.road.Line();
+    model.Reset(line[0].pos, line[0].fwd, 63.0f);
+    Autopilot planner;
+    planner.SetLine(&line);
+    const DriveInput curve = planner.Drive(model.State(), model, Geometry().wheelbase);
+    Check(curve.steer < 0 && curve.brake > 0, "ring planner requests left steering and braking");
+    const S1DrivingAssists off, steering{true, false}, braking{false, true}, both{true, true};
+    auto same = [](const DriveInput& a, const DriveInput& b) {
+        return a.steer == b.steer && a.throttle == b.throttle && a.brake == b.brake &&
+               a.steerAxis == b.steerAxis && a.brakeKey == b.brakeKey &&
+               a.handbrake == b.handbrake && a.startHold == b.startHold;
+    };
+    const DriveInput gas = ClassicKeyInput(true, false, false, false);
+    Check(!off.Enabled() && same(gas, off.Apply(gas, model.Core(), curve)), "S1 starts unassisted");
+    const auto turn = steering.Apply(gas, model.Core(), curve);
+    Check(turn.steer < 0 && turn.steer >= -0.2f && turn.throttle == gas.throttle && !turn.brake,
+          "steering help is bounded and leaves pedals alone");
+    const auto slow = braking.Apply(gas, model.Core(), curve);
+    Check(slow.brake > 0 && slow.brake <= 0.35f && !slow.throttle && !slow.steer,
+          "brake help lifts and slows without turning");
+    const auto assisted = both.Apply(gas, model.Core(), curve);
+    Check(assisted.steer == turn.steer && assisted.brake == slow.brake, "independent help combines");
+    DriveInput manual = gas;
+    manual.steer = 0.05f;
+    manual.steerAxis = true;
+    manual.brake = 0.12f;
+    Check(same(manual, both.Apply(manual, model.Core(), curve)), "countersteering and light pedal override both aids");
+    manual = ClassicKeyInput(false, true, true, false);
+    Check(same(manual, both.Apply(manual, model.Core(), curve)), "full steering and keyboard brake retain their easing");
+    DriveInput centred;
+    centred.steerAxis = true;
+    const auto eased = steering.Apply(centred, model.Core(), curve);
+    Check(eased.steer == turn.steer && !eased.steerAxis && !eased.throttle,
+          "released stick gets an eased nudge without applying throttle");
+    DriveInput straight;
+    straight.throttle = 1.0f;
+    Check(same(centred, both.Apply(centred, model.Core(), straight)), "no help needed on a straight, never add throttle");
+    manual.startHold = true;
+    manual.brakeKey = false;
+    manual.brake = manual.steer = 0;
+    Check(same(manual, both.Apply(manual, model.Core(), curve)), "no assistance on the starting grid");
+    manual.startHold = false;
+    manual.handbrake = true;
+    Check(same(manual, both.Apply(manual, model.Core(), curve)), "handbrake leaves full control with the player");
+
+    ClassicCore plain(car, Geometry()), aided(car, Geometry());
+    plain.Reset(0, 0, 0, 63.0f);
+    aided.Reset(0, 0, 0, 63.0f);
+    for (int i = 0; i < 10; ++i)
+    {
+        plain.Step(gas, {}, ClassicDrivingModel::kStep);
+        aided.Step(both.Apply(gas, aided, curve), {}, ClassicDrivingModel::kStep);
+    }
+    Check(aided.Speed() < plain.Speed() && aided.SteerAngle() < plain.SteerAngle() && !aided.BrakeLock(),
+          "light assist turns and slows the low-grip car without locking its brakes (%.3f vs %.3f m/s)",
+          aided.Speed(), plain.Speed());
+    aided.Reset(0, 0, 0, 2.0f);
+    Check(same(gas, both.Apply(gas, aided, curve)), "low-speed manoeuvres stay manual");
+    aided.Reset(0, 0, 0, 63.0f);
+    aided.Crash(0, 0, 0);
+    Check(same(gas, both.Apply(gas, aided, curve)), "no intervention in a tumble");
+}
+
 void TestRoadContact()
 {
     Ring ring(150.0f, 6.0f);
@@ -3187,6 +3256,7 @@ int main()
     TestSpin();
     TestBrakeLock();
     TestWallResponse();
+    TestS1Assists();
     TestRoadContact();
     TestTrackArea();
     TestWallsInModel();
