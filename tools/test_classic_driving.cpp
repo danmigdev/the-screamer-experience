@@ -2618,6 +2618,11 @@ void TestRaceOver()
     DriveInput stick = Stick(1.0f, 0.0f, -0.4f);
     const DriveInput overStick = ClassicRaceOverInput(stick);
     Check(overStick.steerAxis && overStick.steer == -0.4f, "race over: a stick keeps steering directly");
+    const auto challenge = ClassicTimeOutInput(Keys(1.0f, 0.0f, -0.5f), true);
+    const auto rolling = ClassicTimeOutInput(Keys(1.0f, 0.0f, -0.5f));
+    Check(!challenge.throttle && challenge.brake == 1.0f && challenge.brakeKey && challenge.steer == -0.5f &&
+              !rolling.throttle && !rolling.brake && rolling.steer == challenge.steer,
+          "timed challenge expiry brakes against held throttle and preserves steering, ordinary rolling expiry coasts");
     const DriveInput timeOut = ClassicTimeOutInput(Keys(1.0f, 1.0f, -1.0f));
     Check(timeOut.throttle == 0.0f && timeOut.brake == 1.0f && timeOut.steer == -1.0f,
           "time out with the car moving: only Accelerate is taken away");

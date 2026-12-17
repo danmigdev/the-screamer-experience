@@ -190,8 +190,9 @@ DriveInput ClassicRaceOverInput(const DriveInput& player)
     return in;
 }
 
-DriveInput ClassicTimeOutInput(const DriveInput& player)
+DriveInput ClassicTimeOutInput(const DriveInput& player, bool brakeToStop)
 {
+    if (brakeToStop) return ClassicRaceOverInput(player);
     DriveInput in = player;
     in.throttle = 0.0f;
     return in;
