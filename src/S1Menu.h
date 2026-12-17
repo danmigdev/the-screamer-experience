@@ -158,7 +158,7 @@ struct S1MenuFrame
     std::vector<S1MenuCube> cubes;
     std::vector<S1MenuModelPlace> models; // the track maquettes (TRACK SELECTION)
     std::vector<S1MenuCarPlace> cars;     // the race cars (CAR SELECTION)
-    int loadingTrack = 1;                 // screen 5: the track whose LOADnH picture shows (1..6)
+    int loadingTrack = 1;                 // picture number for LOADnH (screen 5) or CHAMPnH (screen 6)
     float eyeZ = s1scene::kEyeZ; // camera on the z axis
     float roll = 0.0f;           // radians, positive turns the picture counter-clockwise
     // A camera anywhere (the name ring, the track row): at (eyeX, eyeY, eyeZ), looking along -z turned by pitch about

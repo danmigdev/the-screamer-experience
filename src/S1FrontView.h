@@ -13,6 +13,7 @@
 // original's screens (docs/plans/20261203_171833_s1_front_inc1_selector_intro.md).
 
 #include "FrontEndPack.h"
+#include "S1Championship.h"
 #include "S1Intro.h"
 #include "S1Menu.h"
 #include "S1RaceEnd.h"
@@ -111,6 +112,8 @@ public:
         std::vector<std::string> totals, laps;
         int chosen = 0;
     };
+    void BuildCareer(OverlayFrame& out, const FontAtlas& font, s1championship::Page page,
+                     const s1championship::Progress& progress, bool prompt, unsigned width, unsigned height) const;
     void BuildRecords(OverlayFrame& out, const FontAtlas& font, const RecordsLayer& layer, const std::string& hint,
                       unsigned width, unsigned height) const;
 
@@ -118,6 +121,8 @@ public:
     float LineWidth(const std::string& text) const;
 
 private:
+    std::vector<std::string> champWords_;
+    std::string careerPrompt_;
     struct Region
     {
         float u0 = 0, v0 = 0, u1 = 0, v1 = 0;

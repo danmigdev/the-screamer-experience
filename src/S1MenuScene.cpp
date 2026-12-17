@@ -197,6 +197,7 @@ void S1MenuScene::ShowPicture(int screen, int loadingTrack)
     std::string name;
     if (screen == 4) name = kPictures[3];
     else if (screen == 5) name = "LOAD" + std::to_string(std::clamp(loadingTrack, 1, kTracks)) + "H.PCX";
+    else if (screen == 6) name = "CHAMP" + std::to_string(std::clamp(loadingTrack, 0, 7)) + "H.PCX";
     if (!name.empty() && pictureNames_[screen - 1] != name && pack_)
     {
         std::string why;

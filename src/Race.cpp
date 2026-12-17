@@ -856,6 +856,8 @@ void RaceSession::S1Hud(CarTelemetry& t) const
 {
     if (!s1ClocksOn_) return;
     const double now = std::max(0.0, clock_);
+    // The grid already shows the full checkpoint allowance before green.
+    if (!classicClock_.Started()) t.checkpointClock = ClassicCheckpointClock::kStart;
     t.clock = t.totalTime; // the HUD's needle eases on the running clock
     t.totalTime = float(s1Clocks_.Total(now));
     t.lapTime = float(s1Clocks_.LapTime(now));
@@ -873,6 +875,8 @@ S1RaceResult RaceSession::S1Result() const
     r.total = s1Clocks_.FinishTotal();
     r.bestLap = s1Clocks_.BestLap();
     r.lapToBeat = s1Clocks_.LapToBeat();
+    r.position = finishPosition_;
+    r.timeOver = classicTimeOver_;
     return r;
 }
 

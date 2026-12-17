@@ -1,7 +1,7 @@
 # Front-end test: Screamer 1's original menu pages (S1-072 increment 3a), as measured on the original under DOSBox.
 # The main page: its five lines (the user's MENU.TXT, checked by their keys: no original word is written here) do not
 # wrap; NETWORK GAME blinks NETWORK NOT FOUND until the next key (no network play); CHAMPIONSHIP opens its NEW / RESUME
-# page (the championship itself is a later increment); OPTIONS opens the options page. The options page: DETAIL,
+# page; OPTIONS opens the options page. The options page: DETAIL,
 # DIFFICULTY, LAP NUMBER, SPEECH, MUSIC, VIEW RECORDS; ENTER steps a value round (LEFT and RIGHT do nothing), each kept
 # in Screamer 1's profile at once; ESC goes back to the main page on OPTIONS. Every page change counts an entry (the
 # fly-in styles alternate). The profile keeps the options across starts. Needs a content index with the original
@@ -140,13 +140,18 @@ down
 expect key resume
 down
 expect key resume
-accept                           # the championship itself: a later increment
+accept
+expect s1-leaving game
+tick 0.55
+expect screen S1 NAME RING
+back
+expect key resume
 expect screen S1 CHAMPIONSHIP PAGE
 expect command none
 back
 expect screen S1 MAIN PAGE
 expect key championship
-expect s1-entries 7
+expect s1-entries 8
 # The options are kept in Screamer 1's profile across starts.
 relaunch
 expect profile detail hi

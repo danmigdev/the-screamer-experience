@@ -31,6 +31,18 @@ constexpr League Rules(int league)
     return {};
 }
 
+constexpr double kHz = 70.007141;
+enum class Page { Welcome, Standings, Next, Lost, Won, Complete };
+
+inline int Picture(Page page, int league)
+{
+    if (page == Page::Next) return 5;
+    if (page == Page::Lost) return 4;
+    if (page == Page::Complete) return 6;
+    if (page == Page::Won && league == 2) return 7;
+    return league;
+}
+
 struct Result
 {
     int place = 0;

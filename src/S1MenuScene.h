@@ -80,7 +80,7 @@ public:
     static DirectX::XMFLOAT4X4 CubeWorld(const S1MenuCube& c);
     static DirectX::XMFLOAT4X4 ModelWorld(const S1MenuModelPlace& m);
     static DirectX::XMFLOAT4X4 CarWorld(const S1MenuCarPlace& c);
-    static constexpr int kScreens = 5; // the pictures: MENU1H, MENU2H, MENU3H, MENU4H, LOADnH
+    static constexpr int kScreens = 6; // MENU1H through MENU4H, LOADnH and CHAMPnH
 
 private:
     MenuObjects objects_;

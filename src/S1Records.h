@@ -83,6 +83,8 @@ struct S1RaceResult
     double total = 0.0;     // the total time (s): from the first crossing of the line to the finish
     double bestLap = 0.0;   // this race's best lap (s; 0 = none)
     double lapToBeat = 0.0; // the BEST LAP clock when the race ended (s)
+    int position = 0;
+    bool timeOver = false;
 };
 
 // The race's entry into a track's tables (after PLAY AGAIN? is answered): a finished race only; its best lap always, its

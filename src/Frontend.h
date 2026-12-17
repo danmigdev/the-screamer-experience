@@ -57,7 +57,8 @@ enum class ScreenId
     Game,       // one original game: its race modes (the remaster's page; S1 without its front-end pack)
     S1Main,     // Screamer 1's main page after its intro (the original letter-cube menu, S1-072 inc 3a)
     S1Options,  // Screamer 1's OPTIONS page (DETAIL, DIFFICULTY, LAP NUMBER, SPEECH, MUSIC, VIEW RECORDS)
-    S1Champ,    // Screamer 1's CHAMPIONSHIP page (NEW, RESUME: the championship itself is a later increment)
+    S1Champ,    // NEW and RESUME
+    S1Career,   // picture screens between scheduled races
     S1Special,  // Screamer 1's SPECIAL MODES page (TIME ATTACK, CONE CARNAGE, SLALOM; S1-072 increment 7a)
     S1Attack,   // TIME ATTACK's NEW / RESUME page (increment 7a): the name, track and car screens, then the run
     S1Name,     // Screamer 1's ENTER YOUR NAME ring (NORMAL GAME's first screen, S1-072 increment 4a)
@@ -207,7 +208,7 @@ public:
     static bool IsS1Scene(ScreenId id)
     {
         return IsS1Page(id) || id == ScreenId::S1Name || id == ScreenId::S1Track || id == ScreenId::S1Car || id == ScreenId::S1Loading ||
-               id == ScreenId::S1Records;
+               id == ScreenId::S1Records || id == ScreenId::S1Career;
     }
 
     // ---- What the view draws ----
@@ -282,6 +283,13 @@ public:
     // with the choice, ESC with NO, through the 0.5 s fade (S1RaceLevel); then YES launches the same race again without
     // LOADING (--s1-race-again), NO goes back to the S1 main page (QuitToMenu).
     void OpenS1PlayAgain();
+    bool InChampionship() const { return inRace_ && launched_.kind == "s1championship"; }
+    bool ForceCareerResult();
+    const s1championship::TestResults& RemainingCareerResults() const { return forcedResults_; }
+    s1championship::Page CareerPage() const { return careerPage_; }
+    const s1championship::Progress& Standings() const { return careerDecision_.standings; }
+    float CareerLevel() const;
+    bool CareerPrompt() const { return careerBlink_ < 50.0; }
     const S1PlayAgain& S1Question() const { return s1Again_; }
     float S1RaceLevel() const { return Screen() == ScreenId::S1PlayAgain ? s1Again_.Level() : 1.0f; }
     // The user's GAME.TXT lines (comment lines removed; empty without the pack's text).
@@ -292,7 +300,7 @@ public:
     // tests too): when PLAY AGAIN? is answered a finished race enters the track's tables in Screamer 1's profile under its
     // name (S1EnterResult: measured, at the answer), and YES starts the same race with the BEST LAP clock at
     // S1NextLapToBeat (--s1-best-lap).
-    void SetS1RaceResult(const S1RaceResult& r) { s1Result_ = r; }
+    void SetS1RaceResult(const S1RaceResult& r) { if (!forcedRace_) s1Result_ = r; }
     const S1RaceResult& S1Result() const { return s1Result_; }
     // VIEW RECORDS (increment 5b): the track whose records screen is up (1..6; 0 none), the chosen total row (0..4), the
     // records screen's picture level (its 0.5 s fade-in, measured).
@@ -463,6 +471,20 @@ private:
     mutable S1TypedWords s1TypedWords_;
     S1TypedWords::Handler s1WordHandler_;
     S1Profile s1Profile_;
+    void OpenCareer(s1championship::Page page, double black = 21.0 / s1championship::kHz);
+    void LeaveCareer();
+    void BeginCareer();
+    void ReturnFromCareer();
+    void CareerInput(MenuAction action);
+    s1championship::Page careerPage_ = s1championship::Page::Welcome;
+    s1championship::Progress career_;
+    std::optional<s1championship::Progress> liveCareer_;
+    s1championship::Decision careerDecision_;
+    double careerBlink_ = 0.0;
+    double careerBlack_ = 0.0;
+    int careerFocus_ = 0;
+    bool resumeCareer_ = false;
+    bool forcedRace_ = false;
     s1championship::TestResults forcedResults_;
     bool s1ReverseTest_ = false;
     std::wstring s1ProfilePath_;
@@ -539,7 +561,7 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l);
 // --menu-test FILE: runs a test script against the real settings logic and content index, no
 // window or GPU. Returns the exit code (0 = every expectation met).
 int RunMenuTest(const std::wstring& script, const std::wstring& indexPath, const std::wstring& settingsPath,
-                bool unlockS1 = false);
+                bool unlockS1 = false, const s1championship::TestResults& forced = {});
 // --menu-preview DIR: CPU previews of every screen at width x height (src/FrontendTest.cpp).
 int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, unsigned width, unsigned height,
                    const std::wstring& backdrop, const std::wstring& records);

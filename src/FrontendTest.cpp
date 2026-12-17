@@ -92,7 +92,7 @@ bool SettingsRoundTrip(const FrontendSettings& s, const std::wstring& file, std:
 } // namespace
 
 int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, const std::wstring& settingsPath,
-                bool unlockS1)
+                bool unlockS1, const s1championship::TestResults& forced)
 {
     std::vector<MenuScriptLine> lines;
     if (!LoadMenuScript(scriptPath, lines, false)) return 1;
@@ -113,6 +113,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
     fe.recordsFile = (dir / "records.json").wstring();
     fe.Init(&index, &settings, file, profile);
     if (unlockS1) fe.UnlockS1ForSession();
+    fe.SetChampionshipTestResults(forced);
     fe.EnterMenu();
     int failures = 0, checks = 0;
     FrontendCommand last;
@@ -217,10 +218,12 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         else if (l.verb == "s1-test-reverse" && l.arg.empty()) fe.SetS1ReverseTest(true);
         else if (l.verb == "relaunch") // the program starts again on the same files (settings, S1 profile)
         {
+            const auto remaining = fe.RemainingCareerResults();
             const std::wstring records = fe.recordsFile;
             fe = Frontend();
             fe.recordsFile = records;
             fe.Init(&index, &settings, file, profile);
+            fe.SetChampionshipTestResults(remaining);
             fe.EnterMenu();
         }
         else if (l.verb == "drain") // forget the commands and the S1 menu sounds not checked (e.g. settings changes)
@@ -261,6 +264,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         else if (l.verb == "race") // main.cpp started the launched session
         {
             fe.EnterRace(fe.Launch());
+            if (fe.ForceCareerResult()) fe.EnterMenu();
         }
         else if (l.verb == "menu") // main.cpp went back to the menu session
         {
@@ -278,6 +282,8 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             r.total = w.size() > 2 ? std::atof(w[2].c_str()) : 0.0;
             r.bestLap = w.size() > 3 ? std::atof(w[3].c_str()) : 0.0;
             r.lapToBeat = w.size() > 4 ? std::atof(w[4].c_str()) : 0.0;
+            r.position = w.size() > 5 ? std::atoi(w[5].c_str()) : 0;
+            r.timeOver = !w.empty() && w[0] == "timeout";
             fe.SetS1RaceResult(r);
         }
         else if (l.verb == "s1-replay-made") // main.cpp wrote the race's replay (increment 6): an invented one (no original data)
@@ -587,6 +593,10 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 else if (field == "music") got = p.music ? "on" : "off";
                 else if (field == "name") got = p.name;                    // increment 4a: the name, the unlock level
                 else if (field == "tracks") got = std::to_string(p.tracks);
+                else if (field == "career-league") got = std::to_string(p.championship.league + 1);
+                else if (field == "career-track") got = std::to_string(p.championship.Track());
+                else if (field == "career-points") got = std::to_string(p.championship.Total());
+                else if (field == "league") got = std::to_string(p.championship.league + 1);
                 else if (field == "layouts") got = std::to_string(p.UnlockedTracks());
                 else if (field == "special-car") got = p.HasSpecialCar() ? "on" : "off";
                 else if (field == "extra-difficulty") got = p.HasExtraDifficulty() ? "on" : "off";
@@ -602,6 +612,14 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 if (w.size() > 2) got += " " + std::to_string(n.position);
                 const std::string want = w.size() > 2 ? w[1] + " " + w[2] : (w.size() > 1 ? w[1] : "");
                 if (got != want) fail(l, "the name is '" + got + "'");
+            }
+            else if (what == "standings")
+            {
+                const auto& table = fe.Standings();
+                const std::string got = std::to_string(table.league + 1) + " " + std::to_string(table.rows.size()) + " " +
+                                        std::to_string(table.Total());
+                if (l.arg != "standings " + got || fe.Screen() != ScreenId::S1Career ||
+                    fe.CareerPage() != s1championship::Page::Standings) fail(l, "standing is " + got);
             }
             else if (what == "s1-track") // expect s1-track N: TRACK SELECTION's current layout (1..12)
             {

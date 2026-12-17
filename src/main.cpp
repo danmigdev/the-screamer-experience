@@ -3411,7 +3411,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (link) link->fe->SetS1RaceResult(race->S1Result()); // the records and PLAY AGAIN?'s next race (increment 5b)
             // The race recorded as drawn, frame by frame while it runs (increment 6); a TIME ATTACK run (increment 7a) has no
             // replay: its ghost at the run's clock instead, and its car recorded as drawn until it is over.
-            if (s1Running && !s1Attack.on && !challenge) screamer->CaptureReplay(s1Rec, race->Clock(), simTime);
+            if (s1Running && !s1Attack.on && !challenge && !(link && link->fe->InChampionship())) screamer->CaptureReplay(s1Rec, race->Clock(), simTime);
             if (s1Attack.on)
             {
                 const RaceHudInfo runNow = race->HudInfo();
@@ -3453,14 +3453,15 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         link->fe->OpenS1PlayAgain();
                     }
                 }
-                else if (s1Flow.end.Finished() && s1Rec.Frames() >= 2)
+                else if (s1Flow.end.Finished() && s1Rec.Frames() >= 2 && !(link && link->fe->InChampionship()))
                 {
                     saveReplay();
                     s1Run.AfterRace(s1Rec.FirstClock(), s1Rec.LastClock());
                     LogInfo("[s1-race] the end screen is over: the %.1f s fade-out, then the replay", s1replay::kFadeOut);
                 }
-                else if (link) link->fe->OpenS1PlayAgain();
-                else LogInfo("[s1-race] the end screen is over (PLAY AGAIN? needs the front end)");
+                else if (!link) LogInfo("[s1-race] the end screen is over (PLAY AGAIN? needs the front end)");
+                // On a Championship finish the fade below returns to the standings.
+                else if (!s1Flow.end.Finished() || !link->fe->InChampionship()) link->fe->OpenS1PlayAgain();
             }
             if (!s1WasOver && s1Flow.end.Active())
             {
@@ -3632,6 +3633,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             renderer.SetDisplayFade(s1Run.Level());
             music.SetFade(s1Run.Level());
         }
+        if (link && link->fe->InChampionship() && s1Flow.end.Finished() && s1Flow.end.Active())
+        {
+            const double fade = (s1Flow.end.Time() * s1championship::kHz - 369.0) / 34.0;
+            const float light = float(std::clamp(1.0 - fade, 0.0, 1.0));
+            renderer.SetDisplayFade(light);
+            music.SetFade(light);
+            if (fade >= 1.0)
+            {
+                link->end = SessionLink::End::Menu;
+                endAfterFrame = true;
+            }
+        }
         if (course && showHud && font.width > 0 && routeMap.Loaded())
         {
             // The start / finish screens replace the lap HUD meanwhile (overlay.hud holds only
@@ -3689,7 +3702,31 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             renderer.rtShadows = s1CarScreen ? true : rtShadowsMenu;
             renderer.rtReflections = s1CarScreen ? true : rtReflectionsMenu;
         }
-        if (s1MenuScene && s1ViewOk && (s1PageNow || !link) && s1Screen == ScreenId::S1Records)
+        if (s1MenuScene && s1PageNow && s1Screen == ScreenId::S1Career)
+        {
+            const Frontend& fe = *link->fe;
+            S1MenuFrame mf;
+            mf.screen = 6;
+            mf.loadingTrack = s1championship::Picture(fe.CareerPage(), fe.Standings().league);
+            mf.picture = fe.CareerLevel();
+            mf.cut = s1SceneShown != s1Screen;
+            s1SceneShown = s1Screen;
+            s1MenuWasPage = false;
+            s1MenuScene->Apply(mf);
+            if (s1MenuScene->BackdropVersion() != s1BackdropVersion)
+            {
+                s1BackdropVersion = s1MenuScene->BackdropVersion();
+                renderer.RefreshBackdrop(*s1MenuScene);
+                mf.cut = true;
+            }
+            if (mf.cut) renderer.ResetHistory();
+            overlay.hud.clear();
+            s1View.BuildCareer(overlay, font, fe.CareerPage(), fe.Standings(), fe.CareerPrompt(), device.Width(), device.Height());
+            renderer.SetOverlay(&overlay);
+            renderer.SetDisplayFade(mf.picture);
+            music.SetFade(1.0f);
+        }
+        else if (s1MenuScene && s1ViewOk && (s1PageNow || !link) && s1Screen == ScreenId::S1Records)
         {
             // VIEW RECORDS' track screen (S1-072 increment 5b): the track's LOADnH picture as the scene's backdrop (no cubes),
             // the box darkened in display space under the texts, the track's name, the headings and the tables (the profile's,
@@ -4335,7 +4372,15 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
         link.end = SessionLink::End::None;
         link.loaded = false;
         if (inMenu) fe.EnterMenu();
-        else fe.EnterRace(req);
+        else
+        {
+            fe.EnterRace(req);
+            if (fe.ForceCareerResult())
+            {
+                inMenu = true;
+                continue;
+            }
+        }
         LogInfo("Front end: %s session: tse.exe %s", inMenu ? "menu" : req.kind.c_str(),
                 LaunchRequest{args, "", "", "", "", ""}.CommandLine().c_str());
         int r = 0;
@@ -4426,7 +4471,7 @@ int wmain(int argc, wchar_t** argv)
         {
             CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
             const int rc = !opt.menuTest.empty()
-                               ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile, opt.s1UnlockAll)
+                               ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile, opt.s1UnlockAll, opt.championshipResults)
                                : RunMenuPreview(opt.menuPreview, opt.contentIndex, opt.width, opt.height, opt.menuBackdrop,
                                                 opt.race.records);
             CoUninitialize();

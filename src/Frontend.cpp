@@ -196,6 +196,7 @@ void Frontend::Init(const ContentIndex* index, FrontendSettings* settings, const
 void Frontend::Tick(double dt)
 {
     age_ += dt;
+    if (dt > 0) careerBlink_ = std::fmod(careerBlink_ + dt * s1championship::kHz, 90.0);
     if (!stack_.empty() && Screen() == ScreenId::S1Track && dt > 0.0) s1Track_.Advance(dt); // the slide's input gate
     if (!stack_.empty() && Screen() == ScreenId::S1Name && dt > 0.0) s1Name_.Advance(dt);   // the camera's walk
     if (!stack_.empty() && Screen() == ScreenId::S1Car && dt > 0.0) s1Car_.Advance(dt);     // the car row's gate
@@ -207,7 +208,7 @@ void Frontend::Tick(double dt)
         if (s1Again_.Left() && !s1AgainDone_)
         {
             s1AgainDone_ = true;
-            EnterS1Result(); // measured: a finished race enters the records when the question is answered
+            if (!InChampionship()) EnterS1Result();
             if (s1Again_.Chosen() == S1PlayAgain::Choice::Yes && launched_.kind == "s1attack")
             {
                 // TIME ATTACK (increment 7a, measured): the same run again without LOADING; when the run just ended was kept
@@ -242,7 +243,7 @@ void Frontend::Tick(double dt)
             }
             else
             {
-                LogInfo("[s1] PLAY AGAIN? NO: back to the S1 main page");
+                LogInfo("[s1] PLAY AGAIN? NO: back to %s", InChampionship() ? "the championship" : "the S1 main page");
                 Command(FrontendCommand::Kind::QuitToMenu);
             }
         }
@@ -461,6 +462,14 @@ void Frontend::EnterMenu(bool firstRun)
         launched_ = LaunchRequest();
         return;
     }
+    if (launched_.kind == "s1championship")
+    {
+        Push(ScreenId::S1Main);
+        ReturnFromCareer();
+        sounds_.clear();
+        launched_ = {};
+        return;
+    }
     // Declining a retry returns to the main page with the parent of the chosen mode selected.
     if (launched_.s1Track > 0 && fromS1Main_)
     {
@@ -501,6 +510,7 @@ void Frontend::EnterMenu(bool firstRun)
 void Frontend::EnterRace(const LaunchRequest& launched)
 {
     launched_ = launched;
+    forcedRace_ = false;
     inRace_ = true;
     pauseCamera_.clear();
     stack_.clear();
@@ -610,6 +620,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
         s1PropSupport_ = {};
         stack_.back().focus = s1SpecialFocus_;
     }
+    if (id == ScreenId::S1Champ) stack_.back().focus = careerFocus_;
     if (id == ScreenId::S1Attack) stack_.back().focus = s1AttackFocus_;
     if (id == ScreenId::S1Name)
     {
@@ -625,6 +636,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
 void Frontend::Pop()
 {
     const ScreenId from = Screen();
+    if (from == ScreenId::S1Champ) careerFocus_ = Focus();
     if (from == ScreenId::S1Special) s1SpecialFocus_ = Focus();
     if (!stack_.empty()) stack_.pop_back();
     age_ = 0.0;
@@ -983,7 +995,7 @@ bool Frontend::MenuOpensInS1() const
     // Back from a race, a kept replay or one of the special modes.
     return fromS1Main_ && draft_.section == "s1" &&
            (launched_.kind == "quick" || launched_.kind == "timetrial" || launched_.kind == "s1replay" ||
-            launched_.IsS1Special());
+            launched_.kind == "s1championship" || launched_.IsS1Special());
 }
 
 const std::vector<std::string>& Frontend::S1MenuWords() const
@@ -1178,13 +1190,15 @@ void Frontend::S1CarEnter()
     const ContentTrack* t = S1CarTrack();
     if (!t || !S1CarDrivable(entry)) return; // an empty row: nothing to choose
     s1Profile_.car = entry;
-    s1Profile_.track = S1TrackNumber(*t);
+    const bool championship = s1Game_ == "championship";
+    if (liveCareer_) s1Profile_.SaveCareer(*liveCareer_);
+    if (!championship) s1Profile_.track = S1TrackNumber(*t);
     if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
     fromS1Main_ = true;
     draft_.section = "s1";
     draft_.mode = "quick";
     draft_.track = s1CarTrack_;
-    launch_ = s1Game_ == "normal" ? BuildS1Normal(*t, entry) : BuildS1Special(*t, entry);
+    launch_ = championship || s1Game_ == "normal" ? BuildS1Normal(*t, entry) : BuildS1Special(*t, entry);
     if (launch_.args.empty()) return;
     // The remaster's settings remember the S1 track too (its other screens).
     FrontendSettings& st = *settings_;
@@ -1203,14 +1217,18 @@ LaunchRequest Frontend::BuildS1Normal(const ContentTrack& t, int entry) const
     std::vector<std::wstring>& a = r.args;
     a = {L"--track", set.file, L"--player"};
     if (model != 0) a.insert(a.end(), {L"--player-car", W(model)});
-    a.insert(a.end(), {L"--laps", W(s1Profile_.laps)});
+    const bool championship = s1Game_ == "championship";
+    const int laps = championship ? s1championship::kLaps : s1Profile_.laps;
+    a.insert(a.end(), {L"--laps", W(laps)});
     a.insert(a.end(), {L"--driving-data", set.drivingData});
-    // Nine opponents and the player behind them, on the last racing line's start (the original's grid, measured).
-    const int opponents = std::clamp(std::min(t.grid, 10) - 1, 0, 9);
+    // The final league is a duel. The player starts behind the field on either grid.
+    const auto rules = s1championship::Rules(career_.league);
+    const int opponents = std::clamp(t.grid, 1, championship ? rules.opponents + 1 : 10) - 1;
     a.insert(a.end(), {L"--opponents", W(opponents), L"--player-slot", W(opponents)});
     CommonArgs(a);
     // The track's own sky and weather (the original has no time of day); the S1 OPTIONS: difficulty, DETAIL, MUSIC.
     SetArgs(a, S1SessionArgs(true));
+    if (championship) SetArg(a, L"--difficulty", std::wstring(1, rules.difficulty));
     // The original's start lights (increment 5a, measured): the race's clock starts 6 s before GO (off, one red, two red at
     // 2 s steps, green at GO), not the remaster's 3 s countdown.
     a.insert(a.end(), {L"--countdown", W(s1race::kCountdown)});
@@ -1219,15 +1237,15 @@ LaunchRequest Frontend::BuildS1Normal(const ContentTrack& t, int entry) const
     // Its BEST LAP clock: the track's lap record, the time to beat (increment 5b, measured).
     a.insert(a.end(), {L"--s1-best-lap", std::to_wstring(s1Profile_.Records(S1TrackNumber(t)).LapRecord())});
     // Its replay (increment 6): written next to the profile, kept with a total that enters the records.
-    if (!S1ReplayLastFile().empty()) a.insert(a.end(), {L"--s1-replay-out", S1ReplayLastFile()});
-    r.kind = "quick";
+    if (!championship && !S1ReplayLastFile().empty()) a.insert(a.end(), {L"--s1-replay-out", S1ReplayLastFile()});
+    r.kind = championship ? "s1championship" : "quick";
     r.trackId = t.id;
     r.s1Track = S1TrackNumber(t);
     r.playerName = s1Profile_.name;
     const std::vector<S1CarStats>& cars = S1Cars();
     const std::string car = size_t(entry) < cars.size() ? cars[size_t(entry)].name : "CAR " + std::to_string(entry + 1);
-    r.summary = "NORMAL GAME  " + S1TrackName(S1TrackNumber(t)) + "  " + car + "  " + std::to_string(s1Profile_.laps) +
-                (s1Profile_.laps == 1 ? " LAP" : " LAPS");
+    r.summary = (championship ? S1Word(s1words::kMain + 1) + "  " : "NORMAL GAME  ") +
+                S1TrackName(S1TrackNumber(t)) + "  " + car + "  " + std::to_string(laps) + (laps == 1 ? " LAP" : " LAPS");
     return r;
 }
 
@@ -1371,6 +1389,17 @@ std::string Frontend::Title() const
     case ScreenId::S1Main: return "S1 MAIN PAGE";
     case ScreenId::S1Options: return "S1 OPTIONS PAGE";
     case ScreenId::S1Champ: return "S1 CHAMPIONSHIP PAGE";
+    case ScreenId::S1Career:
+        switch (careerPage_)
+        {
+        case s1championship::Page::Welcome: return "S1 LEAGUE WELCOME";
+        case s1championship::Page::Standings: return "S1 STANDINGS";
+        case s1championship::Page::Next: return "S1 NEXT RACE";
+        case s1championship::Page::Lost: return "S1 LEAGUE LOST";
+        case s1championship::Page::Won: return "S1 LEAGUE WON";
+        case s1championship::Page::Complete: return "S1 CHAMPION";
+        }
+        return "S1 CAREER";
     case ScreenId::S1Special: return "S1 SPECIAL MODES PAGE";
     case ScreenId::S1Attack: return "S1 TIME ATTACK PAGE";
     case ScreenId::S1Name: return "S1 NAME RING";
@@ -1536,6 +1565,7 @@ std::vector<MenuRow> Frontend::Rows() const
     case ScreenId::S1Main: return S1MainRows();
     case ScreenId::S1Options: return S1OptionsRows();
     case ScreenId::S1Champ: return S1ChampRows();
+    case ScreenId::S1Career: return {};
     case ScreenId::S1Special: return S1SpecialRows();
     case ScreenId::S1Attack: return S1AttackRows();
     case ScreenId::S1Name: return S1NameRows();
@@ -1605,7 +1635,7 @@ std::vector<MenuRow> Frontend::S1MainRows() const
 {
     static const char* const keys[] = {"normal", "championship", "special", "network", "options"};
     static const char* const hints[] = {"Your name, the track, the car, then the race",
-                                        "The championship itself comes in a later increment",
+                                        "Race through the leagues",
                                         "Single-lap challenges", "", ""};
     std::vector<MenuRow> rows;
     // The championship itself grants access to later courses. Check installation independently of those awards.
@@ -1786,10 +1816,141 @@ void Frontend::S1RecordsEnter()
     Command(FrontendCommand::Kind::Launch);
 }
 
-// The original's CHAMPIONSHIP page (NEW, RESUME); the championship itself is increment 8.
+// The menu uses the filtered lines of CHAMP.TXT. Each picture is a single screen
+// on the stack, so backing out of car selection restores preparation.
+void Frontend::OpenCareer(s1championship::Page page, double black)
+{
+    careerPage_ = page;
+    careerBlack_ = black;
+    if (Screen() != ScreenId::S1Career) Push(ScreenId::S1Career);
+    else age_ = 0.0;
+}
+
+void Frontend::LeaveCareer()
+{
+    while (!stack_.empty() && Screen() != ScreenId::S1Main) stack_.pop_back();
+    if (stack_.empty()) Push(ScreenId::S1Main);
+    else
+    {
+        ++s1Entries_;
+        Sound(S1Sfx::Page);
+        age_ = s1Idle_ = 0.0;
+    }
+    const auto rows = Rows();
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].key == "championship") stack_.back().focus = int(i);
+}
+
+void Frontend::BeginCareer()
+{
+    using namespace s1championship;
+    // A confirmed new name starts a new session. The last disk resume point
+    // remains intact until a car is accepted and the next race is launched.
+    const auto& saved = liveCareer_ ? *liveCareer_ : s1Profile_.championship;
+    if (resumeCareer_ && !saved.Restorable())
+    {
+        // Never replace an unsupported resume point by accepting the first car of a new run.
+        LogWarn("[s1] cannot resume championship league %d at course %d", saved.league + 1, saved.Track());
+        LeaveCareer();
+        return;
+    }
+    career_ = resumeCareer_ ? saved : Progress{};
+    liveCareer_ = career_;
+    careerDecision_ = {Outcome::Advance, career_, career_};
+    if (career_.Complete()) OpenCareer(Page::Complete);
+    else if (career_.rows.empty() && career_.league > 0)
+    {
+        // Resume at the start of a new league repeats the previous congratulations.
+        --careerDecision_.standings.league;
+        OpenCareer(Page::Won);
+    }
+    else OpenCareer(career_.rows.empty() ? Page::Welcome : Page::Standings);
+}
+
+void Frontend::ReturnFromCareer()
+{
+    using namespace s1championship;
+    Result result;
+    if (s1Result_.finished)
+        result = {s1Result_.position, int(std::clamp(s1Result_.total * 100.0 + 0.5, 1.0, 599999.0))};
+    else if (s1Result_.timeOver) result = {kGrid, 0};
+    careerDecision_ = Decide(career_, Rules(career_.league), result);
+    const auto outcome = careerDecision_.outcome;
+    if (outcome == Outcome::Invalid || outcome == Outcome::Aborted)
+    {
+        OpenCareer(career_.rows.empty() ? Page::Welcome : Page::Next);
+        return;
+    }
+    liveCareer_ = careerDecision_.resume;
+    if (outcome == Outcome::WonLeague || outcome == Outcome::WonAll)
+        s1Profile_.OfferLeagueAwards(career_.league + 1);
+    OpenCareer(Page::Standings, 56.0 / kHz);
+}
+
+void Frontend::CareerInput(MenuAction action)
+{
+    using namespace s1championship;
+    const bool preparation = careerPage_ == Page::Welcome || careerPage_ == Page::Next;
+    if (preparation && (action == MenuAction::Back || action == MenuAction::Pause))
+    {
+        LeaveCareer();
+        return;
+    }
+    if (action != MenuAction::Accept) return;
+    if (preparation)
+    {
+        s1Track_.Open({career_.Track()}, 0);
+        S1TrackEnter();
+    }
+    else if (careerPage_ == Page::Standings)
+    {
+        switch (careerDecision_.outcome)
+        {
+        case Outcome::Lost: OpenCareer(Page::Lost); break;
+        case Outcome::WonLeague: OpenCareer(Page::Won); break;
+        case Outcome::WonAll: OpenCareer(Page::Complete); break;
+        case Outcome::Advance:
+            career_ = careerDecision_.resume;
+            OpenCareer(Page::Next, 24.0 / kHz);
+            break;
+        default: LeaveCareer(); break;
+        }
+    }
+    else if (careerPage_ == Page::Won)
+    {
+        career_ = careerDecision_.resume;
+        careerDecision_.standings = career_;
+        if (career_.Playable(Rules(career_.league))) OpenCareer(Page::Welcome);
+        else LeaveCareer();
+    }
+    else LeaveCareer();
+}
+
+float Frontend::CareerLevel() const
+{
+    const double frames = careerPage_ == s1championship::Page::Standings ? 33.0 : 31.0;
+    return float(std::clamp((age_ - careerBlack_) * s1championship::kHz / frames, 0.0, 1.0));
+}
+
+bool Frontend::ForceCareerResult()
+{
+    s1championship::Result r;
+    if (!InChampionship() || !forcedResults_.Take(r)) return false;
+    s1Result_.position = r.place;
+    s1Result_.timeOver = r.place > 0 && !r.hundredths;
+    s1Result_.finished = r.hundredths > 0;
+    s1Result_.total = r.hundredths / 100.0;
+    s1Result_.laps = s1championship::kLaps;
+    forcedRace_ = true;
+    if (s1Result_.finished) return true;
+    OpenS1PlayAgain();
+    return false;
+}
+
+// The original's CHAMPIONSHIP page (NEW, RESUME).
 std::vector<MenuRow> Frontend::S1ChampRows() const
 {
-    const char* hint = "The championship itself comes in a later increment";
+    const char* hint = "Choose your name and enter the league";
     return {Button("new", S1Word(s1words::kChampionship), hint), Button("resume", S1Word(s1words::kChampionship + 1), hint)};
 }
 
@@ -2279,7 +2440,11 @@ void Frontend::Activate(const MenuRow& row)
         Sound(S1Sfx::Value); // measured: MENU3 for every value changed
         if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
         return;
-    case ScreenId::S1Champ: return; // NEW, RESUME: the championship's increment
+    case ScreenId::S1Champ:
+        careerFocus_ = Focus();
+        resumeCareer_ = key == "resume";
+        LeaveS1Pages("championship");
+        return;
     case ScreenId::S1Special:
         s1SpecialFocus_ = Focus();
         if (key == "attack") Push(ScreenId::S1Attack);
@@ -2303,6 +2468,11 @@ void Frontend::Activate(const MenuRow& row)
         // silent).
         s1Profile_.name = s1Name_.name;
         if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+        if (s1Game_ == "championship")
+        {
+            BeginCareer();
+            return;
+        }
         int last = 1; // the profile's last NORMAL GAME track (increment 4b), else the settings' last S1 track (4a)
         if (s1Profile_.track >= 1 && s1Profile_.track <= S1Profile::kLayouts) last = s1Profile_.track;
         else if (const ContentTrack* t = index_->Track(settings_->lastTrack[SettingsSection("s1")]))
@@ -2480,6 +2650,11 @@ void Frontend::Handle(const MenuEvent& e)
         S1MenuWords(); // ensure the table is loaded even before the first frame is drawn
         if (s1TypedWords_.Type(e.ch, s1WordHandler_, e.repeat)) Sound(S1Sfx::Cheat);
     }
+    if (Screen() == ScreenId::S1Career)
+    {
+        if (!e.repeat) CareerInput(e.action);
+        return;
+    }
     if (Screen() == ScreenId::S1Car)
     {
         // The car row takes the original's keys only. A move sounds MENU7; refused presses (the ends, too soon after a
@@ -2620,6 +2795,11 @@ void Frontend::Handle(const MenuEvent& e)
         else if (Screen() == ScreenId::S1Main)
         {
             // The original leaves the game here; the remaster goes back to the game selector.
+            if (liveCareer_)
+            {
+                s1Profile_.SaveCareer(*liveCareer_);
+                if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+            }
             s1Exit_ = true;
             Command(FrontendCommand::Kind::QuitToMenu);
         }
