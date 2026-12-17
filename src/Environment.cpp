@@ -888,7 +888,7 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
 {
     out = LocalLightConstants{};
     std::vector<uint32_t> chosen;
-    if (lamps.empty() || env.lampLight <= 0.0f) return chosen;
+    if (lamps.empty()) return chosen;
     const LookParams& L = env.look;
 
     // Cars by distance to the camera (their nearest lamp).
@@ -896,6 +896,7 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
     for (const CarLamp& l : lamps)
     {
         if (l.car == kPoolLampCar) continue; // pools below
+        if (!l.inTunnel && env.lampLight <= 0.0f) continue;
         const float dx = l.pos.x - eye.x, dy = l.pos.y - eye.y, dz = l.pos.z - eye.z;
         const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
         bool seen = false;
@@ -946,17 +947,18 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
         {
             if (l.car != car) continue;
             if (l.kind == LampKind::Fixture && l.on > 0.0f && fixtureCount < 2) fixtures[fixtureCount++] = &l;
-            if (l.kind == LampKind::Head && L.headIntensity * l.on * env.lampLight * fade > kMin) ++heads;
+            const float light = l.inTunnel ? 1.0f : env.lampLight;
+            if (l.kind == LampKind::Head && L.headIntensity * l.on * light * fade > kMin) ++heads;
             if (l.kind == LampKind::Brake && l.on > 0.0f)
             {
-                brakeOn = std::max(brakeOn, l.on);
+                brakeOn = std::max(brakeOn, l.on * light);
                 brakeN += 1.0f;
                 brakePos += XMLoadFloat3(&l.pos);
                 brakeDir += XMLoadFloat3(&l.dir);
             }
             if (l.kind == LampKind::Exhaust && l.on > 0.0f) exhaust = &l;
         }
-        const float brakeI = L.brakeIntensity * brakeOn * env.lampLight * fade;
+        const float brakeI = L.brakeIntensity * brakeOn * fade;
         const float exhaustI = exhaust ? L.exhaustIntensity * exhaust->on * env.lampLight * fade : 0.0f;
         const float fixtureI = L.fixtureIntensity * env.lampLight * fade;
         const uint32_t need = heads + (brakeI > kMin ? 1 : 0) + (exhaustI > kMin ? 1 : 0) + (fixtureI > kMin ? fixtureCount : 0);
@@ -966,15 +968,16 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
         for (const CarLamp& l : lamps)
         {
             if (l.car != car || l.kind != LampKind::Head) continue;
-            const float on = l.on; // the scene's switch (ScreamerScene::lampsOn_ = env.headlights)
-            const float intensity = L.headIntensity * on * env.lampLight * fade;
+            const float on = l.on;
+            const float light = l.inTunnel ? 1.0f : env.lampLight;
+            const float intensity = L.headIntensity * on * light * fade;
             if (intensity <= kMin) continue;
             // Warm white low beam. The origin sits a little in front of the lamp so its own
             // body does not shadow it.
             const XMFLOAT3 origin(l.pos.x + l.dir.x * 0.15f, l.pos.y + l.dir.y * 0.15f, l.pos.z + l.dir.z * 0.15f);
             add(car, origin, l.dir, L.headRange, L.headOuter, L.headInner,
                 XMFLOAT3(1.0f * intensity, 0.92f * intensity, 0.78f * intensity),
-                XMFLOAT4(0.2f + 1.5f * l.size, L.headFace * on * std::max(env.glowGain, env.lampLight) * fade, 0.0f,
+                XMFLOAT4(0.2f + 1.5f * l.size, L.headFace * on * std::max(env.glowGain, light) * fade, 0.0f,
                          float(kLightShadowFlag)));
         }
         if (brakeI > kMin)

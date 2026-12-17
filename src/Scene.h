@@ -216,6 +216,7 @@ struct CarLamp
     uint32_t car = 0;
     float speed = 0.0f;    // car speed (m/s), for light trails
     float reach = 0.0f;    // fixtures: distance to the surface they light (m, SCFX "throw"); 0 = unknown
+    bool inTunnel = false; // car lamps light the road even at clear noon
 };
 
 // Fixture lamps beyond the light list (street lamps, floodlights, tunnel lights farther away):
