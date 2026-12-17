@@ -3,7 +3,7 @@
 The native runtime runs the run the SPECIAL MODES page starts (--s1-race-start 1 --s1-attack: the classic race of one lap,
 alone with --opponents 0 from a grid place of --grid-line, the start lights of --countdown 6) without window or GPU
 (--sim-only S), through the same race flow as the window: the ghost of --s1-attack-ghost drawn at its recorded pose, the run
-recorded as drawn, its end text, a run that beats the ghost kept in --s1-attack-out at the end screen's end, PLAY AGAIN?
+recorded as drawn, its end text, a run that beats the ghost kept in --s1-attack-out at the finish, PLAY AGAIN?
 (no replay) whose keys come at session times (--s1-race-keys); it checks the measured rules itself (a [PASS] line) and logs
 every frame (--s1-race-log) and every car's and the ghost's drawn body (--s1-pose-log). The test checks the paths' outcomes
 and, from the outside: NEW from the 9th place without a ghost (YOU MADE IT!, kept from there, the BEST LAP clock at 0 to the
@@ -46,9 +46,10 @@ def ghost_slot(path):
 @unittest.skipUnless(ready(), 'Set TSE_INSTALL_TEST_EXE and TSE_S1_CONTENT (generated content with its driving data, '
                               'camera posts and front-end pack)')
 class S1AttackRunTests(unittest.TestCase):
-    # name: (arguments, the ghost it races against, PLAY AGAIN?'s keys once it is up: 'yes' / 'no' / explicit "T:KEY,...")
+    # name, arguments, ghost, retry answer ('early' opens the prompt with Escape during the result)
     RUNS = [
         ('new', ['--autopilot', '--grid-line', '8', '--s1-best-lap', '0', '--sim-only', '95'], None, 'yes'),
+        ('early', ['--autopilot', '--grid-line', '8', '--s1-best-lap', '0', '--sim-only', '95'], None, 'early'),
         ('resume', ['--autopilot', '--grid-line', '9', '--sim-only', '95'], 'new', 'no'),
         ('alone9', ['--autopilot', '--grid-line', '9', '--s1-best-lap', '0', '--sim-only', '95'], None, 'no'),
         ('slower', ['--autopilot', '--grid-line', '9', '--sim-only', '95'], 'fast', 'yes'),
@@ -73,8 +74,16 @@ class S1AttackRunTests(unittest.TestCase):
                 (d/'fast.s1gh').write_bytes(bytes(data))
             if ghost:
                 g = d/(ghost + '.s1gh')
+                if name in ('slower', 'timeover', 'esc'):
+                    # The menu reads and writes the same file. Keep the original to compare after the run.
+                    target = d/(name + '.s1gh')
+                    target.write_bytes(g.read_bytes())
+                    g = target
                 args += ['--s1-attack-ghost', str(g), '--s1-best-lap', '%.6f' % ghost_total(g)]
-            if answer:
+            if answer == 'early':
+                finish = next(float(r['session_s']) for r in cls.rows['new'] if r['over'] == '1')
+                args += ['--s1-race-keys', '%.4f:pause,%.4f:accept' % (finish + 0.9, finish + 1.4)]
+            elif answer:
                 t = float(extra[extra.index('--sim-only') + 1]) - 4.0
                 keys = ['%.2f:accept' % t] if answer == 'yes' else ['%.2f:down' % t, '%.2f:accept' % (t + 0.5)]
                 args += ['--s1-race-keys', ','.join(keys)]
@@ -165,27 +174,39 @@ class S1AttackRunTests(unittest.TestCase):
         line, attack = self.summary('slower')
         self.assertIn('[TRY AGAIN @180]', line)
         self.assertIn('the run did not beat it', attack)
-        self.assertFalse((self.dir/'slower.s1gh').exists())
+        self.assertEqual((self.dir/'slower.s1gh').read_bytes(), (self.dir/'fast.s1gh').read_bytes())
         # YES: the same run again against the same ghost from the same place.
         _, out = self.out['slower']
         launch = next(l for l in out.splitlines() if 'PLAY AGAIN? YES' in l and 'tse.exe' in l)
         self.assertIn('--grid-line 9', launch)
-        self.assertIn('fast.s1gh', launch)
+        self.assertIn('slower.s1gh', launch.split('--s1-attack-ghost', 1)[1])
         self.assertIn('--s1-race-again', launch)
 
+    def test_escape_during_result_keeps_the_same_lap(self):
+        line, attack = self.summary('early')
+        self.assertIn('leaving: launch', line)
+        self.assertIn('ghost none; the run beat it and was kept', attack)
+        stop = next(r for r in self.rows['early'] if r['paused'] == '1')
+        self.assertEqual(stop['over'], '1')
+        self.assertAlmostEqual(float(stop['end_s']), 0.9, delta=2 * STEP)
+        self.assertEqual((self.dir/'early.s1gh').read_bytes(), (self.dir/'new.s1gh').read_bytes())
+
     def test_yes_after_a_kept_run_races_against_it_from_the_other_place(self):
-        _, out = self.out['new']
-        launch = next(l for l in out.splitlines() if 'PLAY AGAIN? YES' in l and 'tse.exe' in l)
-        self.assertIn('--grid-line 9', launch)
-        self.assertIn('--s1-attack-ghost', launch)
-        self.assertIn('new.s1gh', launch.split('--s1-attack-ghost', 1)[1])
-        self.assertIn('--s1-best-lap %.6f' % ghost_total(self.dir/'new.s1gh'), launch)
+        for name in ('new', 'early'):
+            with self.subTest(name=name):
+                _, out = self.out[name]
+                self.assertEqual(out.count("the run is kept as the track's ghost"), 1)
+                launch = next(l for l in out.splitlines() if 'PLAY AGAIN? YES' in l and 'tse.exe' in l)
+                self.assertIn('--grid-line 9', launch)
+                self.assertIn('--s1-attack-ghost', launch)
+                self.assertIn(name + '.s1gh', launch.split('--s1-attack-ghost', 1)[1])
+                self.assertIn('--s1-best-lap %.6f' % ghost_total(self.dir/(name + '.s1gh')), launch)
 
     def test_time_over_is_not_kept(self):
         line, attack = self.summary('timeover')
         self.assertIn('[TIME OVER @180]', line)
         self.assertIn('the run did not beat it', attack)
-        self.assertFalse((self.dir/'timeover.s1gh').exists())
+        self.assertEqual((self.dir/'timeover.s1gh').read_bytes(), (self.dir/'new.s1gh').read_bytes())
 
     def test_esc_opens_play_again_without_a_replay(self):
         line, attack = self.summary('esc')
@@ -195,7 +216,7 @@ class S1AttackRunTests(unittest.TestCase):
         asked = next(i for i, r in enumerate(rows) if r['question'].startswith('asked'))
         self.assertAlmostEqual((asked - stop) * STEP, 0.33, delta=2 * STEP)
         self.assertTrue(all(r['replay'] == '0' for r in rows))
-        self.assertFalse((self.dir/'esc.s1gh').exists())
+        self.assertEqual((self.dir/'esc.s1gh').read_bytes(), (self.dir/'new.s1gh').read_bytes())
 
 
 if __name__ == '__main__':

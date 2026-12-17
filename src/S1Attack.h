@@ -32,8 +32,8 @@ constexpr int kFirstSlot = 8, kSecondSlot = 9;
 constexpr int kGridCars = 10;
 // The end (measured): from the frame the run is over, the end screen's text for s1race::kEndHold in the big font through ramp
 // s1race::kLitRamp, centred (S1CentredX) at kEndY; a finished run that beats the ghost (or runs without one) YOU MADE IT!, a
-// slower one TRY AGAIN, a run out of time TIME OVER. Then a run that beat it is kept as the track's ghost, the run stops and
-// PLAY AGAIN? follows (no replay); YES: the same run again (no LOADING) against the ghost now kept.
+// slower one TRY AGAIN, a run out of time TIME OVER. PLAY AGAIN? follows without a replay.
+// Save the qualifying ghost at the finish so YES can race it even if Escape cuts the end screen short.
 constexpr float kEndY = 180.0f;
 // GAME.TXT's lines (the user's file): TRY AGAIN, YOU MADE IT!.
 constexpr size_t kTryAgain = 13, kMadeIt = 14;

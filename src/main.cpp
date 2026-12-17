@@ -1249,10 +1249,8 @@ std::vector<std::pair<double, MenuAction>> S1RaceKeys(const std::string& list)
 
 // ---- Screamer 1's TIME ATTACK (S1-072 increment 7a, src/S1Attack.h) ------------------------------------------------
 
-// The run's ghost and its recording: the kept run it races against drawn at its recorded pose every frame (the scene's ghost
-// draws: not simulated, nothing collides with it), the run's own car recorded as drawn; at the run's end whether it beat the
-// ghost, and at the end screen's end keeping it. Shared by the window's loop and the headless check, so the check covers what
-// the picture does.
+// Both loops draw the ghost at its recorded pose without collisions and record the player's car as drawn.
+// Keep a qualifying run on the first result frame. Escape can open PLAY AGAIN? before the result timer expires.
 struct S1AttackFlow
 {
     bool on = false;      // a TIME ATTACK run (--s1-attack)
@@ -1324,23 +1322,19 @@ struct S1AttackFlow
     {
         return S1AttackPosition(HasGhost(), HasGhost() ? ghost.ProgressAt(clock) : 0.0f, progress);
     }
-    // The run is over (the end screen's first frame): beaten or not, once.
-    void Over(bool finished, double total)
-    {
-        if (!on || decided) return;
-        decided = true;
-        beaten = S1AttackBeats(finished, total, HasGhost(), ghost.header.total);
-        LogInfo("[s1-attack] the run is over: %s%s", !finished ? "out of time" : beaten ? "it beat " : "slower than ",
-                !finished ? "" : HasGhost() ? ("the ghost's " + S1RaceClockText(ghost.header.total)).c_str() : "no ghost");
-    }
     std::vector<S1EndLine> EndLines(const std::vector<std::string>& words, bool finished) const
     {
         return S1AttackEndLines(words, finished, beaten);
     }
-    // The end screen's end: a run that beat the ghost is kept as the track's ghost (in `out`), from its grid place.
-    bool Keep(const Options& opt, const S1ReplayHeader& race, double total, const ContentTrack* installed = nullptr)
+    // Decide and write once. The retry switches grid places only if the new ghost was saved.
+    bool Finish(const Options& opt, const S1ReplayHeader& race, bool finished, double total, const ContentTrack* installed = nullptr)
     {
-        if (!on || !beaten || kept || opt.s1AttackOut.empty()) return false;
+        if (!on || decided) return kept;
+        decided = true;
+        beaten = S1AttackBeats(finished, total, HasGhost(), ghost.header.total);
+        LogInfo("[s1-attack] the run is over: %s%s", !finished ? "out of time" : beaten ? "it beat " : "slower than ",
+                !finished ? "" : HasGhost() ? ("the ghost's " + S1RaceClockText(ghost.header.total)).c_str() : "no ghost");
+        if (!beaten || opt.s1AttackOut.empty()) return false;
         rec.header.track = race.track;
         rec.header.trackId = race.trackId;
         rec.header.trackFile = race.trackFile;
@@ -1878,7 +1872,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         {
             clockAtOver = info.raceClock;
             overClock = race.Clock();
-            attack.Over(flow.end.Finished(), race.S1Result().total); // TIME ATTACK: beaten or not (increment 7a)
+            if (attack.on) fe.SetS1AttackKept(attack.Finish(opt, rec.header, flow.end.Finished(), race.S1Result().total));
         }
         if (flow.cameraReady && flow.camera.Started() && flow.end.Active() && i > flow.overFrame && !run.Active())
         {
@@ -1908,8 +1902,6 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
             clockAtAsk = info.raceClock;
             if (attack.on)
             {
-                // TIME ATTACK (measured): a run that beat the ghost is kept as the track's ghost, then PLAY AGAIN? (no replay).
-                fe.SetS1AttackKept(attack.Keep(opt, rec.header, race.S1Result().total));
                 fe.OpenS1PlayAgain();
                 if (openFrame < 0) openFrame = i;
             }
@@ -2057,15 +2049,14 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         if (attack.beaten != S1AttackBeats(flow.end.Finished(), race.S1Result().total, attack.HasGhost(), attack.ghost.header.total))
             fail("beaten or not", 0.0);
         if (replayStart >= 0) fail("a replay after a TIME ATTACK run (measured: none)", 0.0);
-        if (askFrame >= 0)
+        if (attack.beaten && !opt.s1AttackOut.empty())
         {
             S1GhostHeader h;
-            const bool file = !opt.s1AttackOut.empty() && S1Ghost::ReadHeader(opt.s1AttackOut, h, nullptr, true);
-            if (attack.beaten && !opt.s1AttackOut.empty() &&
-                (!attack.kept || !file || h.slot != std::max(0, opt.race.gridLine) || h.total != race.S1Result().total))
+            if (!attack.kept || !S1Ghost::ReadHeader(opt.s1AttackOut, h, nullptr, true) ||
+                h.slot != std::max(0, opt.race.gridLine) || h.total != race.S1Result().total)
                 fail("the run that beat the ghost was not kept with its grid place and time", 0.0);
-            if (!attack.beaten && attack.kept) fail("a run that did not beat the ghost was kept", 0.0);
         }
+        if (!attack.beaten && attack.kept) fail("a run that did not beat the ghost was kept", 0.0);
         if (attack.HasGhost() && ghostOff) fail("the ghost was not drawn as its run drew its car", 0.0);
         if (askFrame >= 0 && std::abs((askFrame - flow.overFrame) - int(std::lround(s1race::kEndHold * 60.0))) > 1)
             fail("the end screen did not last 5 s", 0.0);
@@ -3525,7 +3516,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             cameraMode = next;
         }
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
-        if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, usingRaceView && (paused || s1Held) ? 0.0 : dt);
+        if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
         if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
@@ -3594,17 +3585,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 }))
             {
                 // The end screen is over (the records come at PLAY AGAIN?'s answer, increment 5b): a finished race's replay
-                // (increment 6, measured: the race stops, the picture fades out, the whole race again), else PLAY AGAIN?. A TIME
-                // ATTACK run (increment 7a, measured): kept as the track's ghost when it beat it, then PLAY AGAIN? (no replay).
+                // (increment 6, measured: the race stops, the picture fades out, the whole race again), else PLAY AGAIN?.
+                // TIME ATTACK goes straight from the result to PLAY AGAIN? without a replay.
                 if (s1Attack.on)
                 {
-                    const ContentTrack* installed = link ? link->fe->S1InstalledTrack(s1Rec.header.track) : nullptr;
-                    const bool kept = s1Attack.Keep(opt, s1Rec.header, race->S1Result().total, installed);
-                    if (link)
-                    {
-                        link->fe->SetS1AttackKept(kept);
-                        link->fe->OpenS1PlayAgain();
-                    }
+                    if (link) link->fe->OpenS1PlayAgain();
                 }
                 else if (s1Flow.end.Finished() && s1Rec.Frames() >= 2 && !(link && link->fe->InChampionship()))
                 {
@@ -3619,7 +3604,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (!s1WasOver && s1Flow.end.Active())
             {
                 s1OverClock = race->Clock();
-                s1Attack.Over(s1Flow.end.Finished(), race->S1Result().total); // TIME ATTACK: beaten or not (increment 7a)
+                if (s1Attack.on)
+                {
+                    const ContentTrack* installed = link ? link->fe->S1InstalledTrack(s1Rec.header.track) : nullptr;
+                    const bool kept = s1Attack.Finish(opt, s1Rec.header, s1Flow.end.Finished(), race->S1Result().total, installed);
+                    if (link) link->fe->SetS1AttackKept(kept);
+                }
             }
             if (s1Asking && race->HudInfo().finished && !s1Attack.on && !challenge) saveReplay(); // PLAY AGAIN? over a finished race: its replay
             ++s1RaceFrame;

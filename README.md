@@ -86,8 +86,13 @@ the engine in HD and widescreen:
 - **Records.** A finished race enters its best lap, and in a 3-lap race its total, into the track's
   tables (five best totals and five best laps, each with its 3-letter name). A total keeps its
   replay, marked R. BEST LAP in the race starts at the track's lap record: the record to beat.
-- **SPECIAL MODES.** TIME ATTACK (NEW or RESUME): one lap alone, against the ghost of your best run
-  once there is one. CONE CARNAGE and SLALOM are not offered yet.
+- **SPECIAL MODES.** Each challenge lasts one lap. In TIME ATTACK, **NEW** starts solo.
+  Finishing replaces the saved ghost for that layout, even if your lap was slower.
+  **RESUME** races the saved ghost if available and replaces it only if you beat it.
+  After saving a lap, choose **YES** at PLAY AGAIN? to start alongside its ghost in
+  the other grid spot. It looks like a solid car, but you can drive through it.
+  In CONE CARNAGE, hit cones to earn more time. In SLALOM, drive through the gates.
+  Neither mode saves a ghost.
 - **OPTIONS.** DETAIL controls draw distance and moving scenery. The other options are
   DIFFICULTY, LAP NUMBER, SPEECH (there is no commentary yet), MUSIC and VIEW RECORDS.
   The records list covers the forward circuits. Enter on a total marked R plays its replay.
