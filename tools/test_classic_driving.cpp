@@ -2144,6 +2144,23 @@ void TestBoundaryCorrections()
     Check(turn.At(-2.0f, -0.5f) == ClassicSurface::Off && std::fabs(gap - 0.5f) < 1e-5f &&
               along.found && along.x > 2.0f && std::fabs(along.z) < 1e-5f,
           "a short return can push along the road despite a nearer edge (%.3f, %.3f)", along.x, along.z);
+
+    // Both sides of the junction. Near the corner the short segment really is
+    // the closest wall. Across that segment the probe is back on the road.
+    const auto nearEnd = turn.PushOut(-0.25f, -0.5f);
+    Check(turn.At(-0.25f, -0.5f) == ClassicSurface::Off &&
+              std::fabs(turn.WallLineDistance(-0.25f, -0.5f) - 0.25f) < 1e-5f &&
+              nearEnd.found && nearEnd.x > 0.25f && std::fabs(nearEnd.z) < 1e-5f,
+          "the short wall stops a probe on its outer side");
+    Check(turn.At(0.25f, -0.5f) == ClassicSurface::Road &&
+              std::fabs(turn.WallLineDistance(0.25f, -0.5f) - 0.25f) < 1e-5f &&
+              !turn.PushOut(0.25f, -0.5f).found,
+          "the same gap on the road side of the short wall needs no correction");
+    const auto longEdge = turn.PushOut(-8.0f, -0.5f);
+    Check(turn.At(-8.0f, -0.5f) == ClassicSurface::Off &&
+              std::fabs(turn.WallLineDistance(-8.0f, -0.5f) - gap) < 1e-5f &&
+              longEdge.found && std::fabs(longEdge.x) < 1e-5f && longEdge.z > gap,
+          "further from the corner both distance tests select the long wall");
 }
 
 // A straight flat road model along +z (x -6..6, z -250..250) for the heights.
