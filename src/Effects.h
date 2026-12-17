@@ -199,6 +199,7 @@ class Effects
 {
 public:
     void Init(const ScreamerScene& scene);
+    void InitParticles(); // Also usable without a track for CPU contact tests.
     void Reset();
 
     // dt = 0 (paused) keeps the particles and only refreshes the sorted instances for the camera.

@@ -1649,7 +1649,7 @@ ClassicWallBox ClassicDrivingModel::DrawnBoxAt(float x, float z) const
 // at the moved place, up to six rounds. The first contact names the wall's direction (across its
 // push) and the box's corners in it (those within its depth of the deepest one along the push).
 bool ClassicDrivingModel::DrawnWallPush(float dx, float dz, float& pushX, float& pushZ, float& lineX, float& lineZ,
-                                        uint8_t& corners) const
+                                        uint8_t& corners, ClassicWallHit* first) const
 {
     pushX = pushZ = 0.0f;
     corners = 0;
@@ -1665,6 +1665,7 @@ bool ClassicDrivingModel::DrawnWallPush(float dx, float dz, float& pushX, float&
         const float nx = h.dir.x / l, nz = h.dir.z / l;
         if (!any)
         {
+            if (first) *first = h;
             // Met across the path at the side of the box (a post, a strut, the end of a structure
             // clipped by a front or rear corner): pushed sideways past it, as the original's wall
             // lines push a probe across themselves, when a sideways move of at most kDeflect clears
@@ -1723,7 +1724,7 @@ bool ClassicDrivingModel::DrawnWallPush(float dx, float dz, float& pushX, float&
 }
 
 bool ClassicDrivingModel::DrawnWallSweep(float dx, float dz, float& pushX, float& pushZ, float& lineX, float& lineZ,
-                                         uint8_t& corners, bool* turnBack) const
+                                         uint8_t& corners, ClassicWallHit& first, bool* turnBack) const
 {
     pushX = pushZ = 0.0f;
     corners = 0;
@@ -1740,7 +1741,7 @@ bool ClassicDrivingModel::DrawnWallSweep(float dx, float dz, float& pushX, float
         const float atX = dx + backX * back + pushX, atZ = dz + backZ * back + pushZ;
         float px = 0.0f, pz = 0.0f, lx = 0.0f, lz = 1.0f;
         uint8_t c = 0;
-        if (!DrawnWallPush(atX, atZ, px, pz, lx, lz, c)) continue;
+        if (!DrawnWallPush(atX, atZ, px, pz, lx, lz, c, any ? nullptr : &first)) continue;
         // Still in a wall after the pushes: a gap narrower than the box (a pole on one side, a
         // sign leaning over the road on the other). The car stops at the last clear place on its
         // path, met head-on (the wall across the path; no front corner named, so the driver can
@@ -1798,6 +1799,7 @@ void ClassicDrivingModel::Walls()
     bool hit[4] = {};
     ClassicTrackArea::Push best;
     float bestLen = 0.0f;
+    float cornerX = 0.0f, cornerZ = 0.0f;
     if (area_)
     {
         const float along = std::fabs(std::cos(ground_.pitch)), across = std::fabs(std::cos(ground_.roll));
@@ -1836,6 +1838,8 @@ void ClassicDrivingModel::Walls()
             {
                 bestLen = len;
                 best = push;
+                cornerX = px;
+                cornerZ = pz;
             }
         }
     }
@@ -1843,15 +1847,16 @@ void ClassicDrivingModel::Walls()
     float drawnX = 0.0f, drawnZ = 0.0f, drawnLineX = 0.0f, drawnLineZ = 1.0f;
     uint8_t drawnCorners = 0;
     bool turnBack = false;
+    ClassicWallHit first;
     bool drawnHit = DrawnWallSweep(bestLen > 0.0f ? best.x : 0.0f, bestLen > 0.0f ? best.z : 0.0f, drawnX, drawnZ,
-                                   drawnLineX, drawnLineZ, drawnCorners, &turnBack);
+                                   drawnLineX, drawnLineZ, drawnCorners, first, &turnBack);
     if (turnBack)
     {
         // Turned into a wall where no push clears it (wedged between two of them, turned by a yaw
         // kick or the steering): the heading keeps the last step's, and the step's path is swept again.
         core_.Turn(WrapAngle(prev_.view.heading - core_.Yaw()));
         drawnHit = DrawnWallSweep(bestLen > 0.0f ? best.x : 0.0f, bestLen > 0.0f ? best.z : 0.0f, drawnX, drawnZ, drawnLineX,
-                                  drawnLineZ, drawnCorners);
+                                  drawnLineZ, drawnCorners, first);
     }
     uint8_t corners = drawnCorners;
     for (int i = 0; i < 4; ++i)
@@ -1886,6 +1891,26 @@ void ClassicDrivingModel::Walls()
         inWall_ = true;
         return;
     }
+    // Keep the actual first face, even when later probes clear the box. A course line with no
+    // drawn contact uses the crossing corner projected onto the line at bumper height.
+    if (drawnHit)
+    {
+        wall_.point = first.point;
+        wall_.normal = first.dir;
+    }
+    else
+    {
+        const float nx = best.x / bestLen, nz = best.z / bestLen;
+        const float x = cornerX - best.depth * nx, z = cornerZ - best.depth * nz;
+        const float y = groundY_ - (up_.x * (x - groundX_) + up_.z * (z - groundZ_)) / std::max(0.5f, up_.y);
+        wall_.point = {x, y + 0.4f, z};
+        wall_.normal = {nx, 0.0f, nz};
+    }
+    const auto normalSpeed = [&]() { return core_.VelocityX() * wall_.normal.x + core_.VelocityZ() * wall_.normal.z; };
+    const float incoming = normalSpeed();
+    wall_.closing = std::max(0.0f, -incoming);
+    const float nx = wall_.normal.x, nz = wall_.normal.z;
+    wall_.slideSpeed = std::fabs(core_.VelocityX() * nz - core_.VelocityZ() * nx) / std::sqrt(nx * nx + nz * nz);
     const float obliqueness = std::fabs(fx * lineZ - fz * lineX); // |sin| heading vs the wall line
     // The crash condition [6.10]: speed x misalignment with the track direction (0..1 for 0..90 deg,
     // either way along the road) over 0.3 vmax, not in a tunnel. The track direction is the nearest
@@ -1911,6 +1936,7 @@ void ClassicDrivingModel::Walls()
     // push (wall lines and drawn walls) and the front corners of either in a wall.
     if (wall_.crash) core_.Crash(pushX, pushZ, trackYaw);
     else core_.HitWall(pushX, pushZ, obliqueness, int((corners & 2) != 0) - int((corners & 1) != 0));
+    wall_.impulse = std::max(0.0f, normalSpeed() - incoming);
     wall_.counted = !inWall_ && before > 0.5f;
     wall_.obliqueness = obliqueness;
     wall_.speedAfter = core_.Speed();

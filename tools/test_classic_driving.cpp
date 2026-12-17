@@ -2208,6 +2208,9 @@ void TestWallsInModel()
         }
     }
     Check(std::fabs(s - 0.5f) < 0.02f, "wall hit at 30 degrees: obliqueness %.3f (sin 30 = 0.5)", s);
+    const auto& lineHit = model.LastWall();
+    Check(std::fabs(lineHit.point.x - 5.0f) < 1e-4f && lineHit.point.y > 0.0f && lineHit.normal.x < -0.99f,
+          "a course line without a drawn face places the contact at the right edge");
     Check(before > 0.0f && std::fabs(after - before * (1.0f - 0.9f * s)) < 0.03f * before && (corners & 2) && blocked,
           "the front-right corner hits the right wall (corners %u): %.2f -> %.2f m/s (x (1 - 0.9 s))", unsigned(corners), before,
           after);
@@ -3003,6 +3006,7 @@ void TestDrawnWalls()
     struct Run
     {
         float before = 0, after = 0, s = 0, worstCore = -1e9f, worstShown = -1e9f;
+        ClassicDrivingModel::WallContact first;
         uint8_t corners = 0;
         std::vector<float> xs;
         int hitFrame = -1;
@@ -3026,6 +3030,7 @@ void TestDrawnWalls()
                 r.after = model.Core().Speed();
                 r.s = model.LastWall().obliqueness;
                 r.corners = model.LastWall().corners;
+                r.first = model.LastWall();
                 r.hitFrame = i;
                 r.xHit = model.Core().X();
                 r.yawHit = model.Core().Yaw();
@@ -3042,6 +3047,17 @@ void TestDrawnWalls()
         return r;
     };
     const Run right = run(1.0f, true, true), left = run(-1.0f, true, true);
+    for (const Run* result : {&left, &right})
+    {
+        const auto& hit = result->first;
+        const float side = result == &right ? 1.0f : -1.0f;
+        Check(std::fabs(hit.point.x - side * 4.3f) < 1e-3f && hit.point.y > 0.0f && hit.point.y <= 1.2f &&
+                  hit.normal.x * side < -0.99f && hit.impulse > 0.0f &&
+                  std::fabs(hit.closing - hit.speedBefore * 0.5f) < 0.1f &&
+                  std::fabs(hit.slideSpeed - hit.speedBefore * std::cos(kPi / 6.0f)) < 0.1f,
+              "drawn wall reports the face and pre-impact speeds (x %.3f, closing %.2f, sliding %.2f)",
+              hit.point.x, hit.closing, hit.slideSpeed);
+    }
     Check(right.before > 0.0f && std::fabs(right.s - 0.5f) < 0.02f && std::fabs(right.after - right.before * (1.0f - 0.9f * right.s)) < 0.03f * right.before &&
               (right.corners & 2),
           "drawn wall at 30 deg: obliqueness %.3f, %.2f -> %.2f m/s (x (1 - 0.9 s)), the front-right corner (%u)", right.s,

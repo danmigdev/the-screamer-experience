@@ -122,6 +122,11 @@ public:
     double Advance(double frameDt, bool paused);
     // After scene Update: chase camera, network send, statistics.
     void AfterSceneUpdate(CameraMode mode, double frameDt);
+    // Scene contacts plus any player wall and lamp effects produced by the classic fixed steps.
+    const std::vector<ContactEvent>& EffectContacts() const
+    {
+        return effectContacts_.empty() ? scene_->Contacts() : effectContacts_;
+    }
     // The race's HUD information (data) and its default drawing (src/RaceHud.cpp).
     RaceHudInfo HudInfo() const;
     // startLights: the original HUD shows the countdown (no countdown digits / GO! banner); endBanners false: another
@@ -226,6 +231,7 @@ private:
     std::vector<double> classicTouch_;
     int classicContactCar_ = -1;
     std::vector<uint32_t> classicWallFaces_; // drawn walls near the classic car's box (scratch)
+    std::vector<ContactEvent> effectContacts_; // this frame only, separate from damage, scoring and replay
     // The original's checkpoint clock (classic model, single player): started at GO, stepped with
     // the model; out of time and stopped, the race is over for the car (classicTimeOver_).
     ClassicCheckpointClock classicClock_;

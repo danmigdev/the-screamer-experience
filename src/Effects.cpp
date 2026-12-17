@@ -357,9 +357,6 @@ void Effects::Init(const ScreamerScene& scene)
     ground_.Build(scene.Vertices(), scene.Indices(), scene.TrackMesh(), atlas, aw, ah, lines);
     falls_ = FindWaterfalls(scene.Vertices(), scene.Indices(), scene.TrackMesh(), atlas, aw, ah);
     if (!falls_.empty()) LogInfo("Effects: waterfalls: %s", DescribeWaterfalls(falls_).c_str());
-    BuildCurlField();
-    skids_.assign(kSkidCapacity, SkidGpu{});
-    wetTracks_.assign(kWetCapacity, SkidGpu{});
     for (const ThrusterState& th : scene.Thrusters())
     {
         const Nozzle nz = FindNozzle(th.lamps);
@@ -368,6 +365,14 @@ void Effects::Init(const ScreamerScene& scene)
                 th.car, nz.valid ? "found" : "NOT found", nz.centre.x, nz.centre.y, nz.centre.z, nz.radius, nz.normal.x,
                 nz.normal.y, nz.normal.z);
     }
+    InitParticles();
+}
+
+void Effects::InitParticles()
+{
+    BuildCurlField();
+    skids_.assign(kSkidCapacity, SkidGpu{});
+    wetTracks_.assign(kWetCapacity, SkidGpu{});
     Reset();
 }
 
@@ -1304,12 +1309,15 @@ void Effects::EmitContact(const ContactEvent& c, float dt, int scrapesOfCar)
     const float lifeK = carCar ? 0.6f + 0.4f * over : 1.0f;
 
     int count = 0;
-    bool scrape = c.type == 2;
+    float scrapeLift = 1.0f;
+    const bool scrape = c.type == 2;
     if (scrape)
     {
         if (dt <= 0.0f) return;
         const float speed = carCar ? rel : Len(carVel);
-        if (!carCar && speed < 2.0f) return;
+        if (!carCar && speed < kWallScrapeMinSpeed) return;
+        // A fast grind throws a fan up the barrier, visible above the flank of the car.
+        if (!carCar) scrapeLift += 1.6f * Clamp01(speed / 20.0f);
         if (!quiet)
         {
             float& debt = sparkDebt_[c.carA];
@@ -1355,7 +1363,7 @@ void Effects::EmitContact(const ContactEvent& c, float dt, int scrapesOfCar)
             // Metal torn off the car: keeps part of its velocity, thrown off the surfaces.
             s.vel = Mul(carVel, Random(0.3f, 0.85f));
             s.vel = Add(s.vel, Mul(n, Random(0.2f, 2.5f) * energy));
-            s.vel = Add(s.vel, Mul(up, Random(0.3f, 2.2f) * energy));
+            s.vel = Add(s.vel, Mul(up, Random(0.3f, 2.2f) * energy * scrapeLift));
             s.vel = Add(s.vel, Mul(RandomUnit(), Random(0.5f, 2.5f) * energy));
             s.life = Random(0.25f, 0.7f) * lifeK;
         }
@@ -1365,6 +1373,13 @@ void Effects::EmitContact(const ContactEvent& c, float dt, int scrapesOfCar)
             s.vel = Add(s.vel, Mul(up, Random(0.5f, 3.5f) * energy));
             s.vel = Add(s.vel, Mul(carVel, Random(0.4f, 0.8f)));
             s.life = Random(0.3f, 0.9f) * lifeK;
+        }
+        if (!carCar)
+        {
+            // Keep the 5 cm spawn scatter on the road side of the face. The car's
+            // velocity can otherwise carry fragments straight through a barrier.
+            s.pos = Add(s.pos, Mul(n, 0.06f));
+            s.vel = Sub(s.vel, Mul(n, std::min(0.0f, Dot(s.vel, n))));
         }
         s.age = Random() * dt;
         s.width = Random(0.015f, 0.03f);
