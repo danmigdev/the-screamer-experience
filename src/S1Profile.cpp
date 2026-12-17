@@ -81,6 +81,20 @@ std::string S1Profile::ToJson() const
     j.Set("car", std::clamp(car, 0, kMaxCars - 1));
     // A temporary test override must not turn a reverse selection into a different forward track on disk.
     j.Set("track", track >= 1 && track <= (reverseTracks_ ? kLayouts : kTracks) ? track : 0);
+    if (championship.Restorable() && (championship.league || !championship.rows.empty()))
+    {
+        Json saved = Json::MakeObject(), results = Json::MakeArray();
+        saved.Set("league", championship.league);
+        for (const auto& result : championship.rows)
+        {
+            Json row = Json::MakeObject();
+            row.Set("position", result.place);
+            row.Set("hundredths", result.hundredths);
+            results.Push(row);
+        }
+        saved.Set("results", results);
+        j.Set("championship", saved);
+    }
     // Increment 5b: the record tables of the tracks that differ from the fresh ones (none: no member, the file as before).
     Json tables = Json::MakeArray();
     for (int t = 1; t <= kLayouts; ++t)
@@ -161,6 +175,25 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     car = c >= 0 && c < kMaxCars ? c : defaults.car;
     const int r = j["track"].Int(defaults.track);
     track = r >= 0 && r <= (reverseTracks_ ? kLayouts : kTracks) ? r : defaults.track;
+    if (j.Has("championship"))
+    {
+        const auto& saved = j["championship"];
+        const auto& results = saved["results"];
+        auto number = [](const Json& value) {
+            const double v = value.Number(-1);
+            return v >= 0 && v <= 599999 && int(v) == v ? int(v) : -1;
+        };
+        s1championship::Progress read;
+        read.league = number(saved["league"]);
+        if (results.IsArray() && results.Size() <= s1championship::kRounds)
+        {
+            for (size_t i = 0; i < results.Size(); ++i)
+                read.rows.push_back({number(results[i]["position"]), number(results[i]["hundredths"])});
+            if (read.Restorable()) championship = read;
+            else intact = false;
+        }
+        else intact = false;
+    }
     // Increment 5b's record tables (optional: an older file keeps the fresh tables). A table with a bad row (no positive
     // time, rows out of order, not five rows) stays fresh; a bad name reads as the fresh name.
     const Json& tables = j["records"];

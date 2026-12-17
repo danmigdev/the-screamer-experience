@@ -192,8 +192,9 @@ struct Options
     int s1MenuLine = 0;
     // CAR SELECTION alone (--s1-menu --s1-menu-page car): the .scrm whose race cars it shows (S1-072 increment 4b).
     std::wstring s1Cars;           // --s1-cars FILE.scrm
-    // Hidden developer checks. Neither option grants a saved award.
+    // Hidden developer inputs. Forced results use the normal championship save path.
     bool s1TestReverse = false;
+    s1championship::TestResults championshipResults;
     bool s1UnlockAll = false;
     // Screamer 1's NORMAL GAME race after its LOADING picture (increment 4b; the front end passes it): the track's
     // layout (1..12), whose forward LOADnH stays up until the race is ready, fades out, then the race fades in.
@@ -512,6 +513,11 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         if (a == L"--s1-test-reverse")
         {
             o.s1TestReverse = true;
+            continue;
+        }
+        if (a == L"--s1-championship-results")
+        {
+            if (!next(v) || !o.championshipResults.Parse(v)) return false;
             continue;
         }
         if (a == L"--s1-unlock-all")
@@ -4290,6 +4296,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
     fe.Init(haveIndex ? &index : nullptr, &settings, settingsPath);
     fe.SetS1ReverseTest(cli.s1TestReverse);
     if (cli.s1UnlockAll) fe.UnlockS1ForSession();
+    fe.SetChampionshipTestResults(cli.championshipResults);
     std::vector<std::wstring> base = FrontendBaseArgs(argc, argv);
     if (settings.fullscreen && std::find(base.begin(), base.end(), L"--fullscreen") == base.end()) base.push_back(L"--fullscreen");
     Platform platform;
