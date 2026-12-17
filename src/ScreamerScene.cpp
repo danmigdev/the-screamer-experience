@@ -618,23 +618,24 @@ bool ScreamerScene::PutModelAt(size_t i, size_t m)
     return true;
 }
 
-bool ScreamerScene::TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty)
+bool ScreamerScene::TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty, bool manual)
 {
-    auto order = s1car::RivalGrid(cars_.size(), playerSlot, playerModel, difficulty);
+    const auto order = s1car::RivalGrid(cars_.size(), playerSlot, playerModel, difficulty, manual);
     if (order.empty() || !draws_.empty() || !modelOrder_.empty()) return false;
-    // One descriptor per slot keeps the player independent of any earlier
-    // car sharing its modulo index. Mesh ranges still refer to shared data.
+    for (const auto& entry : order)
+        if (entry.model >= models_.size() || !models_[entry.model].body.indexCount) return false;
+
     std::vector<CarModel> grid;
     grid.reserve(order.size());
-    for (size_t model : order)
+    for (const auto& entry : order)
     {
-        if (model >= models_.size() || !models_[model].body.indexCount) return false;
-        grid.push_back(models_[model]);
+        grid.push_back(models_[entry.model]);
+        grid.back().alternate = entry.alternate;
+        modelOrder_.push_back(entry.model);
     }
     models_ = std::move(grid);
-    modelOrder_ = std::move(order);
     RefreshCarContacts();
-    LogInfo("[s1] extra difficulty: %zu rivals, player slot %zu drives model %zu", cars_.size() - 1, playerSlot, playerModel);
+    LogInfo("[s1] grid %c: %zu rivals, player slot %zu drives model %zu", difficulty, cars_.size() - 1, playerSlot, playerModel);
     return true;
 }
 
@@ -664,20 +665,25 @@ bool ScreamerScene::HasDashboard() const
 }
 
 // Apply the selected paint before the damage stage builds its per-model meshes.
-// Several slots can share a model. Give the player an independent descriptor
-// without changing anybody's grid position or the model IDs in recordings.
-bool ScreamerScene::SelectManualPaint(const std::wstring& track, size_t player)
+// A grid already has one descriptor per slot. Expand a shorter model list
+// before painting a manual player without changing the model IDs in recordings.
+bool ScreamerScene::SelectGridPaint(const std::wstring& track, size_t manualPlayer)
 {
-    if (!draws_.empty() || player >= cars_.size() || models_.empty() || manualSlot_ != SIZE_MAX) return false;
-    S1Paint paint;
-    if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_) || paint.model != OriginalModel(player))
+    const bool manual = manualPlayer != SIZE_MAX;
+    if (!manual && std::none_of(models_.begin(), models_.end(), [](const CarModel& m) { return m.alternate; }))
+        return true;
+    if (!draws_.empty() || (manual && manualPlayer >= cars_.size()) || models_.empty() || manualSlot_ != SIZE_MAX)
         return false;
+    S1Paint paint;
+    if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_)) return !manual;
+    if (manual && paint.model != OriginalModel(manualPlayer)) return false;
     const auto* interior = cockpits_.Model(paint.model);
-    if (!interior || paint.cockpitVertices != cockpitVertices_) return false;
-    for (const auto& change : paint.colours)
-        if (vertices_[cockpitStart_ + change.index].color != change.original) return false;
-
-    if (cars_.size() > models_.size())
+    if (interior && paint.cockpitVertices != cockpitVertices_) interior = nullptr;
+    if (interior)
+        for (const auto& change : paint.colours)
+            if (vertices_[cockpitStart_ + change.index].color != change.original) { interior = nullptr; break; }
+    if (!interior && manual) return false;
+    if (manual && cars_.size() > models_.size())
     {
         const size_t count = models_.size();
         if (modelOrder_.empty())
@@ -690,15 +696,27 @@ bool ScreamerScene::SelectManualPaint(const std::wstring& track, size_t player)
             modelOrder_.push_back(modelOrder_[i % count]);
         }
     }
-    auto& m = models_[player];
-    manualSlot_ = player;
-    stockBody_ = m.body;
-    m.body = paint.Copy(m.body, vertices_, indices_, &hdIndex_);
-    m.glass = paint.Copy(m.glass, vertices_, indices_, &hdIndex_);
-    m.lamps = paint.Copy(m.lamps, vertices_, indices_, &hdIndex_);
-    manualInterior_ = *interior;
-    for (auto& part : manualInterior_.parts)
-        part.mesh = paint.Copy(part.mesh, vertices_, indices_, nullptr, cockpitStart_);
+    if (manual)
+    {
+        manualSlot_ = manualPlayer;
+        stockBody_ = models_[manualPlayer].body;
+        models_[manualPlayer].alternate = true;
+    }
+    for (size_t i = 0; i < models_.size(); ++i)
+    {
+        auto& m = models_[i];
+        if (!m.alternate) continue;
+        m.body = paint.Copy(m.body, vertices_, indices_, &hdIndex_);
+        m.glass = paint.Copy(m.glass, vertices_, indices_, &hdIndex_);
+        m.lamps = paint.Copy(m.lamps, vertices_, indices_, &hdIndex_);
+        if (interior && OriginalModel(i) == paint.model && !manualInterior_.valid)
+        {
+            manualInterior_ = *interior;
+            manualInteriorModel_ = paint.model;
+            for (auto& part : manualInterior_.parts)
+                part.mesh = paint.Copy(part.mesh, vertices_, indices_, nullptr, cockpitStart_);
+        }
+    }
     return true;
 }
 
@@ -1566,7 +1584,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             glass.extra = XMFLOAT4(float(OriginalModel(k)), -1.0f, 0.0f, 0.0f);
             glassDraw_.push_back(draws_.size());
             draws_.push_back(glass);
-            if (k == manualSlot_ && manualInterior_.valid) AppendCockpitDraws(manualInterior_, body, draws_);
+            if (m.alternate && manualInterior_.valid && OriginalModel(k) == manualInteriorModel_)
+                AppendCockpitDraws(manualInterior_, body, draws_);
             else if (const CockpitModel* cm = cockpits_.Model(OriginalModel(k))) AppendCockpitDraws(*cm, body, draws_);
         }
         carDrawsEnd_ = draws_.size();

@@ -184,12 +184,15 @@ class UpscalerTests(unittest.TestCase):
         gate.check(sample(power_w=190),18)
 
     def test_real_esrgan_is_default_and_cpu_requires_explicit_profile(self):
-        self.assertEqual(generation.RECIPE_PATH.name,'s1_tracks_realesrgan_v39.json')
+        self.assertEqual(generation.RECIPE_PATH.name,'s1_tracks_realesrgan_v40.json')
         default = generation.load_recipe()
         cpu = generation.load_recipe(generation.CPU_RECIPE_PATH)
         self.assertEqual(default['hd_mode'],'realesrgan-x4')
         self.assertEqual(cpu['hd_mode'],'cpu-bicubic-x4')
         for profile in (default, cpu):
+            cockpit = generation.stage_arguments('cockpit', self.root, self.root, self.root, profile)
+            self.assertIn('--manual-paint', cockpit)
+            self.assertIn('--rival-paint', cockpit)
             args = generation.stage_arguments('export', self.root, self.root, self.root, profile)
             self.assertIn('--no-surfaces', args)
             self.assertIn('--no-terrain-blend', args)

@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import export_track
 import hd_textures as hd
@@ -56,6 +58,28 @@ class PaintTests(unittest.TestCase):
         struct.pack_into('<i', data, 96 + 4 * 40 + 8, 11)
         with self.assertRaisesRegex(ValueError, 'Ambiguous'):
             paint.frame_pairs(materials, offsets)
+
+    def test_paired_bodies_share_one_ordered_table(self):
+        cars = [dict(model=m, automatic=mode) for m, mode in
+                [(2, True), (7, False), (4, True), (7, True), (2, False)]]
+        self.assertEqual(paint.paired_models(cars), {2, 7})
+        # Two ordinary bodies with a shared destination, one lamp and one unpaired body. Wheels stay out.
+        parts = [(0, 3, 1, 2), (3, 3, 1, 7), (6, 3, 4, 7), (9, 3, 1, 4), (12, 3, 2, 2)]
+        bases = np.repeat([41, 15, 25, 30, 45], 3)
+        owners = paint.material_owners(parts, np.arange(15), bases, np.full(15, SIZE), np.ones(15, bool))
+        self.assertNotIn((45, SIZE), owners)
+        pairs = {2: {(41, SIZE): 61}, 7: {(15, SIZE): 61, (25, SIZE): 62}}
+        self.assertEqual(paint.material_union(owners, pairs),
+                         [(15, SIZE, 61), (25, SIZE, 62), (41, SIZE, 61)])
+        self.assertEqual(paint.material_union(owners, {2: pairs[2]}), [(41, SIZE, 61)])
+        with self.assertRaisesRegex(ValueError, 'No usable'):
+            paint.material_union(owners, {7: {(51, SIZE): 16}})
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            paint.material_union(owners, {2: pairs[2], 7: {(41, SIZE): 63}})
+        bases[9:12] = 41
+        shared = paint.material_owners(parts, np.arange(15), bases, np.full(15, SIZE), np.ones(15, bool))
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            paint.material_union(shared, pairs)
 
     def test_paired_layout_keys_and_sparse_colour(self):
         self.assertEqual(len(self.data), paint.HEADER.size + 2 * paint.ROW.size)

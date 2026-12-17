@@ -212,12 +212,31 @@ void TestFile()
     const auto rivals = s1car::RivalGrid(size_t(h.cars), size_t(h.playerSlot), size_t(h.playerModel), char('A' + h.difficulty));
     Check(rivals.size() == size_t(h.cars), "one body per grid slot on the highest difficulty");
     for (size_t k = 0; k < rivals.size(); ++k)
-        Check(rivals[k] == size_t(k == size_t(h.playerSlot) ? h.playerModel : s1car::kSpecialModel),
-              "player and rival do not share an ordinal when the grid exceeds the model count");
-    Check(s1car::RivalGrid(4, 0, s1car::kSpecialModel, 'E') == std::vector<size_t>(4, s1car::kSpecialModel),
-          "the extra car can race its peers");
-    Check(s1car::RivalGrid(1, 0, 0, 'E').empty() && s1car::RivalGrid(10, 9, 0, 'C').empty() &&
-              s1car::RivalGrid(4, 4, 1, 'E').empty(), "solo ghosts, ordinary difficulty and invalid slots keep the default roster");
+        Check(rivals[k].model == size_t(k == size_t(h.playerSlot) ? h.playerModel : s1car::kSpecialModel) &&
+              !rivals[k].alternate, "highest difficulty preserves the player and gives every rival the single-paint special");
+    const auto duel = s1car::RivalGrid(2, 1, 0, 'E', true);
+    Check(duel.size() == 2 && duel[0].model == s1car::kSpecialModel && !duel[0].alternate &&
+          duel[1].model == 0 && duel[1].alternate, "the duel keeps the chosen manual");
+    Check(s1car::RivalGrid(1, 0, 0, 'E').empty() && s1car::RivalGrid(10, 9, 0, 0).empty() &&
+          s1car::RivalGrid(4, 4, 1, 'E').empty(), "solo ghosts, direct race and invalid slots keep the default roster");
+    const auto middle = s1car::RivalGrid(4, 1, 0, 'A', true);
+    Check(middle.size() == 4 && middle[0].model == 0 && !middle[0].alternate &&
+              middle[1].model == 0 && middle[1].alternate && middle[2].model == 1 && !middle[2].alternate &&
+              middle[3].model == 1 && middle[3].alternate, "deal opponents around the player's starting slot");
+    Check(s1car::RivalGrid(2, 1, s1car::kSpecialModel, 'B', true).empty() &&
+              s1car::RivalGrid(s1car::kFreshCars + 1, 0, 0, 'B').empty(), "reject impossible grids");
+    for (size_t choice = 0; choice <= s1car::kFreshCars; ++choice)
+    {
+        const auto grid = s1car::RivalGrid(10, 9, choice / 2, 'C', choice % 2 != 0);
+        bool ordered = grid.size() == 10;
+        for (size_t k = 0; k < grid.size(); ++k)
+        {
+            const size_t entry = 2 * grid[k].model + size_t(grid[k].alternate);
+            if (k == 9) ordered = ordered && entry == choice;
+            else ordered = ordered && entry == (k < choice ? k : k + 1) && grid[k].model != s1car::kSpecialModel;
+        }
+        Check(ordered, "ordinary grid skips only the selected entry and excludes the special from opponents");
+    }
     Check(h.track == 2 && h.trackId == "test-track" && h.trackFile == "TEST.scrm" && h.trackBytes == 123456 && h.carId == "test-car" &&
               h.cars == 10 && h.playerSlot == 9 && h.playerModel == 1 && h.laps == 3 && h.finished && h.position == 4 &&
               h.total == 98.76 && h.bestLap == 31.5 && h.overClock == r.header.overClock && h.name == "ABC",

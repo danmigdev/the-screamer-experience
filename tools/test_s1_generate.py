@@ -496,7 +496,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '39'), (generation.CPU_RECIPE_PATH, '40')):
+        for path, version in ((generation.RECIPE_PATH, '40'), (generation.CPU_RECIPE_PATH, '41')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1035,7 +1035,7 @@ class GenerationTests(unittest.TestCase):
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
                            dict(animated_textures=False), dict(props=False), dict(manual_paint=False),
-                           dict(inputs=original['inputs'][::-1])):
+                           dict(rival_paint=False), dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
                 self.write_recipe()
                 with self.assertRaises(ValueError):
@@ -1047,11 +1047,11 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
-        for path, old, props, timed, sets in (
+        for path, old, props, timed, sets, manual in (
                 (generation.RECIPE_PATH, 's1_tracks_realesrgan_v35.json', 's1_tracks_realesrgan_v36.json',
-                 's1_tracks_realesrgan_v37.json', 's1_tracks_realesrgan_v38.json'),
+                 's1_tracks_realesrgan_v37.json', 's1_tracks_realesrgan_v38.json', 's1_tracks_realesrgan_v39.json'),
                 (generation.CPU_RECIPE_PATH, 's1_tracks_cpu_v36.json', 's1_tracks_cpu_v37.json',
-                 's1_tracks_cpu_v38.json', 's1_tracks_cpu_v39.json')):
+                 's1_tracks_cpu_v38.json', 's1_tracks_cpu_v39.json', 's1_tracks_cpu_v40.json')):
             previous = json.loads(path.with_name(old).read_bytes())
             current = json.loads(path.with_name(props).read_bytes())
             awards = json.loads(path.with_name(timed).read_bytes())
@@ -1063,7 +1063,7 @@ class GenerationTests(unittest.TestCase):
                 self.assertEqual(before['tools'].keys(), after['tools'].keys())
                 self.assertEqual({n for n in after['tools'] if before['tools'][n] != after['tools'][n]},
                                  {'s1_generate.py', 's1_props.py'})
-            paint = generation.load_recipe(path)
+            paint = json.loads(path.with_name(manual).read_bytes())
             self.assertEqual(int(paint.pop('version')), int(columns.pop('version')) + 1)
             self.assertEqual(paint.pop('id').rsplit('-v', 1)[0], columns.pop('id').rsplit('-v', 1)[0])
             self.assertIs(paint.pop('manual_paint'), True)
@@ -1071,7 +1071,15 @@ class GenerationTests(unittest.TestCase):
             for name in ('cockpit3d.py', 's1_generate.py', 's1_reverse.py', 'hd_textures.py'):
                 self.assertNotEqual(paint['tools'].pop(name), columns['tools'].pop(name))
             self.assertEqual(paint, columns)
-            for legacy in (props, timed, sets):
+            paint = json.loads(path.with_name(manual).read_bytes())
+            rivals = generation.load_recipe(path)
+            self.assertEqual(int(rivals.pop('version')), int(paint.pop('version')) + 1)
+            self.assertEqual(rivals.pop('id').rsplit('-v', 1)[0], paint.pop('id').rsplit('-v', 1)[0])
+            self.assertIs(rivals.pop('rival_paint'), True)
+            for name in ('cockpit3d.py', 's1_generate.py', 's1_paint.py', 'hd_textures.py'):
+                self.assertNotEqual(rivals['tools'].pop(name), paint['tools'].pop(name))
+            self.assertEqual(rivals, paint)
+            for legacy in (props, timed, sets, manual):
                 with self.assertRaisesRegex(ValueError, 'historical'):
                     generation.load_recipe(path.with_name(legacy))
             self.assertEqual(int(previous.pop('version')) + 1, int(current.pop('version')))

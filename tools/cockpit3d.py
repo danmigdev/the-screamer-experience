@@ -1713,7 +1713,7 @@ def main():
         if only != [0] or len(cockpits) != 1 or round1:
             raise ValueError("Second paint requires the installed cockpit")
         original = cockpits[0]
-        pairs = s1_paint.apply(extract, track, scrm, original.car.model)
+        pairs = s1_paint.apply(extract, track, scrm, original.car.model, rivals='--rival-paint' in opts)
         # Car samples the in-memory scene vertices. Only their paint addresses have changed.
         alt_atlas = Atlas()
         alternate = Cockpit(original.car, original.art, dict(CARS[0], gauges=original.art.gauges), alt_atlas)

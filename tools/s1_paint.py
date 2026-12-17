@@ -1,4 +1,4 @@
-"""Second paint for the installed S1 player model. The forward and reverse share one SPNT file."""
+"""Second paints for paired S1 car entries. The forward and reverse share one SPNT file."""
 from pathlib import Path
 import struct
 
@@ -34,7 +34,49 @@ def _check_tile(base, size, width, height):
         raise ValueError('Second paint texture outside the scene atlas')
 
 
-def apply(extract, track, scene, model):
+def paired_models(cars):
+    """Only bodies with both gearbox entries have a second selectable colour."""
+    modes = {}
+    for row in cars:
+        modes.setdefault(row['model'], set()).add(row['automatic'])
+    return {model for model, entries in modes.items() if entries == {False, True}}
+
+
+def material_owners(parts, indices, bases, sizes, textured):
+    """SPNT v1 identifies a source tile by its address and dimensions. Mark shared keys as ambiguous."""
+    owners = {}
+    for start, count, kind, owner in parts:
+        if kind not in (1, 4, 5):
+            continue
+        ids = indices[start:start + count]
+        ids = ids[textured[ids]]
+        keys = (bases[ids].astype(np.uint64) << np.uint64(32)) | sizes[ids].astype(np.uint64)
+        for value in np.unique(keys).tolist():
+            key = (value >> 32, value & 0xffffffff)
+            if owners.setdefault(key, owner) != owner:
+                owners[key] = None
+    return owners
+
+
+def material_union(owners, by_model):
+    """Preserve distinct source keys even when they lead to the same alternate tile."""
+    used = []
+    for owner, pairs in by_model.items():
+        before = len(used)
+        for key, other in pairs.items():
+            if key not in owners:
+                continue
+            if owners[key] != owner:
+                raise ValueError('Ambiguous second paint across car bodies')
+            used.append((*key, other))
+        if len(used) == before:
+            raise ValueError('No usable second paint for a paired model')
+    if not 1 <= len(used) <= MAX_KEYS:
+        raise ValueError('Invalid second paint material count')
+    return sorted(used)
+
+
+def apply(extract, track, scene, model, *, rivals=False):
     """Remap the local in-memory body and lamp vertices before sampling cockpit colours."""
     import export_track
     import scr3d
@@ -42,26 +84,35 @@ def apply(extract, track, scene, model):
     graphics = Path(extract) / (track + 'H')
     table = export_track.Materials((graphics / (track + '.MLB')).read_bytes(),
                                    export_track.load_palette(graphics / (track + '.COL')))
-    car = scr3d.parse_object((graphics / f'AUTO{model:02d}.3DX').read_bytes())
-    pairs = frame_pairs(table, {f.material for p in car.lods[0] for f in p.faces})
+    models = {model}
+    if rivals:
+        from s1_drive_data import parse_cars
+        models = paired_models(parse_cars((Path(extract) / 'GEN/CARS.DTR').read_bytes().decode('latin-1')))
+        if model not in models:
+            raise ValueError('Installed model has no paired car entries')
+    by_model = {}
+    for owner in sorted(models):
+        car = scr3d.parse_object((graphics / f'AUTO{owner:02d}.3DX').read_bytes())
+        by_model[owner] = frame_pairs(table, {f.material for p in car.lods[0] for f in p.faces})
     height, width = scene['atlas'].shape[:2]
     vertices = scene['v']
+    parts = [(p['start'], p['count'], p['kind'], p['owner']) for p in scene['parts']]
+    owners = material_owners(parts, scene['idx'], vertices['tb'], vertices['ts'],
+                             np.isin(vertices['pattern'] & 255, (5, 6)))
+    used = material_union(owners, by_model)
+    # Only the installed model contributes colours to the cockpit buffer.
     ids = np.unique(np.concatenate([scene['idx'][p['start']:p['start'] + p['count']] for p in scene['parts']
                                     if p['owner'] == model and p['kind'] in (1, 4, 5)]))
     src = vertices[ids]
     textured = np.isin(src['pattern'] & 255, (5, 6))
-    used = []
-    for (base, size), other in sorted(pairs.items()):
-        selected = ids[textured & (src['tb'] == base) & (src['ts'] == size)]
-        if selected.size:
-            for address in (base, other):
-                _check_tile(address, size, width, height)
-                if address + (size >> 16) * width + (size & 0xffff) >= len(table.mlb):
-                    raise ValueError('Second paint texture outside the material file')
+    for base, size, other in used:
+        for address in (base, other):
+            _check_tile(address, size, width, height)
+            if address + (size >> 16) * width + (size & 0xffff) >= len(table.mlb):
+                raise ValueError('Second paint texture outside the material file')
+        if owners[base, size] == model:
+            selected = ids[textured & (src['tb'] == base) & (src['ts'] == size)]
             vertices['tb'][selected] = other
-            used.append((base, size, other))
-    if not 1 <= len(used) <= MAX_KEYS:
-        raise ValueError('No usable second paint for the installed model')
     return used
 
 
