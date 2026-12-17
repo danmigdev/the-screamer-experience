@@ -1,6 +1,7 @@
 #include "S1Attack.h"
 
 #include "S1File.h"
+#include "S1Profile.h"
 #include "S1Recording.h"
 
 #ifndef NOMINMAX
@@ -75,7 +76,7 @@ bool ParseFile(const std::vector<uint8_t>& data, Parsed& out, std::string* error
     out.packed = r.U64();
     out.crc = r.U32();
     out.payload = r.at;
-    if (!h.ok || !r.ok || hd.track < 1 || hd.track > 6 || hd.carModel < 0 || hd.slot < 0 || hd.slot >= s1attack::kGridCars ||
+    if (!h.ok || !r.ok || hd.track < 1 || hd.track > S1Profile::kLayouts || hd.carModel < 0 || hd.slot < 0 || hd.slot >= s1attack::kGridCars ||
         !std::isfinite(hd.total) || hd.total <= 0.0 || out.frames < 2 || out.frames > kMaxFrames || out.parts < 1 ||
         out.parts > kMaxParts || out.raw != RawBytes(out.frames, out.parts) || out.packed == 0 ||
         out.payload + out.packed != data.size())
@@ -91,7 +92,7 @@ float Lerp(float a, float b, float f) { return a + (b - a) * f; }
 
 std::wstring s1attack::GhostFile(const std::wstring& folder, int track)
 {
-    return folder + L"\\s1_ghost_t" + std::to_wstring(std::clamp(track, 1, 6)) + L".s1gh";
+    return folder + L"\\s1_ghost_t" + std::to_wstring(std::clamp(track, 1, S1Profile::kLayouts)) + L".s1gh";
 }
 
 // ---- recording and playback ----------------------------------------------------------------------------------------

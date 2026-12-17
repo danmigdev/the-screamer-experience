@@ -118,6 +118,26 @@ void TestPostsFile()
     DeleteFileW(path.c_str());
 }
 
+void TestSharedPost()
+{
+    std::vector<S1CameraPost> posts(2);
+    posts[0].pos = XMFLOAT3(0, 3, 0);
+    posts[1].pos = XMFLOAT3(0, 3, 50);
+    std::vector<S1AttractCar> cars(4);
+    S1AttractDirector d;
+    d.Reset(posts, cars.size());
+    d.Update(0, cars);
+    for (int i = 0; i < 3; ++i)
+        d.Update(s1attract::kFirstChange + i * s1attract::kChangePeriod + 0.001, cars);
+    Check(d.Chosen() == 0 && d.GetStats().choices == 0, "cars at one post keep the filmed car");
+    cars[2].pos = XMFLOAT3(0, 0, 48);
+    const double next = s1attract::kFirstChange + 3 * s1attract::kChangePeriod;
+    d.Update(next - 0.01, cars);
+    Check(d.Chosen() == 0, "a new eligible car waits until the next scheduled choice");
+    d.Update(next + 0.01, cars);
+    Check(d.Chosen() == 2 && d.GetStats().choices == 1, "the first car at another post is chosen");
+}
+
 void TestDirector()
 {
     const std::vector<S1CameraPost> posts = Posts();
@@ -439,6 +459,7 @@ int main()
 {
     TestPostsFile();
     TestDirector();
+    TestSharedPost();
     TestFlyAcross();
     TestLens();
     TestRotation();

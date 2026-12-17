@@ -6,6 +6,7 @@
 // leaves the road). The chassis frame (CarState pos / fwd / right / up, the road plane under the
 // wheels), the footprints and the contacts are those of the collision pass: unchanged.
 #include "ScreamerScene.h"
+#include "TyreSupport.h"
 
 #include <cmath>
 
@@ -116,6 +117,7 @@ void ScreamerScene::UpdateSuspension(float dt)
 {
     if (suspModels_.empty() || physicsLegacy_) return; // legacy: wheels fixed to the chassis
     const float sgn = carFacing_ < 0.0f ? -1.0f : 1.0f; // model -> chassis axes
+    const bool classicRace = std::any_of(cars_.begin(), cars_.end(), [](const CarState& car) { return car.ownContacts; });
     susp_.resize(cars_.size());
     static thread_local std::vector<uint32_t> faces;
     std::vector<float> leanTarget(cars_.size(), 1.0f);
@@ -138,6 +140,10 @@ void ScreamerScene::UpdateSuspension(float dt)
     for (size_t k = 0; k < cars_.size(); ++k)
     {
         const CarState& c = cars_[k];
+        // Only these opponents have a purely visual suspension. Reconstructed cars
+        // also use their sprung poses for contact bounds.
+        const bool opponent = classicRace && !c.external && !c.ownContacts && !models_[k % models_.size()].reconstructed;
+        const bool sliding = opponent && c.latVel != 0.0f; // sideways momentum imparted by contact
         const SuspensionModel& sm = suspModels_[k % suspModels_.size()];
         SuspensionState& s = susp_[k];
         const XMFLOAT3 P = c.pos, R = c.right, U = c.up, F = c.fwd;
@@ -148,6 +154,7 @@ void ScreamerScene::UpdateSuspension(float dt)
         // tyre up its arc before it is under the axle).
         float need[4], X[4], Z[4], rest[4];
         bool has[4];
+        bool verge = false;
         for (int i = 0; i < 4; ++i)
         {
             const SuspensionCorner& q = sm.corner[i];
@@ -197,6 +204,10 @@ void ScreamerScene::UpdateSuspension(float dt)
                     best = std::max(best, (h - sy[j]) * U.y + lift[j]);
             }
             if (best > -1e8f) need[i] = best;
+            if (sliding && !faces.empty() &&
+                VergeSupport(world_, origin, axle, U, rolling, q.x0, q.x1, q.radius, q.rest + kBump + kKerbRise,
+                             q.rest, need[i]))
+                verge = true;
         }
         // A car whose driver sets its ground too (the classic S1 model: the chassis rests on the
         // original's road blocks): a wheel rests on the drawn road up to a kerb's height over its
@@ -204,7 +215,7 @@ void ScreamerScene::UpdateSuspension(float dt)
         // over the original faces at speed was drawn up to 18 mm into it; the springs now lift the
         // body over it, as for every other car). Its drawn box stays off the walls (src/Race.cpp).
         // While its driver throws it (the crash tumble) the wheels stay at rest in their arches.
-        if (c.ownContacts)
+        if (c.ownContacts || (sliding && !verge))
             for (int i = 0; i < 4; ++i)
                 if (has[i])
                     need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
@@ -246,6 +257,12 @@ void ScreamerScene::UpdateSuspension(float dt)
         {
             target[0] = float(v[0] / double(corners));
         }
+
+        // A wheel on a high lip can use the pitch and roll of the car as well
+        // as its own travel. Allow one full stroke of body lift at the stop.
+        const float vergeLift = sm.restHeave + kBump + kDroop;
+        if (verge && corners == 4)
+            LimitVergeTravel(need, rest, X, Z, target, vergeLift, kBump);
 
         if (models_[k % models_.size()].reconstructed)
         {
@@ -313,6 +330,28 @@ void ScreamerScene::UpdateSuspension(float dt)
         s.heave = s.body[0] - frame[0];
         s.pitch = s.body[1] - frame[1];
         s.roll = s.body[2] - frame[2];
+
+        // A contact can spin the car on a bank or carry the wheels onto a steep verge
+        // faster than the body tilts. Take up only the excess angle before a single
+        // bump stop lifts the whole car off the road.
+        if (opponent && (sliding || c.yawOfs != 0.0f) && corners == 4)
+        {
+            float current[4], fitted[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                current[i] = need[i] - rest[i] - s.pitch * Z[i] - s.roll * X[i];
+                fitted[i] = need[i] - rest[i] - target[1] * Z[i] - target[2] * X[i];
+            }
+            float blend = SuspensionTravelBlend(current, fitted, kBump + kDroop, sm.restHeave + kBump + kKerbRise);
+            if (verge) blend = std::max(blend, VergeTiltBlend(current, fitted, vergeLift + kBump));
+            if (blend > 0.0f)
+            {
+                s.pitch += blend * (target[1] - s.pitch);
+                s.roll += blend * (target[2] - s.roll);
+                s.body[1] = frame[1] + s.pitch;
+                s.body[2] = frame[2] + s.roll;
+            }
+        }
 
         // Travel: a tyre beyond its bump stop lifts the body; one beyond full droop pulls it down
         // (the car is held on the road: the body does not fly off its wheels) as far as the

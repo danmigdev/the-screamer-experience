@@ -107,6 +107,7 @@ public:
     bool crowdAnimation = true; // spectators (pattern 9) posed in the vertex shader; false = rest pose
     WaterfallSettings waterfalls; // falling water and pools (patterns 10, 11; shaders/Water.hlsli)
     bool animateTextures = true;  // the original's animated textures run their frames (tools/flipbook.py)
+    float sceneryTime = -1.0f;   // includes the starting grid, or negative to follow scene time
     bool HdAvailable() const { return hdAvailable_; }
 
     // Realistic vegetation (src/RendererVegetation.cpp): instanced procedural trees and GPU grass

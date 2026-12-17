@@ -8,17 +8,26 @@ import tempfile
 import unittest
 
 from test_installation import synthetic_cameras, synthetic_drive_data, write_json
+from test_s1_poses import synthetic_poses
 
 TOOL = Path(__file__).with_name("content_index.py").resolve()
 
 
 def track_bytes():
-    header = struct.pack("<4s8I6f", b"SCRM", 5, 3, 3, 3, 1, 1, 10, 0, *([0.] * 6))
+    header = struct.pack("<4s8I6f", b"SCRM", 5, 3, 3, 3, 256, 1, 10, 0, *([0.] * 6))
     parts = b"".join(struct.pack("<32s4I4f", name, 0, 3, kind, owner, 0, 0, 0, 0)
                      for name, kind, owner in [(b"road", 0, 0), (b"auto00", 1, 0), (b"extra", 1, 1)])
     line = struct.pack("<I", 4) + b"".join(struct.pack("<4f", x, 0, z, 0)
                                           for x, z in [(0, 0), (9, 0), (9, 6), (0, 6)])
-    return header + parts + bytes(3 * 48) + struct.pack("<3I", 0, 1, 2) + bytes(4) + line * 10
+    return header + parts + bytes(3 * 48) + struct.pack("<3I", 0, 1, 2) + bytes(1024) + line * 10
+
+
+def motion(track):
+    header = struct.pack("<4sI8s6I", b"SMOT", 1, track.encode("ascii"), 256, 1, 0, 3, 3, 1)
+    triangle = b"".join(struct.pack("<8f4I", x, y, 0, 0, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0, 0)
+                        for x, y in ((0, 0), (1, 0), (0, 1)))
+    return (header + triangle + struct.pack("<3I", 0, 1, 2) + struct.pack("<IIIf", 0, 3, 2, 1)
+            + struct.pack("<14f", 0, 0, 0, -1, 0, 1, 0, 0, 0, 2, 1, 2, -1, 2))
 
 
 def write_hud(root, *tracks):
@@ -38,6 +47,30 @@ def write_generated(root):
     write_json(root / "content.json", dict(format="tse-local-content", schema=1, track="MAP1.scrm",
                                            driving_data="MAP1_drive.json", cameras="MAP1_cameras.json",
                                            hud="GAME_hud.bin", frontend="frontend/S1_frontend.json"))
+
+
+def write_layout(root, name, scenery=True):
+    forward = name.removesuffix("I")
+    (root / (name + ".scrm")).write_bytes(track_bytes())
+    write_json(root / (name + "_drive.json"), synthetic_drive_data(track=name))
+    write_json(root / (name + "_cameras.json"), synthetic_cameras(track=name))
+    write_hud(root, name)
+    for suffix in ("_hud.bin", "_hud.png"):
+        (root / ("GAME" + suffix)).rename(root / (name + suffix))
+    write_json(root / (name + "_hud.json"), dict(format="tse-s1-hud", version=1, track=name,
+               table=name + "_hud.bin", radar_walls=[dict(track=name, segments=1)]))
+    if name == forward:
+        for suffix in ("_hd.bin", "_hd.png"):
+            (root / (name + suffix)).write_bytes(b"fixture")
+    (root / (name + "_cockpit.bin")).write_bytes(b"fixture")
+    row = dict(track=name + ".scrm", hd_table=forward + "_hd.bin", hd_texture=forward + "_hd.png",
+               cockpit=name + "_cockpit.bin", driving_data=name + "_drive.json",
+               cameras=name + "_cameras.json", hud=name + "_hud.bin")
+    if scenery:
+        row.update(motion=name + "_motion.bin", poses=name + "_poses.bin")
+        (root / row["motion"]).write_bytes(motion(name))
+        (root / row["poses"]).write_bytes(synthetic_poses(name))
+    return row
 
 
 class ContentIndexTests(unittest.TestCase):
@@ -79,6 +112,103 @@ class ContentIndexTests(unittest.TestCase):
         self.assertEqual(self.build()["tracks"], index["tracks"])
         front.unlink()
         self.assertIn(front.name, self.command("--check", self.out, ok=False))
+
+    def test_ordered_receipt_and_installed_generation_use_per_track_hud(self):
+        rows = [write_layout(self.root, name, scenery=False) for name in ("MAP2", "MAP1")]
+        receipt = self.root / "content.json"
+        doc = dict(format="tse-local-content", schema=2, tracks=rows)
+        write_json(receipt, doc)
+        (self.root / "MAP3.scrm").write_bytes(track_bytes())
+        tracks = self.build()["tracks"]
+        self.assertEqual([t["base"] for t in tracks], ["MAP2", "MAP1"])
+        for t in tracks:
+            self.assertEqual(t["sets"][0]["hud"], "../stage outputs/" + t["base"] + "_hud.bin")
+            self.assertEqual(t["sets"][0]["cars"], ["s1_auto00"])
+        self.command("--check", self.out)
+        for bad in ([], [None], rows * 2, [dict(rows[0], hud=rows[1]["hud"])], [dict(rows[0], cockpit=None)]):
+            write_json(receipt, dict(doc, tracks=bad))
+            self.assertIn(receipt.name, self.command("--work", self.root, "--out", self.out, ok=False))
+        receipt.unlink()
+        evidence = self.root / "generation.json"
+        generation = dict(format="tse-generation-evidence", schema=1,
+                          tracks=[dict(driving_data=dict(path=row["driving_data"])) for row in rows])
+        write_json(evidence, generation)
+        self.assertEqual(self.build()["tracks"], tracks)
+        for bad in ([], [None], [{}], dict(), [dict(driving_data=dict(path=[]))]):
+            write_json(evidence, dict(generation, tracks=bad))
+            self.assertIn(evidence.name, self.command("--work", self.root, "--out", self.out, ok=False))
+
+    def test_twelve_original_layouts_share_only_the_forward_hd_pack(self):
+        names = [f"MAP{n}{suffix}" for suffix in ("", "I") for n in range(1, 7)]
+        rows = [write_layout(self.root, name) for name in names]
+        receipt = self.root / "content.json"
+        write_json(receipt, dict(format="tse-local-content", schema=2, tracks=rows))
+        index = self.build()
+        tracks = index["tracks"]
+        self.assertEqual([track["base"] for track in tracks], names)
+        self.assertEqual(index["games"][0]["tracks"], ["s1_" + name.lower() for name in names])
+        for i, (entry, row) in enumerate(zip(tracks, rows)):
+            self.assertEqual(entry["variant"], "original")
+            self.assertEqual(entry["sky"], tracks[i % 6]["sky"])
+            car_set = entry["sets"][0]
+            self.assertTrue(car_set["hd"])
+            self.assertEqual(car_set["cars"], ["s1_auto00"])
+            for key, path in row.items():
+                self.assertEqual(car_set["file" if key == "track" else key], "../stage outputs/" + path)
+        self.command("--check", self.out)
+        receipt.unlink()
+        # Installed evidence retains the record identities after the receipt is removed.
+        records = [dict(track=name, driving_data=dict(path=row["driving_data"]),
+                        motion=dict(path=row["motion"]), poses=dict(path=row["poses"]))
+                   for name, row in zip(names, rows)]
+        evidence = self.root / "generation.json"
+        write_json(evidence, dict(format="tse-generation-evidence", schema=1, tracks=records))
+        self.assertEqual(self.build()["tracks"], tracks)
+        records[-1]["motion"] = records[0]["motion"]
+        write_json(evidence, dict(format="tse-generation-evidence", schema=1, tracks=records))
+        self.assertIn("MAP6I_motion.bin", self.command("--work", self.root, "--out", self.out, ok=False))
+
+    def test_reverse_receipt_requires_forward_partner_and_layout_specific_sidecars(self):
+        forward, reverse = [write_layout(self.root, name) for name in ("MAP1", "MAP1I")]
+        receipt = self.root / "content.json"
+        doc = dict(format="tse-local-content", schema=2, tracks=[forward, reverse])
+        write_json(receipt, doc)
+        self.assertEqual([t["base"] for t in self.build()["tracks"]], ["MAP1", "MAP1I"])
+        original = self.out.read_bytes()
+        missing = {k: v for k, v in reverse.items() if k not in ("motion", "poses")}
+        for bad in ([reverse], [forward, missing], [forward, dict(missing, poses=reverse["poses"])],
+                    [forward, dict(reverse, hd_table="MAP1I_hd.bin")],
+                    [forward, dict(reverse, hd_texture="MAP2_hd.png")],
+                    [forward, dict(reverse, motion=forward["motion"])],
+                    [forward, dict(reverse, cockpit=forward["cockpit"])],
+                    [forward, dict(reverse, hud=forward["hud"])],
+                    [forward, dict(reverse, cameras=forward["cameras"])],
+                    [forward, dict(reverse, driving_data=forward["driving_data"])]):
+            write_json(receipt, dict(doc, tracks=bad))
+            self.assertIn(receipt.name, self.command("--work", self.root, "--out", self.out, ok=False))
+            self.assertEqual(self.out.read_bytes(), original)
+        write_json(receipt, doc)
+        (self.root / "MAP1I_hd.bin").write_bytes(b"stale")
+        self.assertIn("forward HD", self.command("--work", self.root, "--out", self.out, ok=False))
+
+    def test_bare_layouts_validate_motion_and_pose_headers_on_build_and_check(self):
+        write_layout(self.root, "MAP1")
+        reverse = write_layout(self.root, "MAP1I")
+        tracks = self.build()["tracks"]
+        self.assertEqual([t["base"] for t in tracks], ["MAP1", "MAP1I"])
+        self.assertEqual(tracks[1]["sets"][0]["hd_table"], "../stage outputs/MAP1_hd.bin")
+        self.command("--check", self.out)
+        for key, replacement in (("poses", synthetic_poses("MAP1")), ("poses", synthetic_poses("MAP1I", 6)),
+                                 ("motion", motion("MAP1")), ("motion", motion("MAP1I")[:-1]),
+                                 ("motion", b"SMOT"), ("poses", b"SPOS")):
+            path = self.root / reverse[key]
+            previous = path.read_bytes()
+            path.write_bytes(replacement)
+            self.assertIn(path.name, self.command("--check", self.out, ok=False))
+            self.assertIn(path.name, self.command("--work", self.root, "--out", self.out, ok=False))
+            path.write_bytes(previous)
+        (self.root / "MAP1.scrm").unlink()
+        self.assertIn("paired forward", self.command("--work", self.root, "--out", self.out, ok=False))
 
     def test_bare_and_partial_stages_without_frontend(self):
         index = self.build()

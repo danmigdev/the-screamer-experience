@@ -1,7 +1,7 @@
 """Synthetic native installer integration tests. Set TSE_INSTALL_TEST_EXE to the candidate exe.
 
 No original game data or GPU is used. Tests invoke the native maintenance interface and
-one installed-root headless menu session, never a batch/Python product launcher.
+installed-root headless menu sessions, never a batch/Python product launcher.
 """
 import ctypes
 import hashlib
@@ -46,10 +46,10 @@ def make_cd(directory, polarity=1):
     return cue
 
 
-def synthetic_track(version=5):
+def synthetic_track(version=5, *, side=10.):
     header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, 1, 1, 1, 1, 0, *([0.0]*6))
     part = b'auto00'.ljust(32,b'\0')+struct.pack('<4I4f',0,3,1,0,0,0,0,-5)
-    points = [(0.,0.,0.),(10.,0.,0.),(10.,0.,10.),(0.,0.,10.)]
+    points = [(0.,0.,0.),(side,0.,0.),(side,0.,side),(0.,0.,side)]
     path = struct.pack('<I',len(points))+b''.join(struct.pack('<4f',*p,0.) if version==5 else struct.pack('<3f',*p) for p in points)
     return header+part+bytes(3*48)+struct.pack('<3I',0,1,2)+b'\0\0\0\xff'+path
 
@@ -1088,6 +1088,297 @@ class HudArtInstallationTests(unittest.TestCase):
         target = self.root/'versions/r1/content/GAME_hud.bin'
         target.write_bytes(target.read_bytes()[:-4] + b'\0\0\0\0')
         self.call('--install-check', exe=self.root/'tse.exe', success=False)
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class TrackSetInstallationTests(unittest.TestCase):
+    """Ordered local track sets, using the same maintenance commands as single-track installations."""
+    setUp, tearDown, save, call = InstallationTests.setUp, InstallationTests.tearDown, InstallationTests.save, InstallationTests.call
+    stage, activate, state = InstallationTests.stage, InstallationTests.activate, InstallationTests.state
+    install_generated = InstallationTests.install_generated
+    add_frontend = FrontEndInstallationTests.add_frontend
+
+    @classmethod
+    def setUpClass(cls):
+        FrontEndInstallationTests.setUpClass.__func__(cls)
+        from PIL import Image
+        from test_hud_assets import write_minimal_hud
+        cls.fixture = Path(cls.pack_temp.name)/'tracks'
+        cls.fixture.mkdir()
+        # A single triangle, material and texture, plus a single HD atlas rectangle.
+        cockpit = (struct.pack('<4s6I', b'SCKP', 2, 1, 1, 3, 3, 1) + bytes(256)
+                   + struct.pack('<32s4I12f', b'invented', 0, 1, 0, 3, *([0.]*12))
+                   + bytes(3*48) + struct.pack('<3I', 0, 1, 2) + bytes(1024))
+        hd = struct.pack('<4s5I', b'SCHD', 2, 4, 8, 8, 1) + struct.pack('<7I', 0, 0, 0, 0, 4, 4, 0)
+        cls.rows = {}
+        for n in (1, 2, 3):
+            base = f'MAP{n}'
+            row = dict(track=base+'.scrm', hd_table=base+'_hd.bin', hd_texture=base+'_hd.png',
+                       cockpit=base+'_cockpit.bin', driving_data=base+'_drive.json',
+                       cameras=base+'_cameras.json', hud=base+'_hud.bin')
+            cls.rows[n] = row
+            (cls.fixture/row['track']).write_bytes(synthetic_track(side=n*10.))
+            (cls.fixture/row['cockpit']).write_bytes(cockpit)
+            (cls.fixture/row['hd_table']).write_bytes(hd)
+            Image.new('RGBA', (8, 8), (n, 10, 20, 255)).save(cls.fixture/row['hd_texture'])
+            write_json(cls.fixture/row['driving_data'], synthetic_drive_data(track=base))
+            write_json(cls.fixture/row['cameras'], synthetic_cameras(track=base))
+            write_minimal_hud(cls.fixture, track=base, per_track=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        FrontEndInstallationTests.tearDownClass.__func__(cls)
+
+    def add_tracks(self, *numbers):
+        self.local.pop('track', None)
+        self.local.pop('cockpit', None)
+        self.local.update(schema=2, tracks=[self.rows[n].copy() for n in numbers], files=[])
+        for n in numbers:
+            for path in sorted(self.fixture.glob(f'MAP{n}*')):
+                shutil.copyfile(path, self.content/path.name)
+                self.local['files'].append(record(self.content, path.name))
+
+    def test_motion_and_pose_ranges_are_bound_to_the_same_track(self):
+        from test_animation_integration import synthetic_track as animated
+        from test_s1_poses import synthetic_poses
+        from test_s1_scenery import synthetic_motion
+
+        self.add_tracks(1, 2)
+        for row in self.local['tracks']:
+            base = Path(row['track']).stem
+            # Keep the animated triangle and atlas, with an actual lap instead of four coincident points.
+            (self.content/row['track']).write_bytes(animated()[:-64] + synthetic_track()[-64:])
+            row.update(poses=base+'_poses.bin', motion=base+'_motion.bin')
+            (self.content/row['poses']).write_bytes(synthetic_poses(base))
+            (self.content/row['motion']).write_bytes(synthetic_motion(self.content, base))
+            for key in ('poses', 'motion'):
+                self.local['files'].append(dict(path=row[key]))
+
+        def refresh():
+            self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
+
+        for name, value in (('MAP2_motion.bin', (self.content/'MAP1_motion.bin').read_bytes()),
+                            ('MAP2_poses.bin', synthetic_poses('MAP2', 6)),
+                            ('MAP2_poses.bin', synthetic_poses('MAP1'))):
+            with self.subTest(name=name):
+                path = self.content/name
+                old = path.read_bytes()
+                path.write_bytes(value)
+                refresh()
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+                path.write_bytes(old)
+        refresh()
+        self.stage()
+        self.activate()
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        for row in check['tracks']:
+            self.assertEqual((row['moving_objects'], row['pose_blocks']), (2, 1))
+
+    def test_one_two_three_tracks_preserve_receipt_order_in_version_index_and_check(self):
+        for numbers in ((1,), (2, 1), (3, 1, 2)):
+            with self.subTest(numbers=numbers):
+                self.add_tracks(*numbers)
+                release = f'r{len(numbers)}'
+                self.stage(release)
+                self.activate(release)
+                installed = self.root/'versions'/release
+                version = json.loads((installed/'version.json').read_text())
+                self.assertEqual((version['schema'], version['content_schema']), (1, 2))
+                expected = [{key: 'content/'+value for key, value in row.items()} for row in self.local['tracks']]
+                self.assertEqual(version['tracks'], expected)
+                # Updates keep the original root executable. Its first-track fields must still work.
+                for field in ('track', 'cockpit', 'driving_data', 'cameras'):
+                    self.assertEqual(version[field], expected[0][field])
+                self.assertNotIn('hud', version)  # the old bootstrap requires GAME_hud.bin if set
+                index = json.loads((installed/'content/_tse_index.json').read_text())
+                ids = [f's1_map{n}' for n in numbers]
+                self.assertEqual(index['games'][0]['tracks'], ids)
+                self.assertEqual([entry['id'] for entry in index['tracks']], ids)
+                check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+                self.assertNotIn('tracks', self.state())
+                for n, row, entry, report in zip(numbers, expected, index['tracks'], check['tracks'], strict=True):
+                    base = f'MAP{n}'
+                    self.assertEqual((entry['base'], entry['variant'], entry['length_m']), (base, 'original', n*40))
+                    self.assertEqual(len(entry['sets']), 1)
+                    track_set = entry['sets'][0]
+                    self.assertEqual(track_set['file'], self.rows[n]['track'])
+                    self.assertEqual(track_set['cars'], ['s1_auto00'])
+                    self.assertIs(track_set['hd'], True)
+                    for field in ('driving_data', 'cameras', 'hud'):
+                        self.assertEqual(track_set[field], self.rows[n][field])
+                    self.assertEqual(report['track'], row['track'])
+                    self.assertEqual(report['driving_data'], row['driving_data'])
+                    self.assertEqual(report['cameras']['file'], row['cameras'])
+                    self.assertIn(base + ': 2 attract posts', report['cameras']['summary'])
+                    self.assertEqual(report['hud']['file'], row['hud'])
+                    self.assertIn('radar walls for ' + base, report['hud']['summary'])
+        self.assertFalse((self.root/'profiles').exists())
+
+    def test_generated_upgrade_rotates_over_tracks_and_rolls_back_without_changing_saves(self):
+        self.stage()
+        self.activate()
+        legacy = self.state()['current']
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True)
+        saves = {name: json.dumps({'invented': name}).encode('ascii')
+                 for name in ('settings.json', 'records.json', 's1_profile.json')}
+        for name, data in saves.items():
+            (profile/name).write_bytes(data)
+        self.add_tracks(3, 1, 2)
+        self.add_frontend()
+        self.save()
+        self.install_generated()
+        self.assertEqual(self.state()['previous'], legacy)
+        exe = self.root/'tse.exe'
+        check = json.loads(self.call('--install-check', exe=exe).stdout)
+        self.assertEqual(check['frontend']['manifest'], 'content/frontend/S1_frontend.json')
+        # The attract sequence uses the installed numbers, independent of receipt order.
+        lines = ['expect profile attract 1', 'accept']
+        for i, base in enumerate(('MAP1', 'MAP2', 'MAP3', 'MAP1')):
+            if i:
+                lines += ['race', 'menu', 'expect screen S1 MAIN PAGE', 'tick 32']
+            lines += ['expect command launch', 'expect kind s1intro', 'expect arg --track '+base+'.scrm',
+                      'expect arg --s1-cameras '+base+'_cameras.json']
+        script = self.base/'rotation.txt'
+        script.write_text('\n'.join(lines)+'\n', encoding='ascii')
+        self.assertIn('0 failed', self.call('--menu-test', script, exe=exe).stdout)
+        self.call('--install-rollback', exe=exe)
+        self.assertEqual(self.state()['current'], legacy)
+        self.assertNotIn('tracks', json.loads(self.call('--install-check', exe=exe).stdout))
+        self.assertEqual({p.name: p.read_bytes() for p in profile.iterdir() if p.is_file()}, saves)
+
+    def test_refuse_track_arrays_in_schema_one_and_mixed_or_duplicate_sets_in_schema_two(self):
+        for numbers in ((1,), (1, 2), (1, 2, 3)):
+            with self.subTest(schema=1, numbers=numbers):
+                self.add_tracks(*numbers)
+                self.local.update(schema=1, track='MAP1.scrm', cockpit='MAP1_cockpit.bin')
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+        self.add_tracks(1, 2, 3)
+        rows = self.local.pop('tracks')
+        valid = self.local.copy()
+        for case, fields in [('missing', {}), ('empty', dict(tracks=[])), ('object', dict(tracks=rows[0])),
+                             ('bad row', dict(tracks=[rows[0], 'MAP2.scrm'])),
+                             ('duplicate', dict(tracks=[rows[0], rows[1], rows[0]])),
+                             ('mixed', dict(tracks=rows, track='MAP1.scrm', cockpit='MAP1_cockpit.bin'))]:
+            with self.subTest(schema=2, case=case):
+                self.local = dict(valid, **fields)
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def test_refuse_missing_or_crossed_files_in_second_set(self):
+        self.add_tracks(1, 2)
+        first, second = self.local['tracks']
+        for field in first:
+            for case in ('missing', 'crossed'):
+                with self.subTest(field=field, case=case):
+                    original = second.pop(field)
+                    if case == 'crossed':
+                        second[field] = first[field]
+                    self.stage(success=False)
+                    self.assertFalse(self.root.exists())
+                    second[field] = original
+        for name in ('MAP2_cameras.json', 'MAP2_hud.json', 'MAP2_hud.png'):
+            with self.subTest(unlisted=name):
+                self.add_tracks(1, 2)
+                self.local['files'] = [item for item in self.local['files'] if item['path'] != name]
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+        self.add_tracks(1, 2)
+        (self.content/'MAP2_drive.json').unlink()
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
+
+    def test_refuse_invalid_track_payloads_even_with_matching_filenames_and_hashes(self):
+        for name in ('MAP2.scrm', 'MAP2_hd.bin', 'MAP3_hd.png', 'MAP3_cockpit.bin', 'MAP2_drive.json',
+                     'MAP3_cameras.json', 'MAP2_hud.json', 'MAP3_hud.bin'):
+            with self.subTest(name=name):
+                self.add_tracks(1, 2, 3)
+                path = self.content/name
+                if name.endswith(('_drive.json', '_cameras.json', '_hud.bin')):
+                    shutil.copyfile(self.content/('MAP1'+name[4:]), path)
+                    if name.endswith('_hud.bin'):
+                        # The manifest still claims MAP3, only the radar table names MAP1.
+                        manifest = path.with_suffix('.json')
+                        data = json.loads(manifest.read_text())
+                        data['files'] = [record(self.content, item['path']) for item in data['files']]
+                        write_json(manifest, data)
+                elif name.endswith('_hud.json'):
+                    data = json.loads(path.read_text())
+                    data['track'] = 'MAP1'
+                    write_json(path, data)
+                elif name.endswith('_hd.bin'):
+                    # Preserve the table layout but move the rectangle past the edge of the atlas.
+                    data = bytearray(path.read_bytes())
+                    struct.pack_into('<I', data, 24 + 8, 7)
+                    path.write_bytes(data)
+                elif name.endswith('_cockpit.bin'):
+                    # A complete triangle referring to a fourth vertex that does not exist.
+                    data = bytearray(path.read_bytes())
+                    struct.pack_into('<I', data, 28 + 256 + 96 + 3*48, 3)
+                    path.write_bytes(data)
+                else:
+                    path.write_bytes(path.read_bytes()[:8])
+                self.local['files'] = [record(self.content, item['path']) for item in self.local['files']]
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+
+    def rewrite_installed_version(self, installed, version):
+        path = installed/'version.json'
+        write_json(path, version)
+        staged = self.root/'staged'/(installed.name+'.json')
+        for receipt, key in ((self.root/'current.json', 'current'), (staged, 'version')):
+            data = json.loads(receipt.read_text())
+            data[key]['sha256'] = digest(path)
+            write_json(receipt, data)
+
+    def test_check_rejects_mismatched_bootstrap_paths_and_reordered_index(self):
+        self.add_tracks(2, 1)
+        self.stage()
+        self.activate()
+        installed = self.root/'versions/r1'
+        version = json.loads((installed/'version.json').read_text())
+        exe = self.root/'tse.exe'
+        for field in ('track', 'cockpit', 'driving_data', 'cameras', 'hud', 'content_schema'):
+            with self.subTest(field=field):
+                changed = version.copy()
+                if field == 'content_schema':
+                    del changed[field]
+                else:
+                    changed[field] = version['tracks'][1][field]
+                self.rewrite_installed_version(installed, changed)
+                self.call('--install-check', exe=exe, success=False)
+        name = version['content_index']
+        index = json.loads((installed/name).read_text())
+        index['tracks'].reverse()
+        index['games'][0]['tracks'].reverse()
+        write_json(installed/name, index)
+        next(row for row in version['files'] if row['path'] == name).update(record(installed, name))
+        self.rewrite_installed_version(installed, version)
+        self.call('--install-check', exe=exe, success=False)
+
+    def test_check_and_activation_revalidate_third_track_with_matching_receipts(self):
+        self.stage()
+        self.activate()
+        self.add_tracks(1, 2, 3)
+        self.stage('r2')
+        self.activate('r2')
+        installed = self.root/'versions/r2'
+        name = 'content/MAP3_drive.json'
+        write_json(installed/name, synthetic_drive_data(track='MAP2'))
+        # Update both references so only the driving data reader can spot the crossed track.
+        data = json.loads((installed/'version.json').read_text())
+        next(row for row in data['files'] if row['path'] == name).update(record(installed, name))
+        self.rewrite_installed_version(installed, data)
+        exe = self.root/'tse.exe'
+        self.call('--install-check', exe=exe, success=False)
+        self.call('--install-rollback', exe=exe)
+        before = self.state()
+        self.assertEqual(before['current']['id'], 'r1')
+        self.activate('r2', success=False)
+        self.assertEqual(self.state(), before)
+        self.call('--install-check', exe=exe)
 
 
 if __name__ == '__main__':

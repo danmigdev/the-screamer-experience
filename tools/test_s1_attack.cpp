@@ -181,6 +181,7 @@ void TestFile()
     const std::wstring file = s1attack::GhostFile(dir, 3);
     const std::wstring name = L"\\s1_ghost_t3.s1gh";
     Check(file.size() > name.size() && file.substr(file.size() - name.size()) == name, "the track's ghost file name");
+    Check(s1attack::GhostFile(dir, 12) != s1attack::GhostFile(dir, 6), "last reversed ghost is distinct");
     const S1Ghost g = MakeRun(600, 6);
     std::string err;
     Check(g.Save(file, &err), "saved", err);
@@ -260,10 +261,10 @@ void TestFile()
         Check(!tmp.Load(spoilt, &err) && err.find("damaged") != std::string::npos, "a truncated file is refused", err);
     }
     fresh();
-    // A header that lies: another track number beyond 1..6, a slot off the grid.
-    const unsigned char seven[4] = {7, 0, 0, 0};
-    Corrupt(spoilt, 16, SEEK_SET, seven, 4);
-    Check(!back.Load(spoilt, &err) && err.find("damaged") != std::string::npos, "a track beyond 1..6 is refused", err);
+    // A header that lies: another track number beyond 1..12, a slot off the grid.
+    const unsigned char invalidLayout[4] = {13, 0, 0, 0};
+    Corrupt(spoilt, 16, SEEK_SET, invalidLayout, 4);
+    Check(!back.Load(spoilt, &err) && err.find("damaged") != std::string::npos, "a track beyond 1..12 is refused", err);
     fresh();
     const unsigned char forty[4] = {40, 0, 0, 0};
     Corrupt(spoilt, 24, SEEK_SET, forty, 4);

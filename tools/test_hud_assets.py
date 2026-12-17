@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -71,11 +72,17 @@ def mmp(walls):
     return struct.pack('<256i', *rows) + struct.pack('<256i', *cells) + bytes(cell) + recs
 
 
-def write_extraction(root):
-    """Invented GAME and MAP1H members of a generation's extraction."""
-    game, track = Path(root)/'GAME', Path(root)/'MAP1H'
+def write_track(root, track, walls, palette_factor):
+    folder = Path(root)/(track + 'H')
+    folder.mkdir(parents=True)
+    (folder/(track + '.COL')).write_bytes(bytes((i * palette_factor) % 64 for i in range(768)))
+    (folder/(track + '.MMP')).write_bytes(mmp(walls))
+
+
+def write_extraction(root, track='MAP1'):
+    """Invented shared GAME members and one track's palette and radar walls."""
+    game = Path(root)/'GAME'
     game.mkdir(parents=True)
-    track.mkdir(parents=True)
     labels = np.zeros((200, 640), bool)
     labels[4:12, 10:40] = labels[4:12, 560:620] = True                       # two words on the top band
     for y in (100, 132, 164):
@@ -90,15 +97,14 @@ def write_extraction(root):
     sprites = [(0, 0, np.full((3, 3), 40 + k, np.uint8)) for k in range(4)]
     sprites += [(-2, -3, np.array([[0, 9], [9, 9]], np.uint8)), (-1, -1, np.array([[12]], np.uint8))]
     (game/'GAMEH.SPR').write_bytes(spr(sprites))
-    (track/'MAP1.COL').write_bytes(bytes((i * 7) % 64 for i in range(768)))
-    (track/'MAP1.MMP').write_bytes(mmp([(0, 0, 2560, 0), (2560, 0, 2560, 5120)]))
+    write_track(root, track, [(0, 0, 2560, 0), (2560, 0, 2560, 5120)], 7)
 
 
-def write_minimal_hud(content, **unused):
+def write_minimal_hud(content, track='MAP1', *, per_track=False, **unused):
     """A complete HUD set (CPU method) from invented members, written into an existing content directory."""
     with tempfile.TemporaryDirectory(prefix='tse-hud-fixture-') as temp:
-        write_extraction(temp)
-        return hud_assets.generate(temp, content, cpu=True)
+        write_extraction(temp, track)
+        return hud_assets.generate(temp, content, track=track, per_track=per_track, cpu=True)
 
 
 class HudAssetTests(unittest.TestCase):
@@ -135,6 +141,71 @@ class HudAssetTests(unittest.TestCase):
         self.assertEqual(data[o + 4:o + 12].split(b'\0')[0], b'MAP1')
         segs = np.frombuffer(data[o + 16:], '<f4').reshape(-1, 4)
         self.assertEqual(segs.tolist(), [[0.0, 0.0, 10.0, 0.0], [10.0, 0.0, 10.0, 20.0]])
+
+    def test_explicit_track_names_preserve_the_legacy_table_and_atlas(self):
+        legacy = hud_assets.generate(self.extract, self.out, cpu=True)
+        args = ['hud_assets.py', '--extract', str(self.extract), '--track', 'MAP1', '--out', str(self.out),
+                '--cpu-upscale', '--per-track']
+        with mock.patch.object(sys, 'argv', args), mock.patch('builtins.print'):
+            self.assertEqual(hud_assets.main(), 0)
+        self.assertEqual(hud_assets.validate(self.out), legacy)
+        named = hud_assets.validate(self.out, 'MAP1', per_track=True)
+        self.assertEqual(named['sources'], legacy['sources'])
+        for suffix in ('.png', '.bin'):
+            self.assertEqual((self.out/('MAP1_hud' + suffix)).read_bytes(), (self.out/('GAME_hud' + suffix)).read_bytes())
+
+    def test_two_tracks_share_game_members_but_use_their_own_palette_and_walls(self):
+        write_track(self.extract, 'MAP2', [(-512, 0, 768, 128)], 11)
+        first = hud_assets.generate(self.extract, self.out, 'MAP1', per_track=True, cpu=True)
+        second = hud_assets.generate(self.extract, self.out, 'MAP2', cpu=True)
+        self.assertEqual(hud_assets.validate(self.out, 'MAP1', per_track=True), first)
+        self.assertEqual(hud_assets.validate(self.out, 'MAP2', per_track=True), second)
+        self.assertEqual(second['sources'], first['sources'][:-2] + ['MAP2H/MAP2.COL', 'MAP2H/MAP2.MMP'])
+        self.assertEqual(second['radar_walls'], [dict(track='MAP2', segments=1)])
+        self.assertEqual(second['atlas']['file'], 'MAP2_hud.png')
+        self.assertEqual(second['table'], 'MAP2_hud.bin')
+        table = (self.out/'MAP2_hud.bin').read_bytes()
+        self.assertEqual(struct.unpack_from('<I8sI4f', table, 24 + 56 * second['elements']),
+                         (1, b'MAP2\0\0\0\0', 1, -2., 0., 3., 0.5))
+        palette = scrspr.load_palette(str(self.extract/'MAP2H/MAP2.COL'))
+        # A pixel in the middle of the invented solid label retains the selected track's colour.
+        x, y, w, h = struct.unpack_from('<4i', table, 24 + 40)
+        with Image.open(self.out/'MAP2_hud.png') as im:
+            self.assertEqual(im.getpixel((x + w // 2, y + h // 2)), (*palette[17], 255))
+        with self.assertRaises(FileExistsError):
+            hud_assets.generate(self.extract, self.out, 'MAP2', per_track=True, cpu=True)
+
+    def test_rejects_mismatched_metadata_and_radar_even_with_fresh_hashes(self):
+        manifest = write_minimal_hud(self.out, track='MAP2')
+        path = self.out/'MAP2_hud.json'
+        for change in (dict(track='MAP1'), dict(sources=hud_assets.REQUIRED), dict(table='MAP1_hud.bin'),
+                       dict(atlas=dict(manifest['atlas'], file='MAP1_hud.png')),
+                       dict(radar_walls=[dict(track='MAP2', segments=3)])):
+            with self.subTest(field=next(iter(change))), self.assertRaises(hud_assets.FormatError):
+                path.write_text(json.dumps(dict(manifest, **change)))
+                hud_assets.validate(self.out, 'MAP2')
+        binary = self.out/'MAP2_hud.bin'
+        table = bytearray(binary.read_bytes())
+        offset = 24 + 56 * manifest['elements']
+        table[offset + 4:offset + 8] = b'MAP1'
+        for damaged in (table, table[:offset + 8]):
+            binary.write_bytes(damaged)
+            manifest['files'][1].update(sha256=hud_assets.digest(binary), size=len(damaged))
+            path.write_text(json.dumps(manifest))
+            with self.assertRaises(hud_assets.FormatError):
+                hud_assets.validate(self.out, 'MAP2')
+
+    def test_bad_track_and_missing_or_empty_radar_fail_before_writing(self):
+        for name in ('MAP0', 'MAP7', '../MAP1', 'MAP1_reverse'):
+            with self.subTest(track=name), self.assertRaises(hud_assets.FormatError):
+                hud_assets.generate(self.extract, self.out, name, cpu=True)
+        write_track(self.extract, 'MAP6', [], 3)
+        with self.assertRaisesRegex(hud_assets.FormatError, 'No radar walls'):
+            hud_assets.generate(self.extract, self.out, 'MAP6', cpu=True)
+        (self.extract/'MAP6H/MAP6.MMP').unlink()
+        with self.assertRaisesRegex(ValueError, 'MAP6.MMP'):
+            hud_assets.generate(self.extract, self.out, 'MAP6', cpu=True)
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_glyphs_are_scale4x_in_their_ramp(self):
         hud_assets.generate(self.extract, self.out, cpu=True)

@@ -26,6 +26,8 @@
           in pattern bits 29..31 and colour = share/layer; --no-terrain-blend leaves it out
 Flipbooks (tools/flipbook.py): animated textures of the track: a frame table row per material at
 the end of the atlas, the faces' vertex colour alpha 253 with the table pointer in RGB.
+--scenery-poses: write the S1 assemblies' transforms and triangle spans to <track>_poses.bin
+alongside the unchanged SCRM. Use with --no-terrain-blend to retain the exported index ranges.
 Waterfalls (tools/waterfalls.py): faces of the animated water materials are pattern 10 (falling
 sheet) or 11 (plunge pool, added at the foot of each fall) with their parameters in the vertex
 colour; the water share of each texel of those materials is in the atlas alpha (128..254).
@@ -1089,6 +1091,11 @@ def main():
         mats.flipbooks = flipbook.Flipbooks(mlb)
         mats.animate = True
     objects, inst = scrtrack.load_track(extract_dir, track)
+    poses = None
+    if "--scenery-poses" in sys.argv[5:]:
+        from s1_poses import PoseExport
+        with open(os.path.join(gfx, track + ".UNR"), "rb") as source:
+            poses = PoseExport(track, source.read(), inst)
 
     vertices, indices, parts = [], [], []
 
@@ -1176,10 +1183,13 @@ def main():
         # Every block of the object, at its own position (most objects have one, at the origin).
         for n_block, mesh in enumerate(objects[i.obj].lods[0]):
             bp = mesh.position
+            first = len(indices)
             face_triangles(mesh, mats,
                            lambda v, i=i, bp=bp: to_m(scrtrack.transform((v[0] + bp[0], v[1] + bp[1], v[2] + bp[2]), i)),
                            vertices, indices, layers={}, records=records, owner=(n_inst, n_block),
                            dilate=0.0 if "--no-dilate" in sys.argv[5:] else SEAM_DILATE_UNITS)
+            if poses is not None:
+                poses.capture(i, n_block, mesh, first - start, len(indices) - first)
         used += 1
     if plants:
         print("  3D plants: %d kinds rebuilt, %d placements" % (len(plants), plant_instances))
@@ -1390,6 +1400,8 @@ def main():
         with open(out_path, "rb") as f:
             exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 
+    if poses is not None:
+        poses.write(out_path, parts[0], indices)
     cars = sum(1 for p in parts if p[3] == 1)
     lamp_parts = sum(1 for p in parts if p[3] in (4, 5))
     banks = [abs(q[3]) for p in paths for q in p]

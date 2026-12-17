@@ -78,7 +78,7 @@ cbuffer FrameCB : register(b0)
     // z, w the u range of its 4:3 core.
     float4 g_anim;
     // x: how far the scene is drawn (m along the view axis; 0 = everything). Screamer 1's DETAIL (S1-072 increment 3b).
-    float4 g_view;
+    float4 g_view; // y is the scenery clock, including the grid
 };
 
 cbuffer ObjectCB : register(b1)
@@ -497,7 +497,7 @@ float4 AtlasTexel(uint base, int2 t)
 uint FlipbookFrameIndex(uint count)
 {
     if (g_anim.x < 0.5) return 0u;
-    const uint phase = uint(frac(0.3 * g_time) * 65535.0) & 0x3FFFu;
+    const uint phase = uint(frac(0.3 * g_view.y) * 65535.0) & 0x3FFFu;
     return min((count * phase) >> 14, count - 1u);
 }
 

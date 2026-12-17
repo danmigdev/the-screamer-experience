@@ -23,24 +23,34 @@ std::string GpuAnnouncement(const fs::path& log)
     return {};
 }
 
-// The worker opens each log before launch and writes the import report on success. The
-// weights reflect the measured export and image batches. Only observed work moves the bar.
+// Each circuit uses a shared graphics archive and one data archive per direction.
+constexpr int kTracks = 6;
+constexpr int kInputs = 7 + 3 * kTracks;
+constexpr int kConversionStart = 14;
+
+// Each worker opens its stage log before launch and writes its import report on success.
+// Average the measured weights across tracks so completion order and worker count do not matter.
 struct Stage
 {
     const char* key;
     const char* title;
-    int start;
-    int end;
+    int weight;
 };
-constexpr Stage kStages[] = {
-    {"export", "Building the track", 14, 61},
-    {"hd", "Preparing HD textures", 61, 77},
-    {"cockpit", "Building the cockpit", 77, 79},
-    {"drive", "Preparing driving data", 79, 80},
-    {"frontend", "Preparing menus", 80, 86},
-    {"cameras", "Preparing cameras", 86, 87},
-    {"hud", "Preparing race displays", 87, 89},
+constexpr Stage kTrackStages[] = {
+    {"export", "geometry", 47},
+    {"hd", "HD textures", 16},
+    {"cockpit", "cockpit", 1},
+    {"drive", "driving data", 1},
+    {"scenery", "moving scenery", 1},
+    {"cameras", "cameras", 1},
+    {"hud", "race display", 2},
 };
+constexpr Stage kReverseStages[] = {
+    {"reverse", "reverse layout", 1},
+    {"drive", "reverse driving data", 1},
+    {"cameras", "reverse cameras", 1},
+};
+constexpr int kMenuWeight = 3;
 
 int Images(const fs::path& directory)
 {
@@ -50,11 +60,11 @@ int Images(const fs::path& directory)
     return count;
 }
 
-void CountBatch(const fs::path& temp, const std::string& stage, Progress& result, int end)
+int CountBatch(const fs::path& temp, bool hd, std::string& detail, int weight)
 {
     // The pinned HD worker processes colour and mask as two serial batches.
     // The menu and HUD workers each prepare one input/output pair.
-    const bool hd = stage == "hd";
+    if (!fs::is_directory(temp)) return 0;
     for (const auto& entry : fs::directory_iterator(temp))
     {
         const auto& dir = entry.path();
@@ -63,40 +73,79 @@ void CountBatch(const fs::path& temp, const std::string& stage, Progress& result
         const int total = hd ? Images(dir / "rgb") + Images(dir / "mask") : Images(dir / "in");
         if (total && done <= total)
         {
-            result.detail += "  |  " + std::to_string(done) + "/" + std::to_string(total) + " images";
+            detail += "  |  " + std::to_string(done) + "/" + std::to_string(total) + " images";
             // Reserve the final point for the stage's own validation.
-            result.percent += (end - result.percent - 1) * done / total;
+            return (weight - 1) * done / total;
         }
         break;
     }
+    return 0;
+}
+
+bool Complete(const fs::path& logs, const std::string& key)
+{
+    const auto report = logs / (key + "_imports.json");
+    return fs::is_regular_file(report) && fs::file_size(report);
 }
 
 Progress Observe(const fs::path& work, const fs::path& temp)
 {
     const auto logs = work / "logs";
-    // The transaction publishes each extracted directory by rename, leaving partials hidden.
-    constexpr int inputs = 9; // s1_generate.load_recipe requires nine input archives.
-    int archives = 0;
-    for (const auto& entry : fs::directory_iterator(work / "extract"))
-        if (entry.is_directory() && entry.path().filename().native().front() != '.' && archives < inputs) ++archives;
-    Progress result{"Extracting game files", std::to_string(archives) + "/" + std::to_string(inputs) + " archives",
-                    5 + archives};
-    for (size_t i = 0; i < std::size(kStages); ++i)
+    int ready = 0, points = 0;
+    std::string activity;
+    bool started = false, countedHd = false, countedHud = false;
+    for (int n = 1; n <= kTracks; ++n)
     {
-        const auto& stage = kStages[i];
-        const std::string key = stage.key;
-        if (!fs::is_regular_file(logs / (key + ".log"))) break;
-        result = {stage.title, "Stage " + std::to_string(i + 1) + "/" + std::to_string(std::size(kStages)), stage.start};
-        const auto report = logs / (key + "_imports.json");
-        if (!fs::is_regular_file(report) || !fs::file_size(report))
-        {
-            if (fs::is_regular_file(logs / ("upscale_" + key + "_0.log")))
-                CountBatch(temp, key, result, stage.end);
-            return result;
-        }
-        result.percent = stage.end;
-        if (i + 1 == std::size(kStages)) result.stage = "Checking generated files";
+        const auto inspect = [&](const fs::path& track, const auto& stages) {
+            size_t finished = 0;
+            for (const auto& stage : stages)
+            {
+                const std::string key = stage.key;
+                if (!fs::is_regular_file(track / (key + ".log"))) break;
+                started = true;
+                if (Complete(track, key))
+                {
+                    points += stage.weight;
+                    ++finished;
+                    continue;
+                }
+                activity += "  |  Track " + std::to_string(n) + " " + stage.title;
+                // Inference is serialized. The shared temporary batch may still be visible
+                // while a previous job is finishing its own validation.
+                if ((key == "hd" || key == "hud") && fs::is_regular_file(track / ("upscale_" + key + "_0.log")))
+                {
+                    bool& counted = key == "hd" ? countedHd : countedHud;
+                    if (!counted) points += CountBatch(temp, key == "hd", activity, stage.weight);
+                    counted = true;
+                }
+                break;
+            }
+            if (finished == std::size(stages)) ++ready;
+        };
+        const auto stem = "MAP" + std::to_string(n);
+        inspect(logs / stem, kTrackStages);
+        inspect(logs / (stem + "I"), kReverseStages);
     }
+    if (!started)
+    {
+        // The transaction publishes each extracted directory by rename, leaving partials hidden.
+        int archives = 0;
+        for (const auto& entry : fs::directory_iterator(work / "extract"))
+            if (entry.is_directory() && entry.path().filename().native().front() != '.' && archives < kInputs) ++archives;
+        return {"Extracting game files", std::to_string(archives) + "/" + std::to_string(kInputs) + " archives",
+                5 + (kConversionStart - 5) * archives / kInputs};
+    }
+    Progress result{"Preparing tracks", std::to_string(ready) + "/" + std::to_string(2 * kTracks) + " layouts ready" + activity,
+                    kConversionStart + points / kTracks};
+    if (ready != 2 * kTracks || !fs::is_regular_file(logs / "frontend.log")) return result;
+    result.stage = "Preparing menus";
+    if (Complete(logs, "frontend"))
+    {
+        result.percent += kMenuWeight;
+        result.stage = "Checking generated files";
+    }
+    else if (fs::is_regular_file(logs / "upscale_frontend_0.log"))
+        result.percent += CountBatch(temp, false, result.detail, kMenuWeight);
     return result;
 }
 } // namespace
@@ -118,20 +167,21 @@ Progress Observer::Read()
         if (work_.empty()) return current_;
         auto next = Observe(work_, attempt_ / "temp");
         if (next.percent < current_.percent) return current_;
-        // Estimate from observed throughput. Polling while a batch is idle must not move its ETA.
-        if (next.percent == current_.percent && next.detail == lastEstimateFor_) return current_;
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
-        if (next.percent >= kStages[0].start)
+        // Extraction is much faster per point. Time only conversion, and wait for measured
+        // progress before estimating. Polling an idle batch must not change its ETA.
+        if (next.percent >= kConversionStart && initialPercent_ < 0)
         {
-            lastEstimateFor_ = next.detail;
-            // Extraction alone is much faster per unit than conversion. Use the first-run
-            // measurement until the first conversion completes, then this machine's rate.
-            const int seconds = next.percent < kStages[0].end ? 215 :
-                                int(elapsed * (100 - next.percent) / (next.percent - 5));
-            next.detail += "  |  About " + (seconds >= 60 ? std::to_string((seconds + 30) / 60) + " min"
-                                                        : std::to_string(std::max(1, seconds)) + " sec") + " left";
+            initialPercent_ = next.percent;
+            start_ = std::chrono::steady_clock::now();
         }
-        else next.detail += "  |  Estimating time remaining";
+        else if (initialPercent_ >= 0 && next.percent > current_.percent)
+        {
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
+            const int seconds = int(elapsed * (100 - next.percent) / (next.percent - initialPercent_));
+            estimate_ = "About " + (seconds >= 60 ? std::to_string((seconds + 30) / 60) + " min"
+                                                   : std::to_string(std::max(1, seconds)) + " sec") + " left";
+        }
+        next.detail += "  |  " + estimate_;
         next.gpu = current_.gpu;
         current_ = next;
     }

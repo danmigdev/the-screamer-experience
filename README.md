@@ -20,13 +20,15 @@ own original files.
 
 ## Status
 
-Screamer (1995) comes first. Playable today on the first track with the Shadow: the game selector,
-the intro and attract race, the original menus with their sounds and options, name, track and car
-selection, NORMAL GAME races with the original start lights, HUD, end screen and PLAY AGAIN?, the
-replay, the record tables and VIEW RECORDS, and TIME ATTACK. Still to come: CONE CARNAGE and
-SLALOM, the championship with its unlocks and the cheats, the other five tracks and the other cars
-(with the manual gearbox), the race sounds, the commentary and the CD player screen, and the
-original FM music when no CD image is present. The
+Screamer (1995) comes first. This branch supports the Shadow on all six circuits in both
+directions. It includes the game selector, the intro and attract race, the original menus
+with their sounds and options, and name, track and car selection. NORMAL GAME includes
+the original start lights, HUD, end screen and PLAY AGAIN? prompt. You can also watch
+replays, browse VIEW RECORDS and race in TIME ATTACK.
+
+Work remains on CONE CARNAGE and SLALOM, the championship, cheats and the other cars
+with the manual gearbox. Race sounds, commentary, the CD player screen and the original
+FM music when no CD image is present are also pending. The
 [Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
 original with its status here.
 
@@ -71,15 +73,20 @@ the engine in HD and widescreen:
   replay, marked R. BEST LAP in the race starts at the track's lap record: the record to beat.
 - **SPECIAL MODES.** TIME ATTACK (NEW or RESUME): one lap alone, against the ghost of your best run
   once there is one. CONE CARNAGE and SLALOM are not offered yet.
-- **OPTIONS.** DETAIL (how far the races draw), DIFFICULTY, LAP NUMBER, SPEECH (there is no
-  commentary yet), MUSIC, and VIEW RECORDS: each installed track's tables, where Enter on a total
-  marked R plays its replay.
+- **OPTIONS.** DETAIL controls draw distance and moving scenery. The other options are
+  DIFFICULTY, LAP NUMBER, SPEECH (there is no commentary yet), MUSIC and VIEW RECORDS.
+  The records list covers the forward circuits. Enter on a total marked R plays its replay.
 - **CHAMPIONSHIP** opens its NEW / RESUME page; the championship itself is still to come.
   **NETWORK GAME** blinks NETWORK NOT FOUND, as the original does without a network: network play is
   frozen.
 
-Only the installed tracks and the cars that can be driven are offered: today the first track and
-the Shadow with its automatic gearbox. Screamer 1's profile (the name, the options, the records, the
+Setup generates **12 layouts**. A new profile offers the first three forward circuits.
+The first three league awards open one more forward circuit each, and the final award
+opens all six reverse layouts. Championship play is still pending, so these awards can
+currently be exercised through the [developer checks](docs/DEVELOPING_WITH_YOUR_COPY.md#3-index-the-content-and-run-a-race).
+Each direction keeps separate records, replays and TIME ATTACK ghosts. The intro cycles
+through the forward circuits.
+The Shadow uses the automatic gearbox. Screamer 1's profile (the name, the options, the records, the
 kept replays and the TIME ATTACK ghosts) is the remaster's own; the original's save file is never
 read.
 
@@ -105,11 +112,12 @@ so. The rule and the development override `--driving arcade` are described in
 ### Content generated from your own copy
 
 Nothing of the game is in this repository or in a release. The local generation reads the original
-archives of your copy and writes, on your machine, the track and the cars, their HD textures
+archives of your copy and writes, on your machine, the tracks and the cars, their HD textures
 (Real-ESRGAN by default; the CPU path only when chosen explicitly), the cockpit, the classic driving
 data, the original front end's pictures, fonts, menu objects, texts and sounds, the trackside camera
 posts and the race HUD's art. The installer checks the result against your originals before the
-game uses it. Today the generation covers the first track and the Shadow. See
+game uses it. Each reverse layout uses its own original racing lines and track markers.
+Both directions share the same HD textures. See
 [local generation](docs/LOCAL_GENERATION.md) and the
 [distribution policy](docs/DISTRIBUTION_POLICY.md).
 
@@ -118,8 +126,9 @@ FM music for copies without CD audio is still to come.
 
 ## Requirements
 
-- **Minimum:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card with 4 GB of video memory, about 2 GB of free
-  disk space.
+- **Minimum:** Windows 10 or 11 (64-bit) and a DirectX 12 graphics card with 4 GB of video memory.
+  Allow several GB of free disk space for generation and installation. Setup temporarily
+  holds both copies of the content. Retained versions take additional space.
 - **Recommended:** an NVIDIA RTX card for ray tracing and [optional DLSS](#optional-dlss-on-windows).
 - **Your own copy of Screamer (1995).** GOG is the verified edition. Setup can also try
   other editions if their archives are readable.
@@ -253,7 +262,7 @@ The tests run without any game file; tests that need generated content skip them
 ```
 tools\test_classic_driving.bat            native tests; also test_frontend_pack, test_s1_intro,
                                           test_s1_attract, test_s1_menu, test_s1_sound,
-                                          test_s1_replay, test_s1_attack,
+                                          test_s1_replay, test_s1_attack, test_s1_scenery_native,
                                           test_tyre_support, test_engine_units
 set TSE_INSTALL_TEST_EXE=%CD%\build\release\bin\tse.exe
 python tools\run_ci_tests.py              the Python suite (numpy, pillow, scipy)
@@ -292,12 +301,15 @@ demo.bat MAP5         any of MAP1..MAP6
 demo.bat MAP1_reverse generated tracks, made on first use (demo.bat list shows all of them)
 ```
 
-Generated tracks (tools/track_variants.py; `track_variants.py all` makes every one):
-`MAPn_reverse`, `MAPn_mirror`, `MAPn_mirror_reverse`; new circuits from the original road
-pieces (`MAP1_hills`, `MAP5_serpent`, `MAP6_spirals`) and alternative routes of the originals
-(`MAP1_alt`, `MAP4_alt`, `MAP5_alt`, `MAP6_alt`), laid out in `tools/track_layouts/*.json`
-and built by tools/track_builder.py. Options after the track name go to the engine. These are
-remaster extras: the original's reversed tracks come with the championship.
+The original reverse layouts use `MAP1I.scrm` through `MAP6I.scrm`. To try one with a
+local index and its own driving data, follow the [developer workflow](docs/DEVELOPING_WITH_YOUR_COPY.md).
+
+The separate development tool `tools/track_variants.py` builds extra layouts such as
+`MAPn_reverse`, `MAPn_mirror` and `MAPn_mirror_reverse`. `tools/track_builder.py`
+uses `tools/track_layouts/*.json` to assemble new circuits from the original road
+pieces (`MAP1_hills`, `MAP5_serpent`, `MAP6_spirals`) and alternative routes
+(`MAP1_alt`, `MAP4_alt`, `MAP5_alt`, `MAP6_alt`). Options after the track name
+go to the engine.
 
 ### Front end
 
@@ -563,11 +575,11 @@ Use `--look groundRelief=0,pavingRelief=0` to compare the same view with relief 
 
 ### Waterfalls
 
-The original animates its waterfalls with texture frames (Screamer 1 MAP2: 22 frames, Screamer 2
-Columbia: 23; every animated texture runs through its frames 1.2 times a second). Here the water
-flows: the exporter (`tools/waterfalls.py`, run by every export, the generated tracks and the
-course legs included) finds the animated water materials, keeps their rock texels and marks the
-water in the atlas alpha, turns the faces into falling sheets and adds a plunge pool where the
+The original animates its waterfalls with texture frames. Each animated texture
+cycles through its frames 1.2 times a second.
+The optional development exporter (`tools/waterfalls.py`) finds the animated water
+materials, keeps their rock texels and marks the water in the atlas alpha, turns
+the faces into falling sheets and adds a plunge pool where the
 water lands. The sheet shader (`shaders/Water.hlsli`) runs the water down at free-fall speed
 (streaks stretch as it accelerates), with tongues, streaks, foam flecks, aerated white water,
 glassy thin water at the lip and the edges, Fresnel sky reflections and light through it against
@@ -576,8 +588,8 @@ away and ripples (ray-traced reflections; rain rings in the rain). The effects a
 out of the pool, spray and droplets, spray off the lower falls, and a faint rainbow in the mist
 with the sun behind the camera. The water casts no hard shadow (its rock does); reflections see
 it. Day, night and rain take the scene's lighting; the motion vectors stay the geometry's.
-The local generation's current recipes export without the flowing water and the animation tables
-(`--no-waterfalls`, `--no-anim`) until that content is accepted separately.
+Both current generation recipes use `--no-waterfalls` during export. They retain the
+original animated faces and their HD texture frames.
 
 ```
 --no-waterfalls          the original's first frame, no pool or mist (re-exporting with
@@ -597,6 +609,11 @@ original's flipbook, the waterfalls too (their 22 frames instead of the flowing 
 no mist); `--no-anim` freezes them on frame 0; `export_track.py ... --no-anim` exports without
 the tables. `python tools\flipbook_preview.py work\MAP5.scrm work\preview` draws a few frames of
 each on the CPU.
+
+Moving models follow the linked paths and speeds in the local game files. Animated
+assemblies use their stored poses. The scenery clock advances on the grid and follows
+the replay position. Use DETAIL LOW to hide moving models, or MID and HI to compare
+their viewing distances. See [moving models](docs/LOCAL_GENERATION.md#moving-models).
 
 Plan: `docs/plans/20261129_194617_waterfalls.md`.
 

@@ -3,6 +3,7 @@
 // screen (src/MenuView.cpp).
 
 #include "Frontend.h"
+#include "FrontEndPack.h"
 #include "Json.h"
 #include "MenuView.h"
 #include "Records.h"
@@ -187,6 +188,22 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             const int steps = int(std::lround(std::atof(l.arg.c_str()) * 60.0));
             for (int i = 0; i < steps; ++i) fe.Tick(1.0 / 60.0);
         }
+        else if (l.verb == "s1-profile-unlocked" && l.arg.empty())
+        {
+            // Seed only the harness's temporary profile. The next relaunch reads it through the normal save loader.
+            S1Profile unlocked = fe.S1Prof();
+            unlocked.tracks = S1Profile::kTracks;
+            unlocked.name = "TST"; // the invented driver of s1-replay-made
+            if (!unlocked.Save(profile)) fail(l, "cannot save the unlocked test profile");
+        }
+        else if (l.verb == "s1-award-league" && w.size() == 1)
+        {
+            // Supply a championship result to the temporary profile. Relaunch reads the actual saved award.
+            S1Profile awarded = fe.S1Prof();
+            awarded.AwardLeague(std::atoi(w[0].c_str()));
+            if (!awarded.Save(profile)) fail(l, "cannot save the league award");
+        }
+        else if (l.verb == "s1-test-reverse" && l.arg.empty()) fe.SetS1ReverseTest(true);
         else if (l.verb == "relaunch") // the program starts again on the same files (settings, S1 profile)
         {
             const std::wstring records = fe.recordsFile;
@@ -554,6 +571,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 else if (field == "music") got = p.music ? "on" : "off";
                 else if (field == "name") got = p.name;                    // increment 4a: the name, the unlock level
                 else if (field == "tracks") got = std::to_string(p.tracks);
+                else if (field == "layouts") got = std::to_string(p.UnlockedTracks());
                 else if (field == "car") got = std::to_string(p.car + 1);   // increment 4b: the last car (1..), track
                 else if (field == "track") got = std::to_string(p.track);
                 else fail(l, "unknown profile field");
@@ -567,7 +585,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const std::string want = w.size() > 2 ? w[1] + " " + w[2] : (w.size() > 1 ? w[1] : "");
                 if (got != want) fail(l, "the name is '" + got + "'");
             }
-            else if (what == "s1-track") // expect s1-track N: TRACK SELECTION's current track (original number 1..6)
+            else if (what == "s1-track") // expect s1-track N: TRACK SELECTION's current layout (1..12)
             {
                 const int want = std::atoi(w.size() > 1 ? w[1].c_str() : "0");
                 if (fe.S1TrackState().Track() != want) fail(l, "the track is " + std::to_string(fe.S1TrackState().Track()));
@@ -576,6 +594,25 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             {
                 const int want = std::atoi(w.size() > 1 ? w[1].c_str() : "0");
                 if (int(fe.S1TrackState().tracks.size()) != want) fail(l, "the row has " + std::to_string(fe.S1TrackState().tracks.size()));
+            }
+            else if (what == "s1-track-labels") // the actual TRACKDAT entries for each installed selection, no fallback
+            {
+                FrontEndPack pack;
+                if (!pack.Load(index.frontEnd, &err)) fail(l, "cannot read the front-end pack");
+                else
+                {
+                    const auto names = S1TrackNames(pack.TextLines("TRACKDAT.TXT"));
+                    const auto rows = fe.Rows();
+                    const auto& tracks = fe.S1TrackState().tracks;
+                    if (tracks.empty() || rows.size() != tracks.size()) fail(l, "missing track rows");
+                    else for (size_t i = 0; i < tracks.size(); ++i)
+                    {
+                        const int n = tracks[i];
+                        if (n < 1 || size_t(n) > names.size() || rows[i].key != "track" + std::to_string(n) ||
+                            rows[i].label != names[size_t(n - 1)])
+                            fail(l, "wrong TRACKDAT key for layout " + std::to_string(n));
+                    }
+                }
             }
             else if (what == "s1-car") // expect s1-car N: CAR SELECTION's current car (the CARDAT entry, 1..)
             {
@@ -652,7 +689,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const bool laps = w.size() > 2 && w[2] == "lap";
                 const int row = w.size() > 3 ? std::atoi(w[3].c_str()) - 1 : 0;
                 const S1TrackRecords& t = fe.S1Prof().Records(track);
-                if (row < 0 || row >= s1records::kRows) fail(l, "no such row");
+                if (track < 1 || track > S1Profile::kLayouts || row < 0 || row >= s1records::kRows) fail(l, "no such row");
                 else
                 {
                     const S1RecordRow& r = laps ? t.laps[row] : t.totals[row];

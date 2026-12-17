@@ -5,6 +5,7 @@ Recipes never download, execute original media, reuse ambient packs, activate an
 installation, or overwrite an existing output directory.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import hashlib
 import importlib.metadata
@@ -15,6 +16,7 @@ import platform
 import struct
 import subprocess
 import sys
+import threading
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -23,11 +25,11 @@ import hud_assets
 import s1_frontend
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_map1_realesrgan_v27.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_map1_cpu_v28.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v31.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v32.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-map1-shadow-realesrgan-v27'
-PROFILES = {RECIPE_ID: ('27', 'realesrgan-x4'), 's1-map1-shadow-cpu-v28': ('28', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v31'
+PROFILES = {RECIPE_ID: ('31', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v32': ('32', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -97,20 +99,44 @@ PROFILES = {RECIPE_ID: ('27', 'realesrgan-x4'), 's1-map1-shadow-cpu-v28': ('28',
 # preview, legacy archive reader and unused physics table tools. Stage arguments stay unchanged.
 # v26 / CPU v27: measure unverified editions and bind GPU stages to the rendering adapter.
 # v27 / CPU v28: check whether live GPU contexts actually ran on the selected Windows adapter.
+# v28 / CPU v29: support ordered track sets and individual HUD tables. Single-track payload unchanged.
+# v29 / CPU v30: six forward circuits with animated HD materials and per-track sidecars.
+# v30 / CPU v31: placed model poses and moving scenery, without changing the existing payload.
+# v31 / CPU v32: the original reverse archives, paired with the forward circuit's graphics.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
-# DATA/GEN.DAT carries the car records (GEN/CARS.DTR) of the classic driving data and the menu tables
-# (GEN/MENU.DTR); its track members come from the MAP1 archives already listed. v6 / CPU v7 add the
-# original front end (S1-072): pictures, logos, sprites and fonts (GRAF), the menu 3D objects (MENU),
-# the texts (LOCAL), the sounds (SOUND) and the FM music (MUSIC).
-INPUT_LAYOUT = {'DATA/MAP1.DAT': 'MAP1', 'GFX/MAP1H.DAT': 'MAP1H', 'GFX/GAME.DAT': 'GAME', 'DATA/GEN.DAT': 'GEN',
-                'GFX/GRAF.DAT': 'GRAF', 'GFX/MENU.DAT': 'MENU', 'DATA/LOCAL.DAT': 'LOCAL', 'DATA/SOUND.DAT': 'SOUND',
-                'DATA/MUSIC.DAT': 'MUSIC'}
+TRACKS = hud_assets.TRACKS
+REVERSED = tuple(t+'I' for t in TRACKS)
+LAYOUTS = TRACKS + REVERSED
+
+
+def graphics_track(layout):
+    if layout not in LAYOUTS:
+        raise ValueError('Unknown S1 layout')
+    return layout[:-1] if layout in REVERSED else layout
+
+
+
+INPUT_LAYOUT = {name: folder for t in TRACKS for name, folder in (
+    (f'DATA/{t}.DAT', t), (f'GFX/{t}H.DAT', t+'H'))}
+INPUT_LAYOUT.update({f'DATA/{t}.DAT': t for t in REVERSED})
+INPUT_LAYOUT.update({'GFX/GAME.DAT': 'GAME', 'DATA/GEN.DAT': 'GEN', 'GFX/GRAF.DAT': 'GRAF', 'GFX/MENU.DAT': 'MENU',
+                     'DATA/LOCAL.DAT': 'LOCAL', 'DATA/SOUND.DAT': 'SOUND', 'DATA/MUSIC.DAT': 'MUSIC'})
+
+
+def track_members(track):
+    return ((f'{track}/{track}OPP.SPL', f'{track}/{track}.MRK', f'{track}H/{track}.COL',
+             f'{track}H/{track}.MLB', f'{track}H/{track}.UNR', f'{track}H/{track}.MMP',
+             f'{track}/{track}DAT.DTR', f'{track}/{track}ANM.SPL',
+             f'{track}H/AUTO00.3DX', f'{track}/{track}CAM.SPL', f'{track}/{track}RPL.SPL')
+            + tuple(f'{track}/{track}{letter}.DTR' for letter in 'ABCDE') + tuple(hud_assets.required_for(track)))
+
+
 REQUIRED_MEMBERS = tuple(dict.fromkeys(
-    ('MAP1/MAP1OPP.SPL', 'MAP1/MAP1.MRK', 'MAP1H/MAP1.COL', 'MAP1H/MAP1.MLB', 'MAP1H/MAP1.UNR', 'MAP1H/MAP1.MMP',
-     'MAP1H/AUTO00.3DX', 'GAME/COCK00AH.PKC', 'GEN/CARS.DTR', 'MAP1/MAP1CAM.SPL', 'MAP1/MAP1RPL.SPL')
-    + tuple(f'MAP1/MAP1{letter}.DTR' for letter in 'ABCDE')
-    + tuple(s1_frontend.REQUIRED) + tuple(s1_frontend.RACE_REQUIRED) + tuple(hud_assets.REQUIRED)))
+    tuple(name for t in TRACKS for name in track_members(t))
+    + tuple(t+'I/'+name.split('/')[1] for t in TRACKS for name in track_members(t) if name.startswith(t+'/'))
+    + ('GAME/COCK00AH.PKC', 'GEN/CARS.DTR')
+    + tuple(s1_frontend.REQUIRED) + tuple(s1_frontend.RACE_REQUIRED)))
 # The original front end (tools/s1_frontend.py): a directory of the content, named by content.json.
 FRONTEND_DIR = 'frontend'
 FRONTEND_MANIFEST = FRONTEND_DIR + '/' + s1_frontend.MANIFEST
@@ -123,16 +149,18 @@ DRIVING_DATA_FORMAT, DRIVING_DATA_VERSION = 'tse-s1-drive-data', 4
 # v7 / CPU v8 add this stage after the others, whose outputs are unchanged.
 CAMERAS = 'MAP1_cameras.json'
 CAMERAS_FORMAT, CAMERAS_VERSION = 'tse-s1-cameras', 1
-# The race screen's HUD art next to the track (tools/hud_assets.py, S1-072 increment 5b): the atlas, its table (the
-# engine's src/Overlay.cpp HudArt reads GAME_hud.bin next to the track) and its manifest.
-HUD = tuple(hud_assets.STEM + suffix for suffix in ('.png', '.bin', '.json'))
-HUD_TABLE = hud_assets.STEM + '.bin'
-ALLOWED_OUTPUTS = {'MAP1.scrm', 'MAP1_cockpit.bin', 'MAP1_cockpit.json', 'MAP1_hd.bin', 'MAP1_hd.png',
-                   'MAP1_hd_panes.png', 'MAP1_hd_materials.json', 'MAP1_lights.bin', 'MAP1_lamps.json', 'MAP1_veg_stats.json',
-                   DRIVING_DATA, FRONTEND_DIR, CAMERAS, *HUD}
-REQUIRED_OUTPUTS = {'MAP1.scrm', 'MAP1_cockpit.bin', 'MAP1_hd.bin', 'MAP1_hd.png', DRIVING_DATA, FRONTEND_DIR, CAMERAS,
-                    *HUD}
-STAGES = ('export', 'hd', 'cockpit', 'drive', 'frontend', 'cameras', 'hud')
+# Only the menu pack is shared. Each track keeps its own HUD palette, radar and material tables.
+REQUIRED_SUFFIXES = ('.scrm', '_cockpit.bin', '_hd.bin', '_hd.png', '_hd_materials.json',
+                     '_drive.json', '_motion.bin', '_poses.bin', '_cameras.json', '_hud.png', '_hud.bin', '_hud.json')
+OPTIONAL_SUFFIXES = ('_cockpit.json', '_hd_panes.png', '_lights.bin', '_lamps.json', '_veg_stats.json')
+def output_names(suffixes):
+    return {t+s for t in LAYOUTS for s in suffixes if t in TRACKS or not s.startswith('_hd')}
+
+
+REQUIRED_OUTPUTS = output_names(REQUIRED_SUFFIXES) | {FRONTEND_DIR}
+ALLOWED_OUTPUTS = REQUIRED_OUTPUTS | output_names(OPTIONAL_SUFFIXES)
+REVERSE_STAGES = ('reverse', 'drive', 'cameras')
+TRACK_STAGES = ('export', 'hd', 'cockpit', 'drive', 'scenery', 'cameras', 'hud')
 
 
 def digest(path):
@@ -190,15 +218,17 @@ def load_recipe(path=RECIPE_PATH):
     recipe = json.loads(Path(path).read_text(encoding='utf-8'))
     profile = PROFILES.get(recipe.get('id'))
     if (recipe.get('format') != 'tse-generation-recipe' or type(recipe.get('schema')) is not int or recipe['schema'] != 1
-            or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or recipe.get('track') != 'MAP1'):
+            or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or 'track' in recipe
+            or recipe.get('tracks') != list(LAYOUTS) or recipe.get('animated_textures') is not True
+            or recipe.get('moving_scenery') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
     if recipe['hd_mode'] == 'realesrgan-x4':
         s1_upscaler.validate_spec(recipe.get('upscaler'))
     elif 'upscaler' in recipe:
         raise ValueError('CPU recipe cannot claim Real-ESRGAN resource provenance')
     if not isinstance(recipe.get('inputs'), list) or len(recipe['inputs']) != len(INPUT_LAYOUT):
-        raise ValueError('Recipe must identify exactly the nine S1 input archives')
-    if {r['path'] for r in recipe['inputs']} != set(INPUT_LAYOUT):
+        raise ValueError('Recipe must identify all S1 input archives')
+    if [r['path'] for r in recipe['inputs']] != list(INPUT_LAYOUT):
         raise ValueError('Recipe input layout differs from the supported S1 layout')
     if not isinstance(recipe.get('tools'), dict) or not recipe['tools']:
         raise ValueError('Recipe has no source lock')
@@ -221,24 +251,29 @@ def verify_toolchain(recipe):
     return current
 
 
-def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_root=None):
+def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_root=None, *, track='MAP1'):
+    graphics_track(track)
+    if stage not in (REVERSE_STAGES if track in REVERSED else TRACK_STAGES + ('frontend',)):
+        raise ValueError('Unsupported stage for layout')
+    if stage == 'reverse':
+        return ['--extract', str(extraction), '--track', track, '--out', str(content)]
     if stage == 'export':
-        # SURF's legacy table lookup is outside this four-archive recipe's input closure.
-        return [str(extraction), 'MAP1', 'AUTO00', str(content/'MAP1.scrm'), '--no-surfaces',
-                '--no-terrain-blend', '--no-waterfalls', '--no-anim']
+        # SURF's legacy table lookup is outside the recipe's input closure.
+        return [str(extraction), track, 'AUTO00', str(content/(track+'.scrm')), '--no-surfaces',
+                '--no-terrain-blend', '--no-waterfalls', '--scenery-poses']
     if stage == 'hd':
         # --mlb: the track's material file, which names the materials that take the remaster's own class.
-        args = [str(content/'MAP1.scrm'), '--out', str(content), '--jobs', '1', '--detail', '0.6',
-                '--reflect', '1', '--full-res', str(empty_sources), '--mlb', str(extraction/'MAP1H'/'MAP1.MLB')]
+        args = [str(content/(track+'.scrm')), '--out', str(content), '--jobs', '1', '--detail', '0.6',
+                '--reflect', '1', '--full-res', str(empty_sources), '--mlb', str(extraction/(track+'H')/(track+'.MLB'))]
         if recipe['hd_mode'] == 'cpu-bicubic-x4':
             return args + ['--cpu-upscale', '--no-upscayl']
         if upscaler_root is None:
             raise ValueError('The default Real-ESRGAN stage requires verified resources')
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
     if stage == 'cockpit':
-        return [str(extraction), 'MAP1', str(content/'MAP1.scrm'), str(content/'MAP1_cockpit.bin'), '--cars', '0']
+        return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')), '--cars', '0']
     if stage == 'drive':
-        return ['--extract', str(extraction), '--track', 'MAP1', '--out', str(content/DRIVING_DATA)]
+        return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_drive.json'))]
     if stage == 'frontend':
         args = ['--extract', str(extraction), '--out', str(content/FRONTEND_DIR)]
         marks = recipe.get('frontend_methods', {}).get('menu_letter_marks')
@@ -252,10 +287,12 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
         if upscaler_root is None:
             raise ValueError('The default Real-ESRGAN stage requires verified resources')
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
+    if stage == 'scenery':
+        return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_motion.bin'))]
     if stage == 'cameras':
-        return ['--extract', str(extraction), '--track', 'MAP1', '--out', str(content/CAMERAS)]
+        return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_cameras.json'))]
     if stage == 'hud':
-        args = ['--extract', str(extraction), '--track', 'MAP1', '--out', str(content)]
+        args = ['--extract', str(extraction), '--track', track, '--out', str(content), '--per-track']
         if recipe['hd_mode'] == 'cpu-bicubic-x4':
             return args + ['--cpu-upscale']
         if upscaler_root is None:
@@ -264,11 +301,14 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     raise ValueError('Unknown generation stage')
 
 
-def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upscaler_root=None, gpu_luid=None):
+def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upscaler_root=None, gpu_luid=None,
+              track=None):
     recipe = load_recipe(recipe_path)
-    arguments = stage_arguments(stage, extraction, content, work/'empty-fullres', recipe, upscaler_root)
+    arguments = stage_arguments(stage, extraction, content, work/'empty-fullres', recipe, upscaler_root,
+                                track=track or 'MAP1')
+    logs = work/'logs'/track if track else work/'logs'
     command = [sys.executable, '-I', '-B', str(TOOLS/'s1_generation_worker.py'), '--recipe', str(recipe_path),
-               '--report', str(work/'logs'/(stage+'_imports.json'))]
+               '--report', str(logs/(stage+'_imports.json'))]
     if upscaler_root is not None:
         command += ['--upscaler-dir', str(upscaler_root)]
     if gpu_luid is not None:
@@ -281,7 +321,7 @@ def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upsc
         env[name] = '1'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     flags = subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == 'nt' else 0
-    log_path = work/'logs'/(stage+'.log')
+    log_path = logs/(stage+'.log')
     with log_path.open('x', encoding='utf-8') as log:
         result = subprocess.run(command, cwd=TOOLS.parent, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 timeout=900, creationflags=flags)
@@ -296,16 +336,16 @@ def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upsc
                 if reason in tail:
                     raise ValueError(f'{reason} during {stage}')
         raise ValueError('Generation stage failed: '+stage+'; inspect its retained local log')
-    return json.loads((work/'logs'/(stage+'_imports.json')).read_text(encoding='utf-8'))
+    return json.loads((logs/(stage+'_imports.json')).read_text(encoding='utf-8'))
 
 
-def driving_data_record(path, reports):
+def driving_data_record(path, reports, track):
     """Checks the generated classic driving data (format, version, track, racing line inside the
     drivable area) and that every source it names is a member extracted from the recipe's archives
     with the same SHA256. Returns its receipt record (identity and source identities)."""
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     if (not isinstance(data, dict) or data.get('format') != DRIVING_DATA_FORMAT
-            or data.get('version') != DRIVING_DATA_VERSION or data.get('track') != 'MAP1'):
+            or data.get('version') != DRIVING_DATA_VERSION or data.get('track') != track):
         raise ValueError('Classic driving data has an unsupported format, version or track')
     if not data.get('cars') or not data.get('zones') or not data.get('checks', {}).get('racing_lines_inside'):
         raise ValueError('Classic driving data has no cars, no zones or a racing line off the drivable area')
@@ -324,7 +364,8 @@ def driving_data_record(path, reports):
         name = source.get('file') if isinstance(source, dict) else None
         if name not in members or members[name][1] != source.get('sha256'):
             raise ValueError('Classic driving data names a source outside the extracted recipe inputs: '+str(name))
-        if archive_of[name.split('/', 1)[0]] != members[name][0]:
+        folder = name.split('/', 1)[0]
+        if folder not in ('GEN', track, graphics_track(track)+'H') or archive_of[folder] != members[name][0]:
             raise ValueError('Classic driving data source maps to an unexpected archive: '+name)
         sources.append({'file': name, 'sha256': source['sha256'], 'archive': members[name][0]})
     if not sources or 'GEN/CARS.DTR' not in {s['file'] for s in sources}:
@@ -333,13 +374,13 @@ def driving_data_record(path, reports):
             'format': data['format'], 'version': data['version'], 'track': data['track'], 'sources': sources}
 
 
-def cameras_record(path, reports):
+def cameras_record(path, reports, track):
     """Checks the generated camera posts (format, version, track, attract posts with known close-in codes) and that
     every source it names is a member extracted from the recipe's archives with the same SHA256. Returns its receipt
     record (identity, counts and source identities)."""
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     if (not isinstance(data, dict) or data.get('format') != CAMERAS_FORMAT
-            or data.get('version') != CAMERAS_VERSION or data.get('track') != 'MAP1'):
+            or data.get('version') != CAMERAS_VERSION or data.get('track') != track):
         raise ValueError('Camera posts have an unsupported format, version or track')
     attract, replay = data.get('attract'), data.get('replay')
     if not isinstance(attract, list) or not attract or not isinstance(replay, list):
@@ -358,21 +399,26 @@ def cameras_record(path, reports):
         name = source.get('file') if isinstance(source, dict) else None
         if name not in members or members[name][1] != source.get('sha256'):
             raise ValueError('Camera posts name a source outside the extracted recipe inputs: '+str(name))
-        if archive_of[name.split('/', 1)[0]] != members[name][0]:
+        folder = name.split('/', 1)[0]
+        if folder not in ('GEN', track, graphics_track(track)+'H') or archive_of[folder] != members[name][0]:
             raise ValueError('Camera posts source maps to an unexpected archive: '+name)
         sources.append({'file': name, 'sha256': source['sha256'], 'archive': members[name][0]})
-    if 'MAP1/MAP1CAM.SPL' not in {s['file'] for s in sources}:
+    if f'{track}/{graphics_track(track)}CAM.SPL' not in {s['file'] for s in sources}:
         raise ValueError('Camera posts do not identify their attract spline')
     return {'path': Path(path).name, 'size': Path(path).stat().st_size, 'sha256': digest(path),
             'format': data['format'], 'version': data['version'], 'track': data['track'],
             'counts': {'attract': len(attract), 'replay': len(replay)}, 'sources': sources}
 
 
-def hud_record(content, reports, recipe, upscaler_identity=None):
+def hud_record(content, reports, recipe, track, upscaler_identity=None):
     """Checks the generated HUD art (manifest, files and hashes, the table's rectangles and radar walls, the methods of the
     selected recipe) and that every source it names is a member extracted from the recipe's archives. Returns its receipt
     record (identity, methods, counts and source identities)."""
-    manifest = hud_assets.validate(content)
+    if track in REVERSED:
+        from s1_reverse import validate_hud
+        manifest = validate_hud(content, track)
+    else:
+        manifest = hud_assets.validate(content, track, per_track=True)
     network = 'cpu-bicubic-x4' if recipe['hd_mode'] == 'cpu-bicubic-x4' else 'realesrgan-x4'
     methods = manifest.get('methods', {})
     if (methods.get('pictures'), methods.get('sprites'), methods.get('fonts')) != (network, network, 'scale4x'):
@@ -381,18 +427,19 @@ def hud_record(content, reports, recipe, upscaler_identity=None):
         raise ValueError('HUD Real-ESRGAN output is missing its verified backend/model provenance')
     if network == 'cpu-bicubic-x4' and manifest.get('upscaler') is not None:
         raise ValueError('CPU HUD output cannot claim Real-ESRGAN provenance')
-    if manifest.get('track') != 'MAP1' or manifest.get('sources') != hud_assets.REQUIRED:
+    required = hud_assets.required_for(graphics_track(track))
+    if manifest.get('track') != track or manifest.get('sources') != required:
         raise ValueError('HUD art names an unexpected track or sources')
     archive_of = {folder: archive for archive, folder in INPUT_LAYOUT.items()}
     sources = []
-    for name in hud_assets.REQUIRED:
+    for name in required:
         archive = archive_of[name.split('/', 1)[0]]
         match = [m for m in reports[archive]['members'] if INPUT_LAYOUT[archive]+'/'+m['path'] == name]
         if len(match) != 1:
             raise ValueError('HUD source member is not an extracted recipe input: '+name)
         sources.append({'file': name, 'sha256': match[0]['sha256'], 'archive': archive})
-    path = Path(content)/HUD[2]
-    return {'path': HUD[2], 'table': HUD_TABLE, 'atlas': HUD[0], 'size': path.stat().st_size, 'sha256': digest(path),
+    path = Path(content)/(track+'_hud.json')
+    return {'path': path.name, 'table': track+'_hud.bin', 'atlas': track+'_hud.png', 'size': path.stat().st_size, 'sha256': digest(path),
             'format': manifest['format'], 'version': manifest['version'], 'methods': methods,
             'counts': {'elements': manifest['elements'], 'radar_walls': manifest['radar_walls'][0]['segments']},
             'sources': sources}
@@ -409,13 +456,21 @@ def validate_outputs(content, recipe, upscaler_identity=None):
         archives.checked_path(path)
         if not path.is_file() or path.stat().st_size <= 0:
             raise ValueError('Non-file or empty generated output: '+path.relative_to(content).as_posix())
-    for name, magic, versions in (('MAP1.scrm', b'SCRM', {5}), ('MAP1_cockpit.bin', b'SCKP', {2}),
-                                 ('MAP1_hd.bin', b'SCHD', {2})):
+    for track in recipe['tracks']:
+        validate_track(content, track, recipe, upscaler_identity)
+    return [{'path': path.relative_to(content).as_posix(), 'size': path.stat().st_size, 'sha256': digest(path)}
+            for path in paths]
+
+
+def validate_track(content, track, recipe, upscaler_identity):
+    art = graphics_track(track)
+    for name, magic, versions in ((track+'.scrm', b'SCRM', {5}), (track+'_cockpit.bin', b'SCKP', {2}),
+                                 (art+'_hd.bin', b'SCHD', {2})):
         with (content/name).open('rb') as stream:
             header = stream.read(8)
         if len(header) != 8 or header[:4] != magic or struct.unpack_from('<I', header, 4)[0] not in versions:
             raise ValueError('Unsupported generated header: '+name)
-    with (content/'MAP1.scrm').open('rb') as stream:
+    with (content/(track+'.scrm')).open('rb') as stream:
         header = stream.read(60)
         if len(header) != 60:
             raise ValueError('Truncated generated track header')
@@ -432,9 +487,17 @@ def validate_outputs(content, recipe, upscaler_identity=None):
         if not shadow:
             raise ValueError('Generated Shadow is not the required pre-pod revision-5 body')
     from PIL import Image
-    with Image.open(content/'MAP1_hd.png') as image:
+    with Image.open(content/(art+'_hd.png')) as image:
+        atlas_size = image.size
         image.verify()
-    metadata = json.loads((content/'MAP1_hd_materials.json').read_text(encoding='utf-8'))
+    metadata = json.loads((content/(art+'_hd_materials.json')).read_text(encoding='utf-8'))
+    for suffix, magic in (('_motion.bin', b'SMOT'), ('_poses.bin', b'SPOS')):
+        with (content/(track+suffix)).open('rb') as stream:
+            data = stream.read(24)
+        if len(data) != 24 or data[:16] != struct.pack('<4sI8s', magic, 1, track.encode('ascii')):
+            raise ValueError('Wrong scenery format or track: '+track+suffix)
+        if magic == b'SMOT' and struct.unpack_from('<2I', data, 16) != (width, height):
+            raise ValueError('Scenery atlas differs from '+track)
     expected_base = 'realesrgan' if recipe['hd_mode'] == 'realesrgan-x4' else 'cpu-bicubic'
     if metadata.get('base') != expected_base:
         raise ValueError('HD output did not use the selected recipe; fallback is not permitted')
@@ -444,8 +507,12 @@ def validate_outputs(content, recipe, upscaler_identity=None):
         for key, value in s1_upscaler.identity(recipe['upscaler']).items():
             if upscaler_identity.get(key) != value:
                 raise ValueError('Real-ESRGAN output provenance differs from the selected resource lock')
-    return [{'path': path.relative_to(content).as_posix(), 'size': path.stat().st_size, 'sha256': digest(path)}
-            for path in paths]
+    from hd_textures import validate_animations
+    # Each forward pair is checked independently. Check the same table against
+    # the reverse geometry too, without writing a second atlas or manifest.
+    if track in REVERSED:
+        metadata = dict(metadata, track=track, atlas=track+'_hd.png')
+    validate_animations(content/(track+'.scrm'), content/(art+'_hd.bin'), metadata, atlas_size)
 
 
 def frontend_record(directory, reports, recipe, upscaler_identity=None):
@@ -528,6 +595,71 @@ def check_inputs(originals, reference, source_hashes):
     return measured, differing
 
 
+def content_layout(tracks, generated):
+    """Bind the receipt to the ordered selection and the inventoried output filenames."""
+    if tracks is None:
+        return {'schema': 1, 'track': 'MAP1.scrm', 'cockpit': 'MAP1_cockpit.bin',
+                'driving_data': DRIVING_DATA, 'cameras': CAMERAS, 'hud': 'GAME_hud.bin'}
+    if not isinstance(tracks, list) or not tracks:
+        raise ValueError('Expected a non-empty track list')
+    paths = {entry['path'] for entry in generated}
+    rows, seen = [], set()
+    for track in tracks:
+        art = graphics_track(track)
+        if art not in tracks:
+            raise ValueError('Missing paired forward track')
+        if track in seen:
+            raise ValueError('Duplicate track in generation recipe')
+        seen.add(track)
+        row = dict(track=track+'.scrm', hd_table=art+'_hd.bin', hd_texture=art+'_hd.png',
+                   cockpit=track+'_cockpit.bin', driving_data=track+'_drive.json',
+                   cameras=track+'_cameras.json', hud=track+'_hud.bin',
+                   motion=track+'_motion.bin', poses=track+'_poses.bin')
+        missing = (set(row.values()) | {track+'_hud.png', track+'_hud.json'}) - paths
+        if missing:
+            raise ValueError('Missing track outputs: ' + ', '.join(sorted(missing)))
+        rows.append(row)
+    return {'schema': 2, 'tracks': rows}
+
+
+def run_stages(tracks, extraction, content, work, recipe_path, resources, gpu_luid):
+    # Bound simultaneous geometry conversions. A single worker owns the adapter
+    # at a time, including setup and validation of each upscaling batch.
+    adapter = threading.Lock()
+    failed = threading.Event()
+
+    def convert(stage, track=None):
+        return run_stage(stage, extraction, content, work, track=track, recipe_path=recipe_path,
+                         upscaler_root=resources, gpu_luid=gpu_luid)
+
+    def convert_track(track):
+        result = {}
+        (work/'logs'/track).mkdir()
+        try:
+            for stage in (REVERSE_STAGES if track in REVERSED else TRACK_STAGES):
+                if failed.is_set():
+                    break
+                if resources is not None and stage in ('hd', 'hud'):
+                    with adapter:
+                        if failed.is_set():
+                            break
+                        result[stage] = convert(stage, track)
+                else:
+                    result[stage] = convert(stage, track)
+        except Exception:
+            failed.set()
+            raise
+        return track, result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        imports = dict(pool.map(convert_track, (t for t in tracks if t in TRACKS)))
+        # Every forward stage, including the selected upscaler, must succeed
+        # before the paired layouts can consume those files.
+        imports.update(pool.map(convert_track, (t for t in tracks if t in REVERSED)))
+    imports['frontend'] = convert('frontend')
+    return imports
+
+
 def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, source_hashes=None, gpu_luid=None):
     constrain_process()
     recipe = load_recipe(recipe_path)
@@ -564,22 +696,20 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         for name in REQUIRED_MEMBERS:
             if not (extraction/name).is_file():
                 raise ValueError('Edition check failed: required S1 member is missing: '+name)
-        imports = {}
-        for stage in STAGES:
-            imports[stage] = run_stage(stage, extraction, content, work, recipe_path=recipe_path,
-                                       upscaler_root=staged_resources, gpu_luid=gpu_luid)
-        upscaler_identity = imports['hd'].get('upscaler')
-        if gpu_used and (not imports['hd'].get('gpu_used') or not upscaler_identity):
-            raise ValueError('The Real-ESRGAN stage did not report completed inference')
+        imports = run_stages(recipe['tracks'], extraction, content, work, recipe_path, staged_resources, gpu_luid)
+        upscaler_identity = imports['frontend'].get('upscaler')
+        if gpu_used:
+            stages = [imports['frontend']] + [imports[t][key] for t in TRACKS for key in ('hd', 'hud')]
+            if not upscaler_identity or any(not report.get('gpu_used') or report.get('upscaler') != upscaler_identity
+                                            for report in stages):
+                raise ValueError('All Real-ESRGAN stages must report completed inference on the same backend')
         generated = validate_outputs(content, recipe, upscaler_identity)
-        if gpu_used and (not imports['frontend'].get('gpu_used') or imports['frontend'].get('upscaler') != upscaler_identity):
-            raise ValueError('The front-end Real-ESRGAN stage did not report completed inference on the same backend')
-        driving_data = driving_data_record(content/DRIVING_DATA, reports)
-        frontend = frontend_record(content/FRONTEND_DIR, reports, recipe, upscaler_identity if gpu_used else None)
-        cameras = cameras_record(content/CAMERAS, reports)
-        if gpu_used and (not imports['hud'].get('gpu_used') or imports['hud'].get('upscaler') != upscaler_identity):
-            raise ValueError('The HUD Real-ESRGAN stage did not report completed inference on the same backend')
-        hud = hud_record(content, reports, recipe, upscaler_identity if gpu_used else None)
+        frontend = frontend_record(content/FRONTEND_DIR, reports, recipe, upscaler_identity)
+        inventory = {row['path']: row for row in generated}
+        records = [dict(track=t, motion=inventory[t+'_motion.bin'], poses=inventory[t+'_poses.bin'],
+                        driving_data=driving_data_record(content/(t+'_drive.json'), reports, t),
+                        cameras=cameras_record(content/(t+'_cameras.json'), reports, t),
+                        hud=hud_record(content, reports, recipe, t, upscaler_identity)) for t in recipe['tracks']]
         if gpu_used:
             s1_upscaler.verify_resources(resources, recipe['upscaler'])
             s1_upscaler.verify_resources(staged_resources, recipe['upscaler'])
@@ -592,8 +722,7 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
                       'recipe_version': recipe['version'], 'recipe_sha256': recipe_identity,
                       'hd_mode': recipe['hd_mode'], 'toolchain': toolchain, 'tools': recipe['tools'],
                       'inputs': inputs, 'extraction': reports, 'stage_imports': imports,
-                      'generated_files': generated, 'driving_data': driving_data, 'frontend': frontend, 'cameras': cameras,
-                      'hud': hud,
+                      'generated_files': generated, 'tracks': records, 'frontend': frontend,
                       'original_input_generation_executed': True,
                       'gpu_used': gpu_used, 'upscaler': upscaler_identity, 'visual_acceptance': 'pending'}
         if differing:
@@ -601,8 +730,8 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         write_json(content/'generation.json', provenance)
         generated.append({'path': 'generation.json', 'size': (content/'generation.json').stat().st_size,
                           'sha256': digest(content/'generation.json')})
-        receipt = {'format': 'tse-local-content', 'schema': 1, 'track': 'MAP1.scrm', 'cockpit': 'MAP1_cockpit.bin',
-                   'driving_data': DRIVING_DATA, 'frontend': FRONTEND_MANIFEST, 'cameras': CAMERAS, 'hud': HUD_TABLE,
+        receipt = {'format': 'tse-local-content', **content_layout(recipe.get('tracks'), generated),
+                   'frontend': FRONTEND_MANIFEST,
                    'originals': inputs, 'files': sorted(generated, key=lambda row: row['path']),
                    'recipe': {'id': recipe['id'], 'version': recipe['version'], 'sha256': recipe_identity,
                               'hd_mode': recipe['hd_mode'], 'generation_executed': True,

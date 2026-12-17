@@ -3,6 +3,8 @@
 #include "FrontEndPack.h"
 #include "S1Attract.h"
 #include "S1Select.h"
+#include "S1Scenery.h"
+#include "Scene.h"
 #include "Common.h"
 #include "Json.h"
 #include "Music.h"
@@ -156,8 +158,10 @@ Json Read(const fs::path& path, const char* format)
     Json value;
     std::string error;
     Require(Json::ReadFile(path.wstring(), value, &error), "Invalid JSON: " + error);
+    const auto schema = value["schema"].Number();
     Require(value.IsObject() && value["format"].String() == format &&
-            value["schema"].IsNumber() && value["schema"].Number() == 1, "Unsupported installation manifest");
+            (schema == 1 || (schema == 2 && value["format"].String() == "tse-local-content")),
+            "Unsupported installation manifest");
     return value;
 }
 
@@ -305,22 +309,52 @@ std::string Cameras(const Json& content)
     return content["cameras"].IsNull() ? std::string() : Relative(content["cameras"]);
 }
 
-// The race screen's HUD art (tools/hud_assets.py through the local generation, S1-072 increment 5b): optional (content
-// generated before it stays installable; its races keep the remaster's HUD); empty when absent. The table must be
-// GAME_hud.bin next to the track (where the engine looks for it), with its atlas GAME_hud.png and manifest GAME_hud.json.
+// Schema 1 can omit the HUD or supply the shared GAME_hud.bin. Each schema 2 track has its own radar walls.
 std::string Hud(const Json& content)
 {
     return content["hud"].IsNull() ? std::string() : Relative(content["hud"]);
 }
 
-void ContentContract(const Json& content, const std::vector<File>& files)
+constexpr const char* kTrackPaths[] = {"track", "hd_table", "hd_texture", "cockpit", "driving_data", "cameras", "hud"};
+constexpr const char* kBootstrapPaths[] = {"track", "cockpit", "driving_data", "cameras"};
+
+// Updates keep the existing root tse.exe. Its installed-version envelope stays at schema 1.
+bool HasTrackSets(const Json& content)
+{
+    return content["schema"].Number() == 2 || content["content_schema"].Number() == 2;
+}
+
+// Keep the receipt order everywhere, including the default circuit of a direct race.
+std::vector<const Json*> TrackRows(const Json& content)
+{
+    if (!HasTrackSets(content)) return {&content};
+    std::vector<const Json*> rows;
+    for (const auto& row : content["tracks"].Items()) rows.push_back(&row);
+    return rows;
+}
+
+void TrackContract(const Json& content, const std::vector<File>& files, bool perTrack)
 {
     const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
     Require(fs::u8path(track).extension() == ".scrm" && fs::u8path(cockpit).extension() == ".bin", "Unsupported track/cockpit types");
     Require(Contains(files, track) && Contains(files, cockpit), "Track/cockpit must be inventoried");
     const auto stem = fs::u8path(track).replace_extension().generic_u8string();
-    Require(Contains(files, stem + "_hd.bin") && Contains(files, stem + "_hd.png"), "Matching HD pair is required");
+    const auto art = perTrack && stem.back() == 'I' ? stem.substr(0, stem.size() - 1) : stem;
+    if (perTrack)
+        Require(Relative(content["hd_table"]) == art + "_hd.bin" && Relative(content["hd_texture"]) == art + "_hd.png",
+                "The HD table and texture must belong to " + track);
+    Require(Contains(files, art + "_hd.bin") && Contains(files, art + "_hd.png"), "Matching HD pair is required");
+    if (stem != art)
+        Require(content.Has("motion") && !Contains(files, stem + "_hd.bin") && !Contains(files, stem + "_hd.png"),
+                "A reversed layout requires its matching scenery and shared HD pair");
     Require(cockpit == stem + "_cockpit.bin", "The cockpit must use the matching track-sidecar name");
+    for (const char* key : {"motion", "poses"})
+    {
+        const auto expected = stem + "_" + key + ".bin";
+        const bool present = perTrack && content.Has(key);
+        Require(Contains(files, expected) == present, "Scenery inventory must match track paths");
+        if (present) Require(Relative(content[key]) == expected, "Wrong scenery sidecar for " + track);
+    }
     const auto drive = DrivingData(content);
     if (!drive.empty())
     {
@@ -338,14 +372,61 @@ void ContentContract(const Json& content, const std::vector<File>& files)
     {
         const auto prefix = fs::u8path(track).parent_path().generic_u8string();
         const auto dir = prefix.empty() ? std::string() : prefix + "/";
-        Require(hud == dir + "GAME_hud.bin", "The HUD art must be GAME_hud.bin next to the track");
-        Require(Contains(files, hud) && Contains(files, dir + "GAME_hud.png") && Contains(files, dir + "GAME_hud.json"),
+        const auto hudStem = perTrack ? stem + "_hud" : dir + "GAME_hud";
+        Require(hud == hudStem + ".bin", "Expected HUD art " + hudStem + ".bin next to the track");
+        Require(Contains(files, hud) && Contains(files, hudStem + ".png") && Contains(files, hudStem + ".json"),
                 "The HUD art (table, atlas, manifest) must be inventoried");
     }
+}
+
+void ContentContract(const Json& content, const std::vector<File>& files)
+{
+    const bool installed = content["format"].String() == "tse-installed-version";
+    Require(!content.Has("content_schema") || (installed && content["content_schema"].Number() == 2),
+            "Unsupported installed content schema");
+    const bool perTrack = HasTrackSets(content);
+    Require(!content.Has("motion") && !content.Has("poses"), "Scenery paths belong in the track list");
+    if (perTrack)
+    {
+        const auto& tracks = content["tracks"];
+        Require(tracks.IsArray() && tracks.Size() >= 1 && tracks.Size() <= 12, "Expected one to twelve installed tracks");
+        if (installed)
+        {
+            for (const char* key : kBootstrapPaths)
+                Require(Relative(content[key]) == Relative(tracks[0][key]), "Bootstrap paths must name the first track");
+            Require(!content.Has("hd_table") && !content.Has("hd_texture") && !content.Has("hud"),
+                    "HD and HUD paths belong in the installed track list");
+        }
+        else
+            for (const char* key : kTrackPaths)
+                Require(!content.Has(key), "Do not mix a single track and a track list");
+        const std::string prefix = installed ? "content/" : "";
+        std::set<std::string> seen;
+        for (const auto& row : tracks.Items())
+        {
+            // Earlier sets have no scenery files. New sets supply both for every track.
+            const bool scenery = tracks[0].Has("motion");
+            Require(row.IsObject() && row.Has("motion") == scenery && row.Has("poses") == scenery &&
+                    row.Size() == std::size(kTrackPaths) + (scenery ? 2 : 0), "Invalid track entry");
+            for (const char* key : kTrackPaths)
+                Require(row[key].IsString(), std::string("Missing track path: ") + key);
+            const auto track = Relative(row["track"]);
+            const auto stem = fs::u8path(track).stem().u8string();
+            const bool reverse = stem.size() == 5 && stem[4] == 'I';
+            Require((stem.size() == 4 || reverse) && stem.substr(0, 3) == "MAP" && stem[3] >= '1' && stem[3] <= '6' &&
+                    track == prefix + stem + ".scrm", "Expected an original MAPn or MAPnI layout");
+            Require(seen.insert(stem).second, "Duplicate track: " + track);
+        }
+        for (const auto& stem : seen)
+            Require(seen.count(stem.substr(0, 4)) != 0, "Missing forward track for " + stem);
+    }
+    else Require(!content.Has("tracks"), "Track lists require content schema 2");
+    const auto rows = TrackRows(content);
+    for (const auto* row : rows) TrackContract(*row, files, perTrack);
     const auto front = FrontEnd(content);
     if (!front.empty())
     {
-        const auto prefix = fs::u8path(track).parent_path().generic_u8string();
+        const auto prefix = fs::u8path(Relative((*rows.front())["track"])).parent_path().generic_u8string();
         Require(front == (prefix.empty() ? std::string() : prefix + "/") + "frontend/" + FrontEndPack::kManifest,
                 "The original front-end pack must be frontend/S1_frontend.json of the content");
         Require(Contains(files, front), "The original front-end pack manifest must be inventoried");
@@ -385,7 +466,7 @@ void Header(const fs::path& path, const char* magic, std::initializer_list<uint3
 
 struct TrackInfo
 {
-    uint32_t lines = 0;
+    uint32_t lines = 0, atlasWidth = 0, atlasHeight = 0, trackIndices = 0;
     double length = 0;
 };
 
@@ -402,8 +483,19 @@ TrackInfo ReadTrackInfo(const fs::path& path)
     uint64_t offset = 60ull + uint64_t(header[4])*64 + uint64_t(header[2])*48 + uint64_t(header[3])*4 +
                       uint64_t(header[5])*header[6]*4;
     Require(offset <= bytes && bytes-offset >= 4, "Track buffers exceed the file");
+    TrackInfo info;
+    info.lines = header[7];
+    info.atlasWidth = header[5];
+    info.atlasHeight = header[6];
+    Require(header[4] <= 100000, "Too many track parts");
+    for (uint32_t part = 0; part < header[4]; ++part)
+    {
+        uint32_t record[16] = {};
+        input.read(reinterpret_cast<char*>(record), sizeof(record));
+        Require(input && uint64_t(record[8]) + record[9] <= header[3], "Invalid track part range");
+        if (!record[10]) info.trackIndices = record[9];
+    }
     input.seekg(std::streamoff(offset));
-    TrackInfo info; info.lines = header[7];
     for (uint32_t line = 0; line < info.lines; ++line)
     {
         uint32_t count = 0;
@@ -442,6 +534,62 @@ TrackInfo ReadTrackInfo(const fs::path& path)
     return info;
 }
 
+// Check the SCKP v2 tables and index ranges without loading a second copy of the scene into memory.
+void CheckCockpit(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    uint32_t header[7] = {};
+    input.read(reinterpret_cast<char*>(header), sizeof(header));
+    const uint32_t models = header[2], parts = header[3], vertices = header[4], indices = header[5], rows = header[6];
+    Require(input && std::memcmp(header, "SCKP", 4) == 0 && header[1] == 2 &&
+            models && models <= 64 && parts && parts <= 4096 && vertices && indices && indices % 3 == 0 && rows <= 16384,
+            "Invalid cockpit header");
+    const uint64_t partOffset = sizeof(header) + 256ull * models;
+    const uint64_t indexOffset = partOffset + 96ull * parts + uint64_t(vertices) * sizeof(Vertex);
+    Require(indexOffset + 4ull * indices + 1024ull * rows == fs::file_size(path), "Invalid cockpit buffers");
+    input.seekg(std::streamoff(partOffset));
+    for (uint32_t i = 0; i < parts; ++i)
+    {
+        uint32_t part[24] = {};
+        input.read(reinterpret_cast<char*>(part), sizeof(part));
+        Require(input && part[8] < models && uint64_t(part[10]) + part[11] <= indices, "Invalid cockpit part");
+    }
+    input.seekg(std::streamoff(indexOffset));
+    uint32_t block[4096];
+    for (uint32_t left = indices; left;)
+    {
+        const auto n = std::min(left, uint32_t(std::size(block)));
+        input.read(reinterpret_cast<char*>(block), std::streamsize(n * sizeof(uint32_t)));
+        Require(input && std::all_of(block, block + n, [&](uint32_t i) { return i < vertices; }), "Invalid cockpit index");
+        left -= n;
+    }
+}
+
+// As in ScreamerScene::LoadHdPack, SCHD v2 adds one info word to each material.
+void CheckHdPair(const fs::path& table, const fs::path& texture)
+{
+    std::ifstream input(table, std::ios::binary);
+    uint32_t header[6] = {};
+    input.read(reinterpret_cast<char*>(header), sizeof(header));
+    const uint32_t version = header[1], scale = header[2], count = header[5];
+    const uint32_t stride = version == 2 ? 28 : 24;
+    Require(input && std::memcmp(header, "SCHD", 4) == 0 && (version == 1 || version == 2) &&
+            scale && count && count <= kHdMaterialMask && fs::file_size(table) == sizeof(header) + count * stride,
+            "Invalid HD material table");
+    UINT width = 0, height = 0;
+    Require(ReadPngSize(texture.wstring(), width, height) && width == header[3] && height == header[4],
+            "The HD texture differs from its table");
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint32_t material[7] = {};
+        input.read(reinterpret_cast<char*>(material), stride);
+        const uint32_t size = material[1], w = material[4], h = material[5];
+        Require(input && w == uint64_t((size & 0xFFFF) + 1) * scale && h == uint64_t((size >> 16) + 1) * scale &&
+                uint64_t(material[2]) + w <= width && uint64_t(material[3]) + h <= height,
+                "Invalid HD material rectangle");
+    }
+}
+
 // The camera posts are read with the engine's own reader (format, version, every post and its close-in code) and
 // must belong to the content's track. Returns their summary (empty without them).
 std::string CameraPostsContent(const fs::path& root, const Json& content)
@@ -459,11 +607,38 @@ std::string CameraPostsContent(const fs::path& root, const Json& content)
     return posts.Summary();
 }
 
+// The per-track HUD manifest binds the table and atlas to each other as well as to the content inventory.
+void CheckHudManifest(const fs::path& root, const std::string& hud, const std::vector<File>& files,
+                      const std::string& track, UINT width, UINT height, uint32_t count, uint32_t segments)
+{
+    const auto table = fs::u8path(hud).filename().u8string();
+    const auto atlas = fs::u8path(table).replace_extension(".png").u8string();
+    const auto path = Child(root, fs::u8path(hud).replace_extension(".json").generic_u8string());
+    Json manifest;
+    Require(fs::file_size(path) <= 1024 * 1024 && Json::ReadFile(path.wstring(), manifest) &&
+            manifest["format"].String() == "tse-s1-hud" && manifest["version"].Number() == 1 &&
+            manifest["track"].String() == track && manifest["table"].String() == table &&
+            manifest["atlas"]["file"].String() == atlas && manifest["atlas"]["width"].Number() == width &&
+            manifest["atlas"]["height"].Number() == height && manifest["scale"].Number() == 4 &&
+            manifest["elements"].Number() == count, "The HUD manifest differs from its table for " + track);
+    const auto& walls = manifest["radar_walls"];
+    Require(walls.IsArray() && walls.Size() == 1 && walls[0]["track"].String() == track &&
+            walls[0]["segments"].Number() == segments, "The HUD manifest has different radar walls for " + track);
+    const auto members = Files(manifest["files"], false);
+    Require(members.size() == 2 && Contains(members, table) && Contains(members, atlas),
+            "The HUD manifest must list its table and atlas");
+    const auto prefix = hud.substr(0, hud.size() - table.size());
+    for (const auto& member : members)
+        Require(std::any_of(files.begin(), files.end(), [&](const File& f) {
+            return f.path == prefix + member.path && f.size == member.size && f.hash == member.hash;
+        }), "The HUD manifest differs from the content inventory for " + member.path);
+}
+
 // The HUD art is read as the engine reads it (src/Overlay.cpp HudArt: 'SHUD' version 2, its element table, the radar
 // walls), without decoding pixels: every rectangle inside the atlas, the atlas PNG of the table's size, the labels, the
 // rev counter and the radar sprites present, the start lights absent (the front-end pack's), the radar walls of the
 // content's track. Returns its summary (empty without it).
-std::string HudContent(const fs::path& root, const Json& content)
+std::string HudContent(const fs::path& root, const Json& content, const std::vector<File>* perTrackFiles)
 {
     const auto hud = Hud(content);
     if (hud.empty()) return std::string();
@@ -490,8 +665,8 @@ std::string HudContent(const fs::path& root, const Json& content)
         std::memcpy(r, &data[o + 40], sizeof(r));
         std::memcpy(&ow, &data[o + 32], sizeof(ow));
         // A blank glyph (its advance only) has an empty rectangle; every other one lies inside the atlas.
-        Require(r[0] >= 0 && r[1] >= 0 && r[2] >= 0 && r[3] > 0 && (r[2] == 0) == (ow == 0) && uint32_t(r[0] + r[2]) <= width &&
-                    uint32_t(r[1] + r[3]) <= height,
+        Require(r[0] >= 0 && r[1] >= 0 && r[2] >= 0 && r[3] > 0 && (r[2] == 0) == (ow == 0) &&
+                    uint64_t(r[0]) + r[2] <= width && uint64_t(r[1]) + r[3] <= height,
                 "HUD art rectangle outside its atlas");
     }
     for (const char* name : {"lbl_lap", "lbl_position", "lbl_total", "lbl_laptime", "lbl_bestlap", "tacho", "white", "aa_line",
@@ -509,25 +684,49 @@ std::string HudContent(const fs::path& root, const Json& content)
     for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
     Require(walls == expected, "The HUD radar walls are for track " + walls + ", the content's track is " + expected);
     UINT w = 0, h = 0;
-    const auto atlas = path.parent_path() / "GAME_hud.png";
+    const auto atlas = Child(root, fs::u8path(hud).replace_extension(".png").generic_u8string());
     Require(ReadPngSize(atlas.wstring(), w, h) && w == width && h == height, "The HUD atlas differs from its table");
+    if (perTrackFiles) CheckHudManifest(root, hud, *perTrackFiles, expected, width, height, count, segments);
     return std::to_string(count) + " elements, " + std::to_string(width) + "x" + std::to_string(height) + ", " +
            std::to_string(segments) + " radar walls for " + walls;
 }
 
-void ContentHeaders(const fs::path& root, const Json& content)
+void TrackHeaders(const fs::path& root, const Json& content, const std::vector<File>* perTrackFiles, Json* report)
 {
     const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
-    const auto stem = fs::u8path(track).replace_extension().generic_u8string();
-    Header(Child(root, track), "SCRM", {4, 5});
-    ReadTrackInfo(Child(root, track));
-    Header(Child(root, cockpit), "SCKP", {2});
-    Header(Child(root, stem + "_hd.bin"), "SCHD", {1, 2});
-    unsigned char png[8] = {};
-    std::ifstream image(Child(root, stem + "_hd.png"), std::ios::binary);
-    image.read(reinterpret_cast<char*>(png), sizeof(png));
-    const unsigned char expected[] = {137, 80, 78, 71, 13, 10, 26, 10};
-    Require(bool(image) && std::equal(std::begin(png), std::end(png), std::begin(expected)), "Invalid HD image signature");
+    const auto info = ReadTrackInfo(Child(root, track));
+    if (content.Has("motion"))
+    {
+        S1Scenery scenery;
+        std::vector<S1PoseBlock> poses;
+        std::string error;
+        const auto name = fs::u8path(track).stem().u8string();
+        if (!LoadS1Scenery(Child(root, Relative(content["motion"])).wstring(), name,
+                           info.atlasWidth, info.atlasHeight, scenery, error) ||
+            !LoadS1Poses(Child(root, Relative(content["poses"])).wstring(), name, info.trackIndices, poses, error))
+            throw std::runtime_error(error);
+        if (report)
+        {
+            report->Set("moving_objects", int(scenery.objects.size()));
+            report->Set("pose_blocks", int(poses.size()));
+        }
+    }
+    if (perTrackFiles)
+    {
+        CheckCockpit(Child(root, cockpit));
+        CheckHdPair(Child(root, Relative(content["hd_table"])), Child(root, Relative(content["hd_texture"])));
+    }
+    else
+    {
+        const auto stem = fs::u8path(track).replace_extension().generic_u8string();
+        Header(Child(root, cockpit), "SCKP", {2});
+        Header(Child(root, stem + "_hd.bin"), "SCHD", {1, 2});
+        unsigned char png[8] = {};
+        std::ifstream image(Child(root, stem + "_hd.png"), std::ios::binary);
+        image.read(reinterpret_cast<char*>(png), sizeof(png));
+        const unsigned char expected[] = {137, 80, 78, 71, 13, 10, 26, 10};
+        Require(bool(image) && std::equal(std::begin(png), std::end(png), std::begin(expected)), "Invalid HD image signature");
+    }
     // The driving data is read with the engine's own reader (format, supported version, complete
     // records) and must belong to the content's track.
     const auto drive = DrivingData(content);
@@ -542,8 +741,54 @@ void ContentHeaders(const fs::path& root, const Json& content)
         for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
         Require(data.track == expected, "The classic driving data is for track " + data.track + ", the content's track is " + expected);
     }
-    CameraPostsContent(root, content);
-    HudContent(root, content);
+    const auto cameras = CameraPostsContent(root, content);
+    const auto hud = HudContent(root, content, perTrackFiles);
+    if (!report) return;
+    if (perTrackFiles)
+    {
+        report->Set("track", track);
+        report->Set("driving_data", drive);
+    }
+    if (!cameras.empty())
+    {
+        Json cams = Json::MakeObject();
+        cams.Set("file", Cameras(content));
+        cams.Set("summary", cameras);
+        report->Set("cameras", cams);
+    }
+    if (!hud.empty())
+    {
+        Json art = Json::MakeObject();
+        art.Set("file", Hud(content));
+        art.Set("summary", hud);
+        report->Set("hud", art);
+    }
+}
+
+// The optional report is for --install-check only. Never persist it in current.json.
+void ContentHeaders(const fs::path& root, const Json& content, const std::vector<File>& files, Json* report = nullptr)
+{
+    const auto frontend = FrontEndContent(root, content, files);
+    if (report && !frontend.empty())
+    {
+        Json front = Json::MakeObject();
+        front.Set("manifest", FrontEnd(content));
+        front.Set("summary", frontend);
+        report->Set("frontend", front);
+    }
+    if (!HasTrackSets(content))
+    {
+        TrackHeaders(root, content, nullptr, report);
+        return;
+    }
+    Json tracks = Json::MakeArray();
+    for (const auto& row : content["tracks"].Items())
+    {
+        Json details = Json::MakeObject();
+        TrackHeaders(root, row, &files, report ? &details : nullptr);
+        if (report) tracks.Push(details);
+    }
+    if (report) report->Set("tracks", tracks);
 }
 
 fs::path Executable()
@@ -607,7 +852,9 @@ Json Ref(const fs::path& root, const std::string& id)
     return receipt["version"];
 }
 
-Json ValidateVersionAt(const fs::path& dir, const Json& ref, SetupInstall* setup = nullptr)
+Json MakeIndex(const fs::path& content, const Json& manifest);
+
+Json ValidateVersionAt(const fs::path& dir, const Json& ref, SetupInstall* setup = nullptr, Json* report = nullptr)
 {
     Require(ref.IsObject(), "No version is active");
     const auto id = ReleaseId(ref["id"]);
@@ -622,15 +869,23 @@ Json ValidateVersionAt(const fs::path& dir, const Json& ref, SetupInstall* setup
     const auto index = Relative(version["content_index"]);
     Require(Contains(files, index), "Installed content index is not inventoried");
     Verify(dir, files, setup);
-    ContentHeaders(dir, version);
-    FrontEndContent(dir, version, files);
+    ContentHeaders(dir, version, files, report);
+    if (HasTrackSets(version))
+    {
+        Json installed;
+        const auto indexPath = Child(dir, index);
+        Require(index == "content/_tse_index.json" && fs::file_size(indexPath) <= 1024 * 1024 &&
+                Json::ReadFile(indexPath.wstring(), installed) &&
+                installed.Dump(2) == MakeIndex(Child(dir, "content"), version).Dump(2),
+                "The installed index differs from the track list");
+    }
     return version;
 }
 
-Json ValidateVersion(const fs::path& root, const Json& ref)
+Json ValidateVersion(const fs::path& root, const Json& ref, Json* report = nullptr)
 {
     Require(ref.IsObject(), "No version is active");
-    return ValidateVersionAt(Child(root, "versions/" + ReleaseId(ref["id"])), ref);
+    return ValidateVersionAt(Child(root, "versions/" + ReleaseId(ref["id"])), ref, nullptr, report);
 }
 
 void CopyFiles(const fs::path& source, const fs::path& destination, const std::vector<File>& files,
@@ -670,13 +925,16 @@ std::string InstalledCarTitle(const fs::path& content, const std::string& frontE
     return printable ? name : neutral;
 }
 
-// Only the installed S1 track and the first car model are exposed by this first increment (content is the version's
-// content directory). The set names the content's classic driving data when it has one (the front end passes it to
-// the race), and the track's original camera posts (the attract cameras of the S1 intro).
-Json MakeIndex(const fs::path& content, const std::string& track, const std::string& drivingData,
-               const std::string& frontEnd, const std::string& cameras, const std::string& hud)
+// The installed index lives inside content/. Its paths are relative to that directory, unlike version.json.
+// Each circuit gets its own set, sharing the installed first car model and original front-end pack.
+Json MakeIndex(const fs::path& content, const Json& manifest)
 {
-    const auto info = ReadTrackInfo(Child(content, track));
+    const bool installed = manifest["format"].String() == "tse-installed-version";
+    const bool perTrack = HasTrackSets(manifest);
+    auto relative = [&](const std::string& path) {
+        return installed && !path.empty() ? path.substr(sizeof("content/") - 1) : path;
+    };
+    const auto frontEnd = relative(FrontEnd(manifest));
     Json index = Json::MakeObject();
     index.Set("format", "openscreamer-content-index");
     index.Set("version", 1);
@@ -685,21 +943,30 @@ Json MakeIndex(const fs::path& content, const std::string& track, const std::str
     car.Set("id", "s1_auto00"); car.Set("game", "s1"); car.Set("title", InstalledCarTitle(content, frontEnd));
     car.Set("part", "auto00");
     cars.Push(car); carIds.Push("s1_auto00");
-    Json sets = Json::MakeArray(), set = Json::MakeObject();
-    set.Set("file", track); set.Set("cars", carIds); set.Set("hd", true);
-    if (!drivingData.empty()) set.Set("driving_data", drivingData);
-    if (!cameras.empty()) set.Set("cameras", cameras);
-    if (!hud.empty()) set.Set("hud", hud); // the race screen's HUD art (S1-072 increment 5b)
-    sets.Push(set);
-    Json tracks = Json::MakeArray(), entry = Json::MakeObject();
-    entry.Set("id", "s1_installed"); entry.Set("game", "s1"); entry.Set("title", "INSTALLED S1 CIRCUIT");
-    entry.Set("base", fs::u8path(track).stem().u8string()); entry.Set("variant", "original");
-    entry.Set("sky", "day"); entry.Set("sets", sets);
-    entry.Set("lines", int(info.lines)); entry.Set("grid", int(std::min(info.lines, 10u)));
-    entry.Set("length_m", info.length);
-    tracks.Push(entry);
-    Json games = Json::MakeArray(), game = Json::MakeObject(), trackIds = Json::MakeArray();
-    trackIds.Push("s1_installed");
+    Json tracks = Json::MakeArray(), trackIds = Json::MakeArray();
+    for (const auto* row : TrackRows(manifest))
+    {
+        const auto track = relative(Relative((*row)["track"]));
+        const auto info = ReadTrackInfo(Child(content, track));
+        const auto base = fs::u8path(track).stem().u8string();
+        const auto id = perTrack ? "s1_" + Lower(base) : "s1_installed";
+        Json sets = Json::MakeArray(), set = Json::MakeObject();
+        set.Set("file", track); set.Set("cars", carIds); set.Set("hd", true);
+        if (!DrivingData(*row).empty()) set.Set("driving_data", relative(DrivingData(*row)));
+        if (!Cameras(*row).empty()) set.Set("cameras", relative(Cameras(*row)));
+        if (!Hud(*row).empty()) set.Set("hud", relative(Hud(*row)));
+        sets.Push(set);
+        Json entry = Json::MakeObject();
+        entry.Set("id", id); entry.Set("game", "s1");
+        entry.Set("title", perTrack ? "TRACK " + base.substr(3) : "INSTALLED S1 CIRCUIT");
+        entry.Set("base", base); entry.Set("variant", "original");
+        entry.Set("sky", "day"); entry.Set("sets", sets);
+        entry.Set("lines", int(info.lines)); entry.Set("grid", int(std::min(info.lines, 10u)));
+        entry.Set("length_m", info.length);
+        tracks.Push(entry);
+        trackIds.Push(id);
+    }
+    Json games = Json::MakeArray(), game = Json::MakeObject();
     game.Set("id", "s1"); game.Set("title", "SCREAMER (1995)"); game.Set("short", "SCREAMER");
     game.Set("year", 1995); game.Set("tracks", trackIds); game.Set("cars", carIds); game.Set("modes", Json::MakeArray());
     games.Push(game);
@@ -749,8 +1016,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     if (setup) setup->Start("Checking files", runtimeFiles.size() + contentFiles.size() + originals.size());
     Verify(packageRoot, runtimeFiles, setup);
     Verify(contentRoot, contentFiles, setup);
-    ContentHeaders(contentRoot, content);
-    FrontEndContent(contentRoot, content, contentFiles);
+    ContentHeaders(contentRoot, content, contentFiles);
     Verify(originalsRoot, originals, setup);
     // Input trees must never be targets, including through ancestor relationships.
     for (const auto& source : {packageRoot, contentRoot, originalsRoot})
@@ -786,8 +1052,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
                 }), "Interrupted version does not match the reviewed input inventory");
         Json index;
         Require(Json::ReadFile(Child(target, "content/_tse_index.json").wstring(), index) &&
-                index.Dump(2) == MakeIndex(Child(target, "content"), Relative(content["track"]),
-                                           DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)).Dump(2),
+                index.Dump(2) == MakeIndex(Child(target, "content"), content).Dump(2),
                 "Interrupted content index differs from inputs");
         Require(Hash(Child(packageRoot, "package.json")) == packageHash && Hash(Child(contentRoot, "content.json")) == contentHash,
                 "Input manifests changed during recovery");
@@ -805,8 +1070,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     CopyFiles(packageRoot, staging, runtimeFiles, "runtime/", inventory, setup);
     CopyFiles(contentRoot, staging, contentFiles, "content/", inventory, setup);
     const auto indexPath = Child(staging, "content/_tse_index.json");
-    AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), Relative(content["track"]),
-                                     DrivingData(content), FrontEnd(content), Cameras(content), Hud(content)));
+    AtomicWrite(indexPath, MakeIndex(Child(staging, "content"), content));
     Json indexRecord = Json::MakeObject();
     indexRecord.Set("path", "content/_tse_index.json");
     indexRecord.Set("sha256", Hash(indexPath));
@@ -816,12 +1080,33 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     version.Set("release", id);
     version.Set("profile_schema", 1);
     version.Set("engine", "runtime/bin/tse.exe");
-    version.Set("track", "content/" + Relative(content["track"]));
-    version.Set("cockpit", "content/" + Relative(content["cockpit"]));
-    if (!DrivingData(content).empty()) version.Set("driving_data", "content/" + DrivingData(content));
-    if (!FrontEnd(content).empty()) version.Set("frontend", "content/" + FrontEnd(content));
-    if (!Cameras(content).empty()) version.Set("cameras", "content/" + Cameras(content));
-    if (!Hud(content).empty()) version.Set("hud", "content/" + Hud(content));
+    if (HasTrackSets(content))
+    {
+        version.Set("content_schema", 2);
+        Json tracks = Json::MakeArray();
+        for (const auto& source : content["tracks"].Items())
+        {
+            Json row = Json::MakeObject();
+            for (const char* key : kTrackPaths) row.Set(key, "content/" + Relative(source[key]));
+            for (const char* key : {"motion", "poses"})
+                if (source.Has(key)) row.Set(key, "content/" + Relative(source[key]));
+            tracks.Push(row);
+        }
+        // An older bootstrap validates these paths and every inventoried hash. Its optional HUD
+        // field would require GAME_hud.bin, so leave the per-track HUD selection to the index.
+        for (const char* key : kBootstrapPaths) version.Set(key, tracks[0][key]);
+        version.Set("tracks", tracks);
+        if (!FrontEnd(content).empty()) version.Set("frontend", "content/" + FrontEnd(content));
+    }
+    else
+    {
+        version.Set("track", "content/" + Relative(content["track"]));
+        version.Set("cockpit", "content/" + Relative(content["cockpit"]));
+        if (!DrivingData(content).empty()) version.Set("driving_data", "content/" + DrivingData(content));
+        if (!FrontEnd(content).empty()) version.Set("frontend", "content/" + FrontEnd(content));
+        if (!Cameras(content).empty()) version.Set("cameras", "content/" + Cameras(content));
+        if (!Hud(content).empty()) version.Set("hud", "content/" + Hud(content));
+    }
     version.Set("content_index", "content/_tse_index.json");
     version.Set("files", inventory);
     version.Set("recipe", content["recipe"]);
@@ -924,7 +1209,11 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
     fs::create_directories(profile / "ghosts");
     // The engine takes the track's classic driving data from this version's content index (also
     // for a direct race on the installed track); the menus pass it to their races.
-    if (DrivingData(version).empty())
+    const bool perTrack = HasTrackSets(version);
+    if (perTrack)
+        LogInfo("Installation: version %s has %zu S1 tracks with classic driving data, camera posts and HUD art",
+                ReleaseId(state["current"]["id"]).c_str(), version["tracks"].Size());
+    else if (DrivingData(version).empty())
         LogInfo("Installation: version %s has no classic S1 driving data (older content): its S1 races use the arcade model",
                 ReleaseId(state["current"]["id"]).c_str());
     else
@@ -933,7 +1222,7 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
     if (!FrontEnd(version).empty())
         LogInfo("Installation: version %s has the original S1 front-end assets (%s)", ReleaseId(state["current"]["id"]).c_str(),
                 FrontEnd(version).c_str());
-    if (!Cameras(version).empty())
+    if (!perTrack && !Cameras(version).empty())
         LogInfo("Installation: version %s has the original S1 camera posts (%s)", ReleaseId(state["current"]["id"]).c_str(),
                 Cameras(version).c_str());
     if (!Hud(version).empty())
@@ -961,8 +1250,12 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
     if (forwarded.empty()) args.push_back(L"--menu");
     else
     {
-        args.insert(args.end(), {L"--track", Child(dir, Relative(version["track"])).wstring(),
-                                L"--cockpit", Child(dir, Relative(version["cockpit"])).wstring()});
+        // An explicit track should pick up its own cockpit instead of the default circuit's.
+        if (!perTrack || std::find(forwarded.begin(), forwarded.end(), L"--track") == forwarded.end())
+        {
+            args.insert(args.end(), {L"--track", Child(dir, Relative(version["track"])).wstring(),
+                                    L"--cockpit", Child(dir, Relative(version["cockpit"])).wstring()});
+        }
         args.insert(args.end(), forwarded.begin(), forwarded.end());
     }
     std::wstring command;
@@ -1225,35 +1518,9 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
                 if (!cue.empty()) state.Set("music_cue", cue);
                 if (opt.operation == L"--install-check")
                 {
-                    const auto version = ValidateVersion(root, state["current"]);
+                    const auto current = state["current"];
+                    ValidateVersion(root, current, &state);
                     if (!cue.empty()) state.Set("music_readable", CanReadCdImage(Utf8ToWide(cue)));
-                    // What the check verified of the original S1 front end (printed only, not stored).
-                    if (!FrontEnd(version).empty())
-                    {
-                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
-                        Json front = Json::MakeObject();
-                        front.Set("manifest", FrontEnd(version));
-                        front.Set("summary", FrontEndContent(dir, version, Files(version["files"], false)));
-                        state.Set("frontend", front);
-                    }
-                    // And of the track's original camera posts (S1-072 increment 2).
-                    if (!Cameras(version).empty())
-                    {
-                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
-                        Json cams = Json::MakeObject();
-                        cams.Set("file", Cameras(version));
-                        cams.Set("summary", CameraPostsContent(dir, version));
-                        state.Set("cameras", cams);
-                    }
-                    // And of the race screen's HUD art (S1-072 increment 5b).
-                    if (!Hud(version).empty())
-                    {
-                        const auto dir = Child(root, "versions/" + ReleaseId(state["current"]["id"]));
-                        Json art = Json::MakeObject();
-                        art.Set("file", Hud(version));
-                        art.Set("summary", HudContent(dir, version));
-                        state.Set("hud", art);
-                    }
                 }
                 std::printf("%s\n", state.Dump(2).c_str());
                 // Short status queries can exit before a redirected report reaches the caller.

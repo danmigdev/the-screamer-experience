@@ -20,6 +20,7 @@
 // invented times only.
 // Built and run by tools/test_s1_menu.bat.
 
+#include "ContentIndex.h"
 #include "S1Menu.h"
 #include "S1Profile.h"
 #include "S1RaceEnd.h"
@@ -518,6 +519,103 @@ void ProfileSelect()
           "four letters, no track: the fresh values");
     Check(S1Profile::ValidName("QBA") && !S1Profile::ValidName("Qba") && !S1Profile::ValidName("Q-A"), "names: three letters A..Z");
 }
+void ReverseLayouts()
+{
+    S1Profile p;
+    Check(p.UnlockedTracks() == 3, "a new profile has only three layouts");
+    const std::string fresh = p.ToJson();
+    p.AwardLeague(0);
+    p.AwardLeague(5);
+    Check(p.ToJson() == fresh, "invalid awards leave the profile alone");
+    p.car = 2;
+    p.difficulty = 2;
+    for (int league = 1; league <= 4; ++league)
+    {
+        p.AwardLeague(league);
+        const int unlocked = league == 4 ? 12 : 3 + league;
+        Check(p.UnlockedTracks() == unlocked, "the current league opens its layouts");
+        const std::string awarded = p.ToJson();
+        p.AwardLeague(league);
+        p.AwardLeague(1);
+        Check(p.ToJson() == awarded, "repeated or earlier victories do not change progress");
+        Check(p.FromJson(awarded) && p.UnlockedTracks() == unlocked && p.car == 2 && p.difficulty == 2,
+              "the award survives a reload without changing the car or difficulty");
+    }
+    S1Profile earlier;
+    Check(earlier.FromJson(R"({"format":"tse-s1-profile","tracks":6,"track":6})") &&
+              earlier.UnlockedTracks() == 6 && earlier.track == 6,
+          "an older profile with all forward tracks has no reverse award");
+    earlier.track = 10;
+    Check(earlier.FromJson(earlier.ToJson()) && earlier.track == 0 && earlier.UnlockedTracks() == 6,
+          "a test selection neither awards a reverse layout nor becomes a different track");
+    Check(earlier.FromJson(R"({"format":"tse-s1-profile","tracks":6,"reverse_tracks":1})") && earlier.UnlockedTracks() == 6,
+          "a malformed award does not unlock reverse layouts");
+    Check(earlier.FromJson(R"({"format":"tse-s1-profile","tracks":3,"reverse_tracks":true})") && earlier.UnlockedTracks() == 3,
+          "an inconsistent award does not unlock reverse layouts");
+
+    ContentIndex index;
+    ContentTrack t;
+    t.game = "s1";
+    t.variant = "original";
+    t.sets.emplace_back();
+    std::vector<int> layouts;
+    std::vector<std::string> lines;
+    for (int n = 1; n <= 12; ++n)
+    {
+        const int forward = (n - 1) % 6 + 1;
+        t.base = "MAP" + std::to_string(forward) + (n > 6 ? "I" : "");
+        Check(S1TrackNumber(t) == n && S1ForwardTrack(n) == forward, "archive identity and shared art");
+        if (n > 6) index.tracks.push_back(t);
+        layouts.push_back(n);
+        lines.push_back("TEST " + std::to_string(n));
+        lines.push_back("123");
+        S1RaceResult r;
+        r.finished = true;
+        r.laps = 3;
+        r.bestLap = 25.0 + n;
+        r.total = 120.0 + n;
+        S1EnterResult(p.Records(n), r, "XYZ");
+        p.Records(n).totals[0].replay = n;
+    }
+    const auto names = S1TrackNames(lines);
+    Check(names.size() == 12 && names[6] == "TEST 7" && names[11] == "TEST 12", "reverse labels use their own keys");
+    int number = 0;
+    Check(!S1AttractTrack(index, 1, number) && number == 0, "an attract race never uses an installed reverse layout");
+    for (const char* base : {"MAP0I", "MAP7I", "MAP1II", "MAP1X", "MAP", "XAP1I"})
+    {
+        t.base = base;
+        Check(S1TrackNumber(t) == 0, "unknown layouts are excluded");
+    }
+    t.base = "map3i";
+    Check(S1TrackNumber(t) == 9, "reverse file names ignore case");
+    t.variant = "other";
+    Check(S1TrackNumber(t) == 0, "a different variant cannot pose as the original");
+    t.variant = "original";
+    t.sets.clear();
+    Check(S1TrackNumber(t) == 0, "a missing set cannot be raced");
+    p.track = 12;
+    p.attractTrack = 6;
+    S1Profile q;
+    Check(q.FromJson(p.ToJson()) && q.track == 12 && q.attractTrack == 6 && S1NextAttract(q.attractTrack) == 1,
+          "the last race and the six-track attract rotation are independent");
+    S1TrackRow row;
+    row.Open(layouts, 0.0);
+    for (int n : layouts)
+    {
+        Check(q.Records(n).LapRecord() == 25.0 + n && q.Records(n).totals[0].time == 120.0 + n &&
+                  q.Records(n).totals[0].replay == n,
+              "the layout keeps its own lap, total and replay after a reload");
+        row.Follow(n - 1.0);
+        const S1MenuFrame f = row.Frame();
+        Check(f.models.size() == 6 && f.models[(n - 1) % 6].x == f.eyeX && f.models[(n - 1) % 6].track == (n - 1) % 6 + 1,
+              "the shared preview model is at the selected layout without duplicating its draw slot");
+    }
+    row.Open({3, 9, 12}, 1.0);
+    const S1MenuFrame sparse = row.Frame();
+    Check(sparse.models.size() == 2 && sparse.models[0].track == 3 && sparse.models[0].x == sparse.eyeX,
+          "a partially installed pair still puts its model at the selected position");
+}
+
 void CarData()
 {
     // CARDAT.TXT: six lines per car (name, gearbox, MAX SPEED, GRIP, ACCELERATION, the special flag); invented data.
@@ -1031,6 +1129,7 @@ int main()
     NameRules();
     TrackRow();
     ProfileSelect();
+    ReverseLayouts();
     CarData();
     CarRow();
     RaceStart();

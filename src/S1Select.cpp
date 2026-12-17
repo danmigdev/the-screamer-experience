@@ -1,5 +1,7 @@
 #include "S1Select.h"
 
+#include "S1Profile.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -322,18 +324,21 @@ S1MenuFrame S1TrackRow::At() const
     S1MenuFrame f;
     f.screen = 3;
     if (!open_) return f;
+    f.eyeX = -s1row::kSpacing * float(camera_);
     for (size_t k = 0; k < tracks_.size(); ++k)
     {
         S1MenuModelPlace m;
-        m.track = tracks_[k];
+        m.track = S1ForwardTrack(tracks_[k]);
         m.x = -s1row::kSpacing * float(k);
         m.y = s1row::kModelY;
         m.z = s1row::kModelZ;
         m.ry = float(std::fmod(double(s1row::kSpinStart) + double(s1row::kSpin) * clock_, double(kTurn)));
-        f.models.push_back(m);
+        // The scene has one slot per maquette. Place it at the nearer of its two row positions.
+        auto slot = std::find_if(f.models.begin(), f.models.end(), [&](const S1MenuModelPlace& p) { return p.track == m.track; });
+        if (slot == f.models.end()) f.models.push_back(m);
+        else if (std::fabs(m.x - f.eyeX) < std::fabs(slot->x - f.eyeX)) *slot = m;
     }
     f.freeCamera = true;
-    f.eyeX = -s1row::kSpacing * float(camera_);
     f.eyeY = s1row::kCamHeight;
     f.eyeZ = s1row::kCamZ;
     f.yaw = 0.0f;

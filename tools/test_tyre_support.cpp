@@ -1,4 +1,6 @@
 #include "CollisionWorld.h"
+#include "ScreamerScene.h"
+#include "TyreSupport.h"
 
 #include <cmath>
 #include <cstdio>
@@ -56,6 +58,70 @@ float Support(Fixture& f, XMFLOAT3 up = {0, 1, 0}, XMFLOAT3 axle = {1, 0, 0})
     Expect(f.world.TyreSupport({0, 0, 0}, axle, up, {0, 0, 1}, -.2f, .2f, .4f, height), "support exists");
     return height;
 }
+
+void CheckBankedTurn()
+{
+    // At right angles to the old heading, the road rises along the wheelbase
+    // instead of across the axles. The old tilt would load one diagonal.
+    constexpr float stroke = .2f, reach = .22f;
+    const float bank[4] = {.42f, .06f, -.06f, -.42f};
+    const float level[4] = {};
+    const float blend = SuspensionTravelBlend(bank, level, stroke, reach);
+    Expect(std::fabs((bank[0] - bank[3]) * (1 - blend) - stroke) < 1e-6f, "a fast turn takes up excess diagonal travel");
+    const float kerb[4] = {.19f, .03f, -.03f, -.19f};
+    Expect(SuspensionTravelBlend(kerb, level, stroke, reach) == 0.0f, "allow normal droop within kerb reach");
+    const float climb[4] = {.32f, .32f, .21f, .21f};
+    Expect(SuspensionTravelBlend(climb, level, stroke, reach) == 0.0f, "a uniform rise needs only heave");
+}
+
+void CheckSlidingVerge()
+{
+    Fixture shoulder;
+    shoulder.Quad(-2, 2, -2, 2, 0);
+    shoulder.Quad(.11f, .22f, -1, 1, .48f);
+    shoulder.Build();
+    float need = .4f;
+    Expect(VergeSupport(shoulder.world, {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                        -.2f, .2f, .4f, .6f, .4f, need) && std::fabs(need - .88f) < 1e-5f,
+           "outer tread rests on the raised edge beyond the ordinary probe");
+    need = .412f;
+    Expect(!VergeSupport(shoulder.world, {-1, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                         -.2f, .2f, .4f, .6f, .4f, need) && need == .412f,
+           "the extended probe preserves ordinary sampled heights");
+
+    const float rest[4] = {.4f, .4f, .4f, .4f};
+    const float x[4] = {-1, 1, -1, 1}, z[4] = {1, 1, -1, -1};
+    float mounted[4] = {.4f, .86f, .4f, 1.06f}, target[3] = {.15f, .03f, .2f};
+    LimitVergeTravel(mounted, rest, x, z, target, .2f, .1f);
+    Expect(mounted[1] == .86f && std::fabs(mounted[3] - .87f) < 1e-6f, "a tilted mount retains the high tyre contact");
+    Expect(std::fabs(target[0] - .1025f) < 1e-6f && target[1] == .03f && target[2] == .2f,
+           "only the unsupported excess changes the mean height");
+    float raised[4] = {.65f, .65f, .65f, .65f}, plane[3] = {.25f, 0, 0};
+    LimitVergeTravel(raised, rest, x, z, plane, .2f, .1f);
+    Expect(plane[0] == .2f && raised[0] == .65f, "a kerb loads the springs without raising the target past full travel");
+    const float lag[4] = {.34f, .26f, .26f, .18f};
+    const float aligned[4] = {.26f, .26f, .26f, .26f};
+    Expect(std::fabs(VergeTiltBlend(lag, aligned, .30f) - .5f) < 1e-5f,
+           "take up a single loaded corner even when all offsets span less than a stroke");
+    Expect(VergeTiltBlend(aligned, lag, .30f) == 0.0f, "do not tilt a supported chassis");
+
+    // After crossing a bank sideways two mounts require compression and the other
+    // two extension. Heave can redistribute the travel only once its span fits.
+    constexpr float stroke = .2f, reach = .22f;
+    const float current[4] = {.32f, -.18f, .32f, -.18f};
+    const float flat[4] = {.07f, .07f, .07f, .07f};
+    const float blend = SuspensionTravelBlend(current, flat, stroke, reach);
+    const float left = current[0] + blend * (flat[0] - current[0]);
+    const float right = current[1] + blend * (flat[1] - current[1]);
+    Expect(std::fabs(left - right - stroke) < 1e-6f, "use the available stroke before tilting further");
+    const float mild[4] = {.12f, -.03f, .10f, -.01f};
+    Expect(SuspensionTravelBlend(mild, flat, stroke, reach) == 0.0f, "ordinary spring movement is unchanged");
+
+    // A twisted road can exceed the stroke even with the best available tilt.
+    const float twisted[4] = {.25f, -.05f, -.05f, .25f};
+    Expect(SuspensionTravelBlend(current, twisted, stroke, reach) == 1.0f, "stop at the fitted plane on a twisted road");
+    Expect(SuspensionTravelBlend(twisted, twisted, stroke, reach) == 0.0f, "no tilt if travel would not improve");
+}
 }
 
 int main()
@@ -94,6 +160,8 @@ int main()
            "overhead bridge is not a contact under the wheel");
     Expect(!flat.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, 0, height),
            "invalid radius rejected");
-    std::puts("PASS: six tyre support checks (no game assets or GPU)");
+    CheckBankedTurn();
+    CheckSlidingVerge();
+    std::puts("PASS: tyre support, banked turns and sliding verges (no game assets or GPU)");
     return 0;
 }

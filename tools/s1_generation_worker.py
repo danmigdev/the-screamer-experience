@@ -12,7 +12,8 @@ sys.path.insert(0, str(TOOLS))
 import s1_generate as generation
 
 STAGES = {'export': 'export_track.py', 'hd': 'hd_textures.py', 'cockpit': 'cockpit3d.py', 'drive': 's1_drive_data.py',
-          'frontend': 's1_frontend.py', 'cameras': 's1_cameras.py', 'hud': 'hud_assets.py'}
+          'scenery': 's1_scenery.py', 'reverse': 's1_reverse.py',
+           'frontend': 's1_frontend.py', 'cameras': 's1_cameras.py', 'hud': 'hud_assets.py'}
 # Stages that run guarded Real-ESRGAN inference in the default recipe (the HD pack, the front end, the HUD art).
 INFERENCE_STAGES = {'hd': 'hd_textures', 'frontend': 's1_frontend', 'hud': 'hud_assets'}
 
@@ -37,7 +38,7 @@ def main():
     upscaler_identity = None
     inference_calls = 0
     # Optional exporter imports must not silently change a pinned recipe's geometry.
-    for module in ('veg_export', 'props3d', 'ground_fill', 'street_lamps'):
+    for module in ('veg_export', 'props3d', 'ground_fill', 'street_lamps', 'flipbook'):
         importlib.import_module(module)
     from PIL import Image
     warnings.simplefilter('error', Image.DecompressionBombWarning)

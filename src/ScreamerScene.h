@@ -4,8 +4,10 @@
 #include "FogBanks.h"
 #include "Scene.h"
 #include "Flipbook.h"
+#include "S1Scenery.h"
 #include "TyreContact.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -71,6 +73,22 @@ struct ThrusterState
 struct DriveState;
 #include "S1Replay.h" // Screamer 1's replay (S1-072 increment 6)
 
+// Heave moves all four mounts equally. Only correct the tilt if the required offsets
+// exceed both a spring's whole stroke and the permitted rise over its bump stop.
+// The span of a blend is at most the blend of the two spans, even if the limiting
+// corners change. Leave any residual twist for the ordinary droop calculation.
+inline float SuspensionTravelBlend(const float (&current)[4], const float (&fitted)[4], float stroke, float reach)
+{
+    const auto offsets = std::minmax_element(current, current + 4);
+    const float before = *offsets.second - *offsets.first;
+    if (before <= stroke || *offsets.second <= reach) return 0.0f;
+    const auto rest = std::minmax_element(fitted, fitted + 4);
+    const float after = *rest.second - *rest.first;
+    if (after >= before) return 0.0f;
+    if (after >= stroke) return 1.0f;
+    return (before - stroke) / (before - after);
+}
+
 class ScreamerScene : public IScene
 {
     friend class CourseScene; // staged course cars, driver poses and traffic geometry
@@ -81,6 +99,15 @@ public:
     bool Load(const std::wstring& path);
 
     void Update(double t, CameraMode cameraMode) override;
+    // The race clock includes the grid. Standalone scenes use Update's time.
+    void SetScenery(double seconds, int detail)
+    {
+        scenerySeconds_ = seconds;
+        sceneryDetail_ = detail;
+    }
+    void RefreshSceneryVisibility(); // after an external camera override
+    bool OpenSceneryLog(const std::wstring& file);
+    void TraceScenery(const char* mode) const;
     // Cockpits, drivers, wipers and rain on the glass (src/Cockpit.*, tools/cockpit3d.py).
     const RainInfo* Rain() const override { return &rainInfo_; }
     const CockpitDebug& Cockpit() const { return cockpitDebug_; }
@@ -214,7 +241,11 @@ public:
     // The cars' velocities of the last Update (m/s), and a camera placed from outside after it (the original S1
     // attract cameras, src/S1Attract.h): the next Update computes its own again.
     const std::vector<DirectX::XMFLOAT3>& CarVelocities() const { return carVel_; }
-    void SetCamera(const CameraState& c) { camera_ = c; }
+    void SetCamera(const CameraState& c)
+    {
+        camera_ = c;
+        RefreshSceneryVisibility();
+    }
     // Contacts (car-car, car-wall) collected during the last Update(), all simulation steps:
     // one per car per contact per step (src/Contacts.h).
     const std::vector<ContactEvent>& Contacts() const { return contacts_; }
@@ -550,6 +581,15 @@ private:
     std::vector<uint32_t> indices_;
     std::vector<DrawItem> draws_;
     std::vector<uint8_t> atlas_;
+    bool LoadScenery(const std::wstring& scrmPath);
+    void UpdateScenery(double t);
+    std::vector<S1SceneryObject> scenery_;
+    std::vector<S1PoseBlock> sceneryPoses_;
+    size_t sceneryDrawStart_ = 0;
+    uint32_t sceneryTrackStart_ = 0; // the original track, before any replacement pack
+    double scenerySeconds_ = -1.0;
+    int sceneryDetail_ = 2;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> sceneryLog_{nullptr, &std::fclose};
     HdTexturePack hd_;
     void LoadHdPack(const std::wstring& scrmPath);
     std::unordered_map<uint64_t, uint32_t> hdIndex_; // material (texBase << 32 | texSize) -> HD index + 1

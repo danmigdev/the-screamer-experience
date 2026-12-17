@@ -1305,7 +1305,7 @@ void Renderer::Render(const IScene& scene, float time)
     fc.water = XMFLOAT4(waterfalls.enabled ? 1.0f : 0.0f, waterfalls.flow, waterfalls.foam, waterfalls.ripple);
     // y: the sky pass draws the scene's screen backdrop (z, w: the u range of its 4:3 core) instead of the sky.
     fc.anim = XMFLOAT4(animateTextures ? 1.0f : 0.0f, backdrop_ ? 1.0f : 0.0f, backdropCore0_, backdropCore1_);
-    fc.view = XMFLOAT4(viewDistance_, 0.0f, 0.0f, 0.0f);
+    fc.view = XMFLOAT4(viewDistance_, sceneryTime >= 0.0f ? sceneryTime : time, 0.0f, 0.0f);
     std::memcpy(frameCbMapped_ + slot * kFrameCbStride, &fc, sizeof(fc));
     const D3D12_GPU_VIRTUAL_ADDRESS cbAddr = frameCb_->GetGPUVirtualAddress() + slot * kFrameCbStride;
     {

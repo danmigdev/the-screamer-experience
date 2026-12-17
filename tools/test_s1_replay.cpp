@@ -396,6 +396,13 @@ void TestKept()
     for (int n = 1; n <= 8; ++n) DeleteFileW(s1kept::FileName(dir, 1, n).c_str());
     S1Replay r = MakeRace(30, 2);
     std::string err;
+    r.header.track = 12;
+    S1TrackRecords other;
+    Check(r.Save(last, &err) && !s1kept::Keep(dir, 6, other, 0, none, last),
+          "the paired courses cannot take each other's replay", err);
+    S1Replay reverse;
+    Check(reverse.Load(last, &err) && reverse.header.track == 12, "last reversed layout round trip", err);
+    r.header.track = 1;
     Check(r.Save(last, &err), "the race's replay written", err);
     // Six races: each total enters the table; the sixth pushes the slowest out with its file.
     S1TrackRecords rec;

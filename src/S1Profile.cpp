@@ -43,6 +43,14 @@ int S1Profile::LapIndex() const
     return 0;
 }
 
+void S1Profile::AwardLeague(int league)
+{
+    constexpr int finalLeague = kTracks - kFreshTracks + 1;
+    if (league < 1 || league > finalLeague) return;
+    tracks = std::max(tracks, std::min(kFreshTracks + league, kTracks));
+    if (league == finalLeague) reverseTracks_ = true;
+}
+
 std::string S1Profile::ToJson() const
 {
     Json j = Json::MakeObject();
@@ -56,11 +64,13 @@ std::string S1Profile::ToJson() const
     j.Set("music", music);
     j.Set("name", ValidName(name) ? name : std::string(kFreshName));
     j.Set("tracks", std::clamp(tracks, 1, kTracks));
+    if (reverseTracks_) j.Set("reverse_tracks", true);
     j.Set("car", std::clamp(car, 0, kMaxCars - 1));
-    j.Set("track", std::clamp(track, 0, kTracks));
+    // A temporary test override must not turn a reverse selection into a different forward track on disk.
+    j.Set("track", track >= 1 && track <= (reverseTracks_ ? kLayouts : kTracks) ? track : 0);
     // Increment 5b: the record tables of the tracks that differ from the fresh ones (none: no member, the file as before).
     Json tables = Json::MakeArray();
-    for (int t = 1; t <= kTracks; ++t)
+    for (int t = 1; t <= kLayouts; ++t)
     {
         const S1TrackRecords& r = Records(t);
         if (r.IsFresh()) continue;
@@ -125,21 +135,22 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     name = ValidName(nm) ? nm : defaults.name;
     const int t = j["tracks"].Int(defaults.tracks);
     tracks = t >= 1 && t <= kTracks ? t : defaults.tracks;
+    reverseTracks_ = tracks == kTracks && j["reverse_tracks"].IsBool() && j["reverse_tracks"].Bool();
     // Increment 4b's fields (optional: an older file keeps the first car and no last track).
     const int c = j["car"].Int(defaults.car);
     car = c >= 0 && c < kMaxCars ? c : defaults.car;
     const int r = j["track"].Int(defaults.track);
-    track = r >= 0 && r <= kTracks ? r : defaults.track;
+    track = r >= 0 && r <= (reverseTracks_ ? kLayouts : kTracks) ? r : defaults.track;
     // Increment 5b's record tables (optional: an older file keeps the fresh tables). A table with a bad row (no positive
     // time, rows out of order, not five rows) stays fresh; a bad name reads as the fresh name.
     const Json& tables = j["records"];
     bool intact = !j.Has("records") || tables.IsArray();
-    bool seen[kTracks] = {};
+    bool seen[kLayouts] = {};
     for (size_t k = 0; k < tables.Size(); ++k)
     {
         const Json& table = tables[k];
         const int tr = table["track"].Int(0);
-        if (tr < 1 || tr > kTracks || seen[tr - 1])
+        if (tr < 1 || tr > kLayouts || seen[tr - 1])
         {
             intact = false;
             continue;
@@ -213,8 +224,9 @@ int S1TrackNumber(const ContentTrack& t)
     if (t.game != "s1" || t.variant != "original" || t.sets.empty()) return 0;
     std::string b = t.base;
     for (char& c : b) c = char(std::toupper(static_cast<unsigned char>(c)));
-    if (b.size() != 4 || b.compare(0, 3, "MAP") != 0 || b[3] < '1' || b[3] > '6') return 0;
-    return b[3] - '0';
+    const bool reverse = b.size() == 5 && b[4] == 'I';
+    if ((!reverse && b.size() != 4) || b.compare(0, 3, "MAP") != 0 || b[3] < '1' || b[3] > '6') return 0;
+    return b[3] - '0' + (reverse ? S1Profile::kTracks : 0);
 }
 
 const ContentTrack* S1AttractTrack(const ContentIndex& index, int counter, int& number)

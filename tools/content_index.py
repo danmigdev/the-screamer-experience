@@ -6,9 +6,10 @@
     python tools/content_index.py --s2 work/agent_s2/tracks --rally work/agent_rally/scrm
     python tools/content_index.py --check work/content_index.json   validate tracks and every leg of every indexed route
 
-S1 looks beside each .scrm for matching _drive.json and _cameras.json files and GAME_hud.bin
-with its atlas. The optional front-end pack is WORK/frontend/S1_frontend.json. A mismatched
-sidecar stops the write. Keep --out outside generated content.
+S1 looks beside each .scrm for matching driving data, cameras, HUD, cockpit and scenery files.
+The original reversed layouts use the paired forward HD pack. Legacy GAME_hud.bin and its
+atlas are supported. The optional front-end pack is WORK/frontend/S1_frontend.json.
+A mismatched sidecar stops the write. Keep --out outside generated content.
 
 The index holds file paths, car part names from the headers, a
 simplified outline of racing line 0 for the menu's track map, and our own titles. Missing or
@@ -18,7 +19,7 @@ independently. Paths are written relative to the index file. The engine reads it
 work/agent_frontend/content_index.json (src/ContentIndex.cpp).
 
 Defaults (track folders are repeatable and the first usable copy of each track wins):
-  S1 originals  work/MAP1.scrm .. MAP6.scrm
+  S1 originals  work/MAP1.scrm .. MAP6.scrm, then MAP1I.scrm .. MAP6I.scrm
   S1 variants   work/agent_tracks/*.scrm (reverse, mirror, alternative routes, new circuits)
   S2            work/agent_s2/tracks/S2MAPnD.scrm / S2MAPnN.scrm (+ S2MAPnD_cars2.scrm: bonus cars)
   Rally         work/agent_rally/scrm/RALLYn_*.scrm (+ variants/*.scrm)
@@ -56,6 +57,11 @@ S1_NOTES = {
     5: "long coastal run at sunset, bridges",
     6: "desert, rock tunnel, sunrise",
 }
+S1_FORWARD = tuple(f"MAP{n}" for n in S1_NOTES)
+S1_REVERSE = tuple(name + "I" for name in S1_FORWARD)
+S1_LAYOUTS = S1_FORWARD + S1_REVERSE
+S1_SCENERY = {"motion": "_motion.bin", "poses": "_poses.bin"}
+S1_HD = {"hd_table": "_hd.bin", "hd_texture": "_hd.png"}
 S1_VARIANTS = {
     "reverse": ("REVERSE", "the original driven the other way"),
     "mirror": ("MIRROR", "mirrored"),
@@ -287,14 +293,54 @@ def hud_tracks(path):
     return walls
 
 
+def check_scenery(path, asset, key):
+    """Bind the SMOT and SPOS headers to the SCRM. The engine validates all records."""
+    with asset.open("rb") as stream:
+        parts, width, height = struct.unpack_from("<3I", stream.read(60), 16)
+        track_indices = 0
+        for _ in range(parts):
+            count, kind = struct.unpack_from("<2I", stream.read(64), 36)
+            if kind == 0:
+                track_indices = count
+    with path.open("rb") as stream:
+        header = stream.read(40 if key == "motion" else 24)
+    magic = b"SMOT" if key == "motion" else b"SPOS"
+    if header[:16] != struct.pack("<4sI8s", magic, 1, asset.stem.encode("ascii")):
+        raise ValueError(f"{path}: wrong scenery type, version or track")
+    size = path.stat().st_size
+    if key == "motion" and len(header) == 40:
+        w, h, rows, vertices, indices, objects = struct.unpack_from("<6I", header, 16)
+        fixed = 40 + vertices * 48 + indices * 4 + rows * 1024 + objects * 16
+        if ((w, h) == (width, height) and w == 256 and h + rows <= 16384 and 3 <= vertices <= 1000000
+                and 1 <= objects <= 256 and 3 * objects <= indices <= 3000000 and not indices % 3
+                and objects * 2 * 28 <= size - fixed <= objects * 4096 * 28 and not (size - fixed) % 28):
+            return
+    if key == "poses" and len(header) == 24:
+        indices, blocks = struct.unpack_from("<2I", header, 16)
+        frames = size - 24 - blocks * (12 + 48)
+        if (indices == track_indices and 1 <= blocks <= min(4096, indices // 3) and not frames % 48
+                and blocks * 48 <= frames <= min(blocks * 4096, 1000000) * 48):
+            return
+    raise ValueError(f"{path}: invalid scenery extent or mismatched track geometry")
+
+
 def s1_sidecars(asset, base, listed=None):
     """Discover siblings, or validate just the paths in a receipt or existing index."""
     track = asset.stem.upper()
+    local_hud = asset.stem + "_hud.bin"
+    use_local = (asset.with_name(local_hud).exists() if listed is None
+                 else Path(str(listed.get("hud", ""))).name == local_hud)
     files = {
         "driving_data": (asset.stem + "_drive.json", "tse-s1-drive-data", (3, 4)),
         "cameras": (asset.stem + "_cameras.json", "tse-s1-cameras", (1,)),
-        "hud": ("GAME_hud.bin", None, None),
+        "hud": (local_hud if use_local else "GAME_hud.bin", None, None),
     }
+    if track in S1_LAYOUTS:
+        if track in S1_REVERSE and any(asset.parent.glob(track + "_hd*")):
+            raise ValueError(f"{asset}: expected the paired forward HD pack")
+        files.update({key: (track.removesuffix("I") + suffix, None, None) for key, suffix in S1_HD.items()})
+        files["cockpit"] = (track + "_cockpit.bin", None, None)
+        files.update({key: (track + suffix, None, None) for key, suffix in S1_SCENERY.items()})
     found = {}
     for key, (name, kind, versions) in files.items():
         path = asset.with_name(name)
@@ -302,7 +348,8 @@ def s1_sidecars(asset, base, listed=None):
             if key not in listed:
                 continue
             ref = listed[key]
-            if not isinstance(ref, str) or os.path.isabs(ref) or Path(os.path.abspath(os.path.join(base, ref))) != path:
+            if (not isinstance(ref, str) or os.path.isabs(ref) or Path(ref).name != name
+                    or Path(os.path.abspath(os.path.join(base, ref))) != path):
                 raise ValueError(f"{asset}: expected {key} beside the track as {name}")
         elif not path.exists():
             continue
@@ -310,36 +357,116 @@ def s1_sidecars(asset, base, listed=None):
             walls = hud_tracks(path)
             if track not in walls:
                 # Another original in the same folder can own a shared table.
-                if listed is None and any(p.stem.upper() in walls for p in path.parent.glob("MAP*.scrm")):
+                if not use_local and listed is None and any(p.stem.upper() in walls for p in path.parent.glob("MAP*.scrm")):
                     continue
                 raise ValueError(f"{path}: no radar data for {track}")
-        else:
+        elif key in S1_SCENERY:
+            check_scenery(path, asset, key)
+        elif kind:
             s1_metadata(path, kind, versions, track)
+        elif not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"{path}: missing or empty sidecar")
         found[key] = path
+    for pair in (S1_HD, S1_SCENERY):
+        if any(key in found for key in pair) and not all(key in found for key in pair):
+            raise ValueError(f"{asset}: expected both {' and '.join(pair)}")
     return found
+
+
+def check_pairs(stems, source):
+    for stem in stems:
+        if stem in S1_REVERSE and stem[:-1] not in stems:
+            raise ValueError(f"{source}: {stem} needs the paired forward layout {stem[:-1]}")
+
+
+def receipt_tracks(root, content):
+    """Keep the declared order. An unrelated export must not enter a generated set."""
+    receipt = root / "content.json"
+    if not content:
+        return {}
+    if any(key in content for key in S1_SCENERY):
+        raise ValueError(f"{receipt}: scenery paths belong in the track list")
+    if content["schema"] == 1:
+        if "tracks" in content:
+            raise ValueError(f"{receipt}: unexpected track list")
+        rows = [content]
+    else:
+        rows = content.get("tracks")
+        if not isinstance(rows, list) or not rows or "track" in content:
+            raise ValueError(f"{receipt}: expected an ordered track list")
+    declared = {}
+    for row in rows:
+        name = row.get("track") if isinstance(row, dict) else None
+        allowed = S1_LAYOUTS if content["schema"] == 2 else S1_FORWARD
+        if name not in [stem + ".scrm" for stem in allowed] or not (root / name).is_file() or name in declared:
+            raise ValueError(f"{receipt}: missing, unsupported or repeated S1 track")
+        stem = Path(name).stem
+        if content["schema"] == 2:
+            suffixes = dict(S1_HD, cockpit="_cockpit.bin", driving_data="_drive.json", cameras="_cameras.json",
+                            hud="_hud.bin")
+            if stem in S1_REVERSE or any(key in row for key in S1_SCENERY):
+                suffixes.update(S1_SCENERY)
+            for key, suffix in suffixes.items():
+                expected = (stem.removesuffix("I") if key in S1_HD else stem) + suffix
+                if row.get(key) != expected or not (root / expected).is_file():
+                    raise ValueError(f"{receipt}: expected {expected}")
+        if "hud" in row:
+            manifest = (stem if content["schema"] == 2 else "GAME") + "_hud.json"
+            if not (root / manifest).is_file():
+                raise ValueError(f"{receipt}: missing {manifest}")
+        declared[name] = row
+    check_pairs([Path(name).stem for name in declared], receipt)
+    return declared
 
 
 def scan_s1(ix, work, variant_dirs):
     root = Path(work)
     receipt = root / "content.json"
-    content = s1_metadata(receipt, "tse-local-content", (1,)) if receipt.exists() else {}
-    generated = content.get("track")
-    if content and (generated not in [f"MAP{n}.scrm" for n in S1_NOTES] or not (root / generated).is_file()):
-        raise ValueError(f"{receipt}: missing or unsupported S1 track")
+    content = s1_metadata(receipt, "tse-local-content", (1, 2)) if receipt.exists() else {}
+    declared = receipt_tracks(root, content)
     # Installed copies retain the generation evidence but omit content.json.
     evidence = root / "generation.json"
-    installed_drive = None
+    generation, installed = {}, []
     if not content and evidence.is_file():
         generation = s1_metadata(evidence, "tse-generation-evidence", (1,))
-        if isinstance(generation.get("driving_data"), dict):
-            installed_drive = generation["driving_data"].get("path")
-    for n in range(1, 7):
-        path = os.path.join(work, "MAP%d.scrm" % n)
+        rows = generation.get("tracks", [generation] if "driving_data" in generation else [])
+        if not isinstance(rows, list) or ("tracks" in generation and not rows):
+            raise ValueError(f"{evidence}: invalid track list")
+        for row in rows:
+            drive = row.get("driving_data") if isinstance(row, dict) else None
+            name = drive.get("path") if isinstance(drive, dict) else None
+            if name not in [stem + "_drive.json" for stem in S1_LAYOUTS]:
+                raise ValueError(f"{evidence}: invalid or repeated driving data")
+            stem = name.removesuffix("_drive.json")
+            if stem in installed or row.get("track", stem) != stem:
+                raise ValueError(f"{evidence}: invalid or repeated track {stem}")
+            if stem in S1_REVERSE or any(key in row for key in S1_SCENERY):
+                for key, suffix in S1_SCENERY.items():
+                    record = row.get(key)
+                    if (not isinstance(record, dict) or record.get("path") != stem + suffix
+                            or not (root / (stem + suffix)).is_file()):
+                        raise ValueError(f"{evidence}: expected {stem + suffix}")
+            installed.append(stem)
+        check_pairs(installed, evidence)
+    if declared:
+        layouts = [Path(name).stem for name in declared]
+    elif "tracks" in generation:
+        layouts = installed
+    else:
+        layouts = S1_LAYOUTS
+    for stem in layouts:
+        n = int(stem[3])
+        path = os.path.join(work, stem + ".scrm")
+        if "tracks" in generation and not os.path.isfile(path):
+            raise ValueError(f"{evidence}: missing {stem}.scrm")
         if os.path.exists(path):
             # Generated SCRM files also carry opponents. Expose the first model as in MakeIndex.
-            ix.add_track("s1", "s1_map%d" % n, "TRACK %d" % n, S1_NOTES[n], [path], base="MAP%d" % n,
-                         first_model_only=generated == f"MAP{n}.scrm" or installed_drive == f"MAP{n}_drive.json",
-                         extra={"sky": {4: "night", 5: "sunset", 6: "sunrise", 2: "dynamic"}.get(n, "day")})
+            ok = ix.add_track("s1", "s1_" + stem.lower(), "TRACK " + stem[3:], S1_NOTES[n], [path], base=stem,
+                              first_model_only=bool(declared) or stem in installed,
+                              extra={"sky": {4: "night", 5: "sunset", 6: "sunrise", 2: "dynamic"}.get(n, "day")})
+            if (declared or "tracks" in generation) and not ok:
+                raise ValueError(ix.problems[-1])
+    check_pairs([t["base"] for t in ix.tracks if t["game"] == "s1"], root)
     seen = set()
     for d in variant_dirs:
         for path in sorted(glob.glob(os.path.join(d, "MAP*_*.scrm"))):
@@ -363,11 +490,11 @@ def scan_s1(ix, work, variant_dirs):
             continue
         for car_set in track["sets"]:
             asset = Path(os.path.abspath(os.path.join(ix.base, car_set["file"])))
-            listed = content if content and asset == root / generated else None
-            if listed and "hud" in listed and not (root / "GAME_hud.json").is_file():
-                raise ValueError(f"{receipt}: missing GAME_hud.json")
+            listed = declared.get(asset.name) if asset.parent == root else None
             files = s1_sidecars(asset, root, listed)
             car_set.update({key: rel(path, ix.base) for key, path in files.items()})
+            if "hd_table" in files:
+                car_set["hd"] = True
 
     frontend = root / "frontend" / "S1_frontend.json"
     if "frontend" in content and content["frontend"] != frontend.relative_to(root).as_posix():
@@ -513,6 +640,7 @@ def check(path):
         data = json.load(f)
     base = os.path.dirname(os.path.abspath(path))
     problems = []
+    s1_layouts = {}
     cars = {c["id"] for c in data.get("cars", [])}
     if "s1_frontend" in data:
         try:
@@ -528,12 +656,23 @@ def check(path):
             try:
                 read_header(asset, outline=False)
                 if track.get("game") == "s1":
-                    s1_sidecars(Path(os.path.abspath(asset)), base, car_set)
+                    source = Path(os.path.abspath(asset))
+                    if source.stem in S1_LAYOUTS:
+                        s1_layouts.setdefault(source.parent, set()).add(source.stem)
+                    if source.stem in S1_REVERSE and (track.get("base") != source.stem
+                            or track.get("variant") != "original" or track.get("id") != "s1_" + source.stem.lower()):
+                        raise ValueError(f"{source}: mismatched reverse layout identity")
+                    s1_sidecars(source, base, car_set)
             except (OSError, ValueError, struct.error) as e:
                 problems.append("%s: %s" % (asset, e))
             for car in car_set["cars"]:
                 if car not in cars:
                     problems.append("%s: unknown car %s" % (asset, car))
+    for folder, stems in s1_layouts.items():
+        try:
+            check_pairs(stems, folder)
+        except ValueError as e:
+            problems.append(str(e))
     for route in data.get("routes", []):
         read_course(os.path.join(base, route["course"]), problems)
     for problem in problems:
