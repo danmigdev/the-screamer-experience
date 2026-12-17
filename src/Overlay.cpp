@@ -280,14 +280,21 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
 
 // ---- Original HUD art --------------------------------------------------------------------
 
-bool HudArt::Load(const std::wstring& trackPath)
+bool HudArt::Load(const std::wstring& trackPath, const std::wstring& table)
 {
     const size_t slash = trackPath.find_last_of(L"\\/");
     const std::wstring dir = slash == std::wstring::npos ? std::wstring() : trackPath.substr(0, slash + 1);
     std::wstring track = slash == std::wstring::npos ? trackPath : trackPath.substr(slash + 1);
     track = track.substr(0, track.find_last_of(L'.'));
     for (wchar_t& c : track) c = static_cast<wchar_t>(towupper(c));
-    const std::wstring stem = dir + L"GAME_hud";
+    std::wstring stem = dir + track + L"_hud";
+    if (!table.empty())
+    {
+        if (table.size() <= 4 || _wcsicmp(table.c_str() + table.size() - 4, L".bin") != 0) return false;
+        stem = table.substr(0, table.size() - 4);
+    }
+    else if (GetFileAttributesW((stem + L".bin").c_str()) == INVALID_FILE_ATTRIBUTES)
+        stem = dir + L"GAME_hud";
 
     std::ifstream f(stem + L".bin", std::ios::binary);
     if (!f)

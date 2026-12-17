@@ -146,9 +146,9 @@ void ScreamerScene::ApplyReplay(double t)
         {
             SuspensionState& q = susp_[k];
             q.ready = (c.flags & S1ReplayCar::kSprung) != 0;
-            q.heave = c.heave;
-            q.pitch = c.bodyPitch;
-            q.roll = c.bodyRoll;
+            q.contactHeave = q.heave = c.heave;
+            q.contactPitch = q.pitch = c.bodyPitch;
+            q.contactRoll = q.roll = c.bodyRoll;
             for (int i = 0; i < 4; ++i) q.wheelY[i] = c.wheelY[i];
         }
     }

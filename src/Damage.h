@@ -184,7 +184,7 @@ private:
     };
     struct Model
     {
-        MeshRange body, lamps;         // tessellated ranges in the scene's index buffer
+        MeshRange body, glassMesh, lamps; // tessellated draws in the scene's index buffer
         uint32_t firstVertex = 0;      // body vertices, then lamp vertices (contiguous)
         uint32_t bodyVertices = 0, vertexCount = 0;
         std::vector<DirectX::XMFLOAT3> rest, restNormal, restFaceNormal;

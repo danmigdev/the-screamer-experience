@@ -22,6 +22,7 @@
 #include "Race.h"
 #include "VideoWriter.h"
 #include "EnvironmentTools.h"
+#include <filesystem>
 #include "Frontend.h"   // front end: menus, settings, content index (docs/plans/*_frontend.md)
 #include "MenuInput.h"
 #include "MenuView.h"
@@ -183,6 +184,7 @@ struct Options
     // How far the scene is drawn (m along the view axis; 0 = everything): Screamer 1's DETAIL LOW / MID (S1-072
     // increment 3b; the front end passes it for the S1 races started from the S1 pages).
     float viewDistance = 0.0f;     // --view-distance M
+    int s1Detail = 2;              // moving scenery, including in attract and replay sessions
     // The session's sound (music and the S1 menu sounds) rendered with the frames into a WAV (--frames recordings:
     // the milestone videos' sound track), instead of the audio device.
     std::wstring audioCapture;     // --audio-capture FILE.wav
@@ -191,7 +193,8 @@ struct Options
     // CAR SELECTION alone (--s1-menu --s1-menu-page car): the .scrm whose race cars it shows (S1-072 increment 4b).
     std::wstring s1Cars;           // --s1-cars FILE.scrm
     // Screamer 1's NORMAL GAME race after its LOADING picture (increment 4b; the front end passes it): the track's
-    // original number (1..6), whose LOADnH stays up until the race is ready, fades out, then the race fades in.
+    // layout (1..12), whose forward LOADnH stays up until the race is ready, fades out, then the race fades in.
+    bool s1TestReverse = false;    // Developer check, never persisted in the profile.
     int s1RaceStart = 0;           // --s1-race-start N
     // PLAY AGAIN?'s YES (increment 5a): the same race again without its LOADING picture (black, then the fade-in).
     bool s1RaceAgain = false;      // --s1-race-again
@@ -205,6 +208,7 @@ struct Options
     std::wstring s1ReplayOut;      // --s1-replay-out FILE
     std::wstring s1Replay;         // --s1-replay FILE
     std::wstring s1PoseLog;        // --s1-pose-log FILE
+    std::wstring s1SceneryLog;     // --s1-scenery-log FILE
     // Screamer 1's TIME ATTACK run (increment 7a; with --s1-race-start N): one lap, alone (--opponents 0 --grid-line S),
     // against the ghost of --s1-attack-ghost FILE (none: no ghost); a run that beats it (or runs without one) is kept in
     // --s1-attack-out FILE at the end screen's end; no replay; its end texts YOU MADE IT! / TRY AGAIN / TIME OVER.
@@ -379,8 +383,8 @@ void PrintUsage()
         "  --waterfall-ripple S     ripples and streak relief (default 1)\n"
         "  --waterfall-mist S       mist, spray and droplets at the foot of the falls (default 1; 0 = none)\n"
         "  --no-rainbow             no rainbow in the waterfall mist\n"
-        "  --original-anim          every animated texture as the original's flipbook, the waterfalls too\n"
-        "                           (their 22 frames instead of the flowing water; no pool, no mist)\n"
+        "  --original-anim          step through the source texture frames and S1 scenery poses\n"
+        "                           (waterfalls use their flipbook without the pool or mist)\n"
         "  --no-anim                animated textures (flags, banners, screens, the sea) frozen on frame 0\n"
         "  --wetness W              road wetness 0..1 (default 0 = dry): wet road reflections, water spray,\n"
         "                           mist and tyre tracks in the water instead of tyre smoke and rubber marks\n"
@@ -428,6 +432,8 @@ void PrintUsage()
         "                           is kept at the end screen's end (then PLAY AGAIN?, no replay)\n"
         "  --player-slot N          a single-player race: the player's grid slot (default 0, the pole)\n"
         "  --view-distance M        draw the scene to M metres along the view axis (S1 DETAIL LOW / MID; 0 = all)\n"
+        "  --s1-scenery-log FILE    S1 race, replay or attract animation and draw eligibility per frame (CSV)\n"
+        "  --s1-detail N            moving scenery detail (0 low, 1 mid, 2 high)\n"
         "  --audio-capture FILE     with --frames: the session's music and S1 menu sounds into a WAV, frame by frame\n"
         "  --s1-cameras FILE        the track's original camera posts for the intro's attract cameras (default: the\n"
         "                           content index's, else <track>_cameras.json next to the track)\n"
@@ -500,9 +506,15 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             o.s1Cars = v;
             continue;
         }
+        if (a == L"--s1-test-reverse")
+        {
+            o.s1TestReverse = true;
+            continue;
+        }
         if (a == L"--s1-race-start" && next(v))
         {
-            o.s1RaceStart = std::clamp(_wtoi(v.c_str()), 0, 6);
+            o.s1RaceStart = _wtoi(v.c_str());
+            if (o.s1RaceStart < 1 || o.s1RaceStart > S1Profile::kLayouts) return false;
             continue;
         }
         if (a == L"--s1-race-again")
@@ -530,6 +542,11 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             o.s1Replay = v;
             continue;
         }
+        if (a == L"--s1-scenery-log" && next(v))
+        {
+            o.s1SceneryLog = v;
+            continue;
+        }
         if (a == L"--s1-pose-log" && next(v))
         {
             o.s1PoseLog = v;
@@ -553,6 +570,12 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         if (a == L"--player-slot" && next(v))
         {
             o.race.playerSlot = std::clamp(_wtoi(v.c_str()), 0, 15);
+            continue;
+        }
+        if (a == L"--s1-detail" && next(v))
+        {
+            if (v != L"0" && v != L"1" && v != L"2") return false;
+            o.s1Detail = int(v[0] - L'0');
             continue;
         }
         if (a == L"--view-distance" && next(v))
@@ -1036,6 +1059,8 @@ int RunS1AttractHeadless(const Options& opt, ScreamerScene& s)
     const int frames = static_cast<int>(opt.simOnly * 60.0);
     int resets = 0, carNoCut = 0, postNoCut = 0, resetMismatch = 0, lastShown = -1, lastPost = -1;
     size_t lastChosen = 0, maxShown = 0;
+    size_t checks = 0, held = 0, wrongChoice = 0;
+    double nextChoice = s1attract::kFirstChange;
     std::vector<double> choices;
     double maxStep = 0.0;
     DirectX::XMFLOAT3 lastEye = {};
@@ -1043,16 +1068,36 @@ int RunS1AttractHeadless(const Options& opt, ScreamerScene& s)
     {
         const double t = i / 60.0;
         const double race = std::max(0.0, t - s1intro::kFadeIn);
+        s.SetScenery(opt.startTime + race, opt.s1Detail);
         s.Update(opt.startTime + race, CameraMode::Static);
         const S1AttractShot shot = d.Update(race, AttractCars(s));
         const int before = resets;
         ApplyAttractShot(shot, s, [&] { ++resets; });
+        s.TraceScenery("attract");
         const bool reset = resets > before;
         if (reset != shot.cut) ++resetMismatch;
         if (lastShown >= 0 && int(shot.car) != lastShown && !shot.cut) ++carNoCut;
         if (lastPost >= 0 && int(shot.car) == lastShown && shot.post != lastPost && !shot.cut) ++postNoCut;
         const float dx = shot.eye.x - lastEye.x, dy = shot.eye.y - lastEye.y, dz = shot.eye.z - lastEye.z;
         if (i > 0 && !shot.cut) maxStep = std::max(maxStep, double(std::sqrt(dx * dx + dy * dy + dz * dz)));
+        // A scheduled choice keeps the current car when the whole field shares a post.
+        // Verify the exact eligible car on the grid, including every such hold.
+        size_t want = lastChosen;
+        if (race >= nextChoice)
+        {
+            ++checks;
+            nextChoice += s1attract::kChangePeriod;
+            const size_t filmed = std::min(s1attract::kFilmedCars, s.CarCount());
+            for (size_t step = 1; step < filmed; ++step)
+            {
+                const size_t car = (lastChosen + step) % filmed;
+                if (d.PostOf(car) == d.PostOf(lastChosen)) continue;
+                want = car;
+                break;
+            }
+            if (want == lastChosen) ++held;
+        }
+        if (d.Chosen() != want) ++wrongChoice;
         if (d.Chosen() != lastChosen)
         {
             choices.push_back(race);
@@ -1085,13 +1130,15 @@ int RunS1AttractHeadless(const Options& opt, ScreamerScene& s)
     const S1AttractDirector::Stats& st = d.GetStats();
     const double race = std::max(0.0, frames / 60.0 - s1intro::kFadeIn);
     const size_t expected = race >= s1attract::kFirstChange ? size_t((race - s1attract::kFirstChange) / s1attract::kChangePeriod) + 1 : 0;
-    const bool enough = choices.size() + 1 >= expected && (expected == 0 || !choices.empty());
+    const bool enough = wrongChoice == 0 && checks == expected && choices.size() + held == checks;
+    if (held || wrongChoice)
+        LogInfo("[s1-attract] %zu scheduled choices, %zu at a shared post, %zu incorrect frames", checks, held, wrongChoice);
     const bool ok = offGrid == 0 && carNoCut == 0 && postNoCut == 0 && resetMismatch == 0 && resets == st.cuts &&
                     maxStep <= 3.0 && maxShown < s1attract::kFilmedCars && enough && (race < 20.0 || st.cuts > 1);
     LogInfo("[s1-attract] %d frames, %.1f s of race: %d cuts (%d post, %d car), %zu car changes (expected about %zu, %d off the "
             "10.02 s grid), %d fly-acrosses, longest hand-over %.2f s; %d history resets; picture jumps without a cut: %d car, "
             "%d post, largest step without a cut %.2f m; highest car filmed %zu [%s]",
-            frames + 1, race, st.cuts, st.postCuts, st.carCuts, choices.size(), expected, offGrid, st.flyAcross, st.longestHandoff,
+            frames + 1, race, st.cuts, st.postCuts, st.carCuts, choices.size(), expected - std::min(held, expected), offGrid, st.flyAcross, st.longestHandoff,
             resets, carNoCut, postNoCut, maxStep, maxShown, ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
@@ -1287,7 +1334,7 @@ S1ReplayHeader S1RaceReplayHeader(const Options& opt, const ScreamerScene& s, co
                                   const std::string& name)
 {
     S1ReplayHeader h;
-    h.track = std::clamp(opt.s1RaceStart, 1, 6);
+    h.track = std::clamp(opt.s1RaceStart, 1, S1Profile::kLayouts);
     const size_t slash = opt.track.find_last_of(L"/\\");
     h.trackFile = WideToUtf8(slash == std::wstring::npos ? opt.track : opt.track.substr(slash + 1));
     WIN32_FILE_ATTRIBUTE_DATA fa = {};
@@ -1432,6 +1479,7 @@ int RunS1ReplayHeadless(const Options& opt, ScreamerScene& s)
         }
         const double clock = run.Active() ? run.Clock() : rec.FirstClock();
         s.ShowReplay(&rec, clock);
+        s.SetScenery(clock - rec.FirstClock(), opt.s1Detail);
         s.Update(rec.SceneTime(clock), CameraMode::Static);
         if (cam.Ready())
         {
@@ -1450,6 +1498,7 @@ int RunS1ReplayHeadless(const Options& opt, ScreamerScene& s)
             }
             lastPost = shot.post;
         }
+        s.TraceScenery("replay");
         // At a recorded frame the scene draws it exactly.
         size_t a = 0, b = 0;
         float f = 0.0f;
@@ -1627,6 +1676,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         if (run.Shows())
         {
             s.ShowReplay(&rec, run.Clock());
+            s.SetScenery(run.Clock() - rec.FirstClock(), opt.s1Detail);
             s.Update(rec.SceneTime(run.Clock()), CameraMode::Static);
             if (rcam.Ready())
             {
@@ -1673,9 +1723,13 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         }
         else
         {
+            s.SetScenery(attack.on ? race.Clock() + opt.race.countdown : rec.Empty() ? 0.0 : race.Clock() - rec.FirstClock(),
+                          opt.s1Detail);
             s.Update(simT, CameraMode::Chase);
             race.AfterSceneUpdate(CameraMode::Chase, kStep);
+            s.RefreshSceneryVisibility();
         }
+        s.TraceScenery(run.Shows() ? "replay" : "race");
         // TIME ATTACK (increment 7a): the ghost at the run's clock, the run recorded as drawn until it is over.
         if (attack.on)
         {
@@ -2170,6 +2224,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         scene = std::move(s);
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
         screamer->LoadCockpits(opt.cockpit, opt.track);
+        if (!opt.s1SceneryLog.empty() && !screamer->OpenSceneryLog(opt.s1SceneryLog))
+        {
+            LogError("Cannot write the scenery log");
+            return 1;
+        }
         // HD sky panorama (tools/sky_hd.py): --sky-hd FILE, else <track>_skyhd.png next to it;
         // --sky-hd off: none (the Classic look).
         if (!opt.skyHdOff)
@@ -2177,8 +2236,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             std::wstring sky = opt.skyHd;
             if (sky.empty() && !opt.track.empty())
             {
-                const size_t dot = opt.track.find_last_of(L'.');
-                sky = (dot == std::wstring::npos ? opt.track : opt.track.substr(0, dot)) + L"_skyhd.png";
+                const auto folder = std::filesystem::path(opt.track).parent_path();
+                sky = (folder / (S1TrackArtStem(opt.track) + L"_skyhd.png")).wstring();
             }
             screamer->LoadSkyHd(sky);
         }
@@ -2392,7 +2451,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     // A kept S1 replay of VIEW RECORDS (increment 6): its session shows the track's LOADING picture as the race does.
     const bool s1ReplaySession = !opt.s1Replay.empty() && screamer != nullptr && !race;
     const bool s1RaceStart = opt.s1RaceStart > 0 && screamer != nullptr && (opt.race.Enabled() || s1ReplaySession);
-    const std::string s1LoadingPicture = "LOAD" + std::to_string(std::max(1, opt.s1RaceStart)) + "H.PCX";
+    const std::string s1LoadingPicture = "LOAD" + std::to_string(S1ForwardTrack(std::max(1, opt.s1RaceStart))) + "H.PCX";
     if (s1Intro || s1PageSession || s1MenuScene || s1RaceStart)
     {
         std::wstring manifest = opt.s1Front;
@@ -2503,6 +2562,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     lighting.Init(opt.env, opt.startTime, *scene, screamer);
 
     CameraMode cameraMode = opt.camera;
+    if (screamer) screamer->SetScenery(race ? 0.0 : opt.startTime, opt.s1Detail);
     scene->Update(race ? 0.0 : opt.startTime, cameraMode);
 
     // See-through check (--hole-check): the renderer draws a wrapper of the scene (magenta
@@ -2543,6 +2603,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     renderer.hdTextures = !opt.noHd;
     renderer.waterfalls = opt.waterfalls;
     renderer.animateTextures = !opt.noAnim;
+    renderer.interpolateTextures = screamer && !course && screamer->HasS1Scenery() && !opt.originalAnim;
     // Course: the legs are streamed with their classic plants (VEG1 is per track, not per stage
     // slot yet), so the first leg's realistic trees would stand in the wrong places.
     if (screamer && screamer->Vegetation() && !course)
@@ -2587,10 +2648,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         // The S1 front end's atlas, palette ramps (and the main page's picture): its uv follow the final
         // texture size, so later merges may append below it.
         if (s1ViewOk && !s1View.MergeInto(font)) s1ViewOk = false;
-        // GAME_hud.* next to the track (course: next to course.txt; it honours hud.course too). The S1
-        // intro shows no race HUD.
-        if (screamer && !s1Intro && hudArt.Load(!opt.track.empty() ? opt.track : opt.course) && hudArt.MergeInto(font))
-            hud.SetArt(&hudArt);
+        if (screamer && !s1Intro)
+        {
+            // The installed set selects the atlas and radar together. Direct launches can
+            // still find a standalone table beside the track without a content index.
+            ContentIndex own;
+            const auto* index = opt.track.empty() ? nullptr : SessionIndex(opt, link, own);
+            const auto table = index ? index->HudFor(opt.track) : std::wstring();
+            if (hudArt.Load(!opt.track.empty() ? opt.track : opt.course, table) && hudArt.MergeInto(font))
+                hud.SetArt(&hudArt);
+        }
         renderer.InitOverlay(font);
         routeMap.SetArt(&routeArt);
         routeMap.progressTopRight = hud.OriginalArt(); // the original HUD's radar is bottom left
@@ -3190,12 +3257,21 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             screamer->hideThrusterLamps_ = effects.settings.enabled && effects.HasFlames();
         // The replay on the scene (increment 6): the recording at the replay's clock (a kept one: its first frame under LOADING).
         const bool s1ShowReplay = screamer && !s1Rec.Empty() && (s1Run.Shows() || s1ReplaySession);
+        // Physics holds the cars at scene time zero on the grid. Scenery is already running.
+        // Anchor to the first recorded frame so a kept replay needs no new header field.
+        double sceneryTime = simTime;
         if (s1ShowReplay)
         {
             const double clock = s1Run.Active() ? s1Run.Clock() : s1Rec.FirstClock();
             screamer->ShowReplay(&s1Rec, clock);
             simTime = s1Rec.SceneTime(clock);
+            sceneryTime = clock - s1Rec.FirstClock();
         }
+        else if (s1RaceStart && race)
+            sceneryTime = s1Attack.on ? race->Clock() + opt.race.countdown :
+                          s1Rec.Empty() ? 0.0 : race->Clock() - s1Rec.FirstClock();
+        if (screamer) screamer->SetScenery(sceneryTime, opt.s1Detail);
+        renderer.sceneryTime = sceneryTime;
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
         if (s1ShowReplay && s1ReplayCam.Ready())
@@ -3296,6 +3372,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         shot.why, shot.car, s1Posts.attract[size_t(shot.post)].id, shot.closeIn ? ", closing in" : "");
             });
         }
+        if (screamer && race) screamer->RefreshSceneryVisibility();
+        if (screamer) screamer->TraceScenery(s1ShowReplay ? "replay" : opt.s1Intro ? "attract" : "race");
         overlay.particles.clear();
         overlay.hud.clear();
         if (screamer)
@@ -3420,7 +3498,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             {
                 overlay.hud.clear();
                 overlay.particles.clear();
-                s1View.BuildLoading(overlay, font, opt.s1RaceStart, s1LoadingWord, device.Width(), device.Height());
+                s1View.BuildLoading(overlay, font, S1ForwardTrack(opt.s1RaceStart), s1LoadingWord, device.Width(), device.Height());
                 renderer.SetOverlay(&overlay);
                 renderer.SetDisplayFade(s1Start.PictureLevel());
                 music.SetFade(0.0f);
@@ -3631,7 +3709,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             else
             {
                 mf.screen = 5;
-                mf.loadingTrack = link ? std::max(1, link->fe->S1LoadingTrack()) : std::max(1, opt.s1MenuLine);
+                mf.loadingTrack = S1ForwardTrack(link ? std::max(1, link->fe->S1LoadingTrack()) : std::max(1, opt.s1MenuLine));
                 mf.picture = 1.0f;
                 layer.screen = 5;
                 layer.loadingTrack = mf.loadingTrack;
@@ -4107,6 +4185,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
     Frontend fe;
     if (!cli.race.records.empty()) fe.recordsFile = cli.race.records;
     fe.Init(haveIndex ? &index : nullptr, &settings, settingsPath);
+    fe.SetS1ReverseTest(cli.s1TestReverse);
     std::vector<std::wstring> base = FrontendBaseArgs(argc, argv);
     if (settings.fullscreen && std::find(base.begin(), base.end(), L"--fullscreen") == base.end()) base.push_back(L"--fullscreen");
     Platform platform;

@@ -14,7 +14,7 @@ TOOLS = Path(__file__).resolve().parent
 SETUP_SOURCES = frozenset(name + '.py' for name in (
     'cockpit3d crowd3d dash3d export_track flipbook ground_fill hd_materials hd_textures '
     'hud_assets lzw mirror_optics props3d repair_shadow '
-    's1_cameras s1_drive_data s1_frontend s1_generate s1_generation_worker s1_gpu s1_upscaler '
+    's1_cameras s1_drive_data s1_frontend s1_generate s1_generation_worker s1_gpu s1_poses s1_reverse s1_scenery s1_upscaler '
     'safe_scrdat scr3d scrm_io scrmap scrspl scrspr scrtrack shadow_bonnet '
     'shadow_glazing shadow_interior shadow_mesh shadow_mirrors street_lamps surfaces '
     'terrain_blend trees veg_export veg_textures vegetation3d waterfalls'

@@ -10,7 +10,7 @@
 // frame table row per animated material at the end of the atlas ('ANM1', frame-0 texBase,
 // texSize, frame count, then each frame's texBase - frame 0's) and marks the faces: vertex colour
 // alpha kFlipbookAlpha, RGB = table row - texBase / 256 (16 bits) | (count - 1) << 16. The shader
-// picks the frame from the global clock as the original (Scene.hlsl FlipbookFrame).
+// samples adjacent frames from the global clock (Scene.hlsl FlipbookFrames).
 
 constexpr uint32_t kFlipbookMagic = 0x314D4E41u; // 'ANM1'
 constexpr uint32_t kFlipbookAlpha = 253u;
@@ -42,5 +42,8 @@ uint32_t FlipbookColour(const FlipbookTable& t);
 // tested and run as the flipbook their table describes. Returns the vertices changed.
 size_t RestoreOriginalAnimation(std::vector<Vertex>& vertices, const std::unordered_map<uint64_t, FlipbookTable>& tables);
 
-// The original's frame at time t (s) of a sequence of `count` frames (as Scene.hlsl).
+// The low 14 bits of the original animation clock, normalized to [0,1).
+// Multiplication by a frame count gives both the frame and the blend weight.
+float FlipbookPhaseAt(double t);
+// The original's frame at time t (s) of a sequence of `count` frames.
 uint32_t FlipbookFrameAt(uint32_t count, double t);

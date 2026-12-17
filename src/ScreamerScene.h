@@ -4,8 +4,10 @@
 #include "FogBanks.h"
 #include "Scene.h"
 #include "Flipbook.h"
+#include "S1Scenery.h"
 #include "TyreContact.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -71,6 +73,22 @@ struct ThrusterState
 struct DriveState;
 #include "S1Replay.h" // Screamer 1's replay (S1-072 increment 6)
 
+// Heave moves all four mounts equally. Only correct the tilt if the required offsets
+// exceed both a spring's whole stroke and the permitted rise over its bump stop.
+// The span of a blend is at most the blend of the two spans, even if the limiting
+// corners change. Leave any residual twist for the ordinary droop calculation.
+inline float SuspensionTravelBlend(const float (&current)[4], const float (&fitted)[4], float stroke, float reach)
+{
+    const auto offsets = std::minmax_element(current, current + 4);
+    const float before = *offsets.second - *offsets.first;
+    if (before <= stroke || *offsets.second <= reach) return 0.0f;
+    const auto rest = std::minmax_element(fitted, fitted + 4);
+    const float after = *rest.second - *rest.first;
+    if (after >= before) return 0.0f;
+    if (after >= stroke) return 1.0f;
+    return (before - stroke) / (before - after);
+}
+
 class ScreamerScene : public IScene
 {
     friend class CourseScene; // staged course cars, driver poses and traffic geometry
@@ -81,6 +99,16 @@ public:
     bool Load(const std::wstring& path);
 
     void Update(double t, CameraMode cameraMode) override;
+    // The race clock includes the grid. Standalone scenes use Update's time.
+    void SetScenery(double seconds, int detail)
+    {
+        scenerySeconds_ = seconds;
+        sceneryDetail_ = detail;
+    }
+    bool HasS1Scenery() const { return !scenery_.empty() || !sceneryPoses_.empty(); }
+    void RefreshSceneryVisibility(); // after an external camera override
+    bool OpenSceneryLog(const std::wstring& file);
+    void TraceScenery(const char* mode) const;
     // Cockpits, drivers, wipers and rain on the glass (src/Cockpit.*, tools/cockpit3d.py).
     const RainInfo* Rain() const override { return &rainInfo_; }
     const CockpitDebug& Cockpit() const { return cockpitDebug_; }
@@ -214,7 +242,11 @@ public:
     // The cars' velocities of the last Update (m/s), and a camera placed from outside after it (the original S1
     // attract cameras, src/S1Attract.h): the next Update computes its own again.
     const std::vector<DirectX::XMFLOAT3>& CarVelocities() const { return carVel_; }
-    void SetCamera(const CameraState& c) { camera_ = c; }
+    void SetCamera(const CameraState& c)
+    {
+        camera_ = c;
+        RefreshSceneryVisibility();
+    }
     // Contacts (car-car, car-wall) collected during the last Update(), all simulation steps:
     // one per car per contact per step (src/Contacts.h).
     const std::vector<ContactEvent>& Contacts() const { return contacts_; }
@@ -225,7 +257,7 @@ public:
     // comparisons: chassis on a rigid road plane with the wheels fixed to it, lateral moves without
     // heading, racing lines as exported.
     bool physicsLegacy_ = false;
-    // --original-anim (set before Load): the waterfalls as the original's flipbook (src/Flipbook.h).
+    // --original-anim (set before Load): use the original waterfall faces and stepped scenery keys.
     bool originalAnim_ = false;
     // Animated textures of the track (tools/flipbook.py tables in the atlas), by frame-0 key.
     std::unordered_map<uint64_t, FlipbookTable> flipbooks_;
@@ -550,6 +582,15 @@ private:
     std::vector<uint32_t> indices_;
     std::vector<DrawItem> draws_;
     std::vector<uint8_t> atlas_;
+    bool LoadScenery(const std::wstring& scrmPath);
+    void UpdateScenery(double t);
+    std::vector<S1SceneryObject> scenery_;
+    std::vector<S1PoseBlock> sceneryPoses_;
+    size_t sceneryDrawStart_ = 0;
+    uint32_t sceneryTrackStart_ = 0; // the original track, before any replacement pack
+    double scenerySeconds_ = -1.0;
+    int sceneryDetail_ = 2;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> sceneryLog_{nullptr, &std::fclose};
     HdTexturePack hd_;
     void LoadHdPack(const std::wstring& scrmPath);
     std::unordered_map<uint64_t, uint32_t> hdIndex_; // material (texBase << 32 | texSize) -> HD index + 1
@@ -686,6 +727,7 @@ private:
     struct SuspensionState
     {
         float heave = 0.0f, pitch = 0.0f, roll = 0.0f; // body over the chassis frame: m, rise per m forward / right
+        float contactHeave = 0.0f, contactPitch = 0.0f, contactRoll = 0.0f; // before fitting the drawn car to a bank
         float body[3] = {}, bodyRate[3] = {};          // the same in world terms (height, slopes) and rates
         float target[3] = {}, targetRate[3] = {};      // where the springs pull it, rate followed without lag
         float frame[3] = {};                            // chassis height and slopes of the last step (teleports)
@@ -704,8 +746,8 @@ private:
     uint64_t lineLayerPlacements_ = 0; // wheel placements that took the layer of the car's line (log)
     void BuildSuspension();
     void UpdateSuspension(float dt);
-    DirectX::XMMATRIX SuspendedBody(size_t car) const; // body over the chassis frame
-    DirectX::XMMATRIX BodyLocal(size_t car) const; // shared by rendering and contact bounds
+    DirectX::XMMATRIX SuspendedBody(size_t car, bool forContacts) const; // body over the chassis frame
+    DirectX::XMMATRIX BodyLocal(size_t car, bool forContacts = false) const;
     float WheelHeight(size_t car, size_t wheel) const;  // wheel centre height in the chassis frame (model y)
     float LeanScale(size_t car) const;                  // share of the acceleration lean drawn (1 = all)
     float RestHeave(size_t car) const;                  // body over the chassis frame at rest on a flat road (m)

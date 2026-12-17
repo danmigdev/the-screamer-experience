@@ -39,54 +39,92 @@ int main()
     fs::create_directories(inputs / ".sample.extract-partial");
     fs::create_directory(logs);
     write(inputs / ".sample.lock");
-    if (!check(5, "0/9 archives")) return 1;
+    if (!check(5, "0/25 archives")) return 1;
     fs::rename(inputs / ".sample.extract-partial", inputs / "sample");
-    if (!check(6, "1/9 archives")) return 1;
+    if (!check(5, "1/25 archives")) return 1;
+    for (int i = 2; i <= 25; ++i) fs::create_directory(inputs / ("sample" + std::to_string(i)));
+    if (!check(14, "25/25 archives") || !check(14, "Estimating")) return 1;
 
-    write(logs / "export.log");
-    if (!check(14, "Stage 1/7") || !check(14, "min left") || observer.Read().gpu != announcement) return 1;
-    write(logs / "export_imports.json");
-    write(logs / "hd.log");
-    if (!check(61, "Stage 2/7")) return 1;
+    const auto first = logs / "MAP1", second = logs / "MAP2";
+    fs::create_directory(first);
+    fs::create_directory(second);
+    write(first / "export.log");
+    write(second / "export.log");
+    if (!check(14, "Track 1 geometry") || !check(14, "Track 2 geometry") ||
+        !check(14, "Estimating") || observer.Read().gpu != announcement) return 1;
+    // The second track finishes exporting first. Only the completed report earns its points.
+    write(second / "export_imports.json");
+    write(second / "hd.log");
+    if (!check(21, "Track 2 HD textures") || !check(21, "About ")) return 1;
+    const auto stable = observer.Read().detail;
+    if (observer.Read().detail != stable) return 1;
     const auto hd = attempt / "temp/schd_example";
     for (const auto* name : {"rgb", "mask", "rgb_up", "mask_up"}) fs::create_directories(hd / name);
     write(hd / "rgb/example.png");
     write(hd / "mask/example.png");
     write(hd / "rgb_up/other.txt");
-    write(logs / "upscale_hd_0.log");
-    if (!check(61, "0/2 images")) return 1;
+    write(second / "upscale_hd_0.log");
+    if (!check(21, "0/2 images")) return 1;
     write(hd / "rgb_up/example.png");
-    if (!check(68, "1/2 images")) return 1;
+    if (!check(23, "1/2 images")) return 1;
     write(hd / "mask_up/example.png");
-    if (!check(76, "2/2 images")) return 1;
+    if (!check(24, "2/2 images")) return 1;
+    // Two open HD logs still share just one inference batch.
+    write(first / "export_imports.json");
+    write(first / "hd.log");
+    write(first / "upscale_hd_0.log");
+    if (!check(32, "2/2 images")) return 1;
     fs::remove_all(hd);
-    if (!check(76, "2/2 images")) return 1;
+    if (!check(32, "2/2 images")) return 1;
 
-    write(logs / "hd_imports.json");
-    for (std::string stage : {"cockpit", "drive"})
+    auto finish = [&](const fs::path& track, const std::string& stage) {
+        write(track / (stage + ".log"));
+        write(track / (stage + "_imports.json"));
+    };
+    write(second / "hd_imports.json");
+    for (const char* stage : {"cockpit", "drive", "scenery", "cameras"}) finish(second, stage);
+    write(second / "hud.log");
+    write(second / "upscale_hud_0.log");
+    const auto hud = attempt / "temp/tse_s1fe_hud";
+    fs::create_directories(hud / "in");
+    fs::create_directory(hud / "out");
+    write(hud / "in/example.png");
+    if (!check(33, "Track 2 race display") || !check(33, "0/1 images")) return 1;
+    write(hud / "out/example.png");
+    if (!check(33, "1/1 images")) return 1;
+    fs::remove_all(hud);
+    write(second / "hud_imports.json");
+    if (!check(33, "1/12 layouts ready")) return 1;
+    write(first / "hd_imports.json");
+    for (const char* stage : {"cockpit", "drive", "scenery", "cameras", "hud"}) finish(first, stage);
+    if (!check(37, "2/12 layouts ready")) return 1;
+    for (int n = 3; n <= 6; ++n)
     {
-        write(logs / (stage + ".log"));
-        write(logs / (stage + "_imports.json"));
+        const auto track = logs / ("MAP" + std::to_string(n));
+        fs::create_directory(track);
+        for (const char* stage : {"export", "hd", "cockpit", "drive", "scenery", "cameras", "hud"}) finish(track, stage);
     }
+    if (!check(83, "6/12 layouts ready")) return 1;
+    for (int n = 1; n <= 6; ++n)
+    {
+        const auto layout = logs / ("MAP" + std::to_string(n) + "I");
+        fs::create_directory(layout);
+        for (const char* stage : {"reverse", "drive", "cameras"}) finish(layout, stage);
+    }
+    if (!check(86, "12/12 layouts ready")) return 1;
     write(logs / "frontend.log");
     write(logs / "upscale_frontend_0.log");
     const auto menu = attempt / "temp/tse_s1fe_example";
     fs::create_directories(menu / "in");
     fs::create_directory(menu / "out");
     write(menu / "in/example.png");
-    if (!check(80, "0/1 images")) return 1;
+    if (!check(86, "0/1 images") || observer.Read().stage != "Preparing menus") return 1;
     write(menu / "out/example.png");
-    if (!check(85, "1/1 images")) return 1;
+    if (!check(88, "1/1 images")) return 1;
     write(logs / "frontend_imports.json");
-    write(logs / "cameras.log");
-    if (!check(86, "Stage 6/7")) return 1;
-    write(logs / "cameras_imports.json");
-    write(logs / "hud.log");
-    if (!check(87, "Stage 7/7")) return 1;
-    write(logs / "hud_imports.json");
-    if (!check(89, "Stage 7/7") || observer.Read().stage != "Checking generated files") return 1;
+    if (!check(89, "12/12 layouts ready") || observer.Read().stage != "Checking generated files") return 1;
     fs::remove_all(work);
-    if (!check(89, "Stage 7/7")) return 1;
+    if (!check(89, "12/12 layouts ready")) return 1;
     std::puts("Generation progress checks passed");
     return 0;
 }

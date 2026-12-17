@@ -24,6 +24,11 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\setup" ^
    /Fe"%OUT%\generation_progress_test.exe" || exit /b 1
 "%OUT%\generation_progress_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\damage_reflections_test.cpp" ^
+   "%ROOT%\src\Damage.cpp" "%ROOT%\src\DamageHeat.cpp" "%ROOT%\src\Common.cpp" ^
+   /Fe"%OUT%\damage_reflections_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\damage_reflections_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\player_saves_test.cpp" "%ROOT%\src\Ghost.cpp" "%ROOT%\src\Settings.cpp" ^
    "%ROOT%\src\Records.cpp" "%ROOT%\src\S1Profile.cpp" "%ROOT%\src\S1Records.cpp" ^
    "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^

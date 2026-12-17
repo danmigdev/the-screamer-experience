@@ -299,7 +299,9 @@ bool Frontend::NeedsSetup() const
 {
     const ContentGame* game = index_->Game("s1");
     return !game || std::none_of(game->tracks.begin(), game->tracks.end(), [this](size_t k) {
-        return index_->tracks[k].game == "s1";
+        const auto& track = index_->tracks[k];
+        // A reverse layout alone cannot boot the original's attract rotation. Keep older unnumbered sets usable.
+        return track.game == "s1" && !track.sets.empty() && S1TrackNumber(track) <= S1Profile::kTracks;
     });
 }
 
@@ -618,6 +620,8 @@ std::vector<std::wstring> Frontend::S1SessionArgs(bool race) const
     std::vector<std::wstring> a;
     if (!S1Original()) return a;
     const S1Profile& p = s1Profile_;
+    // LOW and MID have the same depth but only MID shows the moving models.
+    if (p.detail != 2) a.insert(a.end(), {L"--s1-detail", std::to_wstring(p.detail)});
     if (race)
     {
         a.insert(a.end(), {L"--difficulty", W(std::string(1, s1difficulty::File(p.difficulty)))});
@@ -880,7 +884,7 @@ void Frontend::LaunchS1Attract()
     const ContentTrack* t = S1AttractTrack(*index_, s1Profile_.attractTrack, number);
     if (!t)
         for (const ContentTrack& c : index_->tracks)
-            if (c.game == "s1" && !c.sets.empty())
+            if (c.game == "s1" && !c.sets.empty() && S1TrackNumber(c) == 0)
             {
                 t = &c;
                 break;
@@ -959,13 +963,13 @@ const ContentTrack* Frontend::S1InstalledTrack(int track) const
     return nullptr;
 }
 
-// TRACK SELECTION's row: the six tracks of the original; the ones past the profile's unlock level are not offered
+// TRACK SELECTION's row: forward layouts then reverse. The ones past the profile's unlock level are not offered
 // (see the plan's measurements), nor are the ones that are not installed (owner decision 9, 2026-12-04: what cannot be
 // raced is not shown; with MAP1 alone the row holds one track and no arrow).
 std::vector<int> Frontend::S1RowTracks() const
 {
     std::vector<int> row;
-    const int unlocked = std::clamp(s1Profile_.tracks, 1, S1Profile::kTracks);
+    const int unlocked = s1ReverseTest_ ? S1Profile::kLayouts : s1Profile_.UnlockedTracks();
     for (int n = 1; n <= unlocked; ++n)
         if (S1InstalledTrack(n)) row.push_back(n);
     return row;
@@ -1154,7 +1158,7 @@ LaunchRequest Frontend::BuildS1Normal(const ContentTrack& t, int entry) const
 std::wstring Frontend::S1GhostFile(int track) const
 {
     const std::wstring folder = S1ReplayFolder();
-    return folder.empty() || track < 1 || track > S1Profile::kTracks ? std::wstring() : s1attack::GhostFile(folder, track);
+    return folder.empty() || track < 1 || track > S1Profile::kLayouts ? std::wstring() : s1attack::GhostFile(folder, track);
 }
 
 bool Frontend::S1GhostUsable(int track, S1GhostHeader* header, std::string* why) const
@@ -1552,7 +1556,7 @@ void Frontend::EnterS1Result()
 {
     // TIME ATTACK's runs enter no record (increment 7a, measured: the tables stayed as they were after a finished run).
     if (launched_.kind == "s1attack") return;
-    if (!s1Result_.finished || launched_.s1Track < 1 || launched_.s1Track > S1Profile::kTracks) return;
+    if (!s1Result_.finished || launched_.s1Track < 1 || launched_.s1Track > S1Profile::kLayouts) return;
     int lapRow = -1, totalRow = -1;
     S1TrackRecords& records = s1Profile_.Records(launched_.s1Track);
     int before[s1records::kRows] = {};
@@ -1597,7 +1601,7 @@ static std::string ReplayHint(const ContentTrack* track, const S1ReplayHeader& h
 int Frontend::CheckS1Replays(int track, bool full)
 {
     s1ReplayHints_.fill({});
-    if (track < 1 || track > S1Profile::kTracks || S1ReplayFolder().empty()) return 0;
+    if (track < 1 || track > S1Profile::kLayouts || S1ReplayFolder().empty()) return 0;
     S1TrackRecords& r = s1Profile_.Records(track);
     int lost = 0;
     for (int i = 0; i < s1records::kRows; ++i)
@@ -2170,7 +2174,7 @@ void Frontend::Activate(const MenuRow& row)
         s1Profile_.name = s1Name_.name;
         if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
         int last = 1; // the profile's last NORMAL GAME track (increment 4b), else the settings' last S1 track (4a)
-        if (s1Profile_.track >= 1 && s1Profile_.track <= S1Profile::kTracks) last = s1Profile_.track;
+        if (s1Profile_.track >= 1 && s1Profile_.track <= S1Profile::kLayouts) last = s1Profile_.track;
         else if (const ContentTrack* t = index_->Track(settings_->lastTrack[SettingsSection("s1")]))
             if (S1TrackNumber(*t) > 0) last = S1TrackNumber(*t);
         OpenS1Track(last);

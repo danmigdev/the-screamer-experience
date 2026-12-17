@@ -13,7 +13,9 @@ records of 96 bytes: the 80 bytes of tools/props3d.py write_lights plus kind, co
 1. Racing-line corridor. The drivable width at each station of a reference line is the spread
    of all racing lines across it plus LINE_MARGIN (the scenery kits' rule: the lines keep about
    2.5 m inside the surface). Every lamp part at car height keeps CLEARANCE beyond that edge
-   and LINE_SAFE (plan) from every racing-line point, so no car can reach it.
+   and LINE_SAFE (plan) from every racing-line point in the generic export.
+   For S1, use the visible edge of the road and the classic collision walls instead.
+   The player can leave the asphalt and knock down street lamps on the shoulder.
 2. City sections. Per station and side: the wall area of buildings (upright faces of facade,
    brick, concrete and wood materials, classes of tools/hd_materials.py) within BUILD_BAND
    metres of the drivable edge, rising at least 4 m above the road, plus raised pavements
@@ -60,6 +62,7 @@ import numpy as np
 LINE_MARGIN = 2.6       # drivable edge: racing-line spread + this (tools/scenery_kits: _lines_width)
 CLEARANCE = 4.5         # lamp posts keep this much ground beyond the drivable edge
 LINE_SAFE = 6.5         # ... and this far (plan) from every racing-line point at car height
+SHOULDER_SAFE = 2.0    # S1 street posts leave this clearance to the AI lines for a passing car
 CAR_LOW, CAR_HIGH = -0.6, 2.6   # car height band above a racing-line point
 SPACING = 30.0          # between lamps along one side (25-35 m: SPACING_JITTER)
 SPACING_JITTER = 5.0
@@ -1090,6 +1093,114 @@ def original_objects(objects, inst, mats):
     return old_lamps, stands
 
 
+class Roadside:
+    """The actual wall boundary can be well outside the racing-line envelope.
+
+    Use the same walls, drivable polygons and road-side test as classic driving.
+    All coordinates and distances here are in metres.
+    """
+
+    def __init__(self, area, lines, sides):
+        segments = [(a, b, side) for line, signs in zip(lines, sides)
+                    for a, b, side in zip(line, line[1:], signs) if side]
+        if not segments:
+            raise ValueError("No oriented walls for roadside placement")
+        self.area = area
+        a, b, direction = map(np.asarray, zip(*segments))
+        self.start = a
+        self.delta = b - a
+        self.length2 = np.sum(self.delta ** 2, axis=1)
+        # A positive side means the road lies to the left of the segment.
+        self.outward = np.column_stack((self.delta[:, 1], -self.delta[:, 0])) * (
+            direction / np.sqrt(self.length2))[:, None]
+
+    @classmethod
+    def from_layout(cls, objects, inst, layout):
+        import s1_drive_data as drive
+        area = drive.Area(drive.road_polygons(objects, inst))
+        with open(layout, "rb") as source:
+            segments, directions = drive.layout_lists(source.read())
+        lines = drive.wall_polylines(segments)
+        sides, _ = drive.road_sides(area, lines, [(x / drive.UNITS_PER_METRE, z / drive.UNITS_PER_METRE)
+                                                  for x, z, _ in directions])
+        return cls(area, lines, sides)
+
+    def _nearest(self, x, z):
+        p = np.array([x, z])
+        t = np.clip(np.sum((p - self.start) * self.delta, axis=1) / self.length2, 0, 1)
+        gap = p - (self.start + t[:, None] * self.delta)
+        distances = np.sum(gap ** 2, axis=1)
+        k = distances.argmin()
+        return distances[k], gap[k] @ self.outward[k], self.outward[k]
+
+    def correction(self, x, z, radius):
+        """Keep tree trunks and fixed scenery clear of the driving side."""
+        distance2, along, normal = self._nearest(x, z)
+        margin = radius + 0.20
+        if distance2 >= margin ** 2 and (along >= 0 or self.area.surface(x, z) is None):
+            return None
+        return normal * (margin - along + 0.01)
+
+    def reachable(self, x, z, radius):
+        # ClassicKnockPropSpot needs a drivable surface and over half a metre
+        # to every wall. PushOut uses the segment with the nearest midpoint.
+        distance2, along, _ = self._nearest(x, z)
+        if distance2 <= max(0.52, radius + 0.10) ** 2 or along > -radius:
+            return False
+        delta = np.array([x, z]) - self.start
+        mid = np.sum((delta - 0.5 * self.delta) ** 2, axis=1).argmin()
+        return delta[mid] @ self.outward[mid] < -radius and self.area.surface(x, z) is not None
+
+    def shoulder(self, geo, ref, k, side, radius):
+        """First grass or dirt adjoining the pavement, in lateral metres.
+
+        Intersect the actual ground triangles with the cross section, so a wide
+        verge never pushes the post out to the wall. A grass material might
+        also occur on the other side of a wall or on a different road layer.
+        """
+        origin = ref.p[k]
+        axis = side * ref.r[k]
+        end = ref.point(k, side * BUILD_BAND)
+        lo, hi = np.minimum(origin, end), np.maximum(origin, end)
+        ids = geo.query(lo[0], lo[2], hi[0], hi[2])
+        ids = ids[(geo.ny[ids] > 0.6) & ~geo.fill[ids] & ~geo.plant[ids] & ~geo.see[ids]]
+        soil = ids[(geo.cls[ids] == GRASS) | (geo.cls[ids] == DIRT)]
+        if not len(soil):
+            return None
+        q = geo.P[soil] - origin
+        along = q[:, :, 0] * axis[0] + q[:, :, 2] * axis[1]
+        across = q[:, :, 0] * axis[1] - q[:, :, 2] * axis[0]
+        other = np.roll(across, -1, axis=1)
+        hit = (across > 0) != (other > 0)
+        t = across[hit] / (across[hit] - other[hit])
+        dist = along[hit] + t * (np.roll(along, -1, axis=1)[hit] - along[hit])
+        height = q[:, :, 1]
+        dy = height[hit] + t * (np.roll(height, -1, axis=1)[hit] - height[hit])
+        edges = dist[(dist > radius) & (dist < BUILD_BAND) & (np.abs(dy) < 3.0)]
+        if not len(edges):
+            return None
+        edge = edges.min()
+        # A patch of soil across a wall or an unmapped gap is not a verge.
+        x0, y0, z0 = ref.point(k, side * (edge - 0.20))
+        road, face = geo.ground(x0, z0, y0)
+        if (face is None or geo.fill[face] or geo.cls[face] in (GRASS, DIRT)
+                or self.area.surface(x0, z0) is None):
+            return None
+        # Sit just past the asphalt. Check the whole foot against the visible
+        # surface, including bends, road markings and the ends of dividers.
+        offset = edge + radius + 0.15
+        x, y, z = ref.point(k, side * offset)
+        if not self.reachable(x, z, radius):
+            return None
+        for dx in (-radius, 0, radius):
+            for dz in (-radius, 0, radius):
+                ground, face = geo.ground(x + dx, z + dz, y)
+                if (face is None or geo.fill[face] or geo.cls[face] not in (GRASS, DIRT)
+                        or abs(ground - road) > 0.40):
+                    return None
+        return side * offset
+
+
 class Placed:
     def __init__(self, name, lod, colour, pos, x_axis, kind, group, zone, s, side, aim=None, arm=None):
         self.name, self.lod, self.colour, self.arm = name, lod, colour, arm
@@ -1104,6 +1215,8 @@ class Planner:
     def __init__(self, geo, lines, track, objects=None, inst=None, log=print, mats=None):
         from scipy.spatial import cKDTree
         self.geo, self.track, self.log = geo, (track or "").upper(), log
+        self.roadside = None
+        self.shoulders = {}
         self.style = STYLES.get(self.track, DEFAULT_STYLE)
         self.lines = [np.asarray(l, float)[:, :3] for l in lines if len(l) > 2]
         self.closed = is_closed(self.lines)
@@ -1140,6 +1253,8 @@ class Planner:
         """Ground height when a post of model mdl fits at (x, z) with its arm along d_in (plan),
         else False (the reason counted in stats["rejected"])."""
         geo = self.geo
+        if self.roadside and not self.roadside.reachable(x, z, mdl.radius):
+            return self._reject("road or wall")
         for p in self.placed:
             if np.hypot(p.pos[0] - x, p.pos[2] - z) < 11.0:
                 return self._reject("other lamp")
@@ -1152,7 +1267,8 @@ class Planner:
         y, _ = geo.ground(x, z, y_road, below=3.0, above=2.5)
         if y is None:
             return self._reject("no ground")
-        if not self.line_clear(x, z, y - 0.5, y + mdl.head_y - 0.5, LINE_SAFE + mdl.radius):
+        clearance = SHOULDER_SAFE if self.roadside else LINE_SAFE
+        if not self.line_clear(x, z, y - 0.5, y + mdl.head_y - 0.5, clearance + mdl.radius):
             return self._reject("racing line")
         base = np.array([x, y, z])
         top = base + [0, mdl.height, 0]
@@ -1206,7 +1322,8 @@ class Planner:
         return mount, -d
 
     # -- placement ------------------------------------------------------------------------
-    def plan(self):
+    def plan(self, roadside=None):
+        self.roadside = roadside
         geo = self.geo
         st = self.style
         for ri, ref in enumerate(self.refs):
@@ -1252,9 +1369,12 @@ class Planner:
         n = len(ref.p)
         st = self.style
         name, colour = st["city"] if zone == 2 else st["outskirts"]
-        if zone == 2 and st["wall"] == "old" and self._try_wall(ref, s, side, zone, sec_id, j, colour):
-            return True     # old town: a lantern on the facade where one rises at the street
-        for ds in (0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0):
+        if not self.roadside and zone == 2 and st["wall"] == "old" and self._try_wall(ref, s, side, zone, sec_id, j, colour):
+            return True
+        stations = (0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0)
+        if self.roadside:
+            stations = (0.0, STATION, -STATION, 2 * STATION, -2 * STATION, 3 * STATION, -3 * STATION)
+        for ds in stations:
             ss = s + ds
             k = int(round(ss / STATION))
             if ref.closed:
@@ -1263,11 +1383,26 @@ class Planner:
                 continue
             y_road = ref.p[k, 1]
             d_in = -side * ref.r[k]
-            for extra in (0.0, 1.2, 2.5, 4.0, 6.0):
-                setback = CLEARANCE + 0.3 + extra
-                arm = arm_for(name, setback)
+            if self.roadside:
+                # A wall flush with the road leaves no room for a freestanding post.
+                # Try nearby stations on this side, then a facade fixture.
+                radius = model(name, 0, colour).radius
+                key = (ref, k, side, radius)
+                if key not in self.shoulders:
+                    self.shoulders[key] = self.roadside.shoulder(self.geo, ref, k, side, radius)
+                lat = self.shoulders[key]
+                if lat is None:
+                    continue
+                choices = [(lat, arm_for(name, radius))]
+            else:
+                edge = ref.edge(k, side)
+                choices = []
+                for extra in (0.0, 1.2, 2.5, 4.0, 6.0):
+                    arm = arm_for(name, CLEARANCE + 0.3 + extra)
+                    radius = model(name, 0, colour, arm).radius
+                    choices.append((edge + side * (CLEARANCE + radius + extra), arm))
+            for lat, arm in choices:
                 mdl = model(name, 0, colour, arm)
-                lat = ref.edge(k, side) + side * (CLEARANCE + mdl.radius + extra)
                 p = ref.point(k, lat)
                 y = self.post_ok(mdl, p[0], p[2], y_road, d_in)
                 if y is False or y is None:
@@ -1279,7 +1414,7 @@ class Planner:
                 self.stats["sections"][sec_id]["lamps"][j] += 1
                 return True
         # no room for a post: a lamp on the facade at the edge (city only)
-        if zone == 2 and st["wall"] != "old":
+        if zone == 2 and (self.roadside or st["wall"] != "old"):
             return self._try_wall(ref, s, side, zone, sec_id, j, colour)
         return False
 
@@ -1301,16 +1436,15 @@ class Planner:
         return True
 
     def _accept(self, p):
-        """Final test of a placement as built (world mesh): no vertex and no triangle centre at
-        car height (CAR_LOW..CAR_HIGH above the point) within LINE_SAFE (plan) of a racing-line
-        point; then it is placed."""
+        """Check the built mesh at car height against the racing lines."""
         mesh, _ = build_placed(p)
         pts = []
         for q, _n, _c, _k in mesh.polys:
             pts.extend(q)
             pts.extend((q[0] + q[t] + q[t + 1]) / 3.0 for t in range(1, len(q) - 1))
         pts = np.asarray(pts)
-        d, k = self.ltree.query(pts[:, [0, 2]], distance_upper_bound=LINE_SAFE)
+        clearance = SHOULDER_SAFE if self.roadside and p.kind == KIND_STREET else LINE_SAFE
+        d, k = self.ltree.query(pts[:, [0, 2]], distance_upper_bound=clearance)
         hit = np.isfinite(d)
         if hit.any():
             dy = pts[hit, 1] - self.L[k[hit], 1]
@@ -1326,6 +1460,8 @@ class Planner:
     # -- floodlights ------------------------------------------------------------------------
     def _mast_ok(self, x, z, y_road, height=18.0):
         geo = self.geo
+        if self.roadside and self.roadside.correction(x, z, 0.6) is not None:
+            return self._reject("flood: road or wall")
         y, _ = geo.ground(x, z, y_road, below=3.0, above=3.0)
         if y is None:
             return self._reject("flood: no ground")
@@ -1606,11 +1742,11 @@ def geo_from_lists(out_v, out_i, extra_i=()):
     return geo
 
 
-def lamp_set(geo, lines, track, objects=None, inst=None, log=print, mats=None):
+def lamp_set(geo, lines, track, objects=None, inst=None, log=print, mats=None, roadside=None):
     """Plans and builds the lamps of a track: (planner, [(placement, world mesh, lights)])."""
     pl = Planner(geo, lines, track, objects, inst, log, mats)
     out = []
-    for p in pl.plan():
+    for p in pl.plan(roadside):
         mesh, ls = build_placed(p)
         for l in ls:
             l["group"] = p.group
@@ -1659,7 +1795,7 @@ def write_meta(path, pl, built, track):
 
 
 def add_street_lamps(objects, inst, mats, out_v, out_i, lines, track, lights_path=None, fixture_lights=(),
-                     extra_i=(), meta_path=None, log=print):
+                     extra_i=(), meta_path=None, log=print, roadside=None):
     """Exporter hook: lamps and floodlights of the city sections appended to the track part
     (out_v / out_i), their lights written with the tunnel fixtures' (fixture_lights) to
     lights_path. extra_i: more triangles to keep clear of (the classic plants, emitted later).
@@ -1672,7 +1808,7 @@ def add_street_lamps(objects, inst, mats, out_v, out_i, lines, track, lights_pat
             write_lights(lights_path, list(fixture_lights))
         return "no racing lines" if not lines else "no track"
     geo.cls = material_classes(geo, _atlas_from_mats(mats), (track or "").upper(), mlb=mats.mlb)
-    pl, built = lamp_set(geo, lines, track, objects, inst, log, mats)
+    pl, built = lamp_set(geo, lines, track, objects, inst, log, mats, roadside)
     for _, mesh, _ in built:
         emit(mesh, out_v, out_i)
     lights = [l for _, _, ls in built for l in ls]

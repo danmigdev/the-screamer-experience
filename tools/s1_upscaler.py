@@ -17,35 +17,11 @@ RESOURCE_FILES = {'bin/upscayl-bin.exe', 'bin/vcomp140.dll',
                   'models/upscayl-standard-4x.param', 'models/upscayl-standard-4x.bin'}
 SETTINGS = {'model_scale': 4, 'output_scale': 4, 'tile': 128, 'threads': '1:1:1',
             'gpu': 'renderer', 'format': 'png', 'compression': 0, 'tta': False}
-DESKTOP_PROCESSES = {'windowsterminal.exe', 'searchhost.exe', 'textinputhost.exe', 'startmenuexperiencehost.exe',
-                     'explorer.exe', 'firefox.exe', 'shellexperiencehost.exe', 'snippingtool.exe',
-                     'applicationframehost.exe', 'systemsettings.exe', 'dwm.exe',
-                     # Windows 11 shell host (Quick Settings, notifications); owner decision 2026-12-03.
-                     'shellhost.exe'}
 
 
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-# Explicitly approved desktop context; valid PURSLANE signature checked on 2026-12-02.
-# Other paths or updated binaries remain blocked until separately verified.
-VERIFIED_DESKTOP_IMAGES = {
-    str(Path('C:/Program Files/RustDesk/RustDesk.exe')).casefold():
-        '34170d41670e8c3f8824d8c3cd7de5388cc547205fe696021bde528933b3c21d'
-}
-
-
-def desktop_context(image):
-    if Path(image).name.lower() in DESKTOP_PROCESSES:
-        return True
-    try:
-        path = safe_scrdat.checked_path(image)
-        expected = VERIFIED_DESKTOP_IMAGES.get(str(path).casefold())
-        return expected is not None and digest(path) == expected
-    except (OSError, ValueError):
-        return False
 
 
 def validate_spec(spec):
@@ -148,82 +124,8 @@ class ResourceGate:
             raise RuntimeError('GPU resource gate is HOLD; no automatic CPU fallback')
 
 
-def process_alive(pid):
-    """Only a positively observed exit/nonexistent PID may be ignored; denied queries fail closed."""
-    try:
-        pid = int(pid)
-    except (ValueError,TypeError):
-        return True
-    if not 0 < pid <= 0xFFFFFFFF or os.name != 'nt':
-        return True
-    k = ctypes.WinDLL('kernel32',use_last_error=True)
-    k.OpenProcess.argtypes = [ctypes.c_ulong,ctypes.c_int,ctypes.c_ulong]
-    k.OpenProcess.restype = ctypes.c_void_p
-    k.GetExitCodeProcess.argtypes = [ctypes.c_void_p,ctypes.POINTER(ctypes.c_ulong)]
-    k.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = k.OpenProcess(0x1000,False,pid)
-    if not handle:
-        return ctypes.get_last_error() != 87
-    code = ctypes.c_ulong()
-    try:
-        return not k.GetExitCodeProcess(handle,ctypes.byref(code)) or code.value == 259
-    finally:
-        k.CloseHandle(handle)
-
-
-def same_process(pid, image):
-    """Confirm an accessible process with the same executable still owns this PID."""
-    if not pid.isdecimal() or not 0 < int(pid) <= 0xffffffff or not Path(image).is_absolute():
-        return False
-    k = ctypes.WinDLL('kernel32', use_last_error=True)
-    k.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-    k.OpenProcess.restype = ctypes.c_void_p
-    k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p,
-                                            ctypes.POINTER(ctypes.c_ulong)]
-    k.CloseHandle.argtypes = [ctypes.c_void_p]
-    handle = k.OpenProcess(0x1000, False, int(pid))
-    if not handle:
-        return False
-    try:
-        size = ctypes.c_ulong(32768)
-        name = ctypes.create_unicode_buffer(size.value)
-        return bool(k.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))) and Path(name.value) == Path(image)
-    finally:
-        k.CloseHandle(handle)
-
-
-def check_exclusive(adapter):
-    rows = csv.reader(io.StringIO(subprocess.check_output(['tasklist','/FO','CSV','/NH'],text=True,timeout=10)))
-    for row in rows:
-        if row and row[0].lower() in {'tse.exe','thescreamerexperience.exe','openscreamerrtx.exe','upscayl-bin.exe'}:
-            raise RuntimeError('Another engine/upscaler is active; a serial GPU turn is required')
-    try:
-        text = subprocess.check_output(['nvidia-smi', '--id='+adapter.uuid,
-            '--query-compute-apps=pid,process_name', '--format=csv,noheader'],
-            stderr=subprocess.DEVNULL, text=True, timeout=10)
-        candidates = {}
-        for row in csv.reader(io.StringIO(text)):
-            if len(row) != 2:
-                raise RuntimeError('GPU activity unavailable: invalid process list')
-            pid, image = (s.strip() for s in row)
-            if desktop_context(image) or not process_alive(pid):
-                continue
-            if not same_process(pid, image) or Path(image).name.lower() == 'rustdesk.exe':
-                raise RuntimeError('GPU activity unavailable: cannot verify PID '+pid)
-            candidates[pid] = image
-        if candidates:
-            active = s1_gpu.active_processes(adapter.luid, candidates)
-            for pid, image in candidates.items():
-                if not same_process(pid, image):
-                    raise RuntimeError('GPU activity unavailable: process list changed')
-                if pid in active:
-                    raise RuntimeError('Another non-desktop GPU job is active on the selected GPU: PID '+pid)
-    except (OSError, AttributeError, ValueError, subprocess.SubprocessError):
-        raise RuntimeError('GPU activity unavailable: could not check the selected adapter') from None
-
-
 class GpuSession:
-    """Cooperative GPU slot, plus real process/resource checks; no changes to other jobs."""
+    """Serialize TSE inference and check device resources regardless of which apps use them."""
     def __init__(self, resources, luid):
         self.resources = resources
         self.luid = luid
@@ -252,7 +154,6 @@ class GpuSession:
                 self.device = probe(self.adapter.uuid)
             except (OSError, AttributeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 raise RuntimeError('GPU selection failed: '+str(error)) from error
-            check_exclusive(self.adapter)
             self.gate.check(self.device,time.monotonic(),starting=True)
             try:
                 self.device['gpu_index'] = s1_gpu.inspect_backend(self.resources, self.adapter.name)

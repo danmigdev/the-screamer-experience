@@ -1,6 +1,6 @@
 # Develop tracks and cars with your copy
 
-Use this workflow to test a change on the first circuit and the reference car
+Use this workflow to test the first circuit in both directions with the reference car
 without installing a package. For ordinary play, use [first-run setup](INSTALLATION.md#first-run-setup).
 
 ## 1. Prepare a clean checkout
@@ -40,7 +40,10 @@ $baseline = "$run\baseline"
 & $py -I -B tools\s1_generate.py --quality cpu --originals $originals --out $baseline
 ```
 
-Expect `content.json` and `generation.json` directly in `$baseline`.
+Expect `content.json` and `generation.json` directly in `$baseline`. The ordered
+track list contains `MAP1` through `MAP6` followed by `MAP1I` through `MAP6I`.
+Each pair uses one HD pack under the forward name. The two directions have their
+own racing lines, driving data, cameras, cockpit, HUD and scenery files.
 On a stage failure, look in the retained job's `logs` directory beside the
 requested output. Keep that evidence local.
 
@@ -51,7 +54,8 @@ whose hashes differ. Check `edition` in `generation.json` for
 structures, changed inputs or failed conversions still stop generation.
 Extraction and individual stages below have no reference hash requirement.
 Extraction checks every DAT in the selected tree, including archives outside
-the worker's nine inputs. Each stage still needs compatible members.
+the worker's [25 inputs](LOCAL_GENERATION.md#fixed-original-input-recipe).
+Each stage still needs compatible members.
 In a [controlled test](plans/20261216_231606_contributor_workflow.md), changing only
 the packaging of one archive preserved the generated payload. Other
 commercial editions remain unverified.
@@ -69,21 +73,37 @@ $index = "$run\dev-index.json"
 & $py -I -B tools\content_index.py --work $content --out $index
 & $py -I -B tools\content_index.py --check $index
 $saveOptions = @('--settings', "$run\settings.json", '--records', "$run\records.json", '--ghost-dir', "$run\ghosts")
-& $exe --content-index $index --track "$content\MAP1.scrm" --driving classic --autopilot --sim-only 12 @saveOptions
-if ($LASTEXITCODE) { throw 'Classic race failed' }
-foreach ($test in 's1_boot', 's1_attract', 's1_menu', 's1_car_loading') {
-    & $exe --menu-test "tests\menu\$test.txt" --content-index $index --settings "$run\test.json"
+foreach ($layout in 'MAP1', 'MAP1I') {
+    & $exe --content-index $index --track "$content\$layout.scrm" --driving classic --autopilot --sim-only 12 @saveOptions
+    if ($LASTEXITCODE) { throw "Classic race failed on $layout" }
+}
+foreach ($test in 's1_forward_tracks', 's1_forward_races', 's1_reverse_tracks') {
+    & $exe --menu-test "tests\menu\installed\$test.txt" --content-index $index
     if ($LASTEXITCODE) { throw "Menu test failed in $test" }
 }
 ```
 
+The short simulations check race startup. The menu scripts use temporary profiles
+and check the launch arguments. The reverse script also exercises the league
+awards, record tables, kept replays and TIME ATTACK ghosts.
+
 To drive or open the selector, run one command at a time on a DirectX 12
-machine. In the selector, enter Screamer to check the intro and S1 menus.
+machine. Enter Screamer to check the intro and S1 menus. The last command
+temporarily offers all installed layouts in TRACK SELECTION. It leaves the
+profile's unlock level unchanged. Keep the separate save paths for test races.
 
 ```powershell
 & $exe --content-index $index --track "$content\MAP1.scrm" --player --driving classic @saveOptions
+& $exe --content-index $index --track "$content\MAP1I.scrm" --player --driving classic --s1-detail 2 @saveOptions
 & $exe --content-index $index --menu @saveOptions
+& $exe --content-index $index --menu --s1-test-reverse @saveOptions
 ```
+
+With the override and all twelve layouts installed, move right from the sixth
+forward circuit to reach the first reverse layout. Compare `--s1-detail 0`,
+`1` and `2` on the same camera for LOW, MID and HI scenery. Use
+`--original-anim` to compare stepped texture frames and poses with the
+default interpolated playback. Use `--no-anim` to freeze material frames.
 
 ## 4. Iterate on individual stages
 
@@ -108,19 +128,35 @@ if ($LASTEXITCODE) { throw 'Archive extraction failed' }
 $stage = (New-Item -ItemType Directory -Path "$run\stage-1" -ErrorAction Stop).FullName
 $empty = (New-Item -ItemType Directory -Path "$run\empty-fullres" -ErrorAction Stop).FullName
 $env:OMP_NUM_THREADS = $env:OPENBLAS_NUM_THREADS = $env:MKL_NUM_THREADS = '1'
-& $py -E -s -B tools\export_track.py $extract MAP1 AUTO00 "$stage\MAP1.scrm" --no-surfaces --no-terrain-blend --no-waterfalls --no-anim
+& $py -E -s -B tools\export_track.py $extract MAP1 AUTO00 "$stage\MAP1.scrm" --no-surfaces --no-terrain-blend --no-waterfalls --scenery-poses --roadside-clearance
 & $py -E -s -B tools\hd_textures.py "$stage\MAP1.scrm" --out $stage --jobs 1 --detail 0.6 --reflect 1 --full-res $empty --mlb "$extract\MAP1H\MAP1.MLB" --cpu-upscale --no-upscayl
 & $py -I -B tools\cockpit3d.py $extract MAP1 "$stage\MAP1.scrm" "$stage\MAP1_cockpit.bin" --cars 0
 & $py -I -B tools\s1_drive_data.py --extract $extract --track MAP1 --out "$stage\MAP1_drive.json"
-& $py -I -B tools\s1_frontend.py --extract $extract --out "$stage\frontend" --letter-marks scale4x --race-screen gameh --cpu-upscale
+& $py -I -B tools\s1_scenery.py --extract $extract --track MAP1 --out "$stage\MAP1_motion.bin"
 & $py -I -B tools\s1_cameras.py --extract $extract --track MAP1 --out "$stage\MAP1_cameras.json"
-& $py -I -B tools\hud_assets.py --extract $extract --track MAP1 --out $stage --cpu-upscale
+& $py -I -B tools\hud_assets.py --extract $extract --track MAP1 --out $stage --per-track --cpu-upscale
+& $py -I -B tools\s1_reverse.py --extract $extract --track MAP1I --out $stage
+& $py -I -B tools\s1_drive_data.py --extract $extract --track MAP1I --out "$stage\MAP1I_drive.json"
+& $py -I -B tools\s1_cameras.py --extract $extract --track MAP1I --out "$stage\MAP1I_cameras.json"
+& $py -I -B tools\s1_frontend.py --extract $extract --out "$stage\frontend" --letter-marks scale4x --race-screen gameh --cpu-upscale
+```
+
+The reverse stage checks the completed forward export before using the
+reverse archive's `MAP1OPP.SPL`. Keep `MAP1_hd.bin` and `MAP1_hd.png`
+under their original names. A stale `MAP1I_hd*` file stops the conversion.
+To test the two scenery readers with invented data and then the matched
+files for this layout, run the following commands.
+
+```powershell
+.\tools\test_s1_scenery_native.bat
+if ($LASTEXITCODE) { throw 'Native scenery tests failed' }
+& .\build\s1-scenery-tests\test_s1_scenery_native.exe "$stage\MAP1I_motion.bin" "$stage\MAP1I.scrm" "$stage\MAP1I_poses.bin"
+if ($LASTEXITCODE) { throw 'Reverse scenery validation failed' }
 ```
 
 To try the result, repeat section 3 with `$content = $stage` and a new index
-filename. Skip `s1_car_loading` for this index. Standalone exports list all
-car meshes, while that script expects the one playable car in generated
-content. Read the prerequisites at the top of each [menu script](../tests/menu/).
+filename. Skip the installed scripts on a standalone export. They expect
+the complete set of layouts and one playable car. Read the prerequisites at the top of each [menu script](../tests/menu/).
 Use the [car procedures](agents/README.md) for bodywork, cockpit and mirror
 changes. Keep identity checks intact. Never rename another car to pass one.
 

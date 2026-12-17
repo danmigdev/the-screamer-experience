@@ -100,8 +100,11 @@ struct DeformInstance
     uint32_t offset = 0;      // first record in DeformSet::vertices
     uint32_t firstVertex = 0; // static vertex the records start at
     uint32_t vertexCount = 0;
-    MeshRange blasMesh;       // triangles of the instance's own ray-tracing BLAS (within its vertices)
+    MeshRange blasMesh;       // opaque draw (a car body or a scenery patch)
+    MeshRange blasGlass;      // optional glass draw, sharing the same deformation records
     uint64_t version = 0;     // changes whenever the instance's records change
+
+    const MeshRange& RayMesh(bool glass) const { return glass ? blasGlass : blasMesh; }
 };
 
 struct DeformSet

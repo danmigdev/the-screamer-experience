@@ -4,7 +4,31 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default versioned recipe is **`s1-map1-shadow-realesrgan-v27`**, for one supported reference set of Screamer 1995 MAP1/Shadow inputs and the original S1 front end. [Real-ESRGAN](REALESRGAN.md) is the owner-selected default; missing resources or failed inference stop generation rather than selecting bicubic. CPU v28 requires an explicit choice. Both profiles exclude the vegetation preview, legacy archive reader and unused physics table tools from the source lock. Earlier Real-ESRGAN (v1-v26) and CPU (v1-v27) recipe files remain unchanged historical evidence and are no longer selectable. v5/v6 (CPU) added the classic S1 driving data (`MAP1_drive.json`); v6/v7 (CPU) added the original front end's assets (`frontend/`, S1-072 increment 0, below); v7/v8 (CPU) added MAP1's original camera posts (`MAP1_cameras.json`, S1-072 increment 2, below); v8/v9 (CPU) name the letter cube's marks method explicitly (`frontend_methods.menu_letter_marks = scale4x`, S1-072 increment 3b, below), which changes only the menu objects' HD image and the pack manifest, and write the driving data's version 4: the opponents of each difficulty file (`opponents`: the mean max_spd and accel of each MAP1A..E.DTR's OPPONENTS rows, for the S1 races' DIFFICULTY); v9/v10 (CPU) add the race screen's art to the front-end pack (`frontend_methods.race_screen = gameh`, S1-072 increment 5a, below), which changes only the 2D atlas and the pack manifest; v10/v11 (CPU) add the race screen's HUD art (`GAME_hud.png`, `.bin`, `.json` next to the track, S1-072 increment 5b, below) as a stage after the others; v11/v12 (CPU) differ from v10/v11 (CPU) only by the pinned source hash of `tools/s1_generate.py`, whose process affinity now fits machines with 4 or fewer logical cores (below), and every generated file is byte-identical to theirs; v12/v13 (CPU) differ from v11/v12 (CPU) only by the pinned source hashes of nine tools whose comments and docstrings no longer name addresses or routines of the original executables (clean room: `tools/flipbook.py`, `lzw.py`, `physics_decode.py`, `scrdat.py`, `scrmap.py`, `scrspl.py`, `scrspr.py`, `surfaces.py`, `waterfalls.py`) and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v13/v14 (CPU) differ from v12/v13 (CPU) only by the pinned source hashes of the Shadow's identity guards, which compare the car's wheels with the wheel pivots of its own model in the user's extraction (`MAP1H/AUTO00.3DX`) instead of numbers written in the code (`tools/repair_shadow.py`, `shadow_interior.py`, `scr3d.py` and the callers `export_track.py` and `cockpit3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v14/v15 (CPU) differ from v13/v14 (CPU) only by the pinned source hashes of ten tools whose comments and docstrings describe the original's content in general terms, without values or names from the game's data files (`tools/crowd3d.py`, `export_track.py`, `flipbook.py`, `ground_fill.py`, `physics_decode.py`, `props3d.py`, `scrtrack.py`, `street_lamps.py`, `vegetation3d.py`, `waterfalls.py`; `physics_decode.py`'s own look-alike notes, written only to its own `cars.json`, also name no real car makers), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v15/v16 (CPU) differ from v14/v15 (CPU) only by the pinned source hashes of six tools in which the Shadow's remaining per-car values are found by rules or read from the user's files instead of written in the code (the wheel-arch backing by its model's body flag, the windows from its own model's reflection faces, the bonnet panels over its own front tyres, the name on its dials from `LOCAL/CARDAT.TXT`) (`tools/cockpit3d.py`, `export_track.py`, `repair_shadow.py`, `shadow_bonnet.py`, `shadow_glazing.py`, `shadow_interior.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v16/v17 (CPU) keep the Shadow's bonnet texture as the original paints it: `tools/repair_shadow.py` no longer paints over the vent painted on the bonnet's texture (the bonnet's 3D panels stay; `tools/shadow_bonnet_texture.py` is removed and no longer pinned), so the bonnet's texels in `MAP1.scrm`'s atlas and in the HD image made from them are the original's, upscaled like the rest, and the paint, accent and driver-suit colours the cockpit stage samples from the car's texture move by one or two units per channel (some vertex colours of `MAP1_cockpit.bin` and those colours in `MAP1_cockpit.json`); the geometry and every other generated file are byte-identical to v15/v16's (CPU); v17/v18 (CPU) differ from v16/v17 (CPU) only by the pinned source hashes of the tools that recognise the track's see-through objects (signs, cut-outs, fences, crowd strips, cacti, lamp posts), stands and tunnel pieces by rules on their shape, texels and placement instead of tables of their names (`tools/props3d.py`, `crowd3d.py`), of the physics decoder, which labels its per-difficulty rows by the difficulty file's letter or their position instead of the menu's words (`tools/physics_decode.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v18/v19 (CPU) differ from v17/v18 (CPU) only by the pinned source hashes of the tools that recognise the plants (their kind, their snow and the style of a forest strip), the original lamp posts and the stands the street lamps keep clear of or light by rules on their shape, texels and placement instead of tables or parts of their names (`tools/vegetation3d.py`, `trees.py`, `street_lamps.py`, `crowd3d.py`, `export_track.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v19/v20 (CPU) differ from v18/v19 (CPU) only by the pinned source hashes of the cockpit tools, which measure each gauge (its pivot, its face's radius, the angles of its zero and full-scale marks and its full scale) on the user's own cockpit picture instead of reading per-car tables written in the code, and whose note on the Shadow's camera in the cockpit report names no real car (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults): `MAP1_cockpit.bin` is byte-identical and `MAP1_cockpit.json` differs only by that note; v21/v22 (CPU) differ from v20/v21 (CPU) only by the pinned source hashes of the cockpit tools, which measure round 1's binnacle (the instrument hood as a rounded rectangle, used only by `tools/cockpit3d.py --round1`, which the generation does not build) on the user's own cockpit picture instead of reading per-car tables written in the code (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v22/v23 (CPU) differ from v21/v22 (CPU) only by the pinned source hashes of the cockpit tools, which measure the dash's shape in the cockpit picture (round 2's instrument cluster outline, the dash lip's skipped columns, the material bands' rows and the canopy's line) on the user's own cockpit picture instead of reading per-car tables written in the code (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs (the generation builds only the Shadow's own interior); v24/v25 (CPU) differ from v23/v24 (CPU) only by the pinned source hashes of the cockpit tools, in which the materials take their colours and texture samples from regions measured on the user's own cockpit picture instead of sample boxes written in per-car tables, and whose per-car comments describe the pictures without their painted texts (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs. Apart from that bonnet artwork and those cockpit colours, the MAP1 HD/geometry payload, the rest of the driving data, the camera posts and every other front-end file are unchanged. Recipes generate from original archives, not a previously repaired SCRM or cached HD pack. World, Screamer 2 and Rally remain frozen.
+The default recipe **`s1-tracks-shadow-realesrgan-v35`** builds all six
+circuits in both directions, the Shadow and the shared S1 front end.
+Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v36`.
+Both recipes generate the same twelve layout names and six shared HD packs.
+Both use the measured driving walls to keep trees clear of the road and put
+street lamps on reachable shoulders. The rear-view mirror mounts on the
+car's centreline and tilts down slightly to show following cars above
+the edge of the engine cover. In a narrow view
+the right edge of the mirror can fall outside the screen.
+Run setup again to regenerate these assets from an
+earlier installation. Updating the engine alone changes animation playback
+and viewing distance.
+
+### Earlier revisions
+
+v34 and CPU v35 centred the cabin mirror and refitted its reflection.
+v33 and CPU v34 revised roadside placement and raised the cabin mirror.
+v32 and CPU v33 removed the GPU process inventory and kept device resource checks.
+v31 and CPU v32 added the six reversed circuits.
+v30 and CPU v31 added moving models and their poses. v29 and CPU v30
+generated the six forward tracks with HD animated materials.
+
+v28 and CPU v29 introduced the ordered receipt and per-circuit HUD
+converter. Both still generated a single circuit. v5/v6 (CPU) added the classic S1 driving data (`MAP1_drive.json`); v6/v7 (CPU) added the original front end's assets (`frontend/`, S1-072 increment 0, below); v7/v8 (CPU) added MAP1's original camera posts (`MAP1_cameras.json`, S1-072 increment 2, below); v8/v9 (CPU) name the letter cube's marks method explicitly (`frontend_methods.menu_letter_marks = scale4x`, S1-072 increment 3b, below), which changes only the menu objects' HD image and the pack manifest, and write the driving data's version 4: the opponents of each difficulty file (`opponents`: the mean max_spd and accel of each MAP1A..E.DTR's OPPONENTS rows, for the S1 races' DIFFICULTY); v9/v10 (CPU) add the race screen's art to the front-end pack (`frontend_methods.race_screen = gameh`, S1-072 increment 5a, below), which changes only the 2D atlas and the pack manifest; v10/v11 (CPU) add the race screen's HUD art (`GAME_hud.png`, `.bin`, `.json` next to the track, S1-072 increment 5b, below) as a stage after the others; v11/v12 (CPU) differ from v10/v11 (CPU) only by the pinned source hash of `tools/s1_generate.py`, whose process affinity now fits machines with 4 or fewer logical cores (below), and every generated file is byte-identical to theirs; v12/v13 (CPU) differ from v11/v12 (CPU) only by the pinned source hashes of nine tools whose comments and docstrings no longer name addresses or routines of the original executables (clean room: `tools/flipbook.py`, `lzw.py`, `physics_decode.py`, `scrdat.py`, `scrmap.py`, `scrspl.py`, `scrspr.py`, `surfaces.py`, `waterfalls.py`) and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v13/v14 (CPU) differ from v12/v13 (CPU) only by the pinned source hashes of the Shadow's identity guards, which compare the car's wheels with the wheel pivots of its own model in the user's extraction (`MAP1H/AUTO00.3DX`) instead of numbers written in the code (`tools/repair_shadow.py`, `shadow_interior.py`, `scr3d.py` and the callers `export_track.py` and `cockpit3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v14/v15 (CPU) differ from v13/v14 (CPU) only by the pinned source hashes of ten tools whose comments and docstrings describe the original's content in general terms, without values or names from the game's data files (`tools/crowd3d.py`, `export_track.py`, `flipbook.py`, `ground_fill.py`, `physics_decode.py`, `props3d.py`, `scrtrack.py`, `street_lamps.py`, `vegetation3d.py`, `waterfalls.py`; `physics_decode.py`'s own look-alike notes, written only to its own `cars.json`, also name no real car makers), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v15/v16 (CPU) differ from v14/v15 (CPU) only by the pinned source hashes of six tools in which the Shadow's remaining per-car values are found by rules or read from the user's files instead of written in the code (the wheel-arch backing by its model's body flag, the windows from its own model's reflection faces, the bonnet panels over its own front tyres, the name on its dials from `LOCAL/CARDAT.TXT`) (`tools/cockpit3d.py`, `export_track.py`, `repair_shadow.py`, `shadow_bonnet.py`, `shadow_glazing.py`, `shadow_interior.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v16/v17 (CPU) keep the Shadow's bonnet texture as the original paints it: `tools/repair_shadow.py` no longer paints over the vent painted on the bonnet's texture (the bonnet's 3D panels stay; `tools/shadow_bonnet_texture.py` is removed and no longer pinned), so the bonnet's texels in `MAP1.scrm`'s atlas and in the HD image made from them are the original's, upscaled like the rest, and the paint, accent and driver-suit colours the cockpit stage samples from the car's texture move by one or two units per channel (some vertex colours of `MAP1_cockpit.bin` and those colours in `MAP1_cockpit.json`); the geometry and every other generated file are byte-identical to v15/v16's (CPU); v17/v18 (CPU) differ from v16/v17 (CPU) only by the pinned source hashes of the tools that recognise the track's see-through objects (signs, cut-outs, fences, crowd strips, cacti, lamp posts), stands and tunnel pieces by rules on their shape, texels and placement instead of tables of their names (`tools/props3d.py`, `crowd3d.py`), of the physics decoder, which labels its per-difficulty rows by the difficulty file's letter or their position instead of the menu's words (`tools/physics_decode.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v18/v19 (CPU) differ from v17/v18 (CPU) only by the pinned source hashes of the tools that recognise the plants (their kind, their snow and the style of a forest strip), the original lamp posts and the stands the street lamps keep clear of or light by rules on their shape, texels and placement instead of tables or parts of their names (`tools/vegetation3d.py`, `trees.py`, `street_lamps.py`, `crowd3d.py`, `export_track.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v19/v20 (CPU) differ from v18/v19 (CPU) only by the pinned source hashes of the cockpit tools, which measure each gauge (its pivot, its face's radius, the angles of its zero and full-scale marks and its full scale) on the user's own cockpit picture instead of reading per-car tables written in the code, and whose note on the Shadow's camera in the cockpit report names no real car (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults): `MAP1_cockpit.bin` is byte-identical and `MAP1_cockpit.json` differs only by that note; v21/v22 (CPU) differ from v20/v21 (CPU) only by the pinned source hashes of the cockpit tools, which measure round 1's binnacle (the instrument hood as a rounded rectangle, used only by `tools/cockpit3d.py --round1`, which the generation does not build) on the user's own cockpit picture instead of reading per-car tables written in the code (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs; v22/v23 (CPU) differ from v21/v22 (CPU) only by the pinned source hashes of the cockpit tools, which measure the dash's shape in the cockpit picture (round 2's instrument cluster outline, the dash lip's skipped columns, the material bands' rows and the canopy's line) on the user's own cockpit picture instead of reading per-car tables written in the code (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs (the generation builds only the Shadow's own interior); v24/v25 (CPU) differ from v23/v24 (CPU) only by the pinned source hashes of the cockpit tools, in which the materials take their colours and texture samples from regions measured on the user's own cockpit picture instead of sample boxes written in per-car tables, and whose per-car comments describe the pictures without their painted texts (`tools/cockpit3d.py`, `dash3d.py`), and of `tools/s1_generate.py` (its defaults), and every generated file is byte-identical to theirs. Apart from that bonnet artwork and those cockpit colours, the MAP1 HD/geometry payload, the rest of the driving data, the camera posts and every other front-end file are unchanged. Recipes generate from original archives, not a previously repaired SCRM or cached HD pack. World, Screamer 2 and Rally remain frozen.
 
 ## Safe DAT boundary
 
@@ -24,11 +48,21 @@ Limits defend this extraction operation, not arbitrary future decoders or hostil
 
 ## Fixed original-input recipe
 
-`tools/recipes/s1_map1_realesrgan_v27.json` contains the default archive SHA256/size identities, dependency versions, trusted tool-source hashes, the exact upscaler/model/settings lock and the explicit per-asset front-end methods (`frontend_methods`). `s1_map1_cpu_v28.json` is the explicit CPU alternative; older recipe files are not rewritten to match new source. These revisions pin the integrated metadata/terrain tooling, `tools/s1_drive_data.py`, `tools/s1_frontend.py`, `tools/scrspr.py`, `tools/s1_cameras.py` and `tools/hud_assets.py`, but explicitly pass `--no-surfaces`, `--no-terrain-blend`, `--no-waterfalls` and `--no-anim`: ambient decoded physics tables and other games' archives remain outside the nine-archive S1 input contract, and accepted geometry is unchanged until separate terrain-content acceptance. The currently supported paths under the user-selected Screamer installation are:
+The two recipes lock archive identities, tool hashes, dependency versions
+and front-end methods. The default profile also pins the upscaler and
+model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
+
+| Recipe file | SHA-256 |
+| --- | --- |
+| [`s1_tracks_realesrgan_v35.json`](../tools/recipes/s1_tracks_realesrgan_v35.json) | `83dd44b64094d1819cc6176d650de22a2b6601cac9d28630e0b7aa727f64499d` |
+| [`s1_tracks_cpu_v36.json`](../tools/recipes/s1_tracks_cpu_v36.json) | `d858af5a332079f72cefb7d46ee0f571cd0a2c6145bf4c1469e532450e6ea112` |
+
+Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
 ```text
-DATA/MAP1.DAT    track data (MAP1.MRK markers, MAP1OPP.SPL racing lines, MAP1A..E.DTR track data, MAP1CAM/RPL.SPL camera posts)
-GFX/MAP1H.DAT    geometry, layout (UNR, MMP) and car models (AUTOnn.3DX)
+DATA/MAPn.DAT    forward markers, racing lines, difficulty tables and camera posts
+DATA/MAPnI.DAT   reverse markers, racing lines, difficulty tables and camera posts
+GFX/MAPnH.DAT    shared geometry, layout, car models, materials, palette and radar
 GFX/GAME.DAT     cockpit
 DATA/GEN.DAT     car records (CARS.DTR), added in v5/v6 for the classic driving data; menu tables (MENU.DTR)
 GFX/GRAF.DAT     front end (v6/v7): pictures (MENU1-4H, LOAD1-6H, CHAMP0-7H, NETH .PCX), logos and menu sprites (LOGOH/MENUH.SPR), fonts (ATTRH/MENUH.FNT)
@@ -41,13 +75,29 @@ DATA/MUSIC.DAT   front end (v6/v7): the FM music (MUSIC1-7.HMP, MELODIC/DRUM.BNK
 ### Known editions
 
 The verified reference is **Screamer (1995), GOG**. These SHA-256 values identify the
-nine archives used by both active recipes. Each match also requires the recorded byte
+25 archives used by both active recipes. Each match also requires the recorded byte
 count. Other releases with identical inputs pass the same checks.
 
 | Archive | SHA-256 |
 | --- | --- |
 | `DATA/MAP1.DAT` | `b4f6bcd0833f8782cce0e55702e7d233cc00f8a9ad6a3091253384d91864f2df` |
 | `GFX/MAP1H.DAT` | `2d4c9e308a9856b0e77b1d1c8a9487a72b1aba70bf3a2757bcb9ef5efe25e861` |
+| `DATA/MAP2.DAT` | `22816aebfd064e4bdebb57265fa6c345d3fea1d728bcd9a6d31aa15d20152fee` |
+| `GFX/MAP2H.DAT` | `56017a5c989a05bd80768b8628805e4a451aca628ba7e6f0f3c6be366915344f` |
+| `DATA/MAP3.DAT` | `938b602f33387f36b62a58cdb341d3a4dece124c916214150cfa3e02731cb481` |
+| `GFX/MAP3H.DAT` | `d9a07fc578342797551b3dda20afc2d7308363ccc7afdf989f7480f99c7e92a7` |
+| `DATA/MAP4.DAT` | `adfaec88471862627bf2b87980a70e68bdb2ac4ca617a761cc787f7ebd8f8d8a` |
+| `GFX/MAP4H.DAT` | `e06e6c73675612cf0103aee2303928c84ba7db446951e419ee81103879c39b66` |
+| `DATA/MAP5.DAT` | `22778219283864e2e81b9ab65c98ab95c5881675f281683d8bd72a806d91eb29` |
+| `GFX/MAP5H.DAT` | `23ff7601c2c422f9a5facc5b6fd03649112a1559c791085fa75974a5bc815b64` |
+| `DATA/MAP6.DAT` | `34c17f10bd55b5e1e7380d6df84f096083fbd32d45681185caa41d657df45e05` |
+| `GFX/MAP6H.DAT` | `7ed452ad0d6c7188e67e804f659d7a55d87170050fb1325ce472d1c8c27ec359` |
+| `DATA/MAP1I.DAT` | `5fda2ba4dd622d109cad9ba9932a9b7dfbf3216e9120161ec7bc7df476dbbe94` |
+| `DATA/MAP2I.DAT` | `4472f736c7ad69654ee30882194409c7d1a824d0c5f3b2450ed2309af607d32f` |
+| `DATA/MAP3I.DAT` | `43b3974a40d86a5a4ec9ab4a9205b56822b404c1d9b3c356da3700c053632d41` |
+| `DATA/MAP4I.DAT` | `1589a738ea0c6cab399c30ed6edec3676e203f1af4ab3a9ce36ba16d085b59fd` |
+| `DATA/MAP5I.DAT` | `8594ecb4fcdace92ff40bfe964e4cf58bf6e0c09aeb9ecf564e98c66208c8eeb` |
+| `DATA/MAP6I.DAT` | `19ed2400bf464b00f941ff81d813d26821127cae069ef88316b85ccdd6d4e3d6` |
 | `GFX/GAME.DAT` | `3868ed8ecf3ef0a9f063e4fb7574abe83cf939f46cc85e2e21e4779c116819c5` |
 | `DATA/GEN.DAT` | `60d26d7f7ec1e11885a7f8025113bf82e0934372120cc383e1be806573c75ceb` |
 | `GFX/GRAF.DAT` | `a2808c4da16cb86a734fcbbb242bb3b52d6aefad79b9d0a66f92b71d991a9431` |
@@ -84,20 +134,87 @@ best-effort run leaves the reference list unchanged.
 
 The worker requires CPython 3.12.6 on Windows AMD64 with NumPy 2.5.5, Pillow 13.0.0 and SciPy 1.18.1. Setup checks the archive hashes. The worker checks tool source hashes before and after conversion and verifies the local imports at each stage. For Real-ESRGAN, use the directory printed by `tse.exe --install-realesrgan` as `REVIEWED_RESOURCES` below.
 
-The worker performs:
+The worker follows these steps.
 
-1. Validate the recipe, source lock, dependency versions, original directory and all nine archive identities.
-2. Extract each archive into its own new directory inside a unique job area; verify required track, racing-line, Shadow and cockpit members.
-3. Export the original track and cars, including the guarded pre-exterior-pod Shadow body repair.
-4. Generate the matching HD pair through guarded, pinned Real-ESRGAN inference; use CPU bicubic only when explicitly selected.
-5. Generate the matching Shadow cockpit from the repaired track/glazing and original cockpit inputs (the gauges' scales measured on the car's own cockpit picture, `tools/dash3d.py`).
-6. Write the classic S1 driving data `MAP1_drive.json` with `tools/s1_drive_data.py` from the extracted car records, markers, racing lines, track data, layout, road blocks and car models (CPU only).
-7. Write the original front end's assets into `frontend/` with `tools/s1_frontend.py` (below), in one guarded Real-ESRGAN inference job (CPU bicubic only when explicitly selected).
-8. Write MAP1's original camera posts `MAP1_cameras.json` with `tools/s1_cameras.py` (below; CPU only).
-9. Validate required output headers, nonempty geometry/path counts, Shadow revision marker, PNG integrity and HD provenance; check the driving data's format, version and track and that every source it names is an extracted member with the same SHA256; inventory every allowed generated sidecar.
-10. Validate the front-end pack against its manifest (every file and hash, rectangles, menu object counts) and that its HD methods and backend identity are the selected recipe's; record its sources (every member of the five front-end archives plus `GEN/MENU.DTR` and the track palette `MAP1H/MAP1.COL`, each with its SHA256 and archive).
-11. Check the camera posts' format, version and track, their posts and close-in codes, and that every source they name is an extracted member with the same SHA256.
-12. Recheck originals, recipe and source lock; write deterministic `generation.json` evidence and native `content.json`, then publish the complete content directory atomically without activating anything.
+1. Check all 25 archives, recipe and source identities, required members,
+   dependency versions and extraction limits. Extract into a new job area.
+2. Build all forward circuits. Each job runs `export` (including the selected
+   body repair), `hd`, `cockpit`, `drive`, `scenery`, `cameras` and `hud` in order.
+3. Once all six succeed, build the reverse layouts. Each job runs `reverse`,
+   `drive` and `cameras`.
+4. Build the shared `frontend` pack once. Check every layout, sidecar and
+   shared asset, including the selected image method and backend. Recheck
+   input and source identities before writing the receipts.
+5. Publish the directory atomically. Activation is a separate installation step.
+
+Up to two layout jobs can run together. Only one stage at a time can use the GPU.
+Each stage writes `<stage>.log` and `<stage>_imports.json` under `logs/MAPn/` or
+`logs/MAPnI/`. The shared stage writes directly under `logs/`.
+
+### Reverse layouts
+
+`tools/s1_reverse.py` checks the forward SCRM's racing lines against the
+forward archive and road geometry. It replaces only those lines using
+`MAPnI/MAPnOPP.SPL` and the same road height sampler. All other bytes,
+including trailing chunks, stay intact. The reverse archive retains the
+forward member names. The driving and camera tools read the reverse
+directory for the markers (`MAPn.MRK`), tables and camera paths
+(`MAPnCAM.SPL` and `MAPnRPL.SPL`).
+
+Both directions use `MAPn_hd.bin`, `MAPn_hd.png`, `MAPn_hd_materials.json`
+and the optional `MAPn_hd_panes.png`. A stale `MAPnI_hd*` file stops conversion.
+The reverse layout gets its own cockpit, optional lights and [HUD](#per-track-huds).
+The converter checks that `MAPnDAT.DTR` and `MAPnANM.SPL` agree across
+both archives and verifies the forward motion and pose files against their
+sources before writing each with the reverse identity. See the
+[file list](INSTALLATION.md#ordered-track-sets) and
+[commands for one pair](DEVELOPING_WITH_YOUR_COPY.md#4-iterate-on-individual-stages).
+
+### Roadside clearance
+
+The exporter's `--roadside-clearance` option measures ground height and
+the road-facing side of each wall. Both vegetation modes share corrected
+trunk positions and align grouped trees with their source orientation if
+the generated rotation crosses a wall. Freestanding street lamps stand
+just beyond the asphalt on grass or dirt. The planner checks the base
+against the visible ground, the racing lines and the same walls used for
+knockdowns. It tries nearby positions along that side of the road when
+space is tight. Where there is no reachable shoulder, the planner can use
+a lantern on an existing facade. Stand floodlights and tunnel fixtures
+use their own mounting rules. The driving surfaces and walls stay unchanged.
+
+### Moving models
+
+The exporter's `--scenery-poses` switch records the placed model
+parts with pose sequences in `MAPn_poses.bin` (SPOS v1). The
+`scenery` worker converts ANIMATIONS and the linked ANM splines
+into `MAPn_motion.bin` (SMOT v1). Both use the matching track
+geometry and atlas. The installer checks the track name, index
+ranges, frame records and atlas dimensions with the game readers.
+Old content without either file remains supported.
+
+The first recorded race frame starts the scenery clock. It advances
+during the countdown, follows the replay position and stops with the
+race. The renderer interpolates between pose keys on every frame, including
+the last-to-first interval. Linear translation and shortest-arc rotation
+preserve the recorded pace. DETAIL LOW removes moving models. MID limits
+their distance to the chosen view depth. HI keeps them visible to the same
+far plane as the static track, including in reflections.
+Use `--s1-detail 0`, `1` or `2` for direct checks.
+
+### Animated materials
+
+The export uses `--no-surfaces`, `--no-terrain-blend` and
+`--no-waterfalls`. The material frame table is enabled in both quality
+profiles. Each occurrence of a frame has a record in the HD table.
+Repeated frames reuse an atlas rectangle and retain their place in the
+sequence. The JSON material index points to the first HD record,
+including its animation flag and frame count. The worker verifies
+the order against the SCRM and checks the record bounds and PNG size.
+The renderer blends adjacent texture frames at the display rate, using
+the same scene clock for HD and standard textures and reflections. For a
+reference comparison, `--original-anim` keeps the original steps for texture
+frames and 3D poses. `--no-anim` freezes animated textures on the first frame.
 
 Export/repair precedes HD generation in a clean directory, avoiding the existing repair-v1/HD-v2 sidecar ordering problem. The recipe does not re-run repair over a generated SCHD v2 pack.
 
@@ -130,19 +247,40 @@ The manifest also holds the palettes (MENU.COL, the track palette MAP1.COL for t
 
 ## Quality selection
 
-Real-ESRGAN is the default, with a staged allowlist of verified executable/model files, GPU resource/process ownership checks and required inference provenance. See [the default backend contract](REALESRGAN.md). It never silently substitutes a cache, pack, other model or CPU algorithm.
+Real-ESRGAN is the default. The worker verifies the backend and model,
+checks GPU resources and monitors the process it starts. It records which
+backend ran each inference. See [the default backend contract](REALESRGAN.md).
+The worker never silently substitutes a cache, pack, other model or CPU algorithm.
 
 For explicit CPU selection only, `hd_textures.py --cpu-upscale` produces an explicit bicubic x4 base directly from source texels, with the existing procedural material detail and reflection masks. It never calls Upscayl and rejects combinations with a supplied pack, cache or GPU model. The output metadata identifies the base as `cpu-bicubic`.
 
 **CPU bicubic is not Real-ESRGAN quality or proof of visual equivalence.** It remains an explicitly selected alternative, not the product's default and not a failure recovery strategy. Neither recipe replaces the owner's current assets without the separate activation gate.
 
-Stages run sequentially under isolated Python (`-I`, `-B`) from the trusted source directory. The trusted tool directory is the only project import path added. Numerical-library threads are limited to one, with Windows BelowNormal priority and affinity F0 (logical cores 4-7, the ones of them the process may use; on a machine with 4 or fewer logical cores, such as the test pipeline's runner, the upper half of the cores it may use, or all of them when it may use only 1 or 2). Dump/debug environment overrides are removed. A new job area ensures there are no ambient material packs; the HD full-resolution source directory is explicitly private and empty.
+Each stage runs under isolated Python (`-I`, `-B`) from the trusted source
+directory. The trusted tool directory is the only project import path added.
+Numerical libraries use one thread. Workers use Windows BelowNormal priority
+and the permitted logical cores in affinity mask F0 (cores 4 to 7). On a
+machine with four or fewer logical cores they use the upper half of the
+permitted cores, or all of them if only one or two are available. The worker
+removes dump and debug environment overrides and uses a new job area with
+a private, empty HD full-resolution source directory.
 
 ## Output and provenance
 
-`content.json` uses the existing native `tse-local-content` schema. It inventories the SCRM, HD pair, cockpit, generated lights, the classic driving data (named by `driving_data`), every file of the front-end pack (`frontend/...`, its manifest named by `frontend`), the camera posts (named by `cameras`) and allowed metadata/mask sidecars plus `generation.json`. It records the original archive identities, recipe identity/hash, HD method and pending visual acceptance. No absolute source/output paths or runtime durations are included in deterministic content receipts.
+`content.json` uses [`tse-local-content` schema 2](INSTALLATION.md#ordered-track-sets).
+The `tracks` list names `MAP1` through `MAP6`, then `MAP1I` through `MAP6I`.
+The inventory covers each generated file once, including shared HD assets,
+optional lights, metadata and masks, the shared `frontend/` pack and `generation.json`.
+The receipt also records original archive identities, recipe identity and hash,
+HD method and pending visual acceptance. It omits local paths and run times.
 
-`generation.json` records the toolchain/source lock, extracted-member hashes, actual stage imports and generated-file identities; its `driving_data` record gives the driving data's SHA256, format, version, track and source identities (each member with its SHA256 and the archive it was extracted from); its `frontend` record gives the pack manifest's SHA256, format, version, the method per kind, the counts and every source member with its SHA256 and archive; its `cameras` record gives the camera posts' SHA256, format, version, track, post counts and source identities. The driving data, the front-end pack and the camera posts are derived from the user's own files like every other generated asset: they stay local and are never committed or published. Logs and extracted intermediate data remain in the separate private job area. They are local evidence, not release payloads.
+`generation.json` uses `tse-generation-evidence` schema 1. Its ordered `tracks`
+entries identify the driving data, motion, poses, camera posts and HUD for each
+layout. The shared `frontend` entry identifies the pack manifest, methods and
+source members. The evidence includes the toolchain and source lock, extracted
+member hashes, actual stage imports and the generated file hashes before either
+receipt was written. Logs and intermediate files stay in the private job area.
+Keep all game-derived files local.
 
 Two independent local builds are compared byte-for-byte, including both receipts. This establishes reproducibility for the measured toolchain/host and inputs, not an unconditional guarantee across all CPUs, operating systems or independently rebuilt dependency packages.
 
@@ -169,6 +307,12 @@ Staging does not activate. Native/headless tests, guarded visual acceptance and 
 
 ## Tests
 
+`test_s1_reverse.py` checks distinct forward and reverse racing lines, preservation
+of the forward export, shared HD files and rejection of mismatched inputs.
+`test_content_index.py` covers layout pairing and receipt order. The
+[developer workflow](DEVELOPING_WITH_YOUR_COPY.md) includes native scenery
+checks and menu scripts for an installation made from your own copy.
+
 `test_s1_frontend.py` tests the front-end tool on an invented synthetic extraction: PCX, palette, sprite, font, 3DX and MLB parsing and their rejections, the pack's manifest, sprite palettes and placement, shade fonts and their metrics, pictures and extensions, menu objects (every face and variant, block positions, the HD pack covering every textured material), determinism, one guarded inference call for the default method and no CPU fallback. `test_s1_cameras.py` tests the camera-post tool on invented spline files (the links' order, metres, the close-in codes, the optional replay set, the rejections) and the stage's receipt record. `test_s1_frontend.py` also tests the letter marks on invented cube frames (which parts are marks, the square dot drawn over the blank cube, the method recorded only when chosen) and the race-screen art from an invented GAMEH font and sprite bank (face 0 and the first four sprites only, the race palette, the method recorded only when chosen, its members required only then). `test_hud_assets.py` tests the HUD stage on invented members (labels, rev counter, a seven-face font, a sprite bank, a palette, a wall map): the files and their manifest, the element table, no start lights, the walls in metres, the glyphs exactly scale4x through their ramp, determinism, the refusals and one guarded inference call; `test_s1_generate.py` the v10/v11 HUD stage (seven-stage order, the `hud` receipt records, a set claiming another method, a changed table, other sources or a missing set refused, v9/v10 kept and no longer selectable). `test_s1_generate.py` covers the v9/v10 recipe contract (the explicit `frontend_methods`: the letter marks and the race screen, the arguments passed to the front-end stage, a pack without one of the recipe's methods refused, an unknown method refused, the race screen's GAME members in the receipt, v8/v9 and v7/v8 kept and no longer selectable) and the camera stage (six-stage order, the `cameras` receipt records, rejection of another version/track, empty posts, unknown sources, a missing file and the v7/v8 recipe contract) and the front-end stage too (fixed stage order, the `frontend` receipt records, rejection of a pack claiming another method, a changed or unlisted file and the v6/v7 recipe contract), as well as the driving-data stage ( receipts, rejection of another version/track/format, an off-road racing line and sources outside the extracted inputs) . `test_s1_drive_data.py` tests the sidecar tool on synthetic data (version 4: invented OPPONENTS rows per difficulty file, their means and the rejections); `test_s1_generate.py` checks the `opponents` field of the generated driving data from invented difficulty files and refuses driving data without it. `test_safe_scrdat.py` uses synthetic DAT/LZW fixtures, including native no-replace races, lock-allocation failures, member-boundary truncation and aggregate limits. `test_s1_generate.py` exercises fixed stage order, pinned sources/dependencies, deterministic receipts, original/recipe changes during conversion, failure isolation and CPU-only HD generation. It also checks the worker's process affinity on invented masks (cores 4-7 when the process may use any of them, otherwise the upper half of its cores or all of 1-2; the same choice in `tools/check_s1_races.py` and `tools/check_shadow_contacts.py`), the mask actually set on the machine running the tests, the v11/v12 recipe contract (v10/v11 differ only by the source hash of `tools/s1_generate.py`, kept and no longer selectable), the v12/v13 recipe contract (v11/v12 differ only by the source hashes of the nine clean-room tools and `tools/s1_generate.py`, kept and no longer selectable), the v13/v14 recipe contract (v12/v13 differ only by the source hashes of the Shadow's identity guards, their readers and callers, and `tools/s1_generate.py`, kept and no longer selectable), the v14/v15 recipe contract (v13/v14 differ only by the source hashes of the ten tools whose comments are in general terms and `tools/s1_generate.py`, kept and no longer selectable) the v15/v16 recipe contract (v14/v15 differ only by the source hashes of the six tools that find the Shadow's remaining per-car values by rule or read them from the user's files and `tools/s1_generate.py`, kept and no longer selectable) and the v16/v17 recipe contract (v15/v16 differ by the source hashes of `tools/repair_shadow.py`, which no longer paints over the bonnet's texture, and `tools/s1_generate.py`, and by the removed `tools/shadow_bonnet_texture.py`, kept and no longer selectable), the v17/v18 recipe contract (v16/v17 differ only by the source hashes of `tools/props3d.py`, `crowd3d.py`, `physics_decode.py` and `tools/s1_generate.py`, kept and no longer selectable) and the v18/v19 recipe contract (v17/v18 differ only by the source hashes of `tools/vegetation3d.py`, `trees.py`, `street_lamps.py`, `crowd3d.py`, `export_track.py` and `tools/s1_generate.py`, kept and no longer selectable). `test_props_rules.py` tests the rules on invented meshes, textures and placements: fences (posts at both ends, rails with gaps, a zigzag of low panels) and what is not one (a banner band, a short panel), a solid structure, a crowd strip on its floor and without one, crossed cards (cactus, lamp post, too wide), a board with its own back plate and one on legs, cut-outs (small, large, lying), the tunnel pieces (lamps under a roof over the road; the same piece far from the road or in the open refused) and their fixtures, the stands (a sloped crowd carpet, not a facade with the same texture; a strip on its floor), and the decoder's per-difficulty rows. `test_plants_rules.py` tests the plant rules on invented sprites and placements: a tree, a palm on a tall trunk and one of thin fronds, a pine and a bush from their silhouettes, and what is not a plant (a cactus, grey, parallel, three-plane, opaque or two-block cards); a forest strip and what is not one (a straight-topped picture, a low, narrow, grey or lying card); snow; the three strip styles from the skyline's peaks; and the street lamps' original lamp posts (a dull-green palm is not one) and stands (touching terraces with their roof, not a short part, a wall far behind or one of another rotation). `test_materials_rules.py` tests the rules that refine the HD pack's material classes on invented textures and usage: how the painted structure runs (straight lines along the axes, irregular texels, repeated dark openings), grey timber, rock and a large rock face, a stone wall with a cut-out top, a building with dark openings and what is not one (fine texels, a small area, a colourful picture), brown panels that are built and brown rock that is not, a painted board and a banner read as a facade, a picture painted in greys, a grey grate and what is not one, an overhead truss, car parts and painted sky left alone, a given class and the class mark, the material indices of an invented `.MLB` and the remaster's own classes named by them, the street lamps' texel density and design classes, and the glass pass's own choices named by material index. The Shadow's identity guards are tested on invented models (`test_repair_shadow.py`, `test_shadow_interior.py`): a car at its model's wheel pivots and the reconstructed car are accepted; another game's `auto00`, wheels moved without the repair's revision or moved inboard, and a missing model are refused. The rules that replaced the Shadow's other per-car values are tested on invented models and texts too: the exporter's arch backing by the body flag (`test_repair_shadow.py`), the windows read from a model's reflection faces and the glazing against them (`test_repair_shadow.py`, `test_shadow_glazing.py`), the bonnet panels over the front tyres, which keep the texture's painted artwork and leave the atlas byte-identical (`test_shadow_bonnet.py`) and the dial's name from an invented `CARDAT.TXT` (`test_shadow_interior.py`). Existing Shadow/launcher/race regressions run alongside them.
 
 A fresh-export regression also removes a welding-collapsed zero-area face before strict glazing classification. It does not relax the verified-window guard; nondegenerate glass outside the windows of the user's model of the car remains rejected. Fresh-shell missing normals are also derived from nondegenerate face winding before strict bonnet validation; invalid geometry is rejected rather than assigned fabricated normals. Existing repaired-asset upgrade paths are unchanged.
@@ -176,3 +320,22 @@ A fresh-export regression also removes a welding-collapsed zero-area face before
 ## Historical CPU validation
 
 The earlier 2026-12-02 CPU v1 pass completed 152 tests without failures/errors/skips. Two independent original-input builds (about 147 and 149 seconds) produced byte-identical results for all 12 files, including receipts. Native installation/menu/race and all five contact cases pass. A separate guarded renderer check produced `docs/videos/20261202_094642_s1_local_generation.mp4` (15 seconds, 1920x1080, encoded 60 fps); frames at 1/7/13 seconds were inspected. Generation itself used no GPU. Nine protected original/working files remain unchanged after all validation. The exact candidate, initial failures/fixes, hashes and limits are recorded in the execution plan; owner visual approval and actual working-version activation remain pending.
+
+
+## Per-track HUDs
+
+The HUD converter takes `--track MAP1` through `--track MAP6`.
+Use `--per-track` to write the atlas, binary table and manifest as
+`MAPn_hud.png`, `MAPn_hud.bin` and `MAPn_hud.json` in the shared
+content directory. Track 1 retains the legacy `GAME_hud` stem when
+run alone without this option. The race-screen members come from GAME.
+The palette and radar walls come from the selected circuit's COL and
+MMP files. Original captures at the second red lamp show different
+tachometer colours on circuits 1 and 6. The engine resolves the table
+from the selected car set, or beside a standalone track. The atlas and
+the table are always loaded together.
+
+The reverse stage validates the forward HUD, copies its atlas and radar
+geometry and writes `MAPnI_hud.bin`, `MAPnI_hud.png` and `MAPnI_hud.json`.
+The table and manifest carry the reverse identity. The worker checks the
+new hashes and the shared graphics sources before accepting the layout.

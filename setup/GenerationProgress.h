@@ -24,8 +24,9 @@ public:
 private:
     std::filesystem::path attempt_, work_;
     bool gpu_;
-    std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
-    std::string lastEstimateFor_;
+    std::chrono::steady_clock::time_point start_;
+    int initialPercent_ = -1;
+    std::string estimate_ = "Estimating time remaining";
     Progress current_{"Checking game files", "Estimating time remaining", 5};
 };
 } // namespace Generation

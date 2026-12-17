@@ -1,6 +1,7 @@
 """Asset-free mirror geometry, paint selection and SCRM preservation checks."""
 from pathlib import Path
 from collections import Counter
+from itertools import product
 import struct
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import numpy as np
 import cockpit3d as c3
+import mirror_optics as optics
 import repair_shadow as repair
 import shadow_mirrors as mirrors
 import add_shadow_mirrors as upgrade
@@ -106,11 +108,74 @@ class MirrorTests(unittest.TestCase):
         ck=cockpit()
         with mock.patch.object(c3,'roof_above',return_value=1.33):
             mesh,report=mirrors.build_interior_mirror(c3,ck.car,ck.E)
-        self.assertEqual(report['half_size'],[.14,.028])
+        self.assertEqual(report['half_size'],[.110,.020])
         self.assertLess(report['aperture_area_coverage'],1.)
         self.assertFalse(report['full_aperture_coverage'])
         self.assertIn('optical aperture only',report['coverage_scope'])
         self.assertEqual(sum((p&255)==8 for p in mesh.PAT),4)
+
+    def test_interior_mirror_stays_on_the_centreline_when_the_seat_moves(self):
+        ck=cockpit()
+        def slope(car,x,z):
+            return 1.33+.25*(z+.42)
+        with mock.patch.object(c3,'roof_above',side_effect=slope):
+            for lateral in (-.48,.55):
+                eye=ck.E.copy()
+                eye[0]=lateral
+                mesh,report=mirrors.build_interior_mirror(c3,ck.car,eye)
+                x,y,z=report['mount']
+                self.assertAlmostEqual(x,0.)
+                self.assertAlmostEqual(y,slope(ck.car,x,z)-.003)
+                glass=np.asarray(mesh.P)[np.asarray(mesh.PAT)==c3.PATTERN_MIRROR]
+                self.assertAlmostEqual(glass[:,0].mean(),0.)
+                self.assertGreater(report['normal'][0]*lateral,0.)
+
+    def test_interior_mirror_shows_distant_traffic_above_a_sliver_of_deck(self):
+        ck=cockpit()
+        # A shallow, high rear window with a level engine cover at its sill.
+        rear=ck.car.T[:2]
+        rear[:,:,1]=np.where(rear[:,:,1]>1.1,1.38,1.19)
+        with mock.patch.object(c3,'roof_above',return_value=1.29):
+            _,report=mirrors.build_interior_mirror(c3,ck.car,ck.E)
+        centre=np.asarray(report['centre'])
+        normal=np.asarray(report['normal'])
+        targets=np.array([[0.,1.19,1.],[0.,1.10,50.]])
+        points=optics.project_to_mirror(ck.E,centre,normal,targets)
+        width,height=report['half_size']
+        self.assertTrue(np.all(np.abs((points-centre)@report['right'])<width))
+        sill,traffic=.5+((points-centre)@report['up'])/(2*height)
+        self.assertTrue(0.<sill<.10)
+        self.assertTrue(.25<traffic<.75)
+        measured=optics.evaluate_aperture(ck.E,centre,normal,report['aperture_vertices'],report['half_size'])
+        self.assertAlmostEqual(report['aperture_area_coverage'],measured['metrics']['aperture_area_coverage'])
+
+    def test_interior_housing_clears_the_road_through_head_travel(self):
+        ck=cockpit()
+        roof=ck.E[1]+.120
+        with mock.patch.object(c3,'roof_above',return_value=roof):
+            mesh,report=mirrors.build_interior_mirror(c3,ck.car,ck.E)
+        vertices=np.asarray(mesh.P,dtype=np.float32)
+        # Include the bezel and support. Keep the whole assembly visible at
+        # rest in widescreen and the near edge of the glass in narrower views.
+        pitch=ck.pitch
+        forward=np.array((0.,-np.sin(pitch),-np.cos(pitch)))
+        up=np.array((0.,np.cos(pitch),-np.sin(pitch)))
+        half_height=np.tan(np.radians(58)/2)
+        for offset in product((-.04,0.,.04),(-.02,0.,.02),(-.035,0.,.035)):
+            rays=vertices-(ck.E+offset)
+            depth=rays@forward
+            self.assertTrue(np.all(depth>0))
+            self.assertTrue(np.all(rays[:,1] > -rays[:,2]*np.tan(np.radians(1.5))))
+            if offset==(0.,0.,0.):
+                self.assertTrue(np.all(np.abs(rays[:,0]) < depth*half_height*16/9))
+            centre=np.asarray(report['centre'])-(ck.E+offset)
+            self.assertLess(abs(centre[0]),(centre@forward)*half_height*16/9)
+            glass=np.asarray(report['corners'])-(ck.E+offset)
+            self.assertTrue(np.any(np.abs(glass[:,0]) < (glass@forward)*half_height*4/3))
+            self.assertTrue(np.all(np.abs(rays@up) < depth*half_height))
+        # The tip of the stalk meets the synthetic mounting surface.
+        self.assertAlmostEqual(vertices[:,1].max(),roof,delta=.0005)
+        self.assertLess(vertices[:,1].max(),roof)
 
     def test_binary_upgrade_preserves_buffers_payload_and_unrelated_parts(self):
         with tempfile.TemporaryDirectory() as directory:

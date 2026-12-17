@@ -130,25 +130,41 @@ def build_exterior_mirrors(c3, car, triangles, eye, paint=None):
 
 
 def build_interior_mirror(c3, car, eye):
-    """User-selected thin period housing, balanced against the whole rear aperture."""
+    """Thin cabin mirror aimed through the rear window at following traffic."""
     from mirror_optics import select_rear_aperture, fit_aperture, evaluate_aperture, reflect_direction
     eye=np.asarray(eye,float)
     front=car.glass & (car.Nf[:,2]<-.15) & (np.abs(car.Nf[:,0])<.45)
     if not front.any():raise ValueError('No windscreen for the interior mirror mount')
     window=car.T[front].reshape(-1,3)
     header=window[window[:,1]>=window[:,1].max()-.012]
-    z=float(np.median(header[:,2])-.08);x=.28
+    # The car's centreline lies halfway between the wheel pivots. Mount
+    # forward of the header so the offset driver can see the whole glass.
+    x=0.0
+    z=float(np.median(header[:,2])-.170)
     roof=float(c3.roof_above(car,x,z))
-    if not np.isfinite(roof):raise ValueError('Invalid mirror mounting surface')
-    centre=np.array((x,roof-.075,z))
+    mount_z=z-.018
+    windscreen=float(c3.roof_above(car,x,mount_z))
+    if not np.isfinite([roof,windscreen]).all():raise ValueError('Invalid mirror mounting surface')
+    # A compact period housing clears the forward sightline under head motion.
+    # Allow for the tilt of the housing below the sloping windscreen.
+    half_size=(.110,.020)
+    centre=np.array((x,roof-half_size[1]-.024,z))
     aperture=select_rear_aperture(car.T,car.glass,car.Nf)
-    fitted=fit_aperture(eye,centre,aperture['vertices'],max_half_size=(.14,.028))
+    fitted=fit_aperture(eye,centre,aperture['vertices'],max_half_size=half_size)
     if not fitted['fit']['converged']:raise ValueError('Interior aperture fit did not converge')
-    optics=evaluate_aperture(eye,centre,fitted['normal'],aperture['vertices'],(.14,.028))
-    mesh,report=mirror_assembly(c3,centre,optics['normal'],(.14,.028),(25,26,28),
-                               housing_margin=(.016,.010),depth=.012,setback=.015,bezel=.008)
-    mount=np.array((x,roof-.012,z-.018))
-    c3.tube(mesh,[mount,centre+(0,.020,0)],[.009,.007],(24,25,27),sides=12)
+    # Pitch the glass about its local horizontal axis. The balanced fit
+    # looks above distant traffic. Leave just the lip of the engine cover
+    # along the bottom of the reflection at the driver's resting eye.
+    dip=np.radians(.95)
+    normal=fitted['normal']*np.cos(dip)-fitted['up']*np.sin(dip)
+    optics=evaluate_aperture(eye,centre,normal,aperture['vertices'],half_size)
+    mesh,report=mirror_assembly(c3,centre,optics['normal'],half_size,(25,26,28),
+                               housing_margin=(.010,.006),depth=.012,setback=.015,bezel=.005)
+    # Seat the upper rim of the angled stalk against the windscreen.
+    mount=np.array((x,windscreen-.003,mount_z))
+    # Anchor the short stalk in the back of the case, clear of the glass.
+    socket=centre-optics['normal']*.015+optics['up']*.020
+    c3.tube(mesh,[mount,socket],[.009,.007],(24,25,27),sides=12)
     ray=reflect_direction(c3.nrm(centre-eye),optics['normal'])
     plane_point=aperture['vertices'][0];plane_normal=aperture['normal']
     distance=float((plane_point-centre)@plane_normal/(ray@plane_normal))

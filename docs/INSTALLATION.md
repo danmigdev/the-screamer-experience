@@ -65,7 +65,9 @@ copy with `DATA` and `GFX`. Press Esc to return to the selector and reopen setup
 shows characters outside its Latin-1 font as bracketed hexadecimal codes. The folder picker and
 saved path retain the original Unicode spelling.
 
-The check reads only the inputs listed by the default [generation recipe](LOCAL_GENERATION.md).
+The check reads the [25 archives in the active recipes](LOCAL_GENERATION.md#known-editions).
+For each circuit it needs both `DATA/MAPn.DAT` and `DATA/MAPnI.DAT`, plus
+the shared `GFX/MAPnH.DAT`. Seven other archives supply common assets.
 The build embeds their relative names, sizes and SHA256 hashes. The engine checks archive bounds,
 member names, flags and ranges before comparing identities. It never runs original programs,
 extracts files or downloads game data. A structurally readable archive with a different identity
@@ -158,15 +160,20 @@ the selected tools. It unpacks only the two active recipes and their source-lock
 a private directory and checks every file before starting the isolated interpreter.
 
 The window shows archive and stage completion, image counts during GPU batches, then file
-counts during installation. A single track export can take minutes. The estimate initially
-uses a measured first run and adjusts to your machine after export. Waiting alone never advances
-the bar. CPU workers retain the recipe's thread limits. Real-ESRGAN requires an available
+counts during installation. A single track export can take minutes. The estimate appears
+once setup has measured conversion progress on your machine. Waiting alone never advances
+the bar. Setup prepares the six forward circuits, then the six reverse layouts and finally
+the shared menus. It can process two layouts at once. CPU workers retain the recipe's
+thread limits. Real-ESRGAN requires an available
 monitored NVIDIA GPU. The progress window shows the GPU selected by the engine and the
 upscaler's Vulkan device number. These numbers can differ from the Windows adapter index.
-If the selected device is unsupported, two adapters have identical names or another
-application is working on the GPU, choose **Retry** or **Use CPU bicubic** in the
-progress window. Pressing C selects the CPU retry for this attempt only. The saved
-preference stays unchanged. Temperature, power and memory limits still stop the run.
+Other applications can stay open. Setup checks the GPU's memory use, temperature
+and power draw, along with available system memory. If a limit is reached, let the
+system cool down or free resources and choose **Retry**. If another TSE generation
+is using the GPU, wait for that job to finish before retrying.
+If the selected device is unsupported or two adapters have identical names,
+choose **Use CPU bicubic** to continue without GPU upscaling. Pressing C selects
+the CPU retry for this attempt only. The saved preference stays unchanged.
 
 Press Esc or **Cancel** to stop before activation. Setup stops the worker and its children and
 leaves the active installation alone. **Retry** or a later run starts from scratch. Setup
@@ -195,14 +202,24 @@ installation/
     version.json                exact inventory and generation receipt
     .stage-receipt.json         interrupted-publication recovery record
     runtime/bin/tse.exe         version-specific engine and runtime dependencies
-    content/                    locally generated track and matching sidecars
-                                (MAP1_drive.json: the classic S1 driving data, when generated)
+    content/                    locally generated layouts and matching sidecars
+                                one HD pack per circuit and a shared frontend/ directory
     content/_tse_index.json      installer-generated S1 menu index
   profiles/default/             settings, records, ghosts; not replaced on update
   .staging/                     incomplete operations, never selected for launch
 ```
 
-The first generated index exposes one selected S1 circuit and owner-zero Shadow. It does not imply six-track deployment or enable World/S2/Rally/network feature development. The track's matching cockpit/HD filenames are enforced so menu-selected content uses the same sidecars as direct diagnostic runs.
+The current recipes install twelve original layouts with the Shadow as the playable car.
+Generating all layouts leaves the player's unlock level intact. A fresh profile offers
+three forward circuits. The first three league awards each open another forward circuit.
+The fourth opens the six reverse layouts. An older profile with all six forward circuits
+keeps that access. Championship play is still pending. The
+[developer checks](DEVELOPING_WITH_YOUR_COPY.md#3-index-the-content-and-run-a-race)
+exercise the awards and allow temporary access to all installed layouts.
+
+The intro and VIEW RECORDS use the forward circuits. NORMAL GAME and TIME ATTACK
+keep the two directions separate for records, replays and ghosts. Layouts 1 through 6
+are forward and 7 through 12 are reversed in the same circuit order.
 
 The root bootstrap and version engines are both native executables. The version engine is invoked directly using Windows process APIs, not a command shell. Paths with spaces are quoted; profiles are outside immutable version directories. Installed-root diagnostic arguments can be forwarded to the engine, but no arguments are taken from a package as executable commands.
 
@@ -223,7 +240,7 @@ Every needed runtime dependency and notice must be listed. Unlisted files are no
 
 ### Local generated-content receipt
 
-A separate local directory contains `content.json`:
+A separate local directory contains `content.json`. The original single-track format uses the following fields.
 
 - `format`: `tse-local-content`; integer `schema`: `1`.
 - `track` and `cockpit`: inventoried paths, with the cockpit named `<track-stem>_cockpit.bin`.
@@ -236,6 +253,42 @@ A separate local directory contains `content.json`:
 The selected original files must match before staging; those originals are not copied or modified. Header checks support SCRM 4/5, SCKP 2, SCHD 1/2 and the PNG signature. These are bounded compatibility checks, not a complete mesh/image parser or visual acceptance test.
 
 A receipt identifies declared inputs and a generation recipe. It does **not** prove lawful purchase or that the generation ran correctly. When importing an already generated local candidate, label that fact explicitly. End-to-end original-input generation must still be established before release acceptance.
+
+### Ordered track sets
+
+A schema 2 receipt uses the same inventories, recipe and optional shared
+front end. Its `tracks` list replaces the top-level track and sidecars.
+It accepts one to twelve distinct layouts in a single directory. Each
+reverse layout needs its forward partner. The active recipes list
+`MAP1` through `MAP6` first and `MAP1I` through `MAP6I` next.
+
+| Field | Forward layout | Reverse layout |
+| --- | --- | --- |
+| `track` | `MAPn.scrm` | `MAPnI.scrm` |
+| `hd_table` | `MAPn_hd.bin` | `MAPn_hd.bin` |
+| `hd_texture` | `MAPn_hd.png` | `MAPn_hd.png` |
+| `cockpit` | `MAPn_cockpit.bin` | `MAPnI_cockpit.bin` |
+| `driving_data` | `MAPn_drive.json` | `MAPnI_drive.json` |
+| `cameras` | `MAPn_cameras.json` | `MAPnI_cameras.json` |
+| `motion` | `MAPn_motion.bin` | `MAPnI_motion.bin` |
+| `poses` | `MAPn_poses.bin` | `MAPnI_poses.bin` |
+| `hud` | `MAPn_hud.bin` | `MAPnI_hud.bin` |
+
+Each HUD table has an inventoried PNG atlas and JSON manifest with the same stem.
+Both directions use the same forward HD table and texture. The material manifest
+and pane mask also use the forward name. The current generator includes the
+moving models, linked paths and pose transforms on every row. Earlier forward
+sets with neither `motion` nor `poses` remain supported.
+
+Staging, activation and the current engine's `--install-check` check all
+rows. The installed index follows receipt order. The installed
+`version.json` retains schema 1 so existing root executables can launch
+upgraded installations. It adds `content_schema` set to 2, the ordered
+rows with paths under `content/` and first-track aliases for the track,
+cockpit, driving data and cameras. Older root executables verify all file
+hashes and understand only the first track's aliases. The current engine
+checks those aliases against the first row and verifies the whole index.
+The per-track HUD is selected through that index.
 
 ## Driving model of S1 races
 
@@ -329,11 +382,14 @@ This protocol provides a bounded application-level transaction. It is not a secu
 
 ## Original-input generation
 
-The [safe local-generation worker](LOCAL_GENERATION.md) provides bounded transactional S1 DAT extraction and source/dependency-locked MAP1 recipes. **[Real-ESRGAN is the default](REALESRGAN.md)**, with pinned approved backend/model resources and guarded GPU inference. CPU bicubic is explicit opt-in only, never automatic failure recovery. Two independent default Real-ESRGAN builds produced identical bytes for all 12 output files, including receipts; no prior repaired assets or HD cache were used. The result includes generated lights and other sidecars, not just the old four-file configuration.
+The [local-generation worker](LOCAL_GENERATION.md) checks and extracts the S1 archives
+and builds both directions of all six circuits. **[Real-ESRGAN is the default](REALESRGAN.md)**,
+with pinned backend and model resources. CPU bicubic requires explicit selection.
+The [recipe history](LOCAL_GENERATION.md#earlier-revisions) covers older content.
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.
 
-Broader input and track support and visual acceptance of the generated assets remain open.
+Additional editions and visual acceptance of generated assets remain open.
 Legacy low-level archive APIs and frozen-game wrappers are outside the S1 extraction boundary.
 See the [distribution policy](DISTRIBUTION_POLICY.md).
 

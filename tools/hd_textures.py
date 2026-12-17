@@ -54,8 +54,9 @@ and the original atlas inside the .scrm, and writes:
                   (v1 = the same without the info word.)
     MAP1_hd_panes.png         8-bit mask in the atlas layout: 255 = window pane texel found
                               on a facade (left exactly as upscaled, alpha 255)
-    MAP1_hd_materials.json    per material: class, info, alpha meaning, HD rectangle, pane
-                              boxes in atlas texels, max reflectivity, usage on the track
+    MAP1_hd_materials.json    per material: SCHD index (frame 0 for an animation), class, info,
+                              alpha meaning, HD rectangle, pane boxes in atlas texels,
+                              max reflectivity, usage on the track
 The pack is generated locally from the user's game data and is never redistributed.
 
 HD atlas alpha convention (shared with feat/rt-reflections):
@@ -119,6 +120,7 @@ FLAG_OVERRIDE = 0x2000
 FLAG_FRAMES = 0x4000        # an animated texture (tools/flipbook.py): its frames 1..n-1 follow
                             # this entry in sequence order (bits 16..23: n - 1); the shader adds
                             # the frame to the material index
+MAX_MATERIALS = 0x1FFF      # src/Scene.h kHdMaterialMask (index plus one)
 
 
 VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("color", "<u4"),
@@ -126,10 +128,11 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
 
 
 def load_scrm(path):
-    """-> mats {(texBase, texSize): alpha tested anywhere}, atlas, usage {key: stats}.
+    """-> mats {(texBase, texSize): alpha tested anywhere}, atlas, usage {key: stats}, frame sequences.
     usage: area (m^2) and the fractions of it on floors (normal up), ceilings, walls, car
     bodies, wheels; texels per m^2 (original resolution); alpha / mixed use."""
-    b = open(path, "rb").read()
+    with open(path, "rb") as stream:
+        b = stream.read()
     if b[:4] != b"SCRM":
         raise SystemExit("not a .scrm file: " + path)
     nv, ni, np_, aw, ah, _ = struct.unpack_from("<6I", b, 8)
@@ -277,6 +280,73 @@ def pack(sizes):
         x += w
         shelf = max(shelf, h)
     return pos, y + shelf
+
+
+def _frame_only(frames):
+    """Tiles emitted only in a sequence, with no first-frame record of their own."""
+    return {fk for seq in frames.values() for fk in seq[1:]} - frames.keys()
+
+
+def validate_animations(scrm_path, table_path, metadata, atlas_size):
+    """Check a generated S1 SCHD v2 against the scene, decoded sidecar and PNG size.
+
+    The shader adds the current frame to the first record for each animated key.
+    Every frame needs its own record, including repeats that reuse a rectangle.
+    Return the number of animated materials (zero for a static scene).
+    """
+    try:
+        mats, _, _, frames = load_scrm(os.fspath(scrm_path))
+        with open(table_path, "rb") as stream:
+            data = stream.read(24 + MAX_MATERIALS * 28 + 1)
+    except (OSError, SystemExit, struct.error, IndexError, OverflowError) as error:
+        raise ValueError("Invalid generated scene or HD material table") from error
+    if len(data) < 24:
+        raise ValueError("Truncated HD table header")
+    magic, version, scale, width, height, count = struct.unpack_from("<4s5I", data)
+    if (magic, version, scale) != (b"SCHD", 2, SCALE) or not 0 < count <= MAX_MATERIALS or len(data) != 24 + count * 28:
+        raise ValueError("Invalid HD table header or material count")
+    track = os.path.splitext(os.path.basename(scrm_path))[0].upper()
+    if (not isinstance(metadata, dict) or metadata.get("format") != "SCHD-materials" or metadata.get("version") != 1
+            or metadata.get("track") != track or metadata.get("atlas") != track + "_hd.png"
+            or metadata.get("scale") != scale or metadata.get("atlas_size") != [width, height]
+            or atlas_size not in ((width, height), [width, height])):
+        raise ValueError("HD metadata or atlas dimensions differ from the track's table")
+    roots = sorted(mats.keys() - _frame_only(frames))
+    materials = metadata.get("materials")
+    if (not isinstance(materials, list) or len(materials) != len(roots)
+            or count != len(roots) + sum(len(seq) - 1 for seq in frames.values())):
+        raise ValueError("HD materials do not cover the scene and its frames")
+
+    # The S1 recipe scales each distinct source tile once and packs in sorted key order.
+    keys = sorted(mats)
+    sizes = [(((size & 0xFFFF) + 1) * scale + 2 * GUTTER, ((size >> 16) + 1) * scale + 2 * GUTTER)
+             for _, size in keys]
+    positions, packed_height = pack(sizes)
+    if (width, height) != (ATLAS_W, (packed_height + 3) & ~3) or height > 16384 or any(w > width for w, _ in sizes):
+        raise ValueError("HD atlas dimensions do not match the scene")
+    rects = {key: (x + GUTTER, y + GUTTER, w - 2 * GUTTER, h - 2 * GUTTER)
+             for key, (x, y), (w, h) in zip(keys, positions, sizes)}
+    index = 0
+    tile_info = {}
+    for key, material in zip(roots, materials):
+        seq = frames.get(key, (key,))
+        if key in tile_info:
+            raise ValueError("An earlier HD frame shadows an animated material")
+        flags = FLAG_FRAMES | ((len(seq) - 1) << 16) if key in frames else 0
+        for offset, frame in enumerate(seq):
+            row = struct.unpack_from("<7I", data, 24 + index * 28)
+            info = row[6]
+            if row[:2] != frame or row[2:6] != rects[frame] or info & ~0x3FFF != (0 if offset else flags):
+                raise ValueError("HD frame order, rectangle or animation flags differ from the scene")
+            tile = tile_info.setdefault(frame, info & 0x3FFF)
+            if tile != info & 0x3FFF or bool(info & FLAG_COVERAGE) != mats[frame] or tile & 255 != tile_info[key] & 255:
+                raise ValueError("Inconsistent HD frame coverage, class or repeated material")
+            if offset == 0 and (not isinstance(material, dict) or material.get("index") != index
+                                or material.get("info") != info or material.get("rect") != list(row[2:6])
+                                or (material.get("base"), material.get("size")) != key):
+                raise ValueError("HD metadata does not identify its first frame")
+            index += 1
+    return len(frames)
 
 
 def option(args, name, default):
@@ -546,8 +616,8 @@ def main(*, upscale_runner=None, upscaler_identity=None):
         t = r["tile"]
         rect_of[(base, size)] = (x + GUTTER, y + GUTTER, t.shape[1] - 2 * GUTTER, t.shape[0] - 2 * GUTTER)
         info_of[(base, size)] = r["info"]
-    frame_only = {fk for seq in frames.values() for fk in seq[1:]} - set(frames)
-    for i, ((base, size), r, (x, y)) in enumerate(zip(keys, results, pos)):
+    frame_only = _frame_only(frames)
+    for (base, size), r, (x, y) in zip(keys, results, pos):
         t = r["tile"]
         out[y:y + t.shape[0], x:x + t.shape[1]] = t
         if r["panes"] is not None:
@@ -555,6 +625,7 @@ def main(*, upscale_runner=None, upscaler_identity=None):
         rect = rect_of[(base, size)]
         if (base, size) in frame_only:
             continue  # written after its frame 0, in sequence order
+        index = len(records)  # held frames repeat a record while sharing the same tile
         seq = frames.get((base, size))
         if seq:
             records.append((base, size) + rect + (r["info"] | FLAG_FRAMES | ((len(seq) - 1) << 16),))
@@ -564,8 +635,8 @@ def main(*, upscale_runner=None, upscaler_identity=None):
             records.append((base, size) + rect + (r["info"],))
         u = usage.get((base, size)) or hm.DEFAULT_USAGE
         meta.append({
-            "index": i, "base": base, "size": size, "w": (size & 0xFFFF) + 1, "h": (size >> 16) + 1,
-            "rect": list(rect), "class": hm.CLASS_NAMES[r["cls"]], "class_id": r["cls"], "info": r["info"],
+            "index": index, "base": base, "size": size, "w": (size & 0xFFFF) + 1, "h": (size >> 16) + 1,
+            "rect": list(rect), "class": hm.CLASS_NAMES[r["cls"]], "class_id": r["cls"], "info": records[index][6],
             "alpha": "coverage" if r["info"] & FLAG_COVERAGE else
                      ("reflectivity" if r["info"] & FLAG_REFLECTIVITY else "opaque"),
             "facade": r["cls"] == hm.FACADE,

@@ -153,7 +153,7 @@ struct S1NameEntry
     void Advance(double dt);
 };
 
-// TRACK SELECTION: the tracks of the row (original numbers 1..6), the current one and the slide since the last move
+// TRACK SELECTION: the layouts of the row (1..6 forward, 7..12 reverse), the current one and the slide since the last move
 // (a press is taken only once the arrow's light is over).
 struct S1TrackChoice
 {

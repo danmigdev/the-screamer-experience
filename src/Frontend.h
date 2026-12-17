@@ -123,8 +123,7 @@ struct LaunchRequest
     std::string kind;               // quick | timetrial | worldtour | host | join | backdrop | s1intro
     std::string summary;            // "QUICK RACE  TRACK 1  CAR 3  3 LAPS" (loading screen, logs)
     std::string trackId, carId, routeId;
-    // Screamer 1's NORMAL GAME race started from CAR SELECTION (S1-072 increment 4b): its original track number (1..6:
-    // its LOADnH picture before the race; 0 = another race), the player's name (the race's results show it).
+    // Screamer 1's race started from CAR SELECTION: layout 1..12 (0 = another race), the player's name.
     int s1Track = 0;
     std::string playerName;
     std::string CommandLine() const; // args joined, quoted where needed (logs, the plan)
@@ -243,10 +242,12 @@ public:
     std::string S1Word(size_t i) const;
     // ENTER YOUR NAME (increment 4a): the name being entered, the letter position, the ring's letter.
     const S1NameEntry& S1NameState() const { return s1Name_; }
-    // TRACK SELECTION: the row's tracks (original numbers 1..6: the unlocked ones that are installed, owner decision 9), the
+    // TRACK SELECTION: the row's layouts (1..12: the unlocked ones that are installed, owner decision 9), the
     // current one, the slide's input gate.
     const S1TrackChoice& S1TrackState() const { return s1Track_; }
-    // The name of original track n (1..6) from the user's TRACKDAT.TXT (a stand-in when the pack has none).
+    // Test only: show all installed layouts for this process without granting a profile award.
+    void SetS1ReverseTest(bool enabled) { s1ReverseTest_ = enabled; }
+    // The name of original layout n (1..12) from the user's TRACKDAT.TXT (a stand-in when the pack has none).
     std::string S1TrackName(int track) const;
     // The installed content track of original track n (the first one of the S1 index tracks; null: not installed).
     const ContentTrack* S1InstalledTrack(int track) const;
@@ -263,7 +264,7 @@ public:
     // HD race model in the track's installed content, the track's classic driving data installed, an automatic (the manual
     // gearbox is not in the classic model yet). why: the reason it cannot (logs, tests).
     bool S1CarDrivable(int entry, std::string* why = nullptr) const;
-    // The LOADING screen's track (1..6; 0: none).
+    // The LOADING screen's layout (1..12; 0: none).
     int S1LoadingTrack() const { return Screen() == ScreenId::S1Loading ? launch_.s1Track : 0; }
     // The race session is Screamer 1's NORMAL GAME race started from CAR SELECTION (increment 5a): ESC is PLAY AGAIN? (the
     // original has no pause menu), its end is the original's end screen and PLAY AGAIN? (no results screen).
@@ -311,7 +312,7 @@ public:
     // A records screen's rows with replays whose files are missing, of another version or damaged lose their R (full: every
     // byte checked). Returns how many lost it.
     int CheckS1Replays(int track, bool full);
-    // The lap record of original track n (1..6): the BEST LAP clock's start of a race from CAR SELECTION.
+    // The lap record of layout n (1..12): the BEST LAP clock's start of a race from CAR SELECTION.
     double S1LapRecord(int track) const { return s1Profile_.Records(track).LapRecord(); }
     // Screamer 1's SPECIAL MODES (S1-072 increment 7a, src/S1Attack.h; measured on the original). The main page's SPECIAL
     // MODES opens its page (MENU1; TIME ATTACK alone until increment 7b brings CONE CARNAGE and SLALOM: owner decision 9),
@@ -455,6 +456,7 @@ private:
     mutable bool s1WordsLoaded_ = false;
     mutable std::vector<std::string> s1Words_;
     S1Profile s1Profile_;
+    bool s1ReverseTest_ = false;
     std::wstring s1ProfilePath_;
     double s1Idle_ = 0.0;   // seconds on the S1 main page since it opened or since the last input
     double s1Leave_ = -1.0; // the page's fade-out (idle return, leaving for a game screen): seconds into it (< 0: none)

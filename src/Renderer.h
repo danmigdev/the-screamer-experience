@@ -107,6 +107,8 @@ public:
     bool crowdAnimation = true; // spectators (pattern 9) posed in the vertex shader; false = rest pose
     WaterfallSettings waterfalls; // falling water and pools (patterns 10, 11; shaders/Water.hlsli)
     bool animateTextures = true;  // the original's animated textures run their frames (tools/flipbook.py)
+    bool interpolateTextures = false; // S1 renders intermediate frames at the display rate
+    double sceneryTime = -1.0;   // includes the starting grid, or negative to follow scene time
     bool HdAvailable() const { return hdAvailable_; }
 
     // Realistic vegetation (src/RendererVegetation.cpp): instanced procedural trees and GPU grass
@@ -185,15 +187,16 @@ private:
     std::vector<std::pair<uint32_t, D3D12_GPU_VIRTUAL_ADDRESS>> blasByMesh_;
 
     // Car damage (src/RendererDamage.cpp): the scene's per-instance vertex records (vertex
-    // shader: t7, base / first vertex in b3), one BLAS per deformed car built from them, and BLAS
+    // shader: t7, base / first vertex in b3), separate body and glass BLAS built from them, and BLAS
     // for meshes first drawn after init (debris), keyed by start and count.
     struct DeformSlot
     {
         ComPtr<ID3D12Resource> records; // upload heap, every instance's records
         uint8_t* mapped = nullptr;
         size_t capacity = 0;                        // records
-        std::vector<uint64_t> uploaded, built;      // per instance: version copied / BLAS built
-        std::vector<ComPtr<ID3D12Resource>> blas, scratch; // per instance
+        std::vector<uint64_t> uploaded;             // version copied per instance
+        std::vector<uint64_t> built;                // version built per draw
+        std::vector<ComPtr<ID3D12Resource>> blas, scratch; // per draw, opaque then glass
     };
     void CreateDeform(const IScene& scene);
     void ReleaseDeform();
@@ -209,7 +212,7 @@ private:
     DeformSlot deform_[Device::kFramesInFlight];
     std::vector<uint8_t> deformValid_;                         // per instance: records in range
     std::vector<ComPtr<ID3D12Resource>> deformIndexBuffers_;   // indices rebased to each instance's records
-    std::vector<D3D12_GPU_VIRTUAL_ADDRESS> deformIndexAddress_; // per instance (0 = no BLAS of its own)
+    std::vector<D3D12_GPU_VIRTUAL_ADDRESS> deformIndexAddress_; // per draw (0 = no BLAS of its own)
     std::vector<std::pair<uint64_t, bool>> deformDrawChecked_;  // (mesh, instance) -> indices within the records
     std::vector<std::pair<uint32_t, uint32_t>> initMeshCount_;  // BLAS of CreateRaytracing: start -> count
     std::vector<std::pair<uint64_t, ComPtr<ID3D12Resource>>> lateBlas_; // (start << 32 | count) -> BLAS

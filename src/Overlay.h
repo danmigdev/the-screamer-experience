@@ -68,9 +68,8 @@ public:
         float ow, oh;         // original size in pixels
     };
 
-    // Loads GAME_hud.* from the directory of the track (where the tools export the tracks)
-    // and picks the radar walls of that track (named after the track file, e.g. MAP1).
-    bool Load(const std::wstring& trackPath);
+    // A set can name its own HUD table. Standalone tracks can also use the legacy shared table.
+    bool Load(const std::wstring& trackPath, const std::wstring& table = {});
     bool MergeInto(FontAtlas& font); // after FontAtlas::Build, before Renderer::InitOverlay
     bool Ready() const { return merged_; }
 

@@ -1,6 +1,7 @@
 #include "EnvironmentTools.h"
 
 #include "Renderer.h"
+#include "S1Scenery.h"
 #include "ScreamerScene.h"
 
 #include <cctype>
@@ -90,11 +91,7 @@ const TrackSky kTrackSky[] = {
 const TrackSky* FindTrackSky(const std::wstring& trackPath)
 {
     if (trackPath.empty()) return nullptr;
-    const size_t slash = trackPath.find_last_of(L"\\/");
-    std::wstring stem = trackPath.substr(slash == std::wstring::npos ? 0 : slash + 1);
-    const size_t dot = stem.find_last_of(L'.');
-    if (dot != std::wstring::npos) stem.resize(dot);
-    std::string name = WideToUtf8(stem);
+    std::string name = WideToUtf8(S1TrackArtStem(trackPath));
     for (char& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     for (const TrackSky& t : kTrackSky)
         if (name == t.name) return &t;
@@ -323,11 +320,7 @@ Environment MakeEnvironment(const EnvironmentOptions& o, double startTime)
         static const std::pair<const char*, float> kCity[] = {{"MAP1", 1.0f}, {"MAP2", 0.25f}, {"MAP3", 0.5f},
                                                               {"MAP4", 1.0f}, {"MAP5", 0.8f}, {"MAP6", 0.3f}};
         env.city = 0.6f;
-        std::wstring stem = o.trackPath.substr(o.trackPath.find_last_of(L"\\/") == std::wstring::npos
-                                                   ? 0
-                                                   : o.trackPath.find_last_of(L"\\/") + 1);
-        if (stem.find(L'.') != std::wstring::npos) stem.resize(stem.find(L'.'));
-        std::string name = WideToUtf8(stem);
+        std::string name = WideToUtf8(S1TrackArtStem(o.trackPath));
         for (char& ch : name) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         for (const auto& c : kCity)
             if (name == c.first) env.city = c.second;
