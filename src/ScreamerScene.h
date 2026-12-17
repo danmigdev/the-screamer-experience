@@ -495,6 +495,7 @@ private:
     struct CarModel
     {
         DirectX::XMFLOAT4 cabin = {0.0f, 0.0f, 0.0f, 0.0f}; // DrawItem::cabin, from the glass faces
+        CabinSeat seat = CabinSeat::Side;
         MeshRange glass; // glass faces of the body (a draw of their own: blended over the cockpit)
         MeshRange body;
         // The whole shell, body then glass (the glass range follows the body's in the index

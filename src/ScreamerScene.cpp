@@ -337,6 +337,8 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         if (kind == 1)
         {
             models_[owner].body = range;
+            // Keep the seat with the original body through grid swaps and repeated rivals.
+            if (owner == s1car::kSpecialModel) models_[owner].seat = CabinSeat::Centre;
             models_[owner].reconstructed = radius <= -2.0f;
         }
         else if (kind == 4 || kind == 5)
@@ -1825,7 +1827,10 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         if (const CockpitModel* cm = cockpits_.Model(OriginalModel(follow)))
             camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_);
         else
-            camera_ = InteriorCameraFromCabin(body.cabin, body.world, interiorFov_);
+        {
+            const CarModel& model = models_[follow % models_.size()];
+            camera_ = InteriorCameraFromCabin(body.cabin, body.world, interiorFov_, model.seat);
+        }
     }
     else
     {

@@ -172,5 +172,7 @@ struct LocalLightConstants;
 void AppendCockpitLight(const CockpitLight& light, uint32_t car, float lampLight, LocalLightConstants& out);
 // Interior camera at the driver's eye, with the head motion.
 CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const DirectX::XMFLOAT4X4& body, float fovY);
-// Fallback eye for cars without cockpit data, from their cabin box (DrawItem::cabin).
-CameraState InteriorCameraFromCabin(const DirectX::XMFLOAT4& cabin, const DirectX::XMFLOAT4X4& body, float fovY);
+// Only used when there is no dedicated interior with its own eye.
+enum class CabinSeat { Side, Centre };
+CameraState InteriorCameraFromCabin(const DirectX::XMFLOAT4& cabin, const DirectX::XMFLOAT4X4& body,
+                                    float fovY, CabinSeat seat);

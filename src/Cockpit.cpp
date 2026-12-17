@@ -464,15 +464,16 @@ CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const X
     return c;
 }
 
-CameraState InteriorCameraFromCabin(const XMFLOAT4& cabin, const XMFLOAT4X4& bodyF, float fovY)
+CameraState InteriorCameraFromCabin(const XMFLOAT4& cabin, const XMFLOAT4X4& bodyF, float fovY, CabinSeat seat)
 {
     // Cabin data (glass round): beltline, roof, seat-back z, half width; generic when missing.
     const bool known = cabin.y > cabin.x;
     const float roof = known ? cabin.y : 1.4f;
-    const float seat = known ? cabin.z : 0.4f;
+    const float back = known ? cabin.z : 0.4f;
     const float half = known ? cabin.w : 1.0f;
     const XMMATRIX body = XMLoadFloat4x4(&bodyF);
-    const XMVECTOR eye = XMVectorSet(0.45f * half, roof - 0.2f, seat - 0.35f, 1.0f);
+    const float x = seat == CabinSeat::Centre ? 0.0f : 0.45f * half;
+    const XMVECTOR eye = XMVectorSet(x, roof - 0.2f, back - 0.35f, 1.0f);
     CameraState c;
     const XMVECTOR e = XMVector3TransformCoord(eye, body);
     XMStoreFloat3(&c.eye, e);
