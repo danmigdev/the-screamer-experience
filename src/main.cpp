@@ -1254,7 +1254,7 @@ struct S1AttackFlow
         }
         if (!ghost.Empty())
         {
-            s.ConfigureGhost(s.ModelIndexOf(size_t(ghost.header.carModel)));
+            s.ConfigureGhost(s.ModelIndexOf(size_t(ghost.header.carModel)), ScreamerScene::GhostStyle::S1Attack);
             LogInfo("[s1-attack] against the ghost of %s (%.2f s, car model %d, from grid place %d): %zu frames over %.2f s",
                     ghost.header.name.c_str(), ghost.header.total, ghost.header.carModel, ghost.header.slot + 1, ghost.Frames(),
                     ghost.LastClock() - ghost.FirstClock());
@@ -1758,7 +1758,11 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                 std::vector<S1GhostWorld> want;
                 if (attack.ghost.Sample(race.Clock(), want))
                     for (size_t d = 0; d < want.size(); ++d)
-                        if (std::memcmp(&s.Draws()[s.GhostDrawStart() + d].world, want[d].data(), sizeof(S1GhostWorld)) != 0) ++ghostOff;
+                    {
+                        const auto& part = s.Draws()[s.GhostDrawStart() + d];
+                        if (part.tint.x != 1 || part.tint.y != 1 || part.tint.z != 1 || part.tint.w != 1 ||
+                            std::memcmp(&part.world, want[d].data(), sizeof(S1GhostWorld)) != 0) ++ghostOff;
+                    }
             }
         }
         // The race recorded as drawn (its running frames).

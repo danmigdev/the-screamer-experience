@@ -295,9 +295,13 @@ void TestRun()
     g.total = 39.5;
     p = S1AttackSetUp(true, g);
     Check(p.ghost && p.ghostSlot == 8 && p.playerSlot == 9 && p.lapToBeat == 39.5, "a ghost from place 9: the run from place 10");
-    g.slot = 9;
+    g.slot = p.playerSlot;
+    g.total = 37.25;
     p = S1AttackSetUp(true, g);
     Check(p.ghostSlot == 9 && p.playerSlot == 8, "a ghost from place 10: the run from place 9");
+    Check(p.ghost && p.lapToBeat == g.total, "the faster second run supplies the next target");
+    const auto fresh = S1AttackSetUp(false, g);
+    Check(!fresh.ghost && fresh.lapToBeat == 0.0 && fresh.playerSlot == 8, "NEW starts alone after two kept runs");
     // Kept runs alternate: a run kept from place 10 becomes the ghost there, the next run from place 9.
     g.slot = p.playerSlot;
     Check(S1AttackSetUp(true, g).playerSlot == 9, "the two recordings alternate between the last two places");
