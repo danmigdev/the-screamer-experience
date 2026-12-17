@@ -527,6 +527,51 @@ void ProfileSelect()
           "four letters, no track: the fresh values");
     Check(S1Profile::ValidName("QBA") && !S1Profile::ValidName("Qba") && !S1Profile::ValidName("Q-A"), "names: three letters A..Z");
 }
+void ProfileUnlocks()
+{
+    S1Profile p;
+    const std::string fresh = p.ToJson();
+    Check(!p.HasSpecialCar() && !p.HasExtraDifficulty() && !p.HasReverseTracks() &&
+          fresh.find("special_car") == std::string::npos && fresh.find("extra_difficulty") == std::string::npos,
+          "a fresh profile keeps the previous format and starts without awards");
+    p.UnlockTracks(-1);
+    p.UnlockTracks(S1Profile::kTracks + 1);
+    Check(p.ToJson() == fresh, "invalid track grants do nothing");
+    p.UnlockSpecialCar();
+    p.UnlockSpecialCar();
+    Check(p.FromJson(p.ToJson()) && p.HasSpecialCar() && !p.HasExtraDifficulty() && p.UnlockedTracks() == 3,
+          "the special car can be awarded alone");
+    p.UnlockTracks();
+    Check(p.FromJson(p.ToJson()) && p.UnlockedTracks() == 6 && p.HasSpecialCar() && !p.HasExtraDifficulty(),
+          "all forward tracks keep the earlier car award");
+    S1Profile difficulty;
+    difficulty.UnlockExtraDifficulty();
+    Check(difficulty.FromJson(difficulty.ToJson()) && difficulty.HasExtraDifficulty() && !difficulty.HasSpecialCar() &&
+          difficulty.UnlockedTracks() == 3 && difficulty.difficulty == S1Profile().difficulty,
+          "the difficulty can be awarded independently without selecting it");
+    S1Profile reverse;
+    reverse.UnlockReverseTracks();
+    reverse.UnlockTracks(4);
+    Check(reverse.FromJson(reverse.ToJson()) && reverse.tracks == 6 && reverse.UnlockedTracks() == 12 &&
+          !reverse.HasExtraDifficulty() && !reverse.HasSpecialCar(), "the reverse award includes all forward tracks");
+    Check(p.FromJson(R"({"format":"tse-s1-profile","version":1,"tracks":6,"reverse_tracks":true,"track":10})") &&
+          p.UnlockedTracks() == 12 && p.track == 10 && !p.HasSpecialCar() && !p.HasExtraDifficulty(),
+          "a previous reverse award survives without granting new awards");
+    Check(p.FromJson(R"({"format":"tse-s1-profile","tracks":5.9,"reverse_tracks":true,"special_car":1,"extra_difficulty":"true"})") &&
+          p.ToJson() == fresh, "rounded levels and incorrectly typed awards stay locked");
+    Check(p.FromJson(R"({"format":"tse-s1-profile","tracks":4,"special_car":true,"extra_difficulty":[]})") &&
+          p.UnlockedTracks() == 4 && p.HasSpecialCar() && !p.HasExtraDifficulty(),
+          "a damaged award leaves valid progress intact");
+    const std::string earned = p.ToJson();
+    p.UnlockAllForSession();
+    Check(p.UnlockedTracks() == 12 && p.HasSpecialCar() && p.HasExtraDifficulty() && p.ToJson() == earned,
+          "developer access leaves earned progress alone");
+    p.track = 11;
+    p.AwardLeague(2);
+    Check(p.FromJson(p.ToJson()) && p.UnlockedTracks() == 5 && p.track == 0 &&
+          p.HasSpecialCar() && !p.HasExtraDifficulty(), "only genuine awards survive the developer session");
+}
+
 void ReverseLayouts()
 {
     S1Profile p;
@@ -548,6 +593,8 @@ void ReverseLayouts()
         Check(p.ToJson() == awarded, "repeated or earlier victories do not change progress");
         Check(p.FromJson(awarded) && p.UnlockedTracks() == unlocked && p.car == 2 && p.difficulty == 2,
               "the award survives a reload without changing the car or difficulty");
+        Check(p.HasSpecialCar() == (league == 4) && p.HasExtraDifficulty() == (league == 4),
+              "only the final victory awards the special car and extra difficulty");
     }
     S1Profile earlier;
     Check(earlier.FromJson(R"({"format":"tse-s1-profile","tracks":6,"track":6})") &&
@@ -1137,6 +1184,7 @@ int main()
     NameRules();
     TrackRow();
     ProfileSelect();
+    ProfileUnlocks();
     ReverseLayouts();
     CarData();
     CarRow();

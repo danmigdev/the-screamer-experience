@@ -91,7 +91,8 @@ bool SettingsRoundTrip(const FrontendSettings& s, const std::wstring& file, std:
 }
 } // namespace
 
-int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, const std::wstring& settingsPath)
+int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, const std::wstring& settingsPath,
+                bool unlockS1)
 {
     std::vector<MenuScriptLine> lines;
     if (!LoadMenuScript(scriptPath, lines, false)) return 1;
@@ -111,6 +112,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
     Frontend fe;
     fe.recordsFile = (dir / "records.json").wstring();
     fe.Init(&index, &settings, file, profile);
+    if (unlockS1) fe.UnlockS1ForSession();
     fe.EnterMenu();
     int failures = 0, checks = 0;
     FrontendCommand last;
@@ -192,7 +194,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         {
             // Seed only the harness's temporary profile. The next relaunch reads it through the normal save loader.
             S1Profile unlocked = fe.S1Prof();
-            unlocked.tracks = S1Profile::kTracks;
+            unlocked.UnlockTracks();
             unlocked.name = "TST"; // the invented driver of s1-replay-made
             if (!unlocked.Save(profile)) fail(l, "cannot save the unlocked test profile");
         }
@@ -572,6 +574,8 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 else if (field == "name") got = p.name;                    // increment 4a: the name, the unlock level
                 else if (field == "tracks") got = std::to_string(p.tracks);
                 else if (field == "layouts") got = std::to_string(p.UnlockedTracks());
+                else if (field == "special-car") got = p.HasSpecialCar() ? "on" : "off";
+                else if (field == "extra-difficulty") got = p.HasExtraDifficulty() ? "on" : "off";
                 else if (field == "car") got = std::to_string(p.car + 1);   // increment 4b: the last car (1..), track
                 else if (field == "track") got = std::to_string(p.track);
                 else fail(l, "unknown profile field");
