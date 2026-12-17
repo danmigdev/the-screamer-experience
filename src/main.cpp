@@ -2159,6 +2159,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         opt.race.s1LapToBeat = 0.0;
     }
     // Load content first so a bad file fails before any device is created.
+    if (link && !link->backdrop && (opt.s1RaceStart > 0 || !opt.s1Replay.empty()))
+        opt.race.effects = link->fe->RaceEffects();
     uint32_t propLayout = 0;
     std::unique_ptr<IScene> scene;
     ScreamerScene* screamer = nullptr; // original content: drives HUD and smoke
@@ -2238,6 +2240,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         auto s = std::make_unique<ScreamerScene>();
         s->physicsLegacy_ = opt.physicsLegacy; // before Load: it cleans the racing lines
         if (opt.opponents >= 0) s->maxCars_ = size_t(opt.opponents) + 1; // --opponents (front end)
+        s->dashboardFree_ = opt.race.effects.vertical;
         s->originalAnim_ = opt.originalAnim;   // before Load: the waterfalls back to the flipbook
         std::wstring propFile;
         char rivalDifficulty = 0;
@@ -2254,7 +2257,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         {
             rivalDifficulty = ClassicDifficultyLetter(size_t(opt.race.difficulty));
             propLayout = opt.race.challenge == S1Challenge::Carnage ? s1replay::kCarnageProps
-                       : opt.race.challenge == S1Challenge::Slalom ? s1replay::kSlalomProps : s1replay::kNormalProps;
+                       : opt.race.challenge == S1Challenge::Slalom ? s1replay::kSlalomProps : s1replay::NormalPropLayout(opt.race.effects.props);
         }
         if (propLayout)
         {
@@ -2269,6 +2272,13 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             }
         }
         if (!opt.track.empty() && !s->Load(opt.track, propFile)) return 1;
+        if (propLayout && !s->SelectCourseProps(s1replay::PropSet(propLayout)))
+        {
+            // Older packs have no alternate meshes. They keep the ordinary set for live races.
+            if (!opt.s1Replay.empty()) return 1;
+            propLayout = s1replay::kNormalProps;
+            LogWarn("[s1] alternative objects require updated content");
+        }
         if ((!opt.trackPack.empty() || !opt.carPacks.empty()) &&
             !s->LoadPacks(opt.trackPack, opt.carPacks, opt.packCarsOnly))
             return 1;
@@ -2687,6 +2697,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     // Post-processing (src/PostFx.*), before Init (its targets are sized for the blur radius); none
     // over the hole check's counted images.
     renderer.postFx.settings = opt.postFx;
+    renderer.postFx.flipHorizontal = opt.race.effects.horizontal;
+    renderer.postFx.flipVertical = opt.race.effects.vertical;
     if (hole) renderer.postFx.settings.enabled = false;
     LogInfo("%s", PostFxSummary(renderer.postFx.settings).c_str());
     renderer.Init(device, dlss, *scene);
@@ -3530,7 +3542,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             const bool s1ReplayShown = s1Run.Shows() || s1ReplaySession;
             if (showHud && !s1Asked && !s1ReplayShown)
             {
-                hud.interior = cameraMode == CameraMode::Interior && screamer->HasDashboard();
+                hud.interior = cameraMode == CameraMode::Interior && !opt.race.effects.vertical && screamer->HasDashboard();
                 CarTelemetry tel = screamer->Telemetry();
                 if (s1Attack.on && race) tel.position = s1Attack.Position(race->Clock(), race->Progress()); // 7a: 2 while the ghost leads
                 if (s1RaceStart && race) race->S1Hud(tel);
@@ -3834,7 +3846,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                     s1CarRow.Open(row.cars, row.CameraIndex());
                     if (!black) LogInfo("[s1-menu] CAR SELECTION opens (%zu cars, on car %d)", row.cars.size(), row.Car() + 1);
                 }
-                else s1CarRow.Follow(row.CameraIndex());
+                else s1CarRow.Follow(row.cars, row.CameraIndex());
                 if (!black) s1CarRow.Advance(step);
                 mf = s1CarRow.Frame();
                 layer.screen = 4;
@@ -3926,7 +3938,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                     s1Row.Open(row.tracks, row.CameraIndex());
                     LogInfo("[s1-menu] TRACK SELECTION opens (%zu tracks, on track %d)", row.tracks.size(), row.Track());
                 }
-                else s1Row.Follow(row.CameraIndex());
+                else s1Row.Follow(row.tracks, row.CameraIndex());
                 s1Row.Advance(step);
                 mf = s1Row.Frame();
                 layer.screen = 3;

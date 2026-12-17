@@ -407,13 +407,66 @@ void Props(const fs::path& path)
     Check(read() && data.models.size() == 1 && data.normal.size() == 1 && !data.normal.front().supported &&
           data.carnage.size() == 1 && data.slalom.size() == 2 && data.gates.size() == 1 &&
           data.gates.front().bonus == 7, "decoded all prop layouts and gate");
-    Check(!HasSpecialProps(path.wstring()) && data.seconds.front() == 0, "legacy layout has no clock");
+    Check(!HasSpecialProps(path.wstring()) && data.seconds.front() == 0, "legacy layout has no timer");
     auto timed = valid;
+    Check(SelectS1PropSet(data, 0) && !SelectS1PropSet(data, 1) && data.normal[0].model == 0,
+          "legacy ordinary placement has no replacement");
     Put(timed, 4, 2u);
     timed.insert(64, 20, '\0');
     for (size_t i = 0; i < 5; ++i) Put(timed, 64 + 4 * i, 28.5f + float(i));
     Write(path, timed);
     Check(HasSpecialProps(path.wstring()) && read() && data.seconds.back() == 32.5f, "special checkpoint awards");
+    Check(SelectS1PropSet(data, 0) && !SelectS1PropSet(data, 2), "timed legacy layout keeps its regular set");
+    // Two rows per column, with intentionally identical triangles for all six models.
+    std::string sets = timed.substr(0, indices + 20);
+    Put(sets, 4, 3u);
+    Put(sets, 40, 18u);
+    Put(sets, 44, 6u);
+    Put(sets, 48, 2u);
+    for (int i = 0; i < 6; ++i) sets += valid.substr(indices, 12);
+    for (uint32_t i = 0; i < 6; ++i)
+    {
+        const auto start = sets.size();
+        sets += valid.substr(model, 8);
+        Put(sets, start, 3 * i);
+    }
+    const auto placed = sets.size();
+    sets += valid.substr(normal, 24) + valid.substr(normal);
+    Put(sets, placed + 16, 1u);
+    Put(sets, placed + 24, 17.0f);
+    Put(sets, placed + 24 + 20, 1u);
+    Put(sets, placed + 48 + 16, 1u);
+    Write(path, sets);
+    HdTexturePack plain;
+    Check(HasSpecialProps(path.wstring()) && read() && data.modelSetSize == 2 && data.models.size() == 6 &&
+              data.normal.size() == 2 && AttachS1PropHd(data, plain, error),
+          "three complete sets with two rows load and attach");
+    for (unsigned choice : {1u, 2u, 2u, 1u, 0u})
+    {
+        Check(SelectS1PropSet(data, choice) && data.selectedSet == choice && data.normal.size() == 2 &&
+                  data.normal[0].model == 2 * choice + 1 && data.normal[1].model == 2 * choice &&
+                  !data.normal[0].supported && data.normal[1].supported && data.normal[1].base.x == 17.0f &&
+                  data.carnage[0].model == 1 && data.slalom[1].model == 0 && data.gates[0].second == 1,
+              "only the ordinary model column changes");
+    }
+    Check(SelectS1PropSet(data, 1) && !SelectS1PropSet(data, 3) && data.selectedSet == 1 &&
+              data.normal[0].model == 3, "invalid set leaves selection intact");
+    if (data.normal.size() == 2)
+    {
+        data.normal[1].model = 6;
+        Check(!SelectS1PropSet(data, 2) && data.normal[0].model == 3, "bad row prevents a partial switch");
+    }
+    auto incomplete = timed;
+    Put(incomplete, 4, 3u);
+    Write(path, incomplete);
+    Check(!HasSpecialProps(path.wstring()) && !read(), "three equal model columns required");
+    for (size_t i : {0u, 2u, 3u})
+    {
+        auto bad = sets;
+        Put(bad, placed + 24 * i + 16, 2u);
+        Write(path, bad);
+        Check(!read(), "input placements may address only the regular column");
+    }
     for (float invalid : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), 3601.0f})
     {
         auto bad = timed;
@@ -447,7 +500,7 @@ void Props(const fs::path& path)
     };
     reject(valid.substr(0, valid.size() - 1), "truncated props");
     reject(valid + "x", "trailing props data");
-    corrupt(4, 3u, "unsupported props version");
+    corrupt(4, 4u, "unsupported props version");
     corrupt(32, UINT32_MAX, "too many prop tiles");
     corrupt(60, 0x80000001u, "overflowing gate count");
     corrupt(vertex + 36, 0x20005u, "bad tile");

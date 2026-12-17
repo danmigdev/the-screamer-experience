@@ -1,5 +1,6 @@
 #include "S1Replay.h"
 
+#include "KnockProps.h"
 #include "S1File.h"
 #include "S1Profile.h"
 
@@ -16,6 +17,32 @@
 #include <cstring>
 
 #pragma comment(lib, "cabinet.lib")
+
+// A stable FNV-1a fingerprint of the standing instances, including lamp ordering.
+// A texture backend change leaves the same world positions and geometry.
+uint64_t s1replay::PropSignature(const KnockProps& props, uint32_t layout)
+{
+    uint64_t hash = 14695981039346656037ull;
+    auto add = [&](const auto& value) {
+        const auto* bytes = reinterpret_cast<const unsigned char*>(&value);
+        for (size_t i = 0; i < sizeof(value); ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
+    };
+    // Retain every existing fingerprint. Even an empty replacement layout has its own identity.
+    if (PropSet(layout)) add(layout);
+    for (size_t i = 0; i < props.Count(); ++i)
+    {
+        const auto& p = props.Get(i);
+        add(p.base);
+        add(p.placement);
+        add(p.yaw);
+        add(p.radius);
+        add(p.height);
+        add(p.mesh.indexCount);
+        add(uint32_t(p.vertices.size()));
+        for (const auto& point : p.vertices) add(point);
+    }
+    return hash ? hash : 1;
+}
 
 namespace
 {
@@ -47,8 +74,7 @@ bool WriteReplay(const std::wstring& path, const std::vector<uint8_t>& bytes)
 
 bool ValidLayout(const S1ReplayHeader& h)
 {
-    return h.propLayout >= s1replay::kNormalProps && h.propLayout <= s1replay::kSlalomProps &&
-           h.propCount <= 65536 && h.propSignature != 0;
+    return s1replay::ValidPropLayout(h.propLayout) && h.propCount <= 65536 && h.propSignature != 0;
 }
 
 bool ValidPose(const S1ReplayProp& p, const S1ReplayHeader& h)

@@ -32,7 +32,15 @@ bool Read(std::ifstream& in, T* data, size_t count = 1)
     return bool(in.read(reinterpret_cast<char*>(data), std::streamsize(sizeof(T) * count)));
 }
 
-bool Clocks(std::ifstream& in, std::array<float, 5>& seconds)
+constexpr uint32_t kModelSets = 3;
+
+uint32_t ModelRows(const Header& h)
+{
+    const uint32_t columns = h.version == 3 ? kModelSets : 1;
+    return h.models <= 256 * columns && h.models % columns == 0 ? h.models / columns : 0;
+}
+
+bool ReadAwards(std::ifstream& in, std::array<float, 5>& seconds)
 {
     return Read(in, seconds.data(), seconds.size()) &&
            std::all_of(seconds.begin(), seconds.end(), [](float t) { return t > 0 && t <= 3600; });
@@ -88,8 +96,8 @@ bool HasSpecialProps(const std::wstring& path)
     std::ifstream in(path, std::ios::binary);
     Header h = {};
     std::array<float, 5> seconds;
-    return Read(in, &h) && !std::memcmp(h.magic, "SPRP", 4) && h.version == 2 &&
-           h.carnage && h.slalom && h.slalom == 2ull * h.gates && Clocks(in, seconds);
+    return Read(in, &h) && !std::memcmp(h.magic, "SPRP", 4) && (h.version == 2 || h.version == 3) &&
+           ModelRows(h) && h.carnage && h.slalom && h.slalom == 2ull * h.gates && ReadAwards(in, seconds);
 }
 
 bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uint32_t atlasWidth,
@@ -106,8 +114,8 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
     const auto bytes = std::streamoff(in.tellg());
     in.seekg(0);
     Header h = {};
-    if (!Read(in, &h) || std::memcmp(h.magic, "SPRP", 4) || (h.version != 1 && h.version != 2))
-        return fail("Expected SPRP v1 or v2");
+    if (!Read(in, &h) || std::memcmp(h.magic, "SPRP", 4) || h.version < 1 || h.version > 3)
+        return fail("Expected SPRP v1, v2 or v3");
     if ((expectedTrack.size() != 4 && !(expectedTrack.size() == 5 && expectedTrack[4] == 'I')) ||
         expectedTrack.compare(0, 3, "MAP") != 0 || expectedTrack[3] < '1' || expectedTrack[3] > '6' ||
         std::string(h.track, 8) != expectedTrack + std::string(8 - expectedTrack.size(), '\0'))
@@ -116,12 +124,14 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
         !h.hdWidth || h.hdWidth > 8192 || !h.hdHeight || h.hdHeight > 4096 ||
         h.hdWidth * h.hdHeight > 8388608 || !h.tiles || h.tiles > kHdMaterialMask)
         return fail("Invalid atlas");
-    if (h.vertices < 3 || h.vertices > 1000000 || !h.models || h.models > 256 || h.indices < 3 * h.models ||
+    const uint32_t rows = ModelRows(h);
+    if (h.vertices < 3 || h.vertices > 1000000 || !rows || h.indices < 3 * h.models ||
         h.indices > 3000000 || h.indices % 3 || !h.normal || h.normal > 4096 || !h.carnage || h.carnage > 4096 ||
         !h.slalom || h.slalom > 4096 || h.slalom != 2ull * h.gates) return fail("Invalid counts");
 
     S1Props data;
-    if (h.version == 2 && !Clocks(in, data.seconds)) return fail("Invalid special mode clock");
+    if (h.version >= 2 && !ReadAwards(in, data.seconds)) return fail("Invalid special mode refill");
+    if (h.version == 3) data.modelSetSize = rows;
     const uint64_t required = uint64_t(in.tellg()) + h.vertices * sizeof(Vertex) + h.indices * sizeof(uint32_t)
                               + h.models * sizeof(MeshRange) + (h.normal + h.carnage + h.slalom) * sizeof(Placement)
                               + h.gates * sizeof(S1PropGate) + 16 * h.tiles + 4 * h.hdWidth * h.hdHeight;
@@ -142,8 +152,8 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
     if (next != h.indices || *std::max_element(data.indices.begin(), data.indices.end()) >= h.vertices)
         return fail("Invalid triangle index");
 
-    if (!Layout(in, h.normal, h.models, data.normal) || !Layout(in, h.carnage, h.models, data.carnage) ||
-        !Layout(in, h.slalom, h.models, data.slalom)) return fail("Invalid placement");
+    if (!Layout(in, h.normal, rows, data.normal) || !Layout(in, h.carnage, rows, data.carnage) ||
+        !Layout(in, h.slalom, rows, data.slalom)) return fail("Invalid placement");
     data.gates.resize(h.gates);
     std::vector<bool> used(h.slalom);
     for (auto& gate : data.gates)
@@ -167,6 +177,19 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
     hd.rgba.resize(hd.width * hd.height * 4);
     if (!Read(in, hd.rgba.data(), hd.rgba.size())) return fail("Missing HD pixels");
     out = std::move(data);
+    return true;
+}
+
+bool SelectS1PropSet(S1Props& props, unsigned choice)
+{
+    const uint32_t rows = props.modelSetSize;
+    if (!rows) return choice == 0;
+    if (choice >= kModelSets || props.models.size() != size_t(rows) * kModelSets) return false;
+    for (const auto& p : props.normal)
+        if (p.model >= props.models.size()) return false;
+    // Every column repeats the source row order, so switching sets is reversible.
+    for (auto& p : props.normal) p.model = choice * rows + p.model % rows;
+    props.selectedSet = choice;
     return true;
 }
 

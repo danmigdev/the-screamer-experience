@@ -5,30 +5,6 @@
 
 using namespace DirectX;
 
-// A stable FNV-1a fingerprint of the standing instances, including lamp ordering.
-// A texture backend change leaves the same world positions and geometry.
-uint64_t s1replay::PropSignature(const KnockProps& props)
-{
-    uint64_t hash = 14695981039346656037ull;
-    auto add = [&](const auto& value) {
-        const auto* bytes = reinterpret_cast<const unsigned char*>(&value);
-        for (size_t i = 0; i < sizeof(value); ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
-    };
-    for (size_t i = 0; i < props.Count(); ++i)
-    {
-        const auto& p = props.Get(i);
-        add(p.base);
-        add(p.placement);
-        add(p.yaw);
-        add(p.radius);
-        add(p.height);
-        add(p.mesh.indexCount);
-        add(uint32_t(p.vertices.size()));
-        for (const auto& point : p.vertices) add(point);
-    }
-    return hash ? hash : 1;
-}
-
 void ScreamerScene::CaptureReplay(S1Replay& out, double clock, double sceneTime)
 {
     if (!out.Begin(clock, sceneTime, cars_.size())) return;
@@ -77,7 +53,7 @@ void ScreamerScene::CaptureReplay(S1Replay& out, double clock, double sceneTime)
     if (out.Frames() == 1 && out.header.propLayout)
     {
         out.header.propCount = uint32_t(knock_.Count());
-        out.header.propSignature = s1replay::PropSignature(knock_);
+        out.header.propSignature = s1replay::PropSignature(knock_, out.header.propLayout);
     }
     if (out.Frames() == 1 || replaySeen_.size() != knock_.Count())
     {

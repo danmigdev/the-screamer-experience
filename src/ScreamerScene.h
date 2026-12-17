@@ -352,6 +352,8 @@ public:
     // made from the track mesh before the first Update (the renderer takes the buffers after it);
     // the collision world is built again without them. Returns how many.
     size_t BuildKnockProps(const std::vector<KnockPropSource>& sources, std::vector<std::string>* skipped);
+    bool dashboardFree_ = false;
+    bool SelectCourseProps(unsigned choice) { return SelectS1PropSet(courseProps_, choice); }
     bool BuildCourseProps(uint32_t layout);
     uint32_t PropLayout() const { return propLayout_; }
     uint32_t TakePropCues()
@@ -364,7 +366,7 @@ public:
     const std::vector<S1PropGate>& CourseGates() const { return courseProps_.gates; }
     bool MatchesProps(const S1ReplayHeader& h) const
     {
-        return h.MatchesProps(propLayout_, knock_.Count(), propLayout_ ? s1replay::PropSignature(knock_) : 0);
+        return h.MatchesProps(propLayout_, knock_.Count(), propLayout_ ? s1replay::PropSignature(knock_, propLayout_) : 0);
     }
     const KnockProps& Knock() const { return knock_; }
     // Car `car` tipped prop i over (towards dirX, dirZ, plan; at `speed` m/s).

@@ -11,6 +11,10 @@ set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set "OUT=%ROOT%\build\unit-tests"
 if not exist "%OUT%" mkdir "%OUT%"
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\post_picture_test.cpp" ^
+   /Fe"%OUT%\post_picture_test.exe" || exit /b 1
+"%OUT%\post_picture_test.exe" || exit /b 1
 for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend toolchain_setup:ToolchainSetup) do (
   for /f "tokens=1,2 delims=:" %%a in ("%%t") do (
     cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^

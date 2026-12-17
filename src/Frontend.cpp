@@ -621,6 +621,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
         s1PropSupport_ = {};
         stack_.back().focus = s1SpecialFocus_;
     }
+    if (id == ScreenId::S1Options) difficultyLabel_ = -1;
     if (id == ScreenId::S1Champ) stack_.back().focus = careerFocus_;
     if (id == ScreenId::S1Attack) stack_.back().focus = s1AttackFocus_;
     if (id == ScreenId::S1Name)
@@ -658,7 +659,12 @@ void Frontend::Pop()
         s1Name_.Open(s1Name_.name);
         stack_.back().focus = s1Name_.position;
     }
-    if (!stack_.empty() && Screen() == ScreenId::S1Track) s1Track_.slide = 1e9; // back from the car step: ready
+    if (!stack_.empty() && Screen() == ScreenId::S1Track)
+    {
+        // A grant can arrive on the car page. Consume the notice only on return.
+        OpenS1Track(s1Track_.Track());
+        stack_.back().focus = s1Track_.index;
+    }
     FixFocus();
 }
 
@@ -1000,6 +1006,29 @@ bool Frontend::MenuOpensInS1() const
             launched_.kind == "s1championship" || launched_.IsS1Special());
 }
 
+void Frontend::ApplyS1Word(size_t row)
+{
+    const int oldLevel = s1Profile_.UnlockedTracks();
+    const int oldDifficulty = s1Profile_.difficulty;
+    const bool saved = effects_.Apply(row, s1Profile_);
+    if (Screen() == ScreenId::S1Track && oldLevel != s1Profile_.UnlockedTracks())
+    {
+        OpenS1Track(s1Track_.Track());
+        stack_.back().focus = s1Track_.index;
+    }
+    else if (Screen() == ScreenId::S1Car && row == 0)
+    {
+        const auto entries = S1RowCars();
+        const auto current = std::find(entries.begin(), entries.end(), s1Car_.Car());
+        s1Car_.Open(entries, current == entries.end() ? 0 : int(current - entries.begin()));
+        stack_.back().focus = s1Car_.index;
+    }
+    else if (Screen() == ScreenId::S1Options && row == 5 && difficultyLabel_ < 0)
+        difficultyLabel_ = oldDifficulty;
+    if (saved && !s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
+    if (s1WordHandler_) s1WordHandler_(row);
+}
+
 const std::vector<std::string>& Frontend::S1MenuWords() const
 {
     if (!s1WordsLoaded_)
@@ -1069,6 +1098,13 @@ std::vector<int> Frontend::S1RowTracks(bool requireProps) const
 
 void Frontend::OpenS1Track(int current)
 {
+    // Reducing the limit does not eject a reverse selection already in use.
+    if (!s1ReverseTest_ && current > S1Profile::kTracks && current > s1Profile_.UnlockedTracks() &&
+        current == s1Track_.Track())
+    {
+        s1Track_.slide = 1e9;
+        return;
+    }
     const std::vector<int> row = S1RowTracks(s1Game_ == "cones" || s1Game_ == "slalom");
     int index = 0;
     for (size_t i = 0; i < row.size(); ++i)
@@ -1677,7 +1713,8 @@ std::vector<MenuRow> Frontend::S1OptionsRows() const
     const char* hint = "Kept in Screamer 1's profile; it applies to the races started from these pages";
     std::vector<MenuRow> rows;
     rows.push_back(Button("detail", S1Word(s1words::kDetail + size_t(std::clamp(p.detail, 0, 2))), hint));
-    rows.push_back(Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(p.difficulty, 0, 3))), hint));
+    const int label = difficultyLabel_ >= 0 ? difficultyLabel_ : p.difficulty;
+    rows.push_back(Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(label, 0, 3))), hint));
     rows.push_back(Button("laps", S1Word(s1words::kLaps + size_t(p.LapIndex())), hint));
     rows.push_back(Button("speech", S1Word(s1words::kSpeech + (p.speech ? 1u : 0u)), hint));
     rows.push_back(Button("music", S1Word(s1words::kMusic + (p.music ? 1u : 0u)), hint));
@@ -2447,7 +2484,11 @@ void Frontend::Activate(const MenuRow& row)
         return;
     case ScreenId::S1Options:
         if (key == "detail") s1Profile_.NextDetail();
-        else if (key == "difficulty") s1Profile_.NextDifficulty();
+        else if (key == "difficulty")
+        {
+            difficultyLabel_ = -1;
+            s1Profile_.NextDifficulty();
+        }
         else if (key == "laps") s1Profile_.NextLaps();
         else if (key == "speech") s1Profile_.speech = !s1Profile_.speech;
         else if (key == "music") s1Profile_.music = !s1Profile_.music;
@@ -2667,7 +2708,7 @@ void Frontend::Handle(const MenuEvent& e)
     if (e.action == MenuAction::Char && IsS1Scene(Screen()))
     {
         S1MenuWords(); // ensure the table is loaded even before the first frame is drawn
-        if (s1TypedWords_.Type(e.ch, s1WordHandler_, e.repeat)) Sound(S1Sfx::Cheat);
+        if (s1TypedWords_.Type(e.ch, [this](size_t row) { ApplyS1Word(row); }, e.repeat)) Sound(S1Sfx::Cheat);
     }
     if (Screen() == ScreenId::S1Career)
     {
@@ -2739,10 +2780,17 @@ void Frontend::Handle(const MenuEvent& e)
         }
         else
         {
-            if ((a == MenuAction::Left && s1Track_.Left()) || (a == MenuAction::Right && s1Track_.Right()))
+            const size_t next = size_t(s1Track_.index + 1);
+            const bool canAdvance = s1ReverseTest_ || (next < s1Track_.tracks.size() &&
+                                                       s1Track_.tracks[next] <= s1Profile_.UnlockedTracks());
+            if ((a == MenuAction::Left && s1Track_.Left()) || (a == MenuAction::Right && canAdvance && s1Track_.Right()))
                 Sound(S1Sfx::Pick); // MENU7 for every move; refused presses (the ends, the slide) are silent
             else if (a == MenuAction::Accept) Activate(Button("track", S1TrackName(s1Track_.Track()), ""));
-            else if (a == MenuAction::Back) Pop(); // back to the name ring
+            else if (a == MenuAction::Back)
+            {
+                if (s1Game_ == "normal" && s1Track_.Track() > 0) s1Profile_.track = s1Track_.Track();
+                Pop();
+            }
             if (!stack_.empty() && Screen() == ScreenId::S1Track) stack_.back().focus = s1Track_.index;
         }
         return;

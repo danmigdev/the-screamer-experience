@@ -217,7 +217,16 @@ class S1TrackRow
 {
 public:
     void Open(const std::vector<int>& tracks, double cameraIndex);
-    void Follow(double cameraIndex) { camera_ = cameraIndex; }
+    void Follow(const std::vector<int>& tracks, double cameraIndex)
+    {
+        // A live unlock changes the displayed row without restarting its spin or fade.
+        if (tracks_ != tracks)
+        {
+            tracks_ = tracks;
+            cut_ = true;
+        }
+        camera_ = cameraIndex;
+    }
     void Advance(double dt);
     S1MenuFrame Frame();
     S1MenuFrame At() const;
@@ -235,7 +244,16 @@ class S1CarRow
 {
 public:
     void Open(const std::vector<int>& cars, double cameraIndex);
-    void Follow(double cameraIndex) { camera_ = cameraIndex; }
+    void Follow(const std::vector<int>& cars, double cameraIndex)
+    {
+        // A live unlock changes the displayed row without restarting its spin or fade.
+        if (cars_ != cars)
+        {
+            cars_ = cars;
+            cut_ = true;
+        }
+        camera_ = cameraIndex;
+    }
     void Advance(double dt);
     S1MenuFrame Frame();
     S1MenuFrame At() const;

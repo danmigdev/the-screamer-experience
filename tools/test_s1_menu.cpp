@@ -23,6 +23,7 @@
 #include "ContentIndex.h"
 #include "S1Menu.h"
 #include "S1Profile.h"
+#include "S1RaceEffects.h"
 #include "S1RaceEnd.h"
 #include "S1Records.h"
 #include "S1Select.h"
@@ -683,11 +684,19 @@ void ReverseLayouts()
         Check(q.Records(n).LapRecord() == 25.0 + n && q.Records(n).totals[0].time == 120.0 + n &&
                   q.Records(n).totals[0].replay == n,
               "the layout keeps its own lap, total and replay after a reload");
-        row.Follow(n - 1.0);
+        row.Follow(layouts, n - 1.0);
         const S1MenuFrame f = row.Frame();
         Check(f.models.size() == 6 && f.models[(n - 1) % 6].x == f.eyeX && f.models[(n - 1) % 6].track == (n - 1) % 6 + 1,
               "the shared preview model is at the selected layout without duplicating its draw slot");
     }
+    row.Advance(1.0);
+    row.Follow({3, 5, 6}, 2.0);
+    const auto changed = row.Frame();
+    Check(changed.cut && changed.picture == 1.0f && changed.models.size() == 3 &&
+              changed.models.back().track == 6 && changed.models.back().x == changed.eyeX,
+          "changing the selection updates the preview without a second fade");
+    row.Follow({3, 5, 6}, 1.0);
+    Check(!row.Frame().cut, "moving along the same row keeps the slide continuous");
     row.Open({3, 9, 12}, 1.0);
     const S1MenuFrame sparse = row.Frame();
     Check(sparse.models.size() == 2 && sparse.models[0].track == 3 && sparse.models[0].x == sparse.eyeX,
@@ -765,6 +774,14 @@ void CarRow()
     Check(!f.cut && f.picture == 1.0f, "faded in, no cut");
     row.Advance(3.0);
     Near(row.Frame().cars[1].ry, 512 * kUnit, 1e-4, "a whole turn in 4 s");
+    row.Advance(0.5);
+    const float spin = row.Spin();
+    row.Follow({0, 1, 2, 3, 12}, 4.0);
+    f = row.Frame();
+    Check(f.cut && f.cars.size() == 5 && f.cars.back().entry == 12 && f.cars.back().x == f.eyeX &&
+              f.cars.back().ry == spin && f.picture == 1.0f, "a live grant adds the extra car at the current spin");
+    row.Follow({0, 1, 2, 3, 12}, 3.0);
+    Check(!row.Frame().cut, "following the same cars does not cut on each frame");
 }
 
 void RaceStart()
@@ -1431,6 +1448,16 @@ int main()
     ProfileSelect();
     ProfileUnlocks();
     TrackGrants();
+    {
+        S1RaceEffects effects;
+        S1Profile profile;
+        Check(effects.Steering(-0.25f) == -0.25f && effects.ClockStep(0.1f) == 0.1f, "unchanged controls");
+        Check(!effects.Apply(7, profile) && effects.Steering(-0.25f) == 0.25f, "mirror steering");
+        Check(!effects.Apply(8, profile) && effects.vertical && effects.Steering(-0.25f) == 0.25f, "independent axes");
+        Check(!effects.Apply(4, profile) && !effects.ClockStep(0.1f), "pause clock step");
+        Check(!effects.Apply(4, profile) && effects.ClockStep(0.1f) == 0.1f, "resume clock");
+        Check(!effects.Apply(99, profile) && effects.horizontal && effects.vertical, "ignore unknown rows");
+    }
     Championship();
     ReverseLayouts();
     CarData();

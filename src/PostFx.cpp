@@ -11,6 +11,7 @@
 #include "PostFinal_VS.h"
 #include "PostMask_PS.h"
 #include "PostNeighbor_CS.h"
+#include "PostPicture_PS.h"
 #include "PostPrepare_CS.h"
 
 namespace
@@ -184,6 +185,8 @@ void PostFx::Init(Device& device, ID3D12RootSignature* sceneRootSig, D3D12_SHADE
         fd.PS = D3D12_SHADER_BYTECODE{g_PostFinalPS, sizeof(g_PostFinalPS)};
         fd.RTVFormats[0] = Device::kBackBufferFormat;
         CHECK_HR(d->CreateGraphicsPipelineState(&fd, IID_PPV_ARGS(&finalPso_)));
+        fd.PS = D3D12_SHADER_BYTECODE{g_PostPicturePS, sizeof(g_PostPicturePS)};
+        CHECK_HR(d->CreateGraphicsPipelineState(&fd, IID_PPV_ARGS(&picturePso_)));
     }
     {
         // Camera-car mask: the scene's vertex shader, depth EQUAL against the scene depth.
@@ -202,11 +205,11 @@ void PostFx::Init(Device& device, ID3D12RootSignature* sceneRootSig, D3D12_SHADE
 
     D3D12_DESCRIPTOR_HEAP_DESC hd = {};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = kBlock * (2 * kMaxLevels + 2); // prepare, neighbour, downs, ups, final
+    hd.NumDescriptors = kBlock * (kPictureBlock + 1);
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap_)));
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    hd.NumDescriptors = 1;
+    hd.NumDescriptors = 2; // camera-car mask and optional race picture
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap_)));
 }
@@ -214,6 +217,7 @@ void PostFx::Init(Device& device, ID3D12RootSignature* sceneRootSig, D3D12_SHADE
 void PostFx::Release()
 {
     ready_ = false;
+    picture_.Reset();
     mask_.Reset();
     packed_.Reset();
     tileMax_.Reset();
@@ -230,6 +234,7 @@ void PostFx::Shutdown()
     downPso_.Reset();
     upPso_.Reset();
     finalPso_.Reset();
+    picturePso_.Reset();
     maskPso_.Reset();
     rootSig_.Reset();
     heap_.Reset();
@@ -319,7 +324,7 @@ void PostFx::Resize(ID3D12Resource* color, ID3D12Resource* motion, ID3D12Resourc
         up_[k] = Texture(kHdrFormat, levelW_[k], levelH_[k], uav, L"PostBloomUp");
 
     // Descriptor blocks (t0..t3, u0..u1 each); null descriptors where a pass reads nothing.
-    for (UINT b = 0; b < 2 * kMaxLevels + 2; ++b)
+    for (UINT b = 0; b <= kPictureBlock; ++b)
     {
         for (UINT e = 0; e < 4; ++e) Srv(b, e, nullptr, kHdrFormat);
         for (UINT e = 0; e < 2; ++e) Uav(b, e, nullptr, kHdrFormat);
@@ -510,6 +515,38 @@ void PostFx::RecordFinal(const PostFxFrame& f)
     cmd->SetGraphicsRootSignature(rootSig_.Get());
     Bind(cmd, 2 * kMaxLevels + 1, c, false);
     cmd->SetPipelineState(finalPso_.Get());
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmd->DrawInstanced(3, 1, 0, 0);
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE PostFx::BeginPicture(ID3D12GraphicsCommandList* cmd)
+{
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
+    rtv.ptr += dev_->Get()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    if (!picture_)
+    {
+        picture_ = Texture(Device::kBackBufferFormat, displayW_, displayH_, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                           L"RacePicture");
+        dev_->Get()->CreateRenderTargetView(picture_.Get(), nullptr, rtv);
+        Srv(kPictureBlock, 0, picture_.Get(), Device::kBackBufferFormat);
+    }
+    const auto b = Transition(picture_.Get(), kSrvState, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    cmd->ResourceBarrier(1, &b);
+    return rtv;
+}
+
+void PostFx::FinishPicture(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer)
+{
+    cmd->OMSetRenderTargets(1, &backBuffer, FALSE, nullptr);
+    const auto b = Transition(picture_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState);
+    cmd->ResourceBarrier(1, &b);
+    ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->SetGraphicsRootSignature(rootSig_.Get());
+    Constants c = {};
+    c.picture = PicturePixels(displayW_, displayH_);
+    Bind(cmd, kPictureBlock, c, false);
+    cmd->SetPipelineState(picturePso_.Get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->DrawInstanced(3, 1, 0, 0);
 }

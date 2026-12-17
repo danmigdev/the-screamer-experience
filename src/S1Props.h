@@ -31,8 +31,10 @@ struct S1Props
     std::vector<MeshRange> models;
     std::vector<S1PropPlacement> normal, carnage, slalom;
     std::vector<S1PropGate> gates;
-    std::array<float, 5> seconds = {}; // v2 special checkpoint awards, difficulty file order
+    std::array<float, 5> seconds = {}; // v2 and later, special checkpoint awards in difficulty file order
     HdTexturePack hd;
+    uint32_t modelSetSize = 0; // v3 rows per model column, zero for legacy files
+    unsigned selectedSet = 0;
 };
 
 // Fast menu capability check. Installation and scene load validate the complete payload.
@@ -47,3 +49,7 @@ bool LoadS1Props(const std::wstring& path, const std::string& expectedTrack, uin
 // sidecar tiles, rebases HD material indices in props.vertices and consumes props.hd.
 // An empty track HD pack selects the original texels for the props too.
 bool AttachS1PropHd(S1Props& props, HdTexturePack& track, std::string& error);
+
+// Before scene construction, choose regular models (0) or an alternate column (1 or 2).
+// An unavailable choice leaves the layout unchanged. Special layouts always use the first column.
+bool SelectS1PropSet(S1Props& props, unsigned choice);

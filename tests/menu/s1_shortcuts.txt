@@ -1,0 +1,70 @@
+# The synthetic pack in test_s1_front_flow.py supplies all nine invented entries.
+accept
+expect command launch
+race
+menu
+drain
+type zxqy
+expect sound none
+type a
+expect sound cheat
+expect profile special-car on
+type zxqyc
+expect s1-effects 1 0 0 0
+type zxqyDzxqyd
+expect s1-effects 2 0 0 0
+type zxqyEzxqyHzxqyI
+expect s1-effects 2 1 1 1
+type zxqyf
+expect profile difficulty E
+expect profile extra-difficulty on
+accept
+tick 0.55
+accept
+expect s1-row 3
+expect s1-notice off
+type zxqyb
+expect s1-row 6
+expect s1-notice on
+tick 0.35
+expect s1-notice off
+tick 0.35
+expect s1-notice on
+accept
+back
+expect s1-notice off
+type zxqyb
+expect s1-notice off
+type zxqyg
+expect profile layouts 12
+expect s1-notice on
+type zxqye
+expect s1-effects 2 0 1 1
+type zxqyh
+expect s1-effects 2 0 0 1
+type zxqyi
+expect s1-effects 2 0 0 0
+type zxqyizxqyezxqyh
+expect s1-effects 2 1 1 1
+relaunch
+expect profile layouts 12
+expect profile special-car on
+expect profile difficulty E
+expect s1-effects 0 0 0 0
+accept
+expect command launch
+race
+menu
+type zxqyb
+expect profile layouts 6
+select options
+accept
+down
+accept
+expect profile difficulty A
+accept
+expect profile difficulty B
+accept
+expect profile difficulty C
+accept
+expect profile difficulty A

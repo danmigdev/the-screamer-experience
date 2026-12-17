@@ -57,6 +57,20 @@ class PostFx
 public:
     PostFxSettings settings;
 
+    // Per-session race orientation is independent of the optional lens effects.
+    bool flipHorizontal = false;
+    bool flipVertical = false;
+
+    struct PictureMapping
+    {
+        int origin[2], step[2];
+    };
+    PictureMapping PicturePixels(UINT width, UINT height) const
+    {
+        return {{flipHorizontal ? int(width) - 1 : 0, flipVertical ? int(height) - 1 : 0},
+                {flipHorizontal ? -1 : 1, flipVertical ? -1 : 1}};
+    }
+
     // Pipelines. The camera-car mask PSO uses the scene's root signature, vertex shader and
     // input layout (only needed during the call).
     void Init(Device& device, ID3D12RootSignature* sceneRootSig, D3D12_SHADER_BYTECODE sceneVs,
@@ -92,6 +106,11 @@ public:
     // root signature: the caller binds its heap again afterwards.
     void RecordFinal(const PostFxFrame& f);
 
+    // Capture the complete world including sharp effects, then copy to the back buffer before the HUD.
+    bool FlipsPicture() const { return ready_ && (flipHorizontal || flipVertical); }
+    D3D12_CPU_DESCRIPTOR_HANDLE BeginPicture(ID3D12GraphicsCommandList* cmd);
+    void FinishPicture(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE backBuffer);
+
     // Expected cost: taps and passes of this resolution (logged at Resize).
     std::string CostSummary() const;
 
@@ -106,10 +125,12 @@ private:
         float scatter, vignette, chroma, grain;
         uint32_t frame, debug, prefilter;
         float sourceGain;
+        PictureMapping picture;
     };
-    static_assert(sizeof(Constants) == 28 * 4, "matches PostCB in PostFx.hlsl");
+    static_assert(sizeof(Constants) == 32 * 4, "matches PostCB in PostFx.hlsl");
     static constexpr UINT kMaxLevels = 6; // bloom pyramid: 1/2 .. 1/64
     static constexpr UINT kBlock = 6;     // descriptors per pass: t0..t3, u0..u1
+    static constexpr UINT kPictureBlock = 2 * kMaxLevels + 2;
 
     void Release();
     ComPtr<ID3D12Resource> Texture(DXGI_FORMAT fmt, UINT w, UINT h, D3D12_RESOURCE_FLAGS flags, const wchar_t* name,
@@ -123,13 +144,13 @@ private:
     Device* dev_ = nullptr;
     bool ready_ = false;
     ComPtr<ID3D12RootSignature> rootSig_;
-    ComPtr<ID3D12PipelineState> preparePso_, neighborPso_, downPso_, upPso_, finalPso_, maskPso_;
+    ComPtr<ID3D12PipelineState> preparePso_, neighborPso_, downPso_, upPso_, finalPso_, maskPso_, picturePso_;
     ComPtr<ID3D12DescriptorHeap> heap_, rtvHeap_;
     UINT stride_ = 0;
 
     // Render size: camera-car mask (R8), packed blur vector / distance / mask (RGBA16F);
     // tile grid: tile max, neighbour max; bloom: down levels and blended up levels.
-    ComPtr<ID3D12Resource> mask_, packed_, tileMax_, neighborMax_;
+    ComPtr<ID3D12Resource> mask_, packed_, tileMax_, neighborMax_, picture_;
     ComPtr<ID3D12Resource> down_[kMaxLevels], up_[kMaxLevels - 1];
     UINT levelW_[kMaxLevels] = {}, levelH_[kMaxLevels] = {};
     UINT levels_ = 0;

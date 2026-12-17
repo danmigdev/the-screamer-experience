@@ -613,6 +613,13 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const std::string want = w.size() > 2 ? w[1] + " " + w[2] : (w.size() > 1 ? w[1] : "");
                 if (got != want) fail(l, "the name is '" + got + "'");
             }
+            else if (what == "s1-effects")
+            {
+                const auto& effects = fe.RaceEffects();
+                const std::string got = std::to_string(effects.props) + " " + std::to_string(int(effects.stopClock)) + " " +
+                                        std::to_string(int(effects.horizontal)) + " " + std::to_string(int(effects.vertical));
+                if (l.arg != "s1-effects " + got) fail(l, "effects are " + got);
+            }
             else if (what == "s1-notice")
             {
                 const bool on = w.size() > 1 && w[1] == "on";

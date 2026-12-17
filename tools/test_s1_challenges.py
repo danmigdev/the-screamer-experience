@@ -26,11 +26,11 @@ class SpecialRaces(unittest.TestCase):
         self.props = self.root / 'MAP1_props.bin'
         raw = (CONTENT / self.props.name).read_bytes()
         version, = struct.unpack_from('<I', raw, 4)
-        self.assertIn(version, (1, 2))
+        self.assertIn(version, (1, 2, 3))
         # Isolate a successful finish from how well the default line aims for targets.
-        body = raw[84 if version == 2 else 64:]
+        body = raw[84 if version >= 2 else 64:]
         self.legacy = raw[:4] + struct.pack('<I', 1) + raw[8:64] + body
-        self.props.write_bytes(raw[:4] + struct.pack('<I', 2) + raw[8:64] +
+        self.props.write_bytes(raw[:4] + struct.pack('<I', max(2, version)) + raw[8:64] +
                                struct.pack('<5f', *([100.] * 5)) + body)
 
     def race(self, mode, *args, success=True):

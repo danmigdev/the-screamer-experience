@@ -1,4 +1,4 @@
-"""Generate SPRP v2 race props for both directions of one S1 circuit.
+"""Generate SPRP v3 race props for both directions of one S1 circuit.
 
 The source places points, never a sampled curve. The height field is a model
 row. Look up the road at that point and keep unsupported entries in file order.
@@ -17,11 +17,12 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # isolated worker (-I)
 
 HEADER = struct.Struct('<4sI8s12I')
-CLOCKS = struct.Struct('<5f')
+REFILLS = struct.Struct('<5f')
 PLACEMENT = struct.Struct('<4fII')
 GATE = struct.Struct('<3fIII')
 MAX_PROPS = 4096
 MAX_MODELS = 256
+MODEL_SETS = 3
 MAX_METRES = 100_000
 
 
@@ -29,18 +30,23 @@ def check_header(path, track, width, height):
     """Bound the allocations and check against the matching SCRM, also used by content_index."""
     with path.open('rb') as stream:
         raw = stream.read(HEADER.size)
-        seconds = stream.read(CLOCKS.size) if raw[4:8] == struct.pack('<I', 2) else None
-    if len(raw) != HEADER.size or raw[:16] != struct.pack('<4sI8s', b'SPRP', 2 if seconds is not None else 1, track.encode('ascii')):
-        raise ValueError(f'{path.name} has an invalid prop header')
-    if seconds is not None and (len(seconds) != CLOCKS.size or
-                                not all(0 < t <= 3600 for t in CLOCKS.unpack(seconds))):
-        raise ValueError(f'{path.name} has an invalid checkpoint clock')
-    w, h, tw, th, tiles, nv, ni, models, normal, carnage, slalom, gates = HEADER.unpack(raw)[3:]
+        if len(raw) != HEADER.size:
+            raise ValueError(f'{path.name} has an invalid prop header')
+        magic, version, layout, *counts = HEADER.unpack(raw)
+        if magic != b'SPRP' or version not in (1, 2, 3) or layout != struct.pack('<8s', track.encode('ascii')):
+            raise ValueError(f'{path.name} has an invalid prop header')
+        seconds = stream.read(REFILLS.size) if version >= 2 else None
+    if seconds is not None and (len(seconds) != REFILLS.size or
+                                not all(0 < t <= 3600 for t in REFILLS.unpack(seconds))):
+        raise ValueError(f'{path.name} has an invalid checkpoint timer')
+    w, h, tw, th, tiles, nv, ni, models, normal, carnage, slalom, gates = counts
+    columns = MODEL_SETS if version == 3 else 1
     size = (HEADER.size + len(seconds or b"") + nv * 48 + ni * 4 + models * 8 + (normal + carnage + slalom) * PLACEMENT.size
             + gates * GATE.size + tiles * 16 + tw * th * 4)
     if ((w, h) != (width, height) or w != 256 or not 1 <= h <= 16384
             or not 1 <= tw <= 8192 or not 1 <= th <= 4096 or tw * th > 8_388_608
-            or not 1 <= tiles <= 8191 or not 3 <= nv <= 1_000_000 or not 1 <= models <= MAX_MODELS
+            or not 1 <= tiles <= 8191 or not 3 <= nv <= 1_000_000
+            or not 1 <= models <= columns * MAX_MODELS or models % columns
             or not 3 * models <= ni <= 3_000_000 or ni % 3 or slalom != 2 * gates
             or not all(1 <= count <= MAX_PROPS for count in (normal, carnage, slalom))
             or path.stat().st_size != size):
@@ -50,16 +56,16 @@ def check_header(path, track, width, height):
 def _definitions(path):
     import s1_drive_data
     import safe_scrdat
-    # The first column holds the standard model. The row number is its stable index.
+    # Keep the source row index within each column, even when two rows use the same member.
     rows = s1_drive_data._value_lines(path.read_text(encoding='latin-1'), path.name, 'OSTACLES')
     if not 1 <= len(rows) <= MAX_MODELS:
         raise ValueError('Invalid prop model count')
     result = []
     for line, row in rows:
-        if len(row) != 3 or any(not isinstance(s, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,7}', s)
-                                for s in row):
+        if len(row) != MODEL_SETS or any(not isinstance(s, str) or
+                                         not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,7}', s) for s in row):
             raise ValueError(f'{path.name} line {line} has an invalid prop model')
-        result.append(safe_scrdat.member_name(row[0].upper() + '.3DX'))
+        result.append(tuple(safe_scrdat.member_name(s.upper() + '.3DX') for s in row))
     return result
 
 
@@ -191,10 +197,10 @@ def _refill(path):
     import s1_drive_data
     rows = s1_drive_data._value_lines(path.read_text(encoding='latin-1'), path.name, 'TRACK_DATA')
     if not rows or len(rows[0][1]) < 4:
-        raise ValueError(f'{path.name} has no special mode clock')
+        raise ValueError(f'{path.name} has no special mode timer')
     seconds = s1_drive_data._number(rows[0][1][3], path.name, 'carnage')
     if seconds > 3600:
-        raise ValueError(f'{path.name} has an invalid special mode clock')
+        raise ValueError(f'{path.name} has an invalid special mode timer')
     return seconds
 
 
@@ -208,21 +214,23 @@ def generate(extract, track, out, options, runner=None, identity=None):
     scrm = out / (track + '.scrm')
     width, height = _atlas_size(scrm, track)
     road, headings = _geometry(extract, track)
-    layouts, names = {}, None
+    layouts, definitions = {}, None
     for layout in (track, track + 'I'):
         data = extract / layout
         rows = _definitions(_member(data, track + 'DAT.DTR', 1 << 20))
-        if names is not None and names != rows:
+        if definitions is not None and definitions != rows:
             raise ValueError('Reversed prop models differ from the paired graphics')
-        names = rows
+        definitions = rows
         raw = s1_drive_data.direction_points(headings, layout != track)
         directions = list(zip(raw[::3], raw[1::3], raw[2::3]))
         groups = [_placements(_member(data, track + mode + '.SPL', 8 + MAX_PROPS * 56).read_bytes(),
-                              len(names), road, directions) for mode in ('OST', 'CNG', 'SLA')]
+                              len(rows), road, directions) for mode in ('OST', 'CNG', 'SLA')]
         gates = _gates(_member(data, track + 'SLA.MRK', 1 << 20).read_bytes(), groups[-1])
-        clocks = [_refill(_member(data, track + letter + '.DTR', 1 << 20))
-                  for letter in s1_drive_data.DIFFICULTY_FILES]
-        layouts[layout] = groups, gates, clocks
+        refills = [_refill(_member(data, track + letter + '.DTR', 1 << 20))
+                   for letter in s1_drive_data.DIFFICULTY_FILES]
+        layouts[layout] = groups, gates, refills
+    # Column-major blocks preserve every original row number in the first block.
+    names = [name for column in zip(*definitions) for name in column]
     vertices, indices, models, mlb = _models(extract / (track + 'H'), track, names, width, height)
     with tempfile.TemporaryDirectory(dir=out, prefix='.props-') as tmp:
         directory = Path(tmp)
@@ -236,12 +244,12 @@ def generate(extract, track, out, options, runner=None, identity=None):
         body += struct.pack(f'<{len(indices)}I', *indices)
         for start, count in models:
             body += struct.pack('<2I', start, count)
-        for layout, (groups, gates, clocks) in layouts.items():
+        for layout, (groups, gates, refills) in layouts.items():
             path = directory / (layout + '_props.bin')
             with path.open('xb') as stream:
-                stream.write(HEADER.pack(b'SPRP', 2, layout.encode('ascii'), width, height, tw, th, len(rects),
+                stream.write(HEADER.pack(b'SPRP', 3, layout.encode('ascii'), width, height, tw, th, len(rects),
                                          len(vertices), len(indices), len(models), *map(len, groups), len(gates)))
-                stream.write(CLOCKS.pack(*clocks))
+                stream.write(REFILLS.pack(*refills))
                 stream.write(body)
                 for group in groups:
                     for prop in group:

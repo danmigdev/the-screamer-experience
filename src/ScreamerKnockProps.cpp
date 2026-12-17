@@ -63,13 +63,14 @@ size_t ScreamerScene::BuildKnockProps(const std::vector<KnockPropSource>& source
 
 bool ScreamerScene::BuildCourseProps(uint32_t layout)
 {
-    if (!layout || courseProps_.models.empty()) return true; // legacy content
+    if (!layout) return true;
+    if (!s1replay::ValidPropLayout(layout) || courseProps_.selectedSet != s1replay::PropSet(layout)) return false;
+    if (courseProps_.models.empty()) return true; // legacy content
     if (propLayout_ || !draws_.empty()) return false;
-    const auto* places = layout == s1replay::kNormalProps ? &courseProps_.normal
-                       : layout == s1replay::kCarnageProps ? &courseProps_.carnage
-                       : layout == s1replay::kSlalomProps ? &courseProps_.slalom : nullptr;
+    const auto* places = layout == s1replay::kCarnageProps ? &courseProps_.carnage
+                       : layout == s1replay::kSlalomProps ? &courseProps_.slalom : &courseProps_.normal;
     const size_t lamps = knock_.Count();
-    if (!places || !knock_.Append(vertices_, indices_, courseProps_, *places))
+    if (!knock_.Append(vertices_, indices_, courseProps_, *places))
     {
         LogError("[race] invalid course object layout");
         return false;

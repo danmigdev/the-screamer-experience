@@ -10,6 +10,7 @@
 #include "RaceHud.h"
 #include "S1Records.h"
 #include "S1Challenge.h"
+#include "S1RaceEffects.h"
 #include "ScreamerScene.h"
 
 #include <memory>
@@ -68,6 +69,7 @@ struct RaceOptions
     // counted at the line, the BEST LAP clock starting at the lap to beat (--s1-best-lap; < 0: the fresh record), the HUD's
     // clocks and position stopped when the race is over. Needs the classic model (the line is its marker 0).
     S1Challenge challenge = S1Challenge::None;
+    S1RaceEffects effects;
     bool s1Clocks = false;
     double s1LapToBeat = -1.0;
     bool Enabled() const { return player || !host.empty() || !join.empty(); }
