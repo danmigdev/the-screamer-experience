@@ -6,7 +6,7 @@
     python tools/content_index.py --s2 work/agent_s2/tracks --rally work/agent_rally/scrm
     python tools/content_index.py --check work/content_index.json   validate tracks and every leg of every indexed route
 
-S1 looks beside each .scrm for matching driving data, cameras, HUD, cockpit and scenery files.
+S1 looks beside each .scrm for matching driving data, cameras, HUD, cockpit, props and scenery files.
 The original reversed layouts use the paired forward HD pack. Legacy GAME_hud.bin and its
 atlas are supported. The optional front-end pack is WORK/frontend/S1_frontend.json.
 A mismatched sidecar stops the write. Keep --out outside generated content.
@@ -340,6 +340,7 @@ def s1_sidecars(asset, base, listed=None):
             raise ValueError(f"{asset}: expected the paired forward HD pack")
         files.update({key: (track.removesuffix("I") + suffix, None, None) for key, suffix in S1_HD.items()})
         files["cockpit"] = (track + "_cockpit.bin", None, None)
+        files["props"] = (track + "_props.bin", None, None)
         files.update({key: (track + suffix, None, None) for key, suffix in S1_SCENERY.items()})
     found = {}
     for key, (name, kind, versions) in files.items():
@@ -360,6 +361,11 @@ def s1_sidecars(asset, base, listed=None):
                 if not use_local and listed is None and any(p.stem.upper() in walls for p in path.parent.glob("MAP*.scrm")):
                     continue
                 raise ValueError(f"{path}: no radar data for {track}")
+        elif key == "props":
+            import s1_props
+            with asset.open("rb") as stream:
+                width, height = struct.unpack_from("<2I", stream.read(60), 20)
+            s1_props.check_header(path, track, width, height)
         elif key in S1_SCENERY:
             check_scenery(path, asset, key)
         elif kind:
@@ -384,7 +390,7 @@ def receipt_tracks(root, content):
     receipt = root / "content.json"
     if not content:
         return {}
-    if any(key in content for key in S1_SCENERY):
+    if "props" in content or any(key in content for key in S1_SCENERY):
         raise ValueError(f"{receipt}: scenery paths belong in the track list")
     if content["schema"] == 1:
         if "tracks" in content:
@@ -404,6 +410,8 @@ def receipt_tracks(root, content):
         if content["schema"] == 2:
             suffixes = dict(S1_HD, cockpit="_cockpit.bin", driving_data="_drive.json", cameras="_cameras.json",
                             hud="_hud.bin")
+            if "props" in row:
+                suffixes["props"] = "_props.bin"
             if stem in S1_REVERSE or any(key in row for key in S1_SCENERY):
                 suffixes.update(S1_SCENERY)
             for key, suffix in suffixes.items():
@@ -440,12 +448,14 @@ def scan_s1(ix, work, variant_dirs):
             stem = name.removesuffix("_drive.json")
             if stem in installed or row.get("track", stem) != stem:
                 raise ValueError(f"{evidence}: invalid or repeated track {stem}")
+            suffixes = {"props": "_props.bin"} if "props" in row else {}
             if stem in S1_REVERSE or any(key in row for key in S1_SCENERY):
-                for key, suffix in S1_SCENERY.items():
-                    record = row.get(key)
-                    if (not isinstance(record, dict) or record.get("path") != stem + suffix
-                            or not (root / (stem + suffix)).is_file()):
-                        raise ValueError(f"{evidence}: expected {stem + suffix}")
+                suffixes.update(S1_SCENERY)
+            for key, suffix in suffixes.items():
+                record = row.get(key)
+                if (not isinstance(record, dict) or record.get("path") != stem + suffix
+                        or not (root / (stem + suffix)).is_file()):
+                    raise ValueError(f"{evidence}: expected {stem + suffix}")
             installed.append(stem)
         check_pairs(installed, evidence)
     if declared:

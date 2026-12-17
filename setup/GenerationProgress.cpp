@@ -43,7 +43,8 @@ constexpr Stage kTrackStages[] = {
     {"drive", "driving data", 1},
     {"scenery", "moving scenery", 1},
     {"cameras", "cameras", 1},
-    {"hud", "race display", 2},
+    {"hud", "race display", 1},
+    {"props", "race props", 1},
 };
 constexpr Stage kReverseStages[] = {
     {"reverse", "reverse layout", 1},
@@ -62,7 +63,7 @@ int Images(const fs::path& directory)
 
 int CountBatch(const fs::path& temp, bool hd, std::string& detail, int weight)
 {
-    // The pinned HD worker processes colour and mask as two serial batches.
+    // The track and prop HD workers process colour and mask as two serial batches.
     // The menu and HUD workers each prepare one input/output pair.
     if (!fs::is_directory(temp)) return 0;
     for (const auto& entry : fs::directory_iterator(temp))
@@ -112,10 +113,11 @@ Progress Observe(const fs::path& work, const fs::path& temp)
                 activity += "  |  Track " + std::to_string(n) + " " + stage.title;
                 // Inference is serialized. The shared temporary batch may still be visible
                 // while a previous job is finishing its own validation.
-                if ((key == "hd" || key == "hud") && fs::is_regular_file(track / ("upscale_" + key + "_0.log")))
+                const bool hd = key == "hd" || key == "props";
+                if ((hd || key == "hud") && fs::is_regular_file(track / ("upscale_" + key + "_0.log")))
                 {
-                    bool& counted = key == "hd" ? countedHd : countedHud;
-                    if (!counted) points += CountBatch(temp, key == "hd", activity, stage.weight);
+                    bool& counted = hd ? countedHd : countedHud;
+                    if (!counted) points += CountBatch(temp, hd, activity, stage.weight);
                     counted = true;
                 }
                 break;

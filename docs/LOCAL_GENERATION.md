@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v35`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v36`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v36`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v37`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
@@ -20,6 +20,7 @@ and viewing distance.
 
 ### Earlier revisions
 
+v35 and CPU v36 tilted the cabin mirror down to show trailing traffic.
 v34 and CPU v35 centred the cabin mirror and refitted its reflection.
 v33 and CPU v34 revised roadside placement and raised the cabin mirror.
 v32 and CPU v33 removed the GPU process inventory and kept device resource checks.
@@ -54,15 +55,15 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v35.json`](../tools/recipes/s1_tracks_realesrgan_v35.json) | `83dd44b64094d1819cc6176d650de22a2b6601cac9d28630e0b7aa727f64499d` |
-| [`s1_tracks_cpu_v36.json`](../tools/recipes/s1_tracks_cpu_v36.json) | `d858af5a332079f72cefb7d46ee0f571cd0a2c6145bf4c1469e532450e6ea112` |
+| [`s1_tracks_realesrgan_v36.json`](../tools/recipes/s1_tracks_realesrgan_v36.json) | `b7d863ee06e1956590d2e8b0d60292f343afefa2a49707e88bd6c7ce41f2ec3f` |
+| [`s1_tracks_cpu_v37.json`](../tools/recipes/s1_tracks_cpu_v37.json) | `c162d575052551ee561a6a3603a4f8505c7a7a25ee832a87f1895591ec9cb131` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
 ```text
-DATA/MAPn.DAT    forward markers, racing lines, difficulty tables and camera posts
-DATA/MAPnI.DAT   reverse markers, racing lines, difficulty tables and camera posts
-GFX/MAPnH.DAT    shared geometry, layout, car models, materials, palette and radar
+DATA/MAPn.DAT    forward markers, racing lines, difficulty tables, camera posts and race props
+DATA/MAPnI.DAT   reverse markers, racing lines, difficulty tables, camera posts and race props
+GFX/MAPnH.DAT    shared geometry, layout, car and prop models, materials, palette and radar
 GFX/GAME.DAT     cockpit
 DATA/GEN.DAT     car records (CARS.DTR), added in v5/v6 for the classic driving data; menu tables (MENU.DTR)
 GFX/GRAF.DAT     front end (v6/v7): pictures (MENU1-4H, LOAD1-6H, CHAMP0-7H, NETH .PCX), logos and menu sprites (LOGOH/MENUH.SPR), fonts (ATTRH/MENUH.FNT)
@@ -139,7 +140,7 @@ The worker follows these steps.
 1. Check all 25 archives, recipe and source identities, required members,
    dependency versions and extraction limits. Extract into a new job area.
 2. Build all forward circuits. Each job runs `export` (including the selected
-   body repair), `hd`, `cockpit`, `drive`, `scenery`, `cameras` and `hud` in order.
+   body repair), `hd`, `cockpit`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.
 3. Once all six succeed, build the reverse layouts. Each job runs `reverse`,
    `drive` and `cameras`.
 4. Build the shared `frontend` pack once. Check every layout, sidecar and
@@ -169,6 +170,18 @@ both archives and verifies the forward motion and pose files against their
 sources before writing each with the reverse identity. See the
 [file list](INSTALLATION.md#ordered-track-sets) and
 [commands for one pair](DEVELOPING_WITH_YOUR_COPY.md#4-iterate-on-individual-stages).
+
+### Race props
+
+The `props` stage reads each direction's own normal, cone and slalom points
+and gate markers. It stores both sets of results separately as
+`MAPn_props.bin` and `MAPnI_props.bin` (SPRP v1). Each file includes the
+models and a compact group of HD tiles. The selected recipe scales the
+tiles once for the pair, using the same materials, gutters and verified
+backend as the track. The existing track geometry and HD files stay unchanged.
+
+Earlier installations can still run without props. Regenerate the content
+to include these files. See the [format and checks](plans/20261217_131525_s1_prop_layouts.md).
 
 ### Roadside clearance
 
@@ -275,7 +288,7 @@ The receipt also records original archive identities, recipe identity and hash,
 HD method and pending visual acceptance. It omits local paths and run times.
 
 `generation.json` uses `tse-generation-evidence` schema 1. Its ordered `tracks`
-entries identify the driving data, motion, poses, camera posts and HUD for each
+entries identify the driving data, motion, poses, props, camera posts and HUD for each
 layout. The shared `frontend` entry identifies the pack manifest, methods and
 source members. The evidence includes the toolchain and source lock, extracted
 member hashes, actual stage imports and the generated file hashes before either

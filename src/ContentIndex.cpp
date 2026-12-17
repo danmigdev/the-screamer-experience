@@ -208,6 +208,7 @@ bool ContentIndex::Load(const std::wstring& file, std::string* error)
             if (!s["cameras"].String().empty()) cs.cameras = Resolve(dir, s["cameras"].String());
             // The race screen's HUD art (S1-072 increment 5b): GAME_hud.bin next to the track (installed index).
             if (!s["hud"].String().empty()) cs.hud = Resolve(dir, s["hud"].String());
+            if (!s["props"].String().empty()) cs.props = Resolve(dir, s["props"].String());
             for (const Json& c : s["cars"].Items()) cs.cars.push_back(c.String());
             tr.sets.push_back(std::move(cs));
         }
@@ -304,6 +305,16 @@ std::wstring ContentIndex::DrivingDataFor(const std::wstring& trackFile) const
     for (const ContentTrack& t : tracks)
         for (const ContentTrack::CarSet& s : t.sets)
             if (!s.drivingData.empty() && _wcsicmp(FullPath(s.file).c_str(), want.c_str()) == 0) return s.drivingData;
+    return std::wstring();
+}
+
+std::wstring ContentIndex::PropsFor(const std::wstring& trackFile) const
+{
+    if (trackFile.empty()) return std::wstring();
+    const std::wstring want = FullPath(trackFile);
+    for (const ContentTrack& t : tracks)
+        for (const ContentTrack::CarSet& s : t.sets)
+            if (!s.props.empty() && _wcsicmp(FullPath(s.file).c_str(), want.c_str()) == 0) return s.props;
     return std::wstring();
 }
 

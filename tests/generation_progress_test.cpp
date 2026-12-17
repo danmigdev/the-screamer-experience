@@ -94,15 +94,21 @@ int main()
     if (!check(33, "1/1 images")) return 1;
     fs::remove_all(hud);
     write(second / "hud_imports.json");
+    write(second / "props.log");
+    write(second / "upscale_props_0.log");
+    for (const auto* name : {"rgb", "mask", "rgb_up", "mask_up"}) fs::create_directories(hd / name);
+    write(hd / "rgb/example.png");
+    if (!check(33, "Track 2 race props") || !check(33, "0/12 layouts ready") || !check(33, "0/1 images")) return 1;
+    write(second / "props_imports.json");
     if (!check(33, "1/12 layouts ready")) return 1;
     write(first / "hd_imports.json");
-    for (const char* stage : {"cockpit", "drive", "scenery", "cameras", "hud"}) finish(first, stage);
+    for (const char* stage : {"cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(first, stage);
     if (!check(37, "2/12 layouts ready")) return 1;
     for (int n = 3; n <= 6; ++n)
     {
         const auto track = logs / ("MAP" + std::to_string(n));
         fs::create_directory(track);
-        for (const char* stage : {"export", "hd", "cockpit", "drive", "scenery", "cameras", "hud"}) finish(track, stage);
+        for (const char* stage : {"export", "hd", "cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(track, stage);
     }
     if (!check(83, "6/12 layouts ready")) return 1;
     for (int n = 1; n <= 6; ++n)

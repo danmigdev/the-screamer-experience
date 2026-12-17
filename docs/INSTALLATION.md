@@ -283,13 +283,16 @@ reverse layout needs its forward partner. The active recipes list
 | `cameras` | `MAPn_cameras.json` | `MAPnI_cameras.json` |
 | `motion` | `MAPn_motion.bin` | `MAPnI_motion.bin` |
 | `poses` | `MAPn_poses.bin` | `MAPnI_poses.bin` |
+| `props` | `MAPn_props.bin` | `MAPnI_props.bin` |
 | `hud` | `MAPn_hud.bin` | `MAPnI_hud.bin` |
 
 Each HUD table has an inventoried PNG atlas and JSON manifest with the same stem.
 Both directions use the same forward HD table and texture. The material manifest
 and pane mask also use the forward name. The current generator includes the
 moving models, linked paths and pose transforms on every row. Earlier forward
-sets with neither `motion` nor `poses` remain supported.
+sets with neither `motion` nor `poses` remain supported. The optional `props`
+field binds the local race layouts, models and HD tiles to that track.
+The installer verifies the version, geometry, gate pairs and atlas dimensions.
 
 Staging, activation and the current engine's `--install-check` check all
 rows. The installed index follows receipt order. The installed
@@ -300,6 +303,12 @@ cockpit, driving data and cameras. Older root executables verify all file
 hashes and understand only the first track's aliases. The current engine
 checks those aliases against the first row and verifies the whole index.
 The per-track HUD is selected through that index.
+
+New roots advertise `indexed_props` in `installation.json`. An upgrade on a
+root without that capability preserves the exact track rows and index expected
+by its launcher. The version records `legacy_props` and inventories each prop
+file. The new engine verifies the staged version, index and matching sidecar
+before resolving a legacy path. The launcher and existing versions stay intact.
 
 ## Driving model of S1 races
 
