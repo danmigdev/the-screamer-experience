@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace savefile { enum class State; }
+class KnockProps;
 
 namespace s1replay
 {
@@ -48,8 +49,11 @@ constexpr double kLeaveFade = 0.5;
 // The recording: at most one frame per kMinStep of the race's clock (the window may draw faster); the playback samples
 // between them.
 constexpr double kMinStep = 1.0 / 60.0 - 1e-6;
-// The file (the remaster's own format, version kVersion: anything else is refused).
-constexpr uint32_t kVersion = 1;
+// Keep writing v1 for races without a generated layout. v2 identifies the complete
+// ordered prop list and adds a world-space displacement to each changed pose.
+constexpr uint32_t kLegacyVersion = 1, kVersion = 2;
+constexpr uint32_t kNormalProps = 1, kCarnageProps = 2, kSlalomProps = 3;
+uint64_t PropSignature(const KnockProps& props);
 } // namespace s1replay
 
 // One car of one recorded frame: what the scene draws it from (ScreamerScene::CaptureReplay), stored as the scene holds it
@@ -69,12 +73,16 @@ struct S1ReplayCar
     static constexpr uint32_t kExternal = 1, kBraking = 2, kThrust = 4, kSprung = 8;
 };
 
-// A knock-over prop that moved this frame (its state, turn axis and angle).
+// A knock-over prop that moved this frame. The first 24 bytes are exactly the v1 record.
 struct S1ReplayProp
 {
     uint32_t index = 0, state = 0;
     float axis[3] = {};
     float angle = 0;
+    DirectX::XMFLOAT3 offset = {}; // metres from the standing base, in world axes
+
+    // False when the previous recorded pose still applies.
+    bool Update(uint32_t newState, const DirectX::XMFLOAT3& newAxis, float newAngle, const DirectX::XMFLOAT3& newOffset);
 };
 
 // One recorded frame: the race's clock, the scene's time, and where its contacts and props are.
@@ -104,6 +112,14 @@ struct S1ReplayHeader
     double total = 0.0, bestLap = 0.0;
     double overClock = 0.0;       // the race clock when the race was over for the player (the end screen's lines from it)
     std::string name;             // the player's name
+    uint32_t propLayout = 0;      // zero for v1, otherwise one of the layout IDs above
+    uint32_t propCount = 0;       // all generated entries, including the preceding lamps
+    uint64_t propSignature = 0;   // stable standing geometry, independent of HD quality
+
+    bool MatchesProps(uint32_t layout, size_t count, uint64_t signature) const
+    {
+        return propLayout == layout && (!layout || (propCount == count && propSignature == signature));
+    }
 };
 
 // A recorded race: the frames and everything they draw.
@@ -135,6 +151,26 @@ public:
     // Playback: the recorded frames a, b around `clock` and the share f of the way from a to b (0 at a recorded frame:
     // its values exactly). False before the first frame; after the last, a = b = the last.
     bool Locate(double clock, size_t& a, size_t& b, float& f) const;
+    // A seek backwards rebuilds the scene from the standing pose. A jump forwards
+    // visits every intervening event once, including translation-only changes.
+    template<class Reset, class Contact, class Prop>
+    void ApplyEvents(size_t frame, long long& shown, Reset reset, Contact contact, Prop prop) const
+    {
+        if (frame >= frames_.size()) return;
+        if (shown < 0 || size_t(shown) > frame)
+        {
+            reset();
+            shown = -1;
+        }
+        for (size_t i = size_t(shown + 1); i <= frame; ++i)
+        {
+            const auto& f = frames_[i];
+            for (uint32_t j = 0; j < f.contacts; ++j) contact(contacts_[f.firstContact + j]);
+            for (uint32_t j = 0; j < f.props; ++j) prop(props_[f.firstProp + j]);
+        }
+        shown = static_cast<long long>(frame);
+    }
+
     // The scene's time at `clock` (interpolated between the frames).
     double SceneTime(double clock) const;
     // A car between two frames: positions and every value interpolated, the frame's axes interpolated and normalised,
@@ -143,7 +179,7 @@ public:
 
     // The file: the header, then the frames, cars, contacts and props, compressed (an XOR of each value with the same car's
     // one frame earlier, the bytes by plane, the system's XPRESS Huffman codec), with a CRC-32 of the raw data. Save writes a
-    // temporary file and renames it. Load refuses another format, another version, a damaged or truncated file (a message).
+    // temporary file and renames it. Load accepts the legacy and current versions and rejects damaged or truncated files.
     bool Save(const std::wstring& path, std::string* error = nullptr) const;
     bool Load(const std::wstring& path, std::string* error = nullptr);
     // Saving distinguishes unreadable files from damaged ones. Keeping a replay copies the exact bytes checked.

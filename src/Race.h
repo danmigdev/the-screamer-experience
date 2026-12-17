@@ -110,6 +110,7 @@ class RaceSession
 public:
     ~RaceSession();
     bool Init(ScreamerScene& scene, const RaceOptions& opt);
+    static bool SetUpReplayLamps(ScreamerScene& scene, const std::wstring& track, const std::wstring& driving);
     void SetWindow(HWND hwnd) { input_.SetWindow(hwnd); }
     // Input, network and race clock for this frame; returns the scene time to simulate to.
     double Advance(double frameDt, bool paused);
@@ -153,7 +154,7 @@ private:
     // Knock-over props of a classic race (c7): the street lamps of the track's local generation
     // (<track>_lamps.json beside the track file) that stand where the original has no collision
     // (ClassicKnockPropSpot), made props of the scene (ScreamerScene::BuildKnockProps).
-    void SetUpKnockProps();
+    static void SetUpKnockProps(ScreamerScene& scene, const std::wstring& track, const ClassicTrackArea& area);
     void LogClassic();
     void PlaceOnGrid();
     bool TakeOver();

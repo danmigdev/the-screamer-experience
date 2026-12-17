@@ -1,7 +1,6 @@
 #pragma once
 
-// The original Screamer 1 menu sounds (src/S1Sound.h) from the content's front-end pack into the music player
-// (src/Music.h), and the headless check of that path (S1-072 increment 3b).
+// Screamer 1 menu and race effects from the front-end pack into the music player.
 
 #include "Music.h"
 #include "S1Sound.h"
@@ -14,6 +13,10 @@ class FrontEndPack;
 // The pack's MENU1-9.RAW (unsigned 8-bit mono at 11025 Hz) into the player's effects, and MENU.DTR's SOUND_FX table
 // into `table`. False with a message when a sample or the table is missing or malformed.
 bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector<S1SoundRow>& table, std::string* error);
+
+// Race and replay sessions reuse the first two effect slots. Load both before playing either cue.
+bool LoadS1PropSounds(const FrontEndPack& pack, MusicPlayer& player, std::string* error);
+S1SoundCue S1PropCue(bool gate);
 
 // --s1-sound-test OUT.wav (no window, no GPU; COM initialised): every action's cue (S1Sfx) played in turn by the music
 // player's offline mix over the menu song at full volume (the user's CD image; without it a synthetic full-scale

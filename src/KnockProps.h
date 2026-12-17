@@ -11,7 +11,7 @@
 // caller decides which (c7: the street lamps of the local generation, <track>_lamps.json, whose
 // base stands on the original's road area). Meant to be reused for other props (S1-070).
 
-#include "Scene.h"
+#include "S1Props.h"
 
 #include <functional>
 #include <string>
@@ -58,6 +58,13 @@ public:
         State state = State::Standing;
         DirectX::XMFLOAT3 axis = {1, 0, 0}; // turn axis (horizontal, unit)
         float angle = 0.0f, rate = 0.0f;    // rad, rad/s
+        // The layout keeps the original placement number even when neighbouring rows have no ground.
+        uint32_t placement = ~0u;
+        bool Loose() const { return placement != ~0u; }
+        float yaw = 0.0f;
+        float halfW = 0.0f, halfL = 0.0f;   // oriented footprint, m
+        DirectX::XMFLOAT3 velocity = {};     // motion after a strike (m/s)
+        DirectX::XMFLOAT3 offset = {};      // displacement from the starting point (m)
         int bounces = 0;
         float contactAngle = 0.0f;          // where it last met the ground or a wall (rad)
         uint8_t contactKind = 0;            // what it met there: 1 the ground, 2 a wall
@@ -72,13 +79,16 @@ public:
     // named in `skipped`.
     void Build(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, const MeshRange& track,
                const std::vector<KnockPropSource>& sources, std::vector<std::string>* skipped = nullptr);
+    // One copy of the model buffers, one independent pose per supported placement.
+    bool Append(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices, const S1Props& data,
+                const std::vector<S1PropPlacement>& layout);
     size_t Count() const { return props_.size(); }
     const Prop& Get(size_t i) const { return props_[i]; }
 
     // Whether a car's footprint (plan: centre, unit right and forward, half extents) at height y
     // reaches standing prop i.
     bool Reaches(size_t i, float cx, float cy, float cz, float rx, float rz, float fx, float fz, float halfW,
-                 float halfL) const;
+                 float halfL, bool opponent = false) const;
     // Tips prop i over towards (dirX, dirZ) (plan, need not be unit) at the car's speed (m/s).
     void Knock(size_t i, float dirX, float dirZ, float speed, uint32_t car, double time);
     // The falling props under gravity. ground: the drawn road under (x, z) near y (false: none: the
@@ -88,14 +98,16 @@ public:
     using GroundFn = std::function<bool(float x, float z, float yNear, float& y)>;
     using WallFn = std::function<bool(const DirectX::XMFLOAT3& a, const DirectX::XMFLOAT3& b)>;
     void Step(float dt, const GroundFn& ground, const WallFn& wall);
-    // Its draw: turned about the base.
+    // The lamps turn about their foot. Loose objects travel and spin about their centre.
     DirectX::XMMATRIX World(size_t i) const;
     // Every prop standing again (a race restarts).
     void Reset();
     // A replay shows prop i as the race had it (S1-072 increment 6: its state, turn axis and angle as recorded).
-    void SetPose(size_t i, Prop::State state, const DirectX::XMFLOAT3& axis, float angle);
+    void SetPose(size_t i, Prop::State state, const DirectX::XMFLOAT3& axis, float angle,
+                 const DirectX::XMFLOAT3& offset = {});
 
 private:
+    void StepLoose(Prop& p, float dt, const GroundFn& ground, const WallFn& wall);
     // Whether prop p turned by `angle` meets the ground or a wall: any of `pts` (relative to the base)
     // below the ground under it (+ kGap) or beyond a wall seen from its foot.
     // Returns 0 (nothing), 1 (the ground) or 2 (a wall).

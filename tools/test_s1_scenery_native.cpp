@@ -1,6 +1,7 @@
 // Invented SMOT and SPOS data. Optionally check locally generated sidecars against their SCRM.
 #include "S1Scenery.h"
 #include "S1Props.h"
+#include "KnockProps.h"
 
 #include <cmath>
 #include <cstring>
@@ -279,6 +280,53 @@ void Poses(const fs::path& path)
     corrupt(valid.size() - 4, std::numeric_limits<float>::infinity(), "nonfinite last pose translation");
 }
 
+void CourseObjects(const S1Props& data)
+{
+    using namespace DirectX;
+    using State = KnockProps::Prop::State;
+    std::vector<Vertex> vertices(1);
+    std::vector<uint32_t> indices(3, 0);
+    KnockProps props;
+    Check(props.Append(vertices, indices, data, data.normal) && props.Count() == 0, "no floating props");
+    vertices.resize(1);
+    indices.resize(3);
+    auto posts = data.slalom;
+    posts.insert(posts.begin(), data.normal.front());
+    posts[1].yaw = XM_PIDIV2;
+    Check(props.Append(vertices, indices, data, posts) && props.Count() == 2 &&
+          vertices.size() == 4 && indices.size() == 6 && indices[3] == 1 && indices[5] == 3 &&
+          props.Get(0).mesh.indexStart == 3 && props.Get(1).mesh.indexStart == 3 &&
+          props.Get(0).placement == 1 && props.Get(1).placement == 2, "shared mesh and stable layout numbers");
+    auto point = [&](size_t i, size_t v) {
+        XMFLOAT3 p;
+        XMStoreFloat3(&p, XMVector3TransformCoord(XMLoadFloat3(&props.Get(i).vertices[v]), props.World(i)));
+        return p;
+    };
+    Check(std::fabs(point(0, 1).z + 1.0f) < 1e-5f && std::fabs(point(1, 1).x - 2.0f) < 1e-5f,
+          "each instance uses its own heading and translation");
+    auto touches = [&](float x, float z, bool opponent = false) {
+        return props.Reaches(0, x, 0, z, 1, 0, 0, 1, 0.1f, 0.2f, opponent);
+    };
+    Check(touches(-1, -0.8f) && !touches(-0.2f, 0), "contact follows the thin face");
+    Check(!touches(-1, -0.8f, true), "opponents pass through the layout");
+    props.Knock(0, 1, 0, 40, 4, 2.0);
+    props.Step(0.02f, {}, {});
+    const auto& p = props.Get(0);
+    Check(!touches(-1, 0) && p.state == State::Falling && p.angle > 0 && p.offset.x > 0 && p.offset.y > 0 &&
+          props.Get(1).state == State::Standing, "only struck instance travels and spins");
+    for (int step = 0; step < 300; ++step) props.Step(0.02f, {}, {});
+    Check(p.state == State::Down && !touches(-1, 0) && p.angle > XM_2PI && p.offset.x > 1, "tumbles then rests");
+    for (size_t v = 0; v < p.vertices.size(); ++v) Check(point(0, v).y > -1e-4f, "above ground");
+    props.SetPose(0, State::Falling, {1, 0, 0}, 0, {1, 2, 3});
+    Check(std::fabs(point(0, 0).y - 2.0f) < 1e-6f, "translated pose at zero angle");
+    props.Reset();
+    Check(touches(-1, 0) && p.offset.x == 0 && p.angle == 0 && p.velocity.x == 0, "restart restores placement");
+    props.Knock(0, 1, 0, 12, 4, 2.0);
+    auto wall = [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.x < 0 && b.x >= 0; };
+    for (int step = 0; step < 300; ++step) props.Step(0.02f, {}, wall);
+    Check(p.state == State::Down && point(0, 0).x < 0, "course prop settles on near side of wall");
+}
+
 void Props(const fs::path& path)
 {
     constexpr size_t vertex = 64, indices = vertex + 3 * 48, model = indices + 12, normal = model + 8;
@@ -320,6 +368,7 @@ void Props(const fs::path& path)
     Check(read() && data.models.size() == 1 && data.normal.size() == 1 && !data.normal.front().supported &&
           data.carnage.size() == 1 && data.slalom.size() == 2 && data.gates.size() == 1 &&
           data.gates.front().bonus == 7, "decoded all prop layouts and gate");
+    CourseObjects(data);
     HdTexturePack pack;
     pack.width = 3; pack.height = 1; pack.materials = 1;
     pack.rgba.resize(12, 8);

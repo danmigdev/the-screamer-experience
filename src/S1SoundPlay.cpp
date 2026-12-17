@@ -32,6 +32,30 @@ bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector
     return true;
 }
 
+bool LoadS1PropSounds(const FrontEndPack& pack, MusicPlayer& player, std::string* error)
+{
+    const char* names[] = {"HIT_0.RAW", "DOOR.RAW"};
+    std::vector<uint8_t> data[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        const FrontEndMember* m = pack.Sound(names[i]);
+        if (!m || !FrontEndPack::ReadMember(*m, data[i], 8u << 20) || data[i].empty())
+        {
+            if (error) *error = std::string("the pack has no ") + names[i];
+            return false;
+        }
+    }
+    for (int i = 0; i < 2; ++i)
+        player.SetEffectSample(i + 1, DecodePcmU8(data[i].data(), data[i].size()));
+    return true;
+}
+
+S1SoundCue S1PropCue(bool gate)
+{
+    // A gate award and a post impact can sound together. Both use the native rate and centre pan.
+    return {gate ? 2 : 1, 1.0f};
+}
+
 namespace
 {
 // A synthetic stand-in for the menu song when there is no CD image: chords of sines near full scale (peak 0.97).

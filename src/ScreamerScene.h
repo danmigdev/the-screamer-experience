@@ -96,7 +96,7 @@ class ScreamerScene : public IScene
 
 public:
     ~ScreamerScene() override;
-    bool Load(const std::wstring& path);
+    bool Load(const std::wstring& path, const std::wstring& propFile = {});
 
     void Update(double t, CameraMode cameraMode) override;
     // The race clock includes the grid. Standalone scenes use Update's time.
@@ -352,6 +352,19 @@ public:
     // made from the track mesh before the first Update (the renderer takes the buffers after it);
     // the collision world is built again without them. Returns how many.
     size_t BuildKnockProps(const std::vector<KnockPropSource>& sources, std::vector<std::string>* skipped);
+    bool BuildCourseProps(uint32_t layout);
+    uint32_t PropLayout() const { return propLayout_; }
+    uint32_t TakePropCues()
+    {
+        const auto count = propCues_;
+        propCues_ = 0;
+        return count;
+    }
+    const std::vector<S1PropGate>& CourseGates() const { return courseProps_.gates; }
+    bool MatchesProps(const S1ReplayHeader& h) const
+    {
+        return h.MatchesProps(propLayout_, knock_.Count(), propLayout_ ? s1replay::PropSignature(knock_) : 0);
+    }
     const KnockProps& Knock() const { return knock_; }
     // Car `car` tipped prop i over (towards dirX, dirZ, plan; at `speed` m/s).
     void KnockProp(size_t i, float dirX, float dirZ, float speed, size_t car);
@@ -632,6 +645,9 @@ private:
     std::vector<CarLamp> fixtureAll_;   // with knock-over props: every fixture light (fixtureLights_: those lit)
     std::vector<int32_t> fixtureProp_;  // the prop each one belongs to (-1: none)
     KnockProps knock_;
+    S1Props courseProps_;
+    uint32_t propLayout_ = 0;
+    uint32_t propCues_ = 0;
     size_t knockDrawStart_ = 0;         // the props' draws (after the cars' and the ghost's)
     bool knockDrawn_ = false;
     static constexpr uint32_t kTunnelFixtureGroups = 2000; // "car" ids of the fixture pairs
