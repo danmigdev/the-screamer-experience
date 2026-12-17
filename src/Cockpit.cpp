@@ -237,7 +237,7 @@ void AppendCockpitDraws(const CockpitModel& cm, const DrawItem& body, std::vecto
     }
 }
 
-void AnimateCockpit(const CockpitModel& /*cm*/, CockpitAnim& a, const CockpitInput& in, const WiperTiming& wipers)
+void AnimateCockpit(const CockpitModel& cm, CockpitAnim& a, const CockpitInput& in, const WiperTiming& wipers)
 {
     const float dt = in.dt;
     const XMMATRIX body = XMLoadFloat4x4(&in.body);
@@ -248,20 +248,26 @@ void AnimateCockpit(const CockpitModel& /*cm*/, CockpitAnim& a, const CockpitInp
         a.started = true;
         a.prevY = y;
         a.speedKmh = in.kmh;
-        // Needles start at their values (a paused start, --time T, would leave them at zero).
-        float rpm0 = 1000.0f;
-        GearAndRpm(in.kmh, a.gear, rpm0);
-        a.rpm = rpm0;
+        if (in.rpm01 < 0.0f) GearAndRpm(in.kmh, a.gear, a.rpm);
         a.aux = Clamp(0.3f + in.aLong / 14.0f, 0.05f, 1.0f);
         a.wiperTime = wipers.mode > 0 ? std::fmod(in.phase, 2.0f * wipers.half + wipers.pause) : -1.0f;
     }
     // Needles: speed, revs from the gearbox, the single seater's boost pressure from the throttle.
-    float rpm = 1000.0f;
-    GearAndRpm(in.kmh, a.gear, rpm);
+    if (in.rpm01 >= 0.0f)
+    {
+        // The live engine already eases towards its target while the car and scene clock stand still.
+        a.gear = in.gear;
+        a.rpm = cm.redline * in.rpm01;
+    }
+    else
+    {
+        float rpm = 1000.0f;
+        GearAndRpm(in.kmh, a.gear, rpm);
+        if (dt > 0.0f) a.rpm = Smooth(a.rpm, rpm, dt, 0.07f);
+    }
     if (dt > 0.0f)
     {
         a.speedKmh = Smooth(a.speedKmh, in.kmh, dt, 0.12f);
-        a.rpm = Smooth(a.rpm, rpm, dt, 0.07f);
         a.aux = Smooth(a.aux, Clamp(0.3f + in.aLong / 14.0f, 0.05f, 1.0f), dt, 0.35f);
     }
     // Wipers: run while it rains; when it stops, the blades finish their sweep and park.
@@ -338,7 +344,7 @@ void PlaceCockpitDraws(const CockpitModel& cm, CockpitAnim& a, const CockpitInpu
     // Instrument lights (the lamp switch): the glow overlay and the needles' emission follow the
     // level; lamps switch by function.
     const float level = Clamp(in.instruments, 0.0f, 1.0f);
-    const int gearLamp = in.kmh < 2.0f ? 0 : a.gear; // N while standing
+    const int gearLamp = in.rpm01 < 0.0f && in.kmh < 2.0f ? 0 : a.gear;
     a.lampsLit = 0;
     for (const CockpitPart& p : cm.parts)
     {

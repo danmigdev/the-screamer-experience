@@ -81,15 +81,18 @@ public:
     static constexpr int kSourceRate = 11025;
     static constexpr int kMaxVoices = 8;
     static constexpr int kSamples = 9;
+    static constexpr int kEngineSample = 3; // race sessions only, after the two course cues
     explicit SfxMixer(int outputRate = 48000) : rate_(outputRate) {}
     void SetSample(int number, std::vector<float> mono); // 1..9
     bool HasSample(int number) const;
     size_t SampleLength(int number) const;
     void Play(const S1SoundCue& cue);
-    void StopAll() { voices_.clear(); }
+    // The local engine loops independently of the short cues. A pitch update retains its phase.
+    void SetEngine(float rpm01, bool running);
+    void StopAll() { voices_.clear(); engineStep_ = enginePos_ = 0.0; }
     // Adds the voices into `lr` (frames x 2), times master; voices that end are dropped.
     void Mix(float* lr, size_t frames, float master);
-    size_t Active() const { return voices_.size(); }
+    size_t Active() const { return voices_.size() + (engineStep_ > 0.0 ? 1 : 0); }
     int Rate() const { return rate_; }
 
 private:
@@ -100,6 +103,7 @@ private:
         float left = 0.0f, right = 0.0f;
     };
     int rate_;
+    double engineStep_ = 0.0, enginePos_ = 0.0;
     std::vector<float> samples_[kSamples];
     std::vector<Voice> voices_;
 };

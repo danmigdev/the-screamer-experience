@@ -1920,6 +1920,7 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         in.steer = c.steer;
         in.phase = 0.37f * float(k);
         const CockpitModel* cm = cockpits_.Model(model);
+        if (cm && onCockpit && !replay_) onCockpit(k, in);
         if (cm) AnimateCockpit(*cm, cockpitAnim_[k], in, wipers);
         const bool interior = cameraMode == CameraMode::Interior && k == follow;
         const float dist = XMVectorGetX(XMVector3Length(XMLoadFloat3(&carPositions_[k]) - camEye));

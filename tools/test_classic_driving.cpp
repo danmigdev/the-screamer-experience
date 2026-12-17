@@ -9,6 +9,7 @@
 #include "ClassicDriving.h"
 #include "Input.h"
 #include "ClassicTestDriver.h"
+#include "Cockpit.h"
 #include "CollisionWorld.h"
 #include "Common.h"
 #include "ContentIndex.h"
@@ -1215,6 +1216,50 @@ void TestStartHold()
     off.startHold = true;
     for (int i = 0; i < 50; ++i) idle.Step(off, Ground(0), kTick);
     Check(idle.Rpm() < 1.0f && idle.Speed() == 0.0f, "no Accelerate before the start: idle (%.0f rpm)", idle.Rpm());
+
+    // The cockpit remains on scene time zero while the classic engine responds to both controls.
+    for (bool pad : {false, true})
+    {
+        auto pedal = [pad](bool down, bool beforeGreen) {
+            DriveInput in = ClassicKeyInput(down && !pad, false, false, false);
+            if (pad) in.throttle = ClassicHalfAxis(down ? 1.0f : 0.0f);
+            in.startHold = beforeGreen;
+            return in;
+        };
+        ClassicCore early(car, Geometry()), released(car, Geometry()), late(car, Geometry());
+        for (auto* engine : {&early, &released, &late}) engine->Reset(0, 0, 0, 0);
+        CockpitModel dashboard;
+        dashboard.redline = 6320.0f;
+        CockpitAnim needle;
+        CockpitInput input{};
+        auto gauges = [&](const ClassicCore& engine) {
+            input.rpm01 = engine.Rpm() / car.redline;
+            input.gear = engine.Gear();
+            AnimateCockpit(dashboard, needle, input, {});
+        };
+        for (int i = 0; i < 150; ++i)
+        {
+            early.Step(pedal(true, true), Ground(0), kTick);
+            released.Step(pedal(i < 75, true), Ground(0), kTick);
+            late.Step(pedal(false, true), Ground(0), kTick);
+            gauges(released);
+            if (i == 74)
+                Check(needle.rpm > 0.99f * dashboard.redline && needle.gear == 0 && released.Speed() == 0.0f,
+                      "grid revs visible at zero speed and scene time (pad %d)", pad);
+        }
+        Check(needle.rpm < 1.0f && released.Throttle() == 0.0f && released.Gear() == 0,
+              "grid release returns to idle (pad %d)", pad);
+        for (int i = 0; i < 50; ++i)
+        {
+            early.Step(pedal(true, false), Ground(0), kTick);
+            released.Step(pedal(false, false), Ground(0), kTick);
+            late.Step(pedal(true, false), Ground(0), kTick);
+            if (i == 0)
+                Check(early.Gear() == 1 && late.Gear() == 0, "only the held pedal engages at once (pad %d)", pad);
+        }
+        Check(released.Speed() == 0.0f && released.Gear() == 0 && early.Speed() > late.Speed() && late.Speed() > 0.0f,
+              "held launch leads a green press, early release stays still (pad %d)", pad);
+    }
 }
 
 // ---- c3: brake lock without a turn, brake-lock body angle ------------------------------------------

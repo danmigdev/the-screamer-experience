@@ -140,6 +140,7 @@ std::vector<float> DecodePcmU8(const uint8_t* data, size_t size)
 
 void SfxMixer::SetSample(int number, std::vector<float> mono)
 {
+    if (number == kEngineSample) engineStep_ = enginePos_ = 0.0;
     if (number >= 1 && number <= kSamples) samples_[number - 1] = std::move(mono);
 }
 
@@ -160,8 +161,32 @@ void SfxMixer::Play(const S1SoundCue& cue)
     voices_.push_back(v);
 }
 
+void SfxMixer::SetEngine(float rpm01, bool running)
+{
+    // The measured idle and held grid pitches relative to the source (#170).
+    const double pitch = 0.5 + 1.923 * std::clamp(double(rpm01), 0.0, 1.0);
+    engineStep_ = running && HasSample(kEngineSample) && std::isfinite(pitch) && rate_ > 0
+                      ? double(kSourceRate) * pitch / double(rate_) : 0.0;
+}
+
 void SfxMixer::Mix(float* lr, size_t frames, float master)
 {
+    if (engineStep_ > 0.0)
+    {
+        const auto& loop = samples_[kEngineSample - 1];
+        const float gain = 0.35f * master;
+        for (size_t i = 0; i < frames; ++i)
+        {
+            const size_t k = size_t(enginePos_);
+            const float f = float(enginePos_ - double(k));
+            const float next = loop[k + 1 < loop.size() ? k + 1 : 0];
+            const float x = (loop[k] + (next - loop[k]) * f) * gain;
+            lr[2 * i] += x;
+            lr[2 * i + 1] += x;
+            enginePos_ += engineStep_;
+            if (enginePos_ >= double(loop.size())) enginePos_ = std::fmod(enginePos_, double(loop.size()));
+        }
+    }
     for (Voice& v : voices_)
     {
         const std::vector<float>& s = samples_[v.sample - 1];
