@@ -179,7 +179,7 @@ DriveInput ClassicKeyInput(bool accelerate, bool brake, bool left, bool right)
     return in;
 }
 
-DriveInput ClassicRaceOverInput(const DriveInput& player)
+DriveInput ClassicRaceOverInput(const DriveInput& player, bool crossedLine)
 {
     DriveInput in = player;
     in.throttle = 0.0f;
@@ -187,12 +187,13 @@ DriveInput ClassicRaceOverInput(const DriveInput& player)
     in.brakeKey = true;
     in.handbrake = false;
     in.startHold = false;
+    in.finishBrake = crossedLine;
     return in;
 }
 
 DriveInput ClassicTimeOutInput(const DriveInput& player, bool brakeToStop)
 {
-    if (brakeToStop) return ClassicRaceOverInput(player);
+    if (brakeToStop) return ClassicRaceOverInput(player, false);
     DriveInput in = player;
     in.throttle = 0.0f;
     return in;
@@ -1161,7 +1162,9 @@ void ClassicCore::Step(const DriveInput& in, const ClassicGround& ground, float 
     // with a front wheel on rough ground spins the car [6.7].
     if (brake > 0.0f && std::fabs(body_) < kBrakeBodyGate)
     {
-        if (brake * speed_ > kBrakeLockSpeed * car_.grip && !spinning_)
+        // The automatic stop keeps slowing the car without pulling it into
+        // the last turn. A lock already under way still unwinds below.
+        if (!in.finishBrake && brake * speed_ > kBrakeLockSpeed * car_.grip && !spinning_)
         {
             if (ground.roughFront > 0)
             {

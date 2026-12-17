@@ -774,7 +774,7 @@ DriveInput RaceSession::TestDriverInput(const DriveInput& given)
 // Other events keep their rolling coast. The player keeps steering in both cases.
 DriveInput RaceSession::ClassicEndControls(const DriveInput& in) const
 {
-    if (finished_ || classicTimeOver_) return ClassicRaceOverInput(in);
+    if (finished_ || classicTimeOver_) return ClassicRaceOverInput(in, finished_);
     if (classicClock_.TimeUp()) return ClassicTimeOutInput(in, opt_.challenge != S1Challenge::None);
     return in;
 }

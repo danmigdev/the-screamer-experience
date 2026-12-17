@@ -79,8 +79,9 @@ DriveInput ClassicKeyInput(bool accelerate, bool brake, bool left, bool right);
 // clock ran out, once the car has stopped): Accelerate off and the brake held as a brake key, which
 // the model ramps in to full (the original requests its brake there and the measured brake rises
 // to full with the key's 0.91 per 1/50 s). Steering stays with the player.
-// The timed object challenges also use this brake on rolling expiry.
-DriveInput ClassicRaceOverInput(const DriveInput& player);
+// Only crossing the finish line suppresses new brake locks. Rolling expiry
+// in timed challenges keeps the usual brake response.
+DriveInput ClassicRaceOverInput(const DriveInput& player, bool crossedLine);
 DriveInput ClassicTimeOutInput(const DriveInput& player, bool brakeToStop = false);
 
 // The checkpoint clock of a race [OpenScreamer notes, measured on the original: 15 s at the green
