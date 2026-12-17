@@ -580,14 +580,14 @@ bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::
         return false;
     }
     const double version = doc["version"].Number(0.0);
-    if (!doc["version"].IsNumber() || (version != 3.0 && version != 4.0))
+    if (!doc["version"].IsNumber() || (version != 3.0 && version != 4.0 && version != 5.0))
     {
         const double v = version;
         error = doc["version"].IsNumber() && (v == 1.0 || v == 2.0)
                     ? "sidecar version " + std::to_string(int(v)) +
                           " lacks data of version 3 (wheel anchors, checkpoints, road directions" +
                           (v == 1.0 ? ", contact world" : "") + "); regenerate it with tools/s1_drive_data.py"
-                    : "unsupported sidecar version (expected 3 or 4; regenerate it with tools/s1_drive_data.py)";
+                    : "unsupported sidecar version (expected 3, 4 or 5; regenerate it with tools/s1_drive_data.py)";
         return false;
     }
     auto number = [&](const Json& o, const char* key, const std::string& where, float lo, float hi, float& value) {
@@ -689,6 +689,7 @@ bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::
         if (!number(z, "x", where, -1e6f, 1e6f, zone.x) || !number(z, "z", where, -1e6f, 1e6f, zone.z) ||
             !number(z, "radius_m", where, 1e-3f, 1e4f, zone.radius) || !number(z, "k", where, 0.0f, 10.0f, zone.k))
             return false;
+        if (version >= 5.0 && !number(z, "pace", where, 1e-6f, 10.0f, zone.pace)) return false;
         out.zones.push_back(zone);
     }
     // The contact world: x, z pairs in m.
@@ -810,7 +811,30 @@ bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::
             if (!number(opp[i], "max_speed_mps", where, 0.1f, 500.0f, pace.maxSpeed) ||
                 !number(opp[i], "accel_mps2", where, 0.01f, 200.0f, pace.accel))
                 return false;
-            out.opponents.push_back(pace);
+            if (version >= 5.0)
+            {
+                const Json& rows = opp[i]["drivers"];
+                int count;
+                if (!integer(opp[i], "rows", where, 1, 64, count)) return false;
+                if (!rows.IsArray() || rows.Size() != size_t(count))
+                {
+                    error = where + ": drivers must match the declared row count";
+                    return false;
+                }
+                for (size_t j = 0; j < rows.Size(); ++j)
+                {
+                    const std::string row = where + ".drivers[" + std::to_string(j) + "]";
+                    ClassicDriveData::Driver driver;
+                    if (!number(rows[j], "max_speed_mps", row, 0.1f, 500.0f, driver.maxSpeed) ||
+                        !number(rows[j], "accel_mps2", row, 0.01f, 200.0f, driver.accel) ||
+                        !number(rows[j], "brake_mps2", row, 0.01f, 200.0f, driver.brake) ||
+                        !number(rows[j], "skill_mps", row, 0.0f, 500.0f, driver.skill) ||
+                        !number(rows[j], "sband", row, 0.0f, 1.0f, driver.sband))
+                        return false;
+                    pace.drivers.push_back(driver);
+                }
+            }
+            out.opponents.push_back(std::move(pace));
         }
     }
     const Json& dirs = doc["directions"];

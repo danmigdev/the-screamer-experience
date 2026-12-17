@@ -227,6 +227,7 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual((b["model"], b["gears"], b["ratios"]), (1, 1, [100.0]))
             self.assertAlmostEqual(b["vmax_mps"], 100.0)
             z0, z1 = data["zones"]
+            self.assertEqual((z0["pace"], z1["pace"]), (0.5, 0.25))
             self.assertEqual((z0["x"], z0["z"], z0["radius_m"], z0["k"], z0["tunnel"]), (10.0, -20.0, 2.0, 0.0, False))
             self.assertEqual((z1["x"], z1["z"], z1["radius_m"], z1["k"], z1["tunnel"]), (-1.0, 3.0, 5.0, 0.75, True))
             files = {s["file"]: s["sha256"] for s in data["sources"]}
@@ -281,7 +282,7 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             with open(f.out, encoding="utf-8") as stream:
                 data = json.load(stream)
-            self.assertEqual(data["version"], 4)
+            self.assertEqual(data["version"], 5)
             polygons = data["road"]["polygons"]
             self.assertEqual(len(polygons), 8)
             self.assertEqual(sum(p["rough"] for p in polygons), 4)
@@ -331,8 +332,8 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(d[1::3], [z / 256.0 for z in CENTRES])
         finally:
             f.close()
-        g = Fixture(mrk=markers([(512, 0, 0.0, 0.0, 2, 0, 0, 0), (512, 0, 0.0, 0.0, 6, 0, 0, 2560),
-                                 (512, 0, 0.0, 0.0, 4, 0, 0, 5120)]))
+        g = Fixture(mrk=markers([(512, 0, 1.0, 0.0, 2, 0, 0, 0), (512, 0, 1.0, 0.0, 6, 0, 0, 2560),
+                                 (512, 0, 1.0, 0.0, 4, 0, 0, 5120)]))
         try:
             code, err = g.run()
             self.assertEqual(code, 0, err)
@@ -355,14 +356,19 @@ class SidecarTests(unittest.TestCase):
         self.assertRefused(Fixture(bonus={"A": 47, "B": 38}), "track data C not found")
         self.assertRefused(Fixture(bonus=dict(BONUS, B=0)), "bonus_time must be positive")
 
-    def test_version_4_opponents_per_difficulty_file(self):
+    def test_version_5_opponents_keep_the_version_4_means(self):
         f = Fixture()
         try:
             code, err = f.run()
             self.assertEqual(code, 0, err)
             with open(f.out, encoding="utf-8") as stream:
                 data = json.load(stream)
-            self.assertEqual(data["version"], 4)
+            self.assertEqual(data["version"], 5)
+            for letter, entry in zip("ABCDE", data["opponents"]):
+                self.assertEqual(entry.pop("drivers"), [
+                    {"max_speed_mps": speed / 256, "accel_mps2": accel / 256,
+                     "brake_mps2": 3000 / 256, "skill_mps": 150 / 256, "sband": 0.25}
+                    for speed, accel in OPPONENTS[letter]])
             # The means of each file's rows, in m/s and m/s2 (units / 256), files A..E in order.
             self.assertEqual(data["opponents"], [
                 {"rows": 2, "max_speed_mps": 40.0, "accel_mps2": 3.0}, {"rows": 3, "max_speed_mps": 50.0, "accel_mps2": 4.0},
@@ -371,15 +377,35 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(len(data["opponents"]), len(data["checkpoint_bonus_s"]))
         finally:
             f.close()
-        text = "OPPONENTS\n*\tmax_spd\taccel\n\tf5120\tf512\tsfast\n\td2560\td256\nEND_LIST\n"
-        self.assertEqual(dd.opponents_pace(text), {"rows": 2, "max_speed_mps": 15.0, "accel_mps2": 1.5})
 
-    def test_refuses_bad_version_4_inputs(self):
+    def test_distinct_drivers_can_have_the_same_speed(self):
+        text = ("OPPONENTS\n*\tmax_spd\taccel\tbrakes\tskill\tsband\n"
+                "f5120 f512 f2048 f256 f0.125\n"
+                "d5120 d256 d1280 d0 f0\nEND_LIST\n")
+        self.assertEqual(dd.opponents_pace(text)["drivers"], [
+            dict(max_speed_mps=20.0, accel_mps2=2.0, brake_mps2=8.0, skill_mps=1.0, sband=0.125),
+            dict(max_speed_mps=20.0, accel_mps2=1.0, brake_mps2=5.0, skill_mps=0.0, sband=0.0)])
+
+    def test_marker_pace_is_independent_of_slide_factor(self):
+        def zone(pace):
+            return dd.parse_markers(markers([(512, 0, pace, 0.625, 0, 0, 0, 0)]))[0]
+        self.assertEqual(zone(2.5)["pace"], 2.5)
+        for pace in (-1.0, 0.0, 1e-8, 11.0, math.nan, math.inf):
+            with self.subTest(pace=pace), self.assertRaisesRegex(dd.DriveDataError, "marker pace"):
+                zone(pace)
+
+    def test_refuses_bad_version_5_inputs(self):
         self.assertRefused(Fixture(opponents=dict(OPPONENTS, C=[])), "OPPONENTS has no rows")
+        with self.assertRaisesRegex(dd.DriveDataError, "too many OPPONENTS"):
+            dd.opponents_pace(track_data(40, [(15360, 1536)] * (dd.MAX_DRIVERS + 1)))
         self.assertRefused(Fixture(opponents=dict(OPPONENTS, A=[(9728, 0)])), "accel must be positive")
         self.assertRefused(Fixture(opponents=dict(OPPONENTS, E=[(-1, 640)])), "max_spd must be positive")
-        with self.assertRaisesRegex(dd.DriveDataError, "needs max_spd and accel"):
+        with self.assertRaisesRegex(dd.DriveDataError, "needs max_spd"):
             dd.opponents_pace("OPPONENTS\n\tf5120\nEND_LIST\n")
+        for fields in ("f5120 f512", "f5120 f512 f-1 d1 d0", "f5120 f512 f512 fnan f0",
+                       "f5120 f512 f512 f512 f-1", "f5120 f512 f512 f512 f0 f1", "finf f512 f512 f512 f0"):
+            with self.subTest(fields=fields), self.assertRaises(dd.DriveDataError):
+                dd.opponents_pace(f"OPPONENTS\n{fields}\nEND_LIST\n")
         with self.assertRaisesRegex(dd.DriveDataError, "no OPPONENTS list"):
             dd.opponents_pace(track_data(40).split("OPPONENTS")[0])
 

@@ -7,6 +7,8 @@
 
 #include "CarCollision.h"
 #include "ClassicDriving.h"
+#include "S1RivalPace.h"
+#include "S1RivalLine.h"
 #include "Input.h"
 #include "ClassicTestDriver.h"
 #include "Cockpit.h"
@@ -1169,6 +1171,38 @@ void TestSidecar()
         const bool loaded4 = Load(b.text.c_str(), d4, e4);
         Check(!loaded4 && !e4.empty(), "sidecar refused: %s (%s)", b.what, e4.c_str());
     }
+    // Version 5 retains the means and adds ordered individual drivers and a separate marker multiplier.
+    std::string v5 = v4;
+    v5.replace(v5.find("\"version\": 4"), 12, "\"version\": 5");
+    v5.insert(v5.find("\"checkpoint\""), R"("pace": 0.625, )");
+    const std::string first = R"({"max_speed_mps": 48, "accel_mps2": 4, "brake_mps2": 6, "skill_mps": 7, "sband": 0})";
+    const std::string other = R"({"max_speed_mps": 56, "accel_mps2": 6, "brake_mps2": 7, "skill_mps": 8, "sband": 0.001})";
+    const std::string pair = R"({"rows": 2, "max_speed_mps": 52, "accel_mps2": 5, "drivers": [)" + first + "," + other + "]}";
+    const std::string solo = R"({"rows": 1, "max_speed_mps": 48, "accel_mps2": 4, "drivers": [)" + first + "]}";
+    v5.insert(v5.find("\"directions\""), "\"opponents\": [" + pair + "," + solo + "," + solo + "],");
+    ClassicDriveData data5;
+    const bool ok5 = Load(v5.c_str(), data5, error);
+    Check(ok5 && ok4 && data5.opponents[0].drivers.size() == 2 && data5.opponents[0].drivers[1].maxSpeed == 56 &&
+              data5.opponents[0].drivers[0].brake == 6 && data5.opponents[1].drivers.size() == 1 &&
+              data5.zones[0].pace == 0.625f && data5.zones[0].k == 0.7f && data4.zones[0].pace == 1.0f &&
+              data4.opponents[0].drivers.empty() && ClassicDifficultyPace(data5, 0).accel == 1.25f,
+          "v5: driver order, marker pace, independent slide factor and old means (%s)", error.c_str());
+    for (const char* key : {"pace", "drivers", "accel_mps2", "brake_mps2", "skill_mps", "sband"})
+    {
+        std::string broken = v5;
+        broken[broken.rfind(std::string("\"") + key + "\"") + 1] = '_';
+        ClassicDriveData bad;
+        Check(!Load(broken.c_str(), bad, error) && !error.empty(), "v5 needs %s", key);
+    }
+    const auto rejects = [&](const std::string& field, const std::string& replacement) {
+        std::string broken = v5;
+        broken.replace(broken.find(field), field.size(), replacement);
+        ClassicDriveData bad;
+        return !Load(broken.c_str(), bad, error) && !error.empty();
+    };
+    Check(rejects("0.625", "0") && rejects("0.625", "12"), "v5: pace out of range");
+    Check(rejects("rows\": 2", "rows\": 1") && rejects("rows\": 2", "rows\": 1.5"), "v5: invalid driver count");
+    Check(rejects("brake_mps2\": 6", "brake_mps2\": -3"), "v5: invalid brake value");
     struct Bad
     {
         const char* text;
@@ -2475,6 +2509,57 @@ void TestDifficulty()
     ClassicDriveData zero = d;
     zero.opponents[1].accel = 0.0f;
     Check(ClassicDifficultyPace(zero, 2).speed == 1.0f, "difficulty: implausible file B data: as file B");
+    // A racing line grazes the outside of a straight wall in the middle.
+    for (float sign : {-1.0f, 1.0f})
+    {
+        ClassicTrackArea road;
+        auto surface = Rect(-10, -5, 10, 125);
+        surface.heights.assign(4, 0.0f);
+        ClassicWallLine side;
+        side.points = {{sign * 10, -5}, {sign * 10, 125}};
+        side.roadSide = {int8_t(sign)};
+        road.Build({surface}, {side});
+        std::vector<DirectX::XMFLOAT3> points, fixed;
+        std::vector<float> dist;
+        for (int i = 0; i <= 120; ++i)
+        {
+            points.push_back({sign * (11.0f - 0.12f * std::abs(i - 60)), 0, float(i)});
+            dist.push_back(float(i));
+        }
+        dist.push_back(240.0f);
+        const bool changed = S1KeepLineOnRoad(road, 1, points, dist, fixed);
+        Check(changed && fixed.size() == points.size() && fixed.front().x == points.front().x &&
+                  fixed.back().x == points.back().x && sign * fixed[60].x <= 8.5f,
+              "an off-road rival eases inside the wall on either shoulder");
+        bool smooth = changed;
+        for (size_t j = 1; j < fixed.size(); ++j)
+            smooth &= road.At(fixed[j].x, fixed[j].z) == ClassicSurface::Road &&
+                      std::fabs(fixed[j].x - fixed[j-1].x) < 0.35f;
+        Check(smooth, "all adjusted points lie on the road with no jump onto the neighbouring line");
+        std::vector<DirectX::XMFLOAT3> other;
+        Check(!S1KeepLineOnRoad(road, 1, fixed, dist, other) && other.empty(), "valid line unchanged");
+        for (auto& point : points) point.y = 8.0f;
+        Check(!S1KeepLineOnRoad(road, 1, points, dist, other), "a different road underneath is not a repair");
+    }
+    S1RivalPace pack;
+    d.zones = {{0, 0, 3, 0, false, false, 1}, {0, 20, 3, 1, false, false, 0.75f}, {0, 40, 4, 0, false, false, 2}};
+    Check(!pack.Configure(d, 1, 3, 1) && !pack.At(0), "averages alone retain legacy AI");
+    d.opponents[0].drivers = {{40, 6, 8, 9}, {52, 4, 7}};
+    d.opponents[1].drivers = {{44, 5, 6}};
+    Check(!pack.Configure(d, 0, 1, 0) && !pack.Configure(d, 0, 4, 3) && !pack.Configure(d, 0, 2, 2),
+          "no pace for solo, incomplete table or invalid player");
+    Check(pack.Configure(d, 0, 3, 1) && pack.At(0)->maxSpeed == 40 && pack.At(2)->maxSpeed == 52 &&
+              pack.At(2)->accel == 4 && !pack.At(3), "opponent row follows the rival around the player slot");
+    size_t marker = 0;
+    const auto& row = d.opponents[0].drivers[0];
+    Check(pack.Target(row, marker, 0, 40) == 40 && marker == 0, "avoid skipping to a nearby section of track");
+    Check(pack.Target(row, marker, 0, 17) == 30 && marker == 1, "enter marker at the edge");
+    Check(pack.Target(row, marker, 0, 24, true) == 39, "pursuit raises the row cap before the marker multiplier");
+    Check(pack.Target(row, marker, 0, 25) == 30 && marker == 1, "keep pace beyond the marker");
+    Check(pack.Target(row, marker, 0, 40) == 40 && marker == 2, "oversize factor stays within the driver's top speed");
+    Check(pack.Target(row, marker, 0, 1) == 40 && marker == 0, "pace wraps at the start of the next lap");
+    Check(pack.Configure(d, 1, 4, 3) && pack.At(0)->maxSpeed == 44 && pack.At(2)->brake == 6,
+          "one driver record is shared by the field");
     // The checkpoint clock takes the file's bonus (the sidecar's checkpoint_bonus_s; invented values A 47, B 38, C 31).
     const std::vector<float> bonus = {47.0f, 38.0f, 31.0f};
     for (size_t f = 0; f < bonus.size(); ++f)

@@ -2,6 +2,7 @@
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
 #include "S1RaceGrid.h"
+#include "S1RivalLine.h"
 #include "S1Paint.h"
 
 #include <algorithm>
@@ -636,6 +637,36 @@ bool ScreamerScene::TryS1RivalGrid(size_t playerSlot, size_t playerModel, char d
     models_ = std::move(grid);
     RefreshCarContacts();
     LogInfo("[s1] grid %c: %zu rivals, player slot %zu drives model %zu", difficulty, cars_.size() - 1, playerSlot, playerModel);
+    return true;
+}
+
+bool ScreamerScene::SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot)
+{
+    if (!rivalPace_.Configure(data, difficulty, cars_.size(), playerSlot)) return false;
+    if (cars_[playerSlot].external)
+    {
+        rivalPlayer_ = playerSlot;
+        gridStagger_.resize(cars_.size());
+        for (size_t k = 0; k < cars_.size(); ++k)
+        {
+            const XMVECTOR delta = XMLoadFloat3(&paths_[playerSlot].points.front()) - XMLoadFloat3(&paths_[k].points.front());
+            const auto start = SamplePath(paths_[k], 0);
+            gridStagger_[k] = XMVectorGetX(XMVector3Dot(delta, XMLoadFloat3(&start.fwdFlat)));
+        }
+    }
+    for (size_t k = 0; k < cars_.size(); ++k)
+    {
+        if (cars_[k].external) continue;
+        cars_[k].topSpeed = rivalPace_.At(k)->maxSpeed;
+        const auto& path = paths_[k];
+        std::vector<XMFLOAT3> line;
+        if (S1KeepLineOnRoad(data.area, models_[k % models_.size()].halfW, path.points, path.dist, line))
+        {
+            SetCarLine(k, line, path.bank, 0.0f);
+            LogInfo("[s1] adjusted an off-road section on racing line %zu", k);
+        }
+    }
+    LogInfo("[s1] individual pace for %zu opponents, %zu lap markers", cars_.size() - 1, data.zones.size());
     return true;
 }
 
@@ -1338,29 +1369,51 @@ void ScreamerScene::Step(float dt)
         // |v^2 k cos(b) - g sin(b)| <= grip.
         constexpr float kG = 9.81f;
         float vTarget = std::min(c.topSpeed, c.cap); // cap: course mode (finish, time out)
-        const float look = 0.6f + c.v / 40.0f;
-        for (float ahead : {6.0f, 18.0f, 32.0f, 50.0f})
+        const auto* rival = rivalPace_.At(k);
+        if (rival)
         {
-            const float sa = c.s + ahead * look / std::sqrt(GripScale()); // wet: look further ahead
-            const float kap = Curvature(p, sa);
-            if (std::fabs(kap) < 1e-4f) continue;
-            const float b = SamplePath(p, sa).bank;
-            const float avail = c.grip * GripScale() + kG * std::sin(b) * Sign(kap); // wet road: less grip
-            vTarget = std::min(vTarget, std::sqrt(std::max(avail, 0.25f * c.grip) / (std::fabs(kap) * std::cos(b))));
-        }
-        // Fog banks: no faster than the driver can see (densest point at the car or ahead).
-        if (fogBankCount_ > 0 && bankCaution_ > 0.0f)
-        {
-            float bank = 0.0f;
-            for (float ahead : {0.0f, 25.0f, 50.0f})
-                bank = std::max(bank, FogBankDensity(fogBanks_, fogBankCount_, SamplePath(p, c.s + ahead).pos));
-            if (bank > 0.0f)
+            const XMFLOAT3 pos = SamplePath(p, c.s).pos;
+            bool behind = false;
+            if (rivalPlayer_ < cars_.size())
             {
-                const float vMax = FogVisibilitySpeed(3.0f / (fogBase_ + bank), bankCaution_);
-                if (vMax < vTarget)
+                const auto& player = cars_[rivalPlayer_];
+                const auto& path = paths_[player.path];
+                // A close pass needs the actual longitudinal gap. Farther
+                // apart use lap progress, including the stagger of the grid.
+                const XMVECTOR delta = XMLoadFloat3(&player.pos) - XMLoadFloat3(&c.pos);
+                const float gap = player.s / path.length * p.length - c.s + gridStagger_[k];
+                behind = std::fabs(gap) < 30.0f && XMVectorGetX(XMVector3LengthSq(delta)) < 30.0f * 30.0f
+                             ? XMVectorGetX(XMVector3Dot(delta, XMLoadFloat3(&lineFwd[k]))) > 0.0f
+                             : gap > 0.0f;
+            }
+            vTarget = std::min(c.cap, rivalPace_.Target(*rival, c.marker, pos.x, pos.z, behind));
+        }
+        else
+        {
+            const float look = 0.6f + c.v / 40.0f;
+            for (float ahead : {6.0f, 18.0f, 32.0f, 50.0f})
+            {
+                const float sa = c.s + ahead * look / std::sqrt(GripScale()); // wet: look further ahead
+                const float kap = Curvature(p, sa);
+                if (std::fabs(kap) < 1e-4f) continue;
+                const float b = SamplePath(p, sa).bank;
+                const float avail = c.grip * GripScale() + kG * std::sin(b) * Sign(kap); // wet road: less grip
+                vTarget = std::min(vTarget, std::sqrt(std::max(avail, 0.25f * c.grip) / (std::fabs(kap) * std::cos(b))));
+            }
+            // Fog banks: no faster than the driver can see (densest point at the car or ahead).
+            if (fogBankCount_ > 0 && bankCaution_ > 0.0f)
+            {
+                float bank = 0.0f;
+                for (float ahead : {0.0f, 25.0f, 50.0f})
+                    bank = std::max(bank, FogBankDensity(fogBanks_, fogBankCount_, SamplePath(p, c.s + ahead).pos));
+                if (bank > 0.0f)
                 {
-                    vTarget = vMax;
-                    ++bankLimitedSteps_;
+                    const float vMax = FogVisibilitySpeed(3.0f / (fogBase_ + bank), bankCaution_);
+                    if (vMax < vTarget)
+                    {
+                        vTarget = vMax;
+                        ++bankLimitedSteps_;
+                    }
                 }
             }
         }
@@ -1372,8 +1425,8 @@ void ScreamerScene::Step(float dt)
         vTarget = std::min(vTarget, manners.vMax);
         if (driven) SteerToLateral(k, manners, dt); // across the road like a car (ScreamerCollision.cpp)
 
-        const float accel = (12.0f * (1.0f - c.v / (c.topSpeed * 1.05f)) + 0.5f) * (1.0f - 0.15f * wetness_) * c.pace; // power / traction
-        const float brake = 22.0f * GripScale();
+        const float accel = rival ? rival->accel : (12.0f * (1.0f - c.v / (c.topSpeed * 1.05f)) + 0.5f) * (1.0f - 0.15f * wetness_) * c.pace; // power / traction
+        const float brake = rival ? rival->brake : 22.0f * GripScale();
         const float dv = vTarget - c.v;
         float a = dv > 0.0f ? std::min(accel, dv / dt) : std::max(-brake, dv / dt);
         if (!driven) a = -0.3f * Sign(c.v); // coasting (rolling resistance)

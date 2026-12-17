@@ -4,11 +4,13 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v40`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v41`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v41`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v42`.
 Both recipes generate the same twelve layout names and six shared HD packs.
+Each layout carries [rival pace data](#rival-pace) for the difficulty files
+and markers in that direction.
 Each pack includes the [second paint for all paired cars](#manual-paint).
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
@@ -21,6 +23,7 @@ and viewing distance.
 
 ### Earlier revisions
 
+v40 and CPU v41 added the second paint for the paired rival bodies.
 v39 and CPU v40 added the installed player's second paint and matching cockpit.
 v38 and CPU v39 added two alternate model sets to ordinary race layouts.
 v37 and CPU v38 added checkpoint times for the two special modes.
@@ -60,8 +63,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v40.json`](../tools/recipes/s1_tracks_realesrgan_v40.json) | `3eea176ee4c1947ef1b6e7643c866653416c2b6a42101439bf151b8cef771432` |
-| [`s1_tracks_cpu_v41.json`](../tools/recipes/s1_tracks_cpu_v41.json) | `6851be0b6aeed65e73c0f3637e55b8f39f5790b8615c9d9f3c9e2aac62905650` |
+| [`s1_tracks_realesrgan_v41.json`](../tools/recipes/s1_tracks_realesrgan_v41.json) | `fb513713168e7b559bcba835bb99980500b7c98d29c6f6c9d7a133f1f0f66f02` |
+| [`s1_tracks_cpu_v42.json`](../tools/recipes/s1_tracks_cpu_v42.json) | `972c983b9d5709016b8ddd422e0eafbaf1d0d04a7af25a8527ed35e36b9f5a51` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
@@ -176,6 +179,21 @@ both archives and verifies the forward motion and pose files against their
 sources before writing each with the reverse identity. See the
 [file list](INSTALLATION.md#ordered-track-sets) and
 [commands for one pair](DEVELOPING_WITH_YOUR_COPY.md#4-iterate-on-individual-stages).
+
+### Rival pace
+
+`tools/s1_drive_data.py` writes version 5 of each layout's `_drive.json`.
+For each difficulty file A through E, `opponents[].drivers` keeps the
+OPPONENTS rows in source order, including repeated speeds and shorter grids.
+The speed and skill fields use metres per second. Acceleration and braking
+use metres per second squared. The final coefficient `sband` keeps its
+original scale. The receipt check compares the row count and the two
+version 4 means against the individual entries.
+
+Each `zones[].pace` holds the corresponding marker's dimensionless multiplier.
+It can exceed one. The slide factor `k` remains independent. Reverse layouts
+use their own marker and difficulty files. The engine can still open version
+3 and 4 sidecars. Run setup again to populate the individual inputs.
 
 ### Manual paint
 

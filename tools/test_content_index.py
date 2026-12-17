@@ -237,9 +237,11 @@ class ContentIndexTests(unittest.TestCase):
         car_set = index["tracks"][0]["sets"][0]
         self.assertEqual(set(car_set), {"file", "cars", "hd"})
         self.assertEqual(len(car_set["cars"]), 2)
-        write_json(self.root / "MAP1_drive.json", synthetic_drive_data(version=4))
-        self.assertIn("driving_data", self.build()["tracks"][0]["sets"][0])
-        self.command("--check", self.out)
+        for version in (3, 4, 5):
+            with self.subTest(version=version):
+                write_json(self.root / "MAP1_drive.json", synthetic_drive_data(version=version))
+                self.assertIn("driving_data", self.build()["tracks"][0]["sets"][0])
+                self.command("--check", self.out)
 
     def test_stage_outputs_stay_with_their_own_track(self):
         for name in ("MAP2", "MAP3", "MAP1_reverse"):

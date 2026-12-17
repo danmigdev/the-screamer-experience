@@ -143,6 +143,7 @@ struct ClassicZone
     float k = 0.0f;           // slide factor
     bool tunnel = false;
     bool checkpoint = false;  // refills the checkpoint clock (marker 0: the line)
+    float pace = 1.0f;         // opponent speed factor (version 5), independent of the slide factor
 };
 
 // One face of a road block in plan view (x, z in m), rough ground or not [1.1, 6.8], and the
@@ -284,9 +285,15 @@ struct ClassicDriveData
     static constexpr size_t kDefaultFile = 1;
     // The opponents of each difficulty file A..E (version 4; empty from a version 3 sidecar): the mean max_spd (m/s)
     // and accel (m/s2) of its OPPONENTS rows, read from the user's own files by the local generation.
+    struct Driver
+    {
+        float maxSpeed = 0.0f, accel = 0.0f, brake = 0.0f;
+        float skill = 0.0f, sband = 0.0f;
+    };
     struct OpponentPace
     {
         float maxSpeed = 0.0f, accel = 0.0f;
+        std::vector<Driver> drivers; // version 5, in file order
     };
     std::vector<OpponentPace> opponents;
     // The record of an engine car model with the given gearbox (nullptr if none).
@@ -317,7 +324,7 @@ char ClassicDifficultyLetter(size_t file);
 
 // Reads and validates a sidecar written by tools/s1_drive_data.py (version 3: cars with their wheel
 // anchors, zones with the checkpoint flag, road polygons, wall lines, the checkpoint bonus, the
-// road-direction points; version 4 adds the opponents of each difficulty file); false with a message when the file is
+// road-direction points; version 4 adds averages and 5 the individual drivers and marker pace); false with a message when the file is
 // missing, of another format or version (versions 1 and 2 lack data: regenerate), or has a missing or implausible value.
 bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::string& error);
 

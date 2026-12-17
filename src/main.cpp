@@ -2318,6 +2318,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                                     : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
                                                         rivalDifficulty, opt.race.manual);
         if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
+        if (attract && roster)
+        {
+            ContentIndex own;
+            const auto* index = SessionIndex(opt, link, own);
+            const auto file = index ? index->DrivingDataFor(opt.track) : opt.race.drivingData;
+            ClassicDriveData data;
+            std::string error;
+            if (!file.empty() && LoadClassicDriveData(file, data, error))
+                s->SetS1Pace(data, ClassicDriveData::kDefaultFile, s->CarCount() - 1);
+        }
         s->orbitSpeed_ = opt.orbitSpeed;
         if (opt.flipCars) s->carFacing_ = -s->carFacing_;
         s->followCar_ = static_cast<size_t>(std::max(0, opt.follow));

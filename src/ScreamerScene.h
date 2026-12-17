@@ -5,6 +5,7 @@
 #include "Scene.h"
 #include "Flipbook.h"
 #include "S1Scenery.h"
+#include "S1RivalPace.h"
 #include "TyreContact.h"
 
 #include <algorithm>
@@ -400,6 +401,7 @@ public:
     // place i (models i and m swap). PutModelFirst(m) is PutModelAt(0, m).
     bool PutModelAt(size_t i, size_t m);
     bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty, bool manual = false);
+    bool SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
     bool SelectGridPaint(const std::wstring& track, size_t manualPlayer);
@@ -533,6 +535,7 @@ private:
         float wheelspin = 0.0f;                  // extra rear wheel rate (rad/s)
         float lateral = 0.0f;                    // offset from the racing line (m), + = right
         float topSpeed = 60.0f, grip = 22.0f;    // per-car tuning
+        size_t marker = 0;                      // last S1 opponent marker reached
         float pace = 1.0f;                       // acceleration factor (the classic race's difficulty file)
         float cap = 1e9f;                        // speed cap (course mode), m/s
         bool braking = false, thrust = false;   // lamp states (with hysteresis)
@@ -679,6 +682,9 @@ private:
 
     MeshRange track_;
     std::vector<CarModel> models_;
+    S1RivalPace rivalPace_;
+    size_t rivalPlayer_ = SIZE_MAX;
+    std::vector<float> gridStagger_;
     std::vector<Path> paths_;
     std::vector<uint64_t> pathVersions_; // course mode: bumped by SetCarLine (collision jobs)
     std::vector<CarState> cars_;

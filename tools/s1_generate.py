@@ -22,15 +22,16 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import safe_scrdat as archives
 import hud_assets
+import s1_drive_data
 import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v40.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v41.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v41.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v42.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v40'
-PROFILES = {RECIPE_ID: ('40', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v41': ('41', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v41'
+PROFILES = {RECIPE_ID: ('41', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v42': ('42', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -113,6 +114,7 @@ PROFILES = {RECIPE_ID: ('40', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v41': ('41
 # v38 / CPU v39 carry all three ordinary model columns in each prop layout.
 # v39 / CPU v40 add the installed model's second paint and matching cockpit colours.
 # v40 / CPU v41 extend the material table to the paired rival bodies.
+# v41 / CPU v42 preserve individual rivals and marker pace in the classic driving data.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -154,8 +156,7 @@ FRONTEND_MANIFEST = FRONTEND_DIR + '/' + s1_frontend.MANIFEST
 FRONTEND_ARCHIVES = ('GFX/GRAF.DAT', 'GFX/MENU.DAT', 'DATA/LOCAL.DAT', 'DATA/SOUND.DAT', 'DATA/MUSIC.DAT')
 # The classic S1 driving model's data (tools/s1_drive_data.py; the engine's --driving-data).
 DRIVING_DATA = 'MAP1_drive.json'
-# Version 4 (v8 / CPU v9, S1-072 increment 3b): the opponents' pace per difficulty file.
-DRIVING_DATA_FORMAT, DRIVING_DATA_VERSION = 'tse-s1-drive-data', 4
+DRIVING_DATA_FORMAT, DRIVING_DATA_VERSION = s1_drive_data.FORMAT, s1_drive_data.VERSION
 # The track's original camera posts (tools/s1_cameras.py; the attract cameras of the S1 intro, S1-072 increment 2).
 # v7 / CPU v8 add this stage after the others, whose outputs are unchanged.
 CAMERAS = 'MAP1_cameras.json'
@@ -354,6 +355,22 @@ def run_stage(stage, extraction, content, work, *, recipe_path=RECIPE_PATH, upsc
     return json.loads((logs/(stage+'_imports.json')).read_text(encoding='utf-8'))
 
 
+def valid_opponents(pace):
+    """The legacy means must still describe the individual rows in the same file."""
+    drivers = pace.get('drivers') if isinstance(pace, dict) else None
+    if (not isinstance(drivers, list) or not 1 <= len(drivers) <= s1_drive_data.MAX_DRIVERS
+            or type(pace.get('rows')) is not int or pace['rows'] != len(drivers)):
+        return False
+    for driver in drivers:
+        if not isinstance(driver, dict):
+            return False
+        for _, key, _, low, high in s1_drive_data.DRIVER_FIELDS:
+            if type(driver.get(key)) not in (int, float) or not low <= driver[key] <= high:
+                return False
+    return all(type(pace.get(key)) in (int, float) and pace[key] == sum(d[key] for d in drivers) / len(drivers)
+               for key in ('max_speed_mps', 'accel_mps2'))
+
+
 def driving_data_record(path, reports, track):
     """Checks the generated classic driving data (format, version, track, racing line inside the
     drivable area) and that every source it names is a member extracted from the recipe's archives
@@ -362,12 +379,16 @@ def driving_data_record(path, reports, track):
     if (not isinstance(data, dict) or data.get('format') != DRIVING_DATA_FORMAT
             or data.get('version') != DRIVING_DATA_VERSION or data.get('track') != track):
         raise ValueError('Classic driving data has an unsupported format, version or track')
-    if not data.get('cars') or not data.get('zones') or not data.get('checks', {}).get('racing_lines_inside'):
+    zones = data.get('zones')
+    if (not data.get('cars') or not isinstance(zones, list) or not zones
+            or not data.get('checks', {}).get('racing_lines_inside')):
         raise ValueError('Classic driving data has no cars, no zones or a racing line off the drivable area')
+    if not all(isinstance(z, dict) and s1_drive_data.valid_marker_pace(z.get('pace')) for z in zones):
+        raise ValueError('Classic driving data needs a pace for each marker')
     opponents = data.get('opponents')
-    if (not isinstance(opponents, list) or len(opponents) != len(data.get('checkpoint_bonus_s') or [])
-            or not all(isinstance(o, dict) and all(isinstance(o.get(k), (int, float)) and o[k] > 0
-                                                   for k in ('max_speed_mps', 'accel_mps2')) for o in opponents)):
+    bonus = data.get('checkpoint_bonus_s')
+    if (not isinstance(opponents, list) or len(opponents) != len(s1_drive_data.DIFFICULTY_FILES)
+            or not isinstance(bonus, list) or len(opponents) != len(bonus) or not all(map(valid_opponents, opponents))):
         raise ValueError('Classic driving data has no opponents pace for each difficulty file')
     archive_of = {folder: archive for archive, folder in INPUT_LAYOUT.items()}
     members = {}
