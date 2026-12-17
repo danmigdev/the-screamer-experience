@@ -107,6 +107,37 @@ void CheckLedge()
            "missing corners preserve the mean height without inventing a tilt");
 }
 
+void CheckTreadFit()
+{
+    // A low seam under one edge falls between the samples at 0 and a
+    // quarter radius. The sampled spring target stays put.
+    constexpr float rest = .4f, droop = .11f;
+    for (float side : {-1.0f, 1.0f})
+    {
+        Fixture seam;
+        seam.Quad(-2, 2, -2, 2, 0);
+        seam.Quad(side * .15f - .02f, side * .15f + .02f, .04f, .05f, .02f);
+        const float support = Support(seam);
+        const float expected = .02f + std::sqrt(rest * rest - .04f * .04f);
+        float lift = 0.0f;
+        const float free = FitTreadSupport(rest, support, rest + .03f, droop, .1f, lift);
+        Expect(std::fabs(free - expected) < 1e-6f && lift == 0.0f,
+               "an extended spring takes up the seam on either side");
+        const float loaded = FitTreadSupport(rest, support, rest - .06f, droop, .1f, lift);
+        Expect(std::fabs(loaded - expected) < 1e-6f && std::fabs(lift - (expected - rest)) < 1e-6f,
+               "a loaded wheel lifts its arch by the same amount");
+        const float high = FitTreadSupport(rest, rest + .2f, rest, droop, .1f, lift);
+        Expect(std::fabs(high - (rest + .1f)) < 1e-6f && lift == .1f, "a high ledge still respects the lift limit");
+        FitTreadSupport(rest, support, rest, droop, .1f, lift);
+        Expect(lift == .1f, "the next lower corner does not cancel the lift");
+    }
+    float lift = 0.0f;
+    Expect(FitTreadSupport(.3f, .32f, .5f, droop, .1f, lift) == .3f, "a hanging tyre retains full droop");
+    Expect(FitTreadSupport(.43f, .41f, rest, droop, .1f, lift) == .43f, "never lower the sampled support");
+    Expect(FitTreadSupport(rest, rest + .00005f, rest, droop, .1f, lift) == rest && lift == 0.0f,
+           "ignore probe rounding");
+}
+
 void CheckBankedTurn()
 {
     // At right angles to the old heading, the road rises along the wheelbase
@@ -266,6 +297,7 @@ int main()
     Expect(!flat.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, 0, height),
            "invalid radius rejected");
     CheckLedge();
+    CheckTreadFit();
     CheckBankedTurn();
     CheckKnockOnBank();
     CheckSlidingVerge();

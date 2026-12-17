@@ -372,6 +372,22 @@ void ScreamerScene::UpdateSuspension(float dt)
             if (ledge) FitLedgeBody(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
             else FitBankedBody(need, rest, X, Z, supportPitch, supportRoll, vergeLift, kBump, s.heave, s.pitch, s.roll);
         }
+        if (opponent && rivalPace_.At(k) && corners == 4 && CarInWorld(k))
+        {
+            // Legacy spring integration uses a sampled tread. Resolve narrow
+            // seams against the full tyre only for the drawn body and wheels.
+            const float availableLift = std::max(0.0f, vergeLift - s.heave);
+            float extra = 0.0f;
+            for (int i = 0; i < 4; ++i)
+            {
+                const SuspensionCorner& q = sm.corner[i];
+                float support;
+                if (!world_.TyreSupport(origins[i], axles[i], U, directions[i], q.x0, q.x1, q.radius, support)) continue;
+                const float mount = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];
+                need[i] = FitTreadSupport(need[i], support, mount, kDroop, availableLift, extra);
+            }
+            s.heave += extra;
+        }
         for (int i = 0; i < 4; ++i)
         {
             const float attach = rest[i] + s.heave + s.pitch * Z[i] + s.roll * X[i];

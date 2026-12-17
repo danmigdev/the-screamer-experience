@@ -66,6 +66,18 @@ inline bool VergeSupport(const CollisionWorld& world, DirectX::XMFLOAT3 origin, 
     return true;
 }
 
+// A bank can meet the tyre between samples. Use extension back to
+// neutral, then raise the drawn shell with the tyre. A loaded wheel
+// already close to its arch must not compress any further.
+inline float FitTreadSupport(float sampled, float support, float mount, float droop, float availableLift, float& lift)
+{
+    // At course-scale coordinates the two probes can disagree by roundoff.
+    if (support <= std::max(sampled, mount - droop) + 0.0001f) return sampled;
+    const float loaded = std::max(sampled, mount);
+    lift = std::max(lift, std::min(availableLift, support - loaded));
+    return std::min(support, loaded + lift);
+}
+
 // A tilted car can raise one wheel much farther than it can lift the whole
 // body. Bound the common lift at each bump stop after fitting that tilt.
 // Refit the mean height at the same pitch and roll for the four springs.
