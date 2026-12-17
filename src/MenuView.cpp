@@ -494,8 +494,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         p.TextC(body_, what, cx, cy + 48 * s, size, kDim, 0.5f, 0.04f);
         const float bw = 520 * s, bx = cx - bw * 0.5f, by = cy + 96 * s;
         p.Rect(bx, by, bx + bw, by + 6 * s, A(kText, 0.12f));
-        const float ph = std::fmod(age * 0.8f, 1.0f);
-        p.Para(bx + bw * std::max(0.0f, ph - 0.25f), by, bx + bw * ph, by + 6 * s, 0, kAccent, kAccent2);
+        // The window thread fills the bar as the next session loads.
         return;
     }
     if (fe.InRace()) p.Rect(0, 0, l.W, l.H, A(kInk, sc == ScreenId::Results ? 0.62f : 0.5f));

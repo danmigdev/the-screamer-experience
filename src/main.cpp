@@ -5,6 +5,7 @@
 #include "ContentPack.h"
 #include "Installation.h"
 #include "Device.h"
+#include "LoadingScreen.h"
 #include "WindowTiming.h"
 #include "Effects.h"
 #include "EffectsRenderer.h"
@@ -253,6 +254,7 @@ struct SessionLink
 {
     Frontend* fe = nullptr;
     const ContentIndex* index = nullptr;
+    LoadingScreen loading;
     MenuInput input;
     bool backdrop = false;       // the menu session
     bool staticBackdrop = false; // ... over the static backdrop (no 3D)
@@ -2179,6 +2181,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         opt.race.gridLine = s1attack::kFirstSlot;
         opt.race.s1LapToBeat = 0.0;
     }
+    LoadingScreen direct;
+    LoadingScreen& loading = link ? link->loading : direct;
+    using LoadStep = LoadingScreen::Step;
     // Load content first so a bad file fails before any device is created.
     if (link && !link->backdrop && (opt.s1RaceStart > 0 || !opt.s1Replay.empty()))
         opt.race.effects = link->fe->RaceEffects();
@@ -2293,7 +2298,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                     opt.race.drivingData = std::filesystem::path(opt.track).replace_extension().wstring() + L"_drive.json";
             }
         }
-        if (!opt.track.empty() && !s->Load(opt.track, propFile)) return 1;
+        if (!opt.track.empty() && !loading.Prepare([&] { return s->Load(opt.track, propFile); })) return 1;
+        loading.Completed(LoadStep::Scene);
         if (propLayout && !s->SelectCourseProps(s1replay::PropSet(propLayout)))
         {
             // Older packs have no alternate meshes. They keep the ordinary set for live races.
@@ -2311,9 +2317,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         // The nine filmed cars in the intro always skip the first entry, even
         // after another choice is saved. The unfilmed last slot stands in for it.
         const bool attract = opt.s1Intro && !opt.race.player && opt.s1Replay.empty() && s->CarCount() > 1;
-        const bool roster = attract ? s->TryS1RivalGrid(s->CarCount() - 1, 0, 'A')
-                                    : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
-                                                        rivalDifficulty, opt.race.manual);
+        const bool roster = loading.Prepare([&] {
+            return attract ? s->TryS1RivalGrid(s->CarCount() - 1, 0, 'A')
+                           : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
+                                               rivalDifficulty, opt.race.manual);
+        });
         if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
         if (attract && roster)
         {
@@ -2360,7 +2368,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         screamer = s.get();
         scene = std::move(s);
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
-        screamer->LoadCockpits(opt.cockpit, opt.track);
+        loading.Prepare([&] { screamer->LoadCockpits(opt.cockpit, opt.track); });
         const size_t manualPlayer = opt.race.manual ? size_t(std::max(0, opt.race.playerSlot)) : SIZE_MAX;
         if (!screamer->SelectGridPaint(opt.track, manualPlayer))
         {
@@ -2382,7 +2390,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 const auto folder = std::filesystem::path(opt.track).parent_path();
                 sky = (folder / (S1TrackArtStem(opt.track) + L"_skyhd.png")).wstring();
             }
-            screamer->LoadSkyHd(sky);
+            loading.Prepare([&] { screamer->LoadSkyHd(sky); });
         }
         screamer->rainMin_ = opt.rain; // the weather's rain drives the glass (EnvironmentFrame), at least --rain
         screamer->rain_ = opt.rain;
@@ -2409,7 +2417,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
         std::string err;
         auto s = std::make_unique<S1MenuScene>();
-        if (manifest.empty() || !s1MenuPack.Load(manifest, &err) || !s->Load(s1MenuPack, &err))
+        if (manifest.empty() || !loading.Prepare([&] {
+                return s1MenuPack.Load(manifest, &err) && s->Load(s1MenuPack, &err);
+            }))
         {
             LogError("[s1-menu] no letter-cube scene (%s): %s", WideToUtf8(manifest).c_str(),
                      manifest.empty() ? "the content has no original front-end pack" : err.c_str());
@@ -2479,7 +2489,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 LogInfo("[race] classic driving data of the track from the content index: %s",
                         WideToUtf8(opt.race.drivingData).c_str());
         }
-        if (!race->Init(*screamer, opt.race)) return 1;
+        if (!loading.Prepare([&] { return race->Init(*screamer, opt.race); })) return 1;
         if (!challenge && propLayout && race->S1ClocksOn() && !screamer->BuildCourseProps(propLayout)) return 1;
     }
     else if (screamer && propLayout && !opt.s1Replay.empty() && !opt.race.drivingData.empty())
@@ -2605,6 +2615,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     // A kept S1 replay of VIEW RECORDS (increment 6): its session shows the track's LOADING picture as the race does.
     const bool s1ReplaySession = !opt.s1Replay.empty() && screamer != nullptr && !race;
     const bool s1RaceStart = opt.s1RaceStart > 0 && screamer != nullptr && (opt.race.Enabled() || s1ReplaySession);
+    loading.Completed(LoadStep::Grid);
     const std::string s1LoadingPicture = "LOAD" + std::to_string(S1ForwardTrack(std::max(1, opt.s1RaceStart))) + "H.PCX";
     if (s1Intro || s1PageSession || s1MenuScene || s1RaceStart)
     {
@@ -2620,9 +2631,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (manifest.empty()) LogWarn("[s1-front] no original front-end pack in the content: the intro shows no logos or credits");
         // The flat page's picture only without the letter-cube scene (whose screen backdrop shows it); the S1 NORMAL
         // GAME race's first frames: its LOADING picture.
-        else if (!s1Pack.Load(manifest, &err) ||
-                 !s1View.Prepare(s1Pack, (s1PageSession && !s1MenuScene) || (s1RaceStart && !opt.s1RaceAgain), &err,
-                                 s1RaceStart ? s1LoadingPicture.c_str() : nullptr))
+        else if (!loading.Prepare([&] {
+            const bool picture = (s1PageSession && !s1MenuScene) || (s1RaceStart && !opt.s1RaceAgain);
+            return s1Pack.Load(manifest, &err) &&
+                   s1View.Prepare(s1Pack, picture, &err, s1RaceStart ? s1LoadingPicture.c_str() : nullptr);
+        }))
             LogWarn("[s1-front] %s: %s", WideToUtf8(manifest).c_str(), err.c_str());
         else s1ViewOk = true;
         if (s1Intro)
@@ -2704,6 +2717,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         platform->device.Init(platform->hwnd, opt.adapter, opt.debugLayer, callbacks);
         LogInfo("DLSS status: %s", sl.Status().c_str());
         platform->ready = true;
+        if (link) loading.Begin(platform->device, LoadingScreen::View::Start);
     }
     HWND hwnd = platform->hwnd;
     StreamlineDlss& dlss = platform->dlss;
@@ -2722,11 +2736,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
 
     // Time of day and weather: lighting, sky, fog, car lamps, rain (EnvironmentTools.cpp).
     EnvironmentFrame lighting;
-    lighting.Init(opt.env, opt.startTime, *scene, screamer);
-
+    loading.Completed(LoadStep::Art);
     CameraMode cameraMode = opt.camera;
-    if (screamer) screamer->SetScenery(race ? 0.0 : opt.startTime, opt.s1Detail);
-    scene->Update(race ? 0.0 : opt.startTime, cameraMode);
+    loading.Prepare([&] {
+        lighting.Init(opt.env, opt.startTime, *scene, screamer);
+        if (screamer) screamer->SetScenery(race ? 0.0 : opt.startTime, opt.s1Detail);
+        scene->Update(race ? 0.0 : opt.startTime, cameraMode);
+    });
+    loading.Completed(LoadStep::Lighting);
 
     // See-through check (--hole-check): the renderer draws a wrapper of the scene (magenta
     // background, no fog, track or cars only, automatic camera sweep); every frame is counted.
@@ -2758,7 +2775,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     renderer.postFx.flipVertical = opt.race.effects.vertical;
     if (hole) renderer.postFx.settings.enabled = false;
     LogInfo("%s", PostFxSummary(renderer.postFx.settings).c_str());
-    renderer.Init(device, dlss, *scene);
+    loading.Prepare([&] { renderer.Init(device, dlss, *scene); });
+    loading.Completed(LoadStep::Renderer);
     renderer.debugView = opt.view;
     renderer.textureFilter = !opt.nearestTexels;
     renderer.rtShadows = !opt.noRaytracing;
@@ -2772,7 +2790,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     // Course: the legs are streamed with their classic plants (VEG1 is per track, not per stage
     // slot yet), so the first leg's realistic trees would stand in the wrong places.
     if (screamer && screamer->Vegetation() && !course)
-        renderer.InitVegetation(*screamer->Vegetation(), *scene, !opt.noGrass);
+        loading.Prepare([&] { renderer.InitVegetation(*screamer->Vegetation(), *scene, !opt.noGrass); });
     // One wind (the Environment's): direction and gusts for the trees, grass, smoke and spray; the
     // trees keep at least their track's sway (VEG1 default) unless the wind is forced (--wind, V).
     const WindParams trackWind = renderer.wind;
@@ -2805,27 +2823,29 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     hud.SetFlat(opt.hudFlat);
     MenuView menuView; // the front end's screens over this session (menus, pause, results)
     SetupJob setupJob;
-    if ((screamer || link || s1MenuScene) && font.Build(64))
+    if ((screamer || link || s1MenuScene) && loading.Prepare([&] { return font.Build(64); }))
     {
-        // The route art first: HudArt appends below it and keeps its rows (pixel rectangles).
-        if (routeArt.Loaded()) routeArt.MergeInto(font);
-        if (link) menuView.Init(font, link->fe->NeedsSetup()); // HudArt::MergeInto rescales the glyphs
-        // The S1 front end's atlas, palette ramps (and the main page's picture): its uv follow the final
-        // texture size, so later merges may append below it.
-        if (s1ViewOk && !s1View.MergeInto(font)) s1ViewOk = false;
-        if (screamer && !s1Intro)
-        {
-            // The installed set selects the atlas and radar together. Direct launches can
-            // still find a standalone table beside the track without a content index.
-            ContentIndex own;
-            const auto* index = opt.track.empty() ? nullptr : SessionIndex(opt, link, own);
-            const auto table = index ? index->HudFor(opt.track) : std::wstring();
-            if (hudArt.Load(!opt.track.empty() ? opt.track : opt.course, table) && hudArt.MergeInto(font))
-                hud.SetArt(&hudArt);
-        }
-        renderer.InitOverlay(font);
-        routeMap.SetArt(&routeArt);
-        routeMap.progressTopRight = hud.OriginalArt(); // the original HUD's radar is bottom left
+        loading.Prepare([&] {
+            // The route art first: HudArt appends below it and keeps its rows (pixel rectangles).
+            if (routeArt.Loaded()) routeArt.MergeInto(font);
+            if (link) menuView.Init(font, link->fe->NeedsSetup()); // HudArt::MergeInto rescales the glyphs
+            // The S1 front end's atlas, palette ramps (and the main page's picture): its uv follow the final
+            // texture size, so later merges may append below it.
+            if (s1ViewOk && !s1View.MergeInto(font)) s1ViewOk = false;
+            if (screamer && !s1Intro)
+            {
+                // The installed set selects the atlas and radar together. Direct launches can
+                // still find a standalone table beside the track without a content index.
+                ContentIndex own;
+                const auto* index = opt.track.empty() ? nullptr : SessionIndex(opt, link, own);
+                const auto table = index ? index->HudFor(opt.track) : std::wstring();
+                if (hudArt.Load(!opt.track.empty() ? opt.track : opt.course, table) && hudArt.MergeInto(font))
+                    hud.SetArt(&hudArt);
+            }
+            renderer.InitOverlay(font);
+            routeMap.SetArt(&routeArt);
+            routeMap.progressTopRight = hud.OriginalArt(); // the original HUD's radar is bottom left
+        });
     }
     else if (frontDiag && font.Build(64)) // --s1-front-diag: the pack's atlas, ramps and picture
     {
@@ -2838,13 +2858,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         routeSelect.MergeArt(font);
         renderer.InitOverlay(font);
     }
+    loading.Completed(LoadStep::Overlay);
     // Car effects: tyre smoke, skid marks, sparks (original content only).
     Effects effects;
     uint64_t effectsGround = 0; // version of the course legs' ground the effects have
     EffectsRenderer effectsRenderer;
     if (screamer)
     {
-        effects.Init(*screamer);
+        loading.Prepare([&] { effects.Init(*screamer); });
         effects.settings.enabled = opt.effects && !hole; // no smoke over the hole check's images
         effects.settings.quality = opt.effectsQuality;
         effects.settings.test = opt.effectsTest;
@@ -2857,8 +2878,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         effectsRenderer.flipbookQuality = opt.effectsQuality;
         effectsRenderer.dumpDir = opt.effectsDump;
         effectsRenderer.SetSource(&effects);
-        renderer.SetEffects(&effectsRenderer);
+        loading.Prepare([&] { renderer.SetEffects(&effectsRenderer); });
     }
+    loading.Completed(LoadStep::Effects);
     if (opt.flipJitter) renderer.jitterSignDlss = -1.0f;
     UpscaleMode wanted = opt.modeGiven ? opt.mode : (dlss.Available() ? UpscaleMode::DLAA : UpscaleMode::Off);
     renderer.SetMode(wanted);
@@ -2920,6 +2942,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         renderer.SetViewDistance(opt.viewDistance);
         LogInfo("View distance: the scene is drawn to %.1f m along the view axis (--view-distance)", opt.viewDistance);
     }
+    loading.Complete();
     LARGE_INTEGER freq, last, titleTime;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);
@@ -3951,10 +3974,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         startCarsJob(track);
                         LARGE_INTEGER w0, w1;
                         QueryPerformanceCounter(&w0);
-                        S1CarsResult r = s1CarsJob.get();
+                        loading.Begin(device, LoadingScreen::View::Start);
+                        S1CarsResult r = loading.Prepare([&] { return s1CarsJob.get(); });
+                        loading.Completed(LoadStep::Grid);
                         QueryPerformanceCounter(&w1);
                         std::string err;
-                        if (!r.cars || !s1MenuScene->AddCars(*r.cars, &err))
+                        if (!r.cars || !loading.Prepare([&] { return s1MenuScene->AddCars(*r.cars, &err); }))
                         {
                             LogWarn("[s1-menu] the race cars of %s: %s (the row shows the stats only)", WideToUtf8(track).c_str(),
                                     (r.cars ? err : r.error).c_str());
@@ -3962,10 +3987,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                         }
                         else
                         {
-                            renderer.ReloadScene(*s1MenuScene);
+                            loading.Completed(LoadStep::Lighting);
+                            loading.Prepare([&] { renderer.ReloadScene(*s1MenuScene); });
                             LogInfo("[s1-menu] the race cars read in %.2f s (waited %.2f s for them at the car row)", r.seconds,
                                     double(w1.QuadPart - w0.QuadPart) / double(freq.QuadPart));
                         }
+                        loading.Complete();
                         s1CarsJobTrack.clear();
                         s1SceneShown = ScreenId::Title; // the row opens now
                     }
@@ -4239,6 +4266,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
 
         device.BeginFrame();
         renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime));
+        if (link && endAfterFrame)
+        {
+            // Keep the original dark transitions, including PLAY AGAIN?.
+            using View = LoadingScreen::View;
+            const auto page = link->fe->Screen();
+            loading.Begin(device, page == ScreenId::Loading ? View::Selector
+                                : page == ScreenId::S1Loading ? View::Picture : View::Black);
+        }
         device.EndFrame(vsync);
         ++frame;
         ++framesSinceTitle;
@@ -4549,12 +4584,18 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
         {
             r = Run(o, &platform, &link);
         }
+        catch (const LoadingScreen::Closed&)
+        {
+            link.loading.Reset();
+            break;
+        }
         catch (const std::exception& e)
         {
             LogError("Front end: session failed: %s", e.what());
             r = 1;
             if (!platform.ready) break;
         }
+        if (r != 0) link.loading.Reset();
         if (link.end == SessionLink::End::Launch)
         {
             current = fe.Launch();
@@ -4580,6 +4621,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
             break;
         }
     }
+    link.loading.Reset();
     if (platform.video.Started() && !platform.video.Finish()) rc = 1;
     if (!cli.audioCapture.empty() && !platform.audio.empty())
     {

@@ -42,6 +42,10 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\window_timing_test.cpp" ^
    /Fe"%OUT%\window_timing_test.exe" || exit /b 1
 "%OUT%\window_timing_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\loading_progress_test.cpp" ^
+   /Fe"%OUT%\loading_progress_test.exe" || exit /b 1
+"%OUT%\loading_progress_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\cabin_seat_test.cpp" "%ROOT%\src\Cockpit.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\cabin_seat_test.exe" /link user32.lib ole32.lib || exit /b 1

@@ -47,6 +47,10 @@ public:
     // Returns true when the swap chain was actually resized.
     bool Resize(UINT width, UINT height);
 
+    // Also used by the loading screen, which records on its own list
+    // and leaves the simulation frame counter and slots alone.
+    void AcquireBackBuffer();
+    void Present(bool vsync);
     void BeginFrame();
     void EndFrame(bool vsync);
     void WaitIdle();
