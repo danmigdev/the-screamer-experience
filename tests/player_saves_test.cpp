@@ -105,6 +105,12 @@ static bool Test(const fs::path& dir)
 {
     const auto settings = (dir / "settings.json").wstring();
     FrontendSettings options, readOptions;
+    options.padDeadzone = 0.32f;
+    const auto padFile = (dir / "pad.json").wstring();
+    CHECK(options.Save(padFile) && readOptions.Load(padFile) && readOptions.padDeadzone == options.padDeadzone);
+    CHECK(readOptions.FromJson(R"({"controls":{"pad_deadzone":0.95}})") && readOptions.padDeadzone == 0.60f);
+    readOptions = {};
+    options = {};
     options.musicVolume = 31;
     CHECK(Exercise(settings, [&] { return options.Save(settings); }, [&] { return readOptions.Load(settings); }));
     CHECK(readOptions == FrontendSettings());

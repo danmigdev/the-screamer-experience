@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlayerCar.h"
+#include "Settings.h"
 
 // One frame of player input.
 struct InputFrame
@@ -29,7 +30,11 @@ struct InputFrame
 class InputDevice
 {
 public:
-    void SetWindow(HWND hwnd) { hwnd_ = hwnd; }
+    void SetWindow(HWND hwnd, const FrontendSettings& settings)
+    {
+        hwnd_ = hwnd;
+        deadzone_ = settings.padDeadzone;
+    }
     bool LoadScript(const std::wstring& path);
     bool HasScript() const { return !script_.empty(); }
     // raceTime selects the script line; dt ramps the keyboard steering.
@@ -48,6 +53,7 @@ private:
     HWND hwnd_ = nullptr;
     std::vector<Line> script_;
     size_t scriptLine_ = SIZE_MAX;
+    float deadzone_ = 0.24f;
     float keySteer_ = 0.0f;
     bool padSteers_ = false; // raw: the stick (not the keys) was the last steering control used
     bool resetHeld_ = false, startHeld_ = false;

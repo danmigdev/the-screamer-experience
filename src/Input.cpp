@@ -1,6 +1,7 @@
 #include "Input.h"
 
 #include "ClassicDriving.h"
+#include "DrivingSticks.h"
 
 #include <Xinput.h>
 
@@ -11,14 +12,6 @@
 namespace
 {
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
-
-float Axis(SHORT v, SHORT deadzone)
-{
-    const float x = float(v);
-    if (std::fabs(x) <= deadzone) return 0.0f;
-    const float a = (std::fabs(x) - deadzone) / (32767.0f - deadzone);
-    return (x < 0.0f ? -1.0f : 1.0f) * std::min(1.0f, a * a * 0.5f + a * 0.5f); // finer near the centre
-}
 } // namespace
 
 bool InputDevice::LoadScript(const std::wstring& path)
@@ -135,7 +128,8 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
             const float lt = g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ? g.bLeftTrigger / 255.0f : 0.0f;
             f.drive.throttle = std::max({f.drive.throttle, rt, (g.wButtons & XINPUT_GAMEPAD_A) ? 1.0f : 0.0f});
             f.drive.brake = std::max({f.drive.brake, lt, (g.wButtons & XINPUT_GAMEPAD_X) ? 1.0f : 0.0f});
-            const float stick = Axis(g.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+            const auto sticks = DrivingSticks::Read(g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY, deadzone_);
+            const float stick = sticks.leftX.curved;
             if (std::fabs(stick) > std::fabs(f.drive.steer)) f.drive.steer = stick;
             f.drive.handbrake = f.drive.handbrake || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
             reset = reset || (g.wButtons & (XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_BACK)) != 0;
@@ -159,7 +153,9 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
                 f.raw.brake = ClassicHalfAxis(g.bLeftTrigger / 255.0f);
             }
             f.raw.handbrake = f.drive.handbrake;
-            const float axis = ClassicAxis(float(g.sThumbLX) / 32767.0f);
+            // The user threshold is a gate. Beyond it keep the original position, so
+            // ClassicAxis still applies its own dead band without stacking two rescalings.
+            const float axis = ClassicAxis(sticks.leftX.linear);
             if (!steerKey && axis != 0.0f) padSteers_ = true;
             if (padSteers_)
             {
