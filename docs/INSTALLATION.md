@@ -58,10 +58,13 @@ verified the run.
 ## First-run setup
 
 When a standalone `tse.exe` opens the menus without a usable Screamer track, setup opens in the
-selector window. It checks a previously saved folder first, then the executable folder, the system
-drive's `GOG Games\Screamer` and the usual GOG Galaxy and GOG.com locations under Program Files.
-It checks each folder and its `SCREAMER` child. You can also use **Choose folder** to select a local
-copy with `DATA` and `GFX`. Press Esc to return to the selector and reopen setup there. The menu
+selector window. It checks a previously saved folder first, then the executable folder.
+For a ZIP with a `bin` directory it also checks the package root, `Screamer` and
+`game\Screamer` in and beside the package. A local build also checks the checkout's
+`game\Screamer`. Setup then tries the system drive's `GOG Games\Screamer` and the usual
+GOG Galaxy and GOG.com locations under Program Files. It checks each folder and its
+`SCREAMER` child. **More options** lets you choose a folder to check without starting
+installation. Press Esc to go back one page. The menu
 shows characters outside its Latin-1 font as bracketed hexadecimal codes. The folder picker and
 saved path retain the original Unicode spelling.
 
@@ -81,11 +84,19 @@ to check the files again. The generator checks the required members and the gene
 output. On failure, review the local `generation.log` and stage logs before retrying.
 See [known editions and how to report compatibility](LOCAL_GENERATION.md#known-editions).
 
-On a fresh installation with verified files, select **Install and play** to start with
-Real-ESRGAN on NVIDIA (up to 108 MB) or **Install and play (CPU)** to use bicubic
-textures (up to 68 MB). Both actions save the folder, prepare private tools, generate
-content and open the installed game after activation. Existing tools are checked before
-reuse. An error or cancellation stops the sequence. A new visit requires a new choice.
+On a fresh installation select **Install and play**. If setup still needs your copy,
+select **Choose and install** and pick the folder with `DATA` and `GFX` or its parent.
+Once verified, setup saves the folder, prepares private tools, generates content and
+starts the game. Cancelling the folder picker leaves the previous choice intact.
+**Update and play** asks before installing a new version. Switching the saved source
+also requires confirmation. Both prompts default to keeping the existing choice.
+
+Setup recommends Real-ESRGAN on NVIDIA (up to 108 MB) unless you previously selected
+CPU. Otherwise it uses CPU bicubic textures (up to 68 MB). Open **More options** to
+choose the other method on NVIDIA or to check a folder, change CD music or select
+**Manual setup**. Setup verifies existing tools before reuse. An error stops the
+sequence. **Retry installation** resumes the failed tool step. Cancelling an automatic
+download returns to the first page and requires a new choice.
 
 The automatic path adds **The Screamer Experience** to the current user's Start menu
 when Windows allows it. A shortcut of the same name is left untouched. If no shortcut
@@ -335,7 +346,7 @@ Setup checks the verified game folder and its `cd` subfolder. For a folder named
 `SCREAMER` it also checks the sibling `cd` folder. The search stays in these folders.
 It prefers a working link saved in the installation. Otherwise, when exactly one usable
 image is **Found**, setup links it automatically after activation. You can use
-**Choose music CD** to pick a different file or resolve multiple matches. **Selected**
+**More options** and **Choose music CD** to pick a different file or resolve multiple matches. **Selected**
 means the choice will be checked again when installation finishes.
 
 Choose a local `.cue` sheet with a single raw `.bin` file in the same folder and audio
@@ -343,7 +354,7 @@ for every music slot. Setup checks the track positions and reads a sector of eac
 required song. It stores only the location and leaves the audio on your drive.
 Missing or damaged media never blocks installation.
 
-For an existing installation, reopen the downloaded `bin\tse.exe` and choose
+For an existing installation, reopen the downloaded `bin\tse.exe`, open **More options** and choose
 **Set installed music CD**. Choose the CUE at its new location. **Linked** confirms
 the change is saved immediately, even if you no longer have the original archives
 on this computer. Cancelling leaves the previous setting intact.

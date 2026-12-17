@@ -539,7 +539,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
     // Rows (scrolled so that the focus stays in view).
     const std::vector<MenuRow> rows = fe.Rows();
     const int focus = fe.Focus();
-    const float top = title ? 300 * s : sc == ScreenId::FirstRun ? 606 * s : l.rowsTop;
+    const float top = title ? 300 * s : sc == ScreenId::FirstRun ? (fe.SetupOptions() ? 574 : 606) * s : l.rowsTop;
     const float avail = l.footerTop - 24 * s - top;
     std::vector<float> ry(rows.size() + 1, 0.0f);
     for (size_t i = 0; i < rows.size(); ++i) ry[i + 1] = ry[i] + RowHeight(rows[i], s, title);
@@ -708,8 +708,13 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
                          setup.phase == SetupReport::Phase::PythonReady || setup.phase == SetupReport::Phase::UpscalerReady ||
                          setup.phase == SetupReport::Phase::CpuReady);
         const auto color = A(ok ? kGood : kAccent2, in);
-        p.Text(display_, setup.Heading(), left, 256 * s, 52 * s, color);
-        if (setup.Downloading() || (setup.check.total && (setup.Busy() || ok)))
+        const bool simple = setup.phase == SetupReport::Phase::Result && !fe.SetupOptions() && !setup.Busy();
+        const bool ready = simple && setup.CanRequestInstall();
+        const std::string heading = ready ? (setup.existing ? "Ready to update" : "Ready to install")
+                                    : simple && setup.source.empty() && setup.check.status == OriginalStatus::NotFound
+                                        ? "Find your copy of Screamer" : setup.Heading();
+        p.Text(display_, heading, left, 256 * s, 52 * s, color);
+        if (setup.Downloading() || (setup.check.total && setup.Busy()))
         {
             const auto& c = setup.check;
             const float fraction = setup.Downloading() ? float(setup.downloaded) / float(setup.DownloadBytes())
@@ -721,7 +726,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
             p.Rect(left, 320 * s, left + widthAvailable * fraction, 324 * s, color);
         }
         float size = 32 * s;
-        const std::string advice = p.Fit(body_, setup.Advice(), size, widthAvailable);
+        const std::string advice = p.Fit(body_, fe.SetupAdvice(), size, widthAvailable);
         p.Text(body_, advice, left, 340 * s, size, A(kText, in));
         auto folder = [&](const char* label, const std::wstring& name, float y) {
             p.Text(body_, label, left, y * s, 21 * s, A(kDim, in), 0.0f, 0.12f);
@@ -751,9 +756,11 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
             }
             p.Text(body_, path, left, (y + 27) * s, fontSize, A(kText, in));
         };
-        folder("ORIGINAL GAME", setup.source.empty() ? L"No folder selected" : setup.source.wstring(), 406);
-        folder("GENERATED CONTENT", setup.destination.empty() ? (setup.Busy() ? L"Checking location..." : L"Location unavailable")
-               : (setup.destination / L"versions").wstring(), 494);
+        if (!setup.source.empty()) folder("ORIGINAL GAME", setup.source.wstring(), 406);
+        if (ready && !setup.cd.cue.empty())
+            p.Text(body_, setup.cd.linked ? "CD music linked" : "CD music found", left, 510 * s, 26 * s, A(kGood, in));
+        else if (!simple && !setup.Busy())
+            folder("INSTALL LOCATION", setup.destination.empty() ? L"Location unavailable" : setup.destination.wstring(), 494);
         break;
     }
     case ScreenId::Title:

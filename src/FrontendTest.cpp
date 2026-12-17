@@ -142,7 +142,16 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         else if (l.verb == "setup-folder" && fe.Screen() == ScreenId::FirstRun)
         {
             // Supply a local choice without a shell dialog.
-            fe.SetSetup(CheckSetupFolders({std::filesystem::absolute(std::filesystem::u8path(l.arg))}));
+            SetupReport report = CheckSetupFolders({std::filesystem::absolute(std::filesystem::u8path(l.arg))});
+            report.nvidia = fe.Setup().nvidia;
+            fe.SetSetup(report);
+        }
+        else if (l.verb == "setup-cancel-folder" && fe.Screen() == ScreenId::FirstRun &&
+                 fe.Setup().phase == SetupReport::Phase::Browse)
+        {
+            SetupReport report = fe.Setup();
+            report.phase = SetupReport::Phase::Result;
+            fe.SetSetup(report);
         }
         else if (l.verb == "setup-cue" && fe.Screen() == ScreenId::FirstRun && fe.Setup().pickingCd)
         {
@@ -450,6 +459,11 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             {
                 if (fe.Screen() != ScreenId::FirstRun || fe.Setup().Heading() != rest)
                     fail(l, "setup says '" + fe.Setup().Heading() + "'");
+            }
+            else if (what == "rows")
+            {
+                const auto count = std::to_string(fe.Rows().size());
+                if (count != rest) fail(l, "row count is " + count);
             }
             else if (what == "focus")
             {
@@ -810,6 +824,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         {"25_setup_download", "@download", true},
         {"26_setup_quality", "@quality", true},
         {"27_setup_upscaler", "@upscaler", true},
+        {"28_setup_options", "@setup-options", true},
     };
     int written = 0;
     for (const Shot& shot : shots)
@@ -818,7 +833,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         Frontend fe;
         fe.recordsFile = records; // Init resolves a development default only without an explicit path.
         const std::string script = shot.script;
-        const bool setup = script == "@setup" || script == "@verified" || script == "@replace" ||
+        const bool setup = script == "@setup" || script == "@setup-options" || script == "@verified" || script == "@replace" ||
                            script == "@python" || script == "@download" || script == "@quality" || script == "@upscaler";
         fe.Init(setup ? nullptr : &index, &settings, std::wstring());
         fe.EnterMenu(setup);
@@ -844,6 +859,11 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
             }
             fe.SetSetup(report);
             if (report.existing) fe.Handle(MenuEvent{MenuAction::Accept});
+            if (script == "@setup-options")
+            {
+                fe.Handle(MenuEvent{MenuAction::Down});
+                fe.Handle(MenuEvent{MenuAction::Accept});
+            }
             if (script == "@python" || script == "@quality") fe.Handle(MenuEvent{MenuAction::Down});
         }
         else if (script == "@pause")
