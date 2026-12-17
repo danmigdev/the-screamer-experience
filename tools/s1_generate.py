@@ -26,11 +26,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v39.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v40.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v40.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v41.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v39'
-PROFILES = {RECIPE_ID: ('39', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v40': ('40', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v40'
+PROFILES = {RECIPE_ID: ('40', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v41': ('41', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -112,6 +112,7 @@ PROFILES = {RECIPE_ID: ('39', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v40': ('40
 # v37 / CPU v38 include the special modes' checkpoint clocks in the layout.
 # v38 / CPU v39 carry all three ordinary model columns in each prop layout.
 # v39 / CPU v40 add the installed model's second paint and matching cockpit colours.
+# v40 / CPU v41 extend the material table to the paired rival bodies.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -231,7 +232,7 @@ def load_recipe(path=RECIPE_PATH):
             or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or 'track' in recipe
             or recipe.get('tracks') != list(LAYOUTS) or recipe.get('animated_textures') is not True
             or recipe.get('moving_scenery') is not True or recipe.get('props') is not True
-            or recipe.get('manual_paint') is not True):
+            or recipe.get('manual_paint') is not True or recipe.get('rival_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
     if recipe['hd_mode'] == 'realesrgan-x4':
         s1_upscaler.validate_spec(recipe.get('upscaler'))
@@ -284,7 +285,7 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
     if stage == 'cockpit':
         return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')), '--cars', '0',
-                '--manual-paint']
+                '--manual-paint', '--rival-paint']
     if stage == 'drive':
         return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_drive.json'))]
     if stage == 'frontend':

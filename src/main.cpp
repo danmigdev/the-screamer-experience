@@ -2311,8 +2311,13 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         const size_t playerAt = (opt.race.player || !opt.s1Replay.empty()) && opt.race.playerSlot > 0 &&
                                         size_t(opt.race.playerSlot) < s->CarCount() &&
                                         s->ModelCount() > 0 ? size_t(opt.race.playerSlot) % s->ModelCount() : 0;
-        if (!s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar), rivalDifficulty) &&
-            (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
+        // The nine filmed cars in the intro always skip the first entry, even
+        // after another choice is saved. The unfilmed last slot stands in for it.
+        const bool attract = opt.s1Intro && !opt.race.player && opt.s1Replay.empty() && s->CarCount() > 1;
+        const bool roster = attract ? s->TryS1RivalGrid(s->CarCount() - 1, 0, 'A')
+                                    : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
+                                                        rivalDifficulty, opt.race.manual);
+        if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
         s->orbitSpeed_ = opt.orbitSpeed;
         if (opt.flipCars) s->carFacing_ = -s->carFacing_;
         s->followCar_ = static_cast<size_t>(std::max(0, opt.follow));
@@ -2349,7 +2354,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         scene = std::move(s);
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
         screamer->LoadCockpits(opt.cockpit, opt.track);
-        if (opt.race.manual && !screamer->SelectManualPaint(opt.track, size_t(std::max(0, opt.race.playerSlot))))
+        const size_t manualPlayer = opt.race.manual ? size_t(std::max(0, opt.race.playerSlot)) : SIZE_MAX;
+        if (!screamer->SelectGridPaint(opt.track, manualPlayer))
         {
             LogError("[s1] the selected car requires a matching second paint and cockpit");
             return 1;

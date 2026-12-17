@@ -4,12 +4,12 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v39`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v40`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v40`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v41`.
 Both recipes generate the same twelve layout names and six shared HD packs.
-Each pack includes the [manual car's second paint](#manual-paint).
+Each pack includes the [second paint for all paired cars](#manual-paint).
 Both use the measured driving walls to keep trees clear of the road and put
 street lamps on reachable shoulders. The rear-view mirror mounts on the
 car's centreline and tilts down slightly to show following cars above
@@ -21,6 +21,7 @@ and viewing distance.
 
 ### Earlier revisions
 
+v39 and CPU v40 added the installed player's second paint and matching cockpit.
 v38 and CPU v39 added two alternate model sets to ordinary race layouts.
 v37 and CPU v38 added checkpoint times for the two special modes.
 v36 and CPU v37 added course objects.
@@ -59,8 +60,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v39.json`](../tools/recipes/s1_tracks_realesrgan_v39.json) | `80f99cb78547ed9335c9d125580eb385a19316d32ef5106ff5f238e190dd1892` |
-| [`s1_tracks_cpu_v40.json`](../tools/recipes/s1_tracks_cpu_v40.json) | `2b166beeb57bc15af39a091f35184bded17bc92d9769ed66c43badda6206d7d4` |
+| [`s1_tracks_realesrgan_v40.json`](../tools/recipes/s1_tracks_realesrgan_v40.json) | `3eea176ee4c1947ef1b6e7643c866653416c2b6a42101439bf151b8cef771432` |
+| [`s1_tracks_cpu_v41.json`](../tools/recipes/s1_tracks_cpu_v41.json) | `6851be0b6aeed65e73c0f3637e55b8f39f5790b8615c9d9f3c9e2aac62905650` |
 
 Each circuit needs three archives. In the paths below, n runs from 1 to 6.
 
@@ -178,8 +179,9 @@ sources before writing each with the reverse identity. See the
 
 ### Manual paint
 
-The cockpit stage reads both sets of frames for the installed player
-model from the course's material table. The second group uses the same
+The cockpit stage reads both sets of frames for each body with automatic
+and manual entries in the driving table. Single entries keep their only
+paint. The second group uses the same
 lamp state as the first. The ordinary scene atlas already contains the
 texels. The HD stage scales the extra tiles with the same method as
 the other materials. Both directions share the forward HD pack.
@@ -187,14 +189,18 @@ the other materials. Both directions share the forward HD pack.
 The cockpit stage also resamples the paint and accent colours used by the
 steering wheel and driver. It checks that all other cockpit data stayed
 identical. The inventory includes one `MAPn_hd_paint.bin` per forward
-course. Regenerate an earlier installation to get both paints.
+course. Earlier tables containing only the player's colours still work.
+Regenerate content to add the other [opponent paints](plans/20261217_203042_rival_paint_generation.md).
+The available player cars stay the same.
 
 The SPNT v1 header contains the four-byte magic, version, forward layout
-in eight zero-padded ASCII bytes, model ordinal, scene atlas width and
+in eight zero-padded ASCII bytes, cockpit model ordinal, scene atlas width and
 height, material count, cockpit vertex count and colour change count.
 Numbers are unsigned little-endian 32-bit words. Each material record
 holds the original texel address, packed texture size and alternate
-address. Each colour change holds the vertex index in the cockpit file,
+address. The list is ordered by source address and size across all
+paired bodies. Generation rejects conflicting mappings and source keys
+shared by different bodies. Each colour change holds the vertex index in the cockpit file,
 original packed RGBA and new packed RGBA. See the [generation checks](plans/20261217_201513_manual_paint_generation.md).
 
 ### Race props

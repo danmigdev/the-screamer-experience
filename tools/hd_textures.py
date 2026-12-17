@@ -155,12 +155,11 @@ def load_scrm(path, paint=None):
 
     # Per-triangle usage, keyed by the first vertex (a polygon shares one material).
     kind = np.zeros(len(tri), np.int32)
-    paint_sources = set()
-    for start, count, k, owner in parts:
+    if paint is not None:
+        import s1_paint
+        paint_sources = s1_paint.material_owners(parts, tri.ravel(), vtx['base'], vtx['size'], textured)
+    for start, count, k, _ in parts:
         kind[start // 3:(start + count) // 3] = k
-        if paint is not None and owner == 0 and k in (1, 4, 5):
-            ids = tri[start // 3:(start + count) // 3].ravel()
-            paint_sources.update(np.unique(key[ids[textured[ids]]]).tolist())
     v0 = tri[:, 0]
     sel = textured[v0]
     tri, kind, v0 = tri[sel], kind[sel], v0[sel]
@@ -210,14 +209,12 @@ def load_scrm(path, paint=None):
             mats.setdefault(fk, mats[(base, size)])
             usage.setdefault(fk, usage.get((base, size)))
     if paint is not None:
-        import s1_paint
-
         stem = os.path.splitext(path)[0]
         layout = os.path.basename(stem).upper()
         # A different paint is a static choice. Keep its HD material independent of the scenery frame tables.
         animated = {key for sequence in frames.values() for key in sequence}
         for original, alternate in s1_paint.read(paint, layout, aw, ah, stem + '_cockpit.bin'):
-            if ((original[0] << 32 | original[1]) not in paint_sources or original not in usage
+            if (paint_sources.get(original) is None or original not in usage
                     or original in animated or alternate in animated):
                 raise ValueError('Second paint does not match the scene car')
             mats.setdefault(alternate, mats[original])

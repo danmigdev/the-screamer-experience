@@ -399,10 +399,10 @@ public:
     // behind the opponents, in the last grid slot, whose model is that slot's index modulo the models): model m takes
     // place i (models i and m swap). PutModelFirst(m) is PutModelAt(0, m).
     bool PutModelAt(size_t i, size_t m);
-    bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty);
+    bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty, bool manual = false);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
-    bool SelectManualPaint(const std::wstring& track, size_t player);
+    bool SelectGridPaint(const std::wstring& track, size_t manualPlayer);
     bool SelectGhostPaint(const std::wstring& track, size_t model, bool manual);
     size_t ModelCount() const { return models_.size(); }
     void SetLaps(int laps) { telemetry_.laps = laps > 0 ? laps : telemetry_.laps; }
@@ -499,6 +499,7 @@ private:
     {
         DirectX::XMFLOAT4 cabin = {0.0f, 0.0f, 0.0f, 0.0f}; // DrawItem::cabin, from the glass faces
         CabinSeat seat = CabinSeat::Side;
+        bool alternate = false; // original second paint on this slot
         MeshRange glass; // glass faces of the body (a draw of their own: blended over the cockpit)
         MeshRange body;
         // The whole shell, body then glass (the glass range follows the body's in the index
@@ -632,6 +633,7 @@ private:
     size_t manualSlot_ = SIZE_MAX;
     MeshRange stockBody_{}, ghostBody_{};
     CockpitModel manualInterior_;
+    size_t manualInteriorModel_ = SIZE_MAX;
     std::vector<CockpitAnim> cockpitAnim_;
     std::vector<size_t> glassDraw_; // per car: its glass draw; the cockpit parts follow it
     RainInfo rainInfo_;
