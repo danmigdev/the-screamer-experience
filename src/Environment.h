@@ -108,6 +108,8 @@ bool ParseWind(const std::string& s, WindMode& w);
     /* Car lamps: light cast */                                                                                   \
     X(headIntensity, 2.2f, "headlight intensity")                                                                 \
     X(headRange, 60.0f, "headlight range (m)")                                                                    \
+    X(headThrow, 165.0f, "night high beam range (m)")                                                            \
+    X(headGain, 0.62f, "night high beam relative to low beam")                                                    \
     X(headOuter, 30.0f, "headlight cone, outer angle (degrees)")                                                  \
     X(headInner, 12.0f, "headlight cone, inner angle (degrees)")                                                  \
     X(brakeIntensity, 1.6f, "brake light intensity (red light on the road behind)")                               \
@@ -249,10 +251,12 @@ struct LocalLightConstants
     // The beams' look for passes without the FrameCB (Effects.hlsl: marks get the beams in front of
     // them): x scatter gain, y falloff k, z rain, w scatterMin.
     DirectX::XMFLOAT4 scatter = {};
+    // Supplemental headlight lobe on surfaces only. Leave the low beam's haze unchanged.
+    DirectX::XMFLOAT4 highBeam = {}; // gain, range, cos outer, cos inner
     uint32_t car[kMaxLocalLights] = {};               // CPU only, after the cbuffer data: car of each light
 };
 static_assert(offsetof(LocalLightConstants, car) ==
-                  16 + 64 * kMaxLocalLights + 4 * kMaxLocalLights + 32 * kGpuFogBanks + 16 + 48 * kMaxPoolLights + 16,
+                  16 + 64 * kMaxLocalLights + 4 * kMaxLocalLights + 32 * kGpuFogBanks + 16 + 48 * kMaxPoolLights + 32,
               "LocalLightConstants must match LightCB");
 
 // Lights of the cars nearest to the camera: two headlights, one red brake / tail light, car 6's

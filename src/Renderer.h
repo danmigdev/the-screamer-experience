@@ -143,6 +143,7 @@ private:
     ComPtr<ID3D12Resource> UploadTexture(const uint8_t* rgba, UINT w, UINT h, UINT srvSlot, const wchar_t* name);
     void CreateRaytracing(const IScene& scene);
     void BuildTlas(const IScene& scene, UINT slot);
+    void DrawBeamShadows(const IScene& scene);
     void CreateTargets(UINT renderW, UINT renderH, bool withUpscaleOutput);
     void ReleaseTargets();
 
@@ -181,6 +182,10 @@ private:
     ComPtr<ID3D12PipelineState> scenePsoCull_; // back-face culling (original content)
     ComPtr<ID3D12PipelineState> scenePsoCullRT_; // same + ray-traced sun shadows (DXR 1.1)
     ComPtr<ID3D12PipelineState> glassPso_, glassPsoRT_; // car glass blended over the cockpits
+    ComPtr<ID3D12PipelineState> beamPso_;
+    ComPtr<ID3D12Resource> beamDepth_; // raster headlight shadows, 4 by 4 depth tiles
+    ComPtr<ID3D12Resource> beamVertices_, beamIndices_;
+    uint64_t beamEditSerial_ = 0;
 
     // Ray tracing: one BLAS per mesh (keyed by its first index), a TLAS per frame slot.
     bool rtSupported_ = false;
@@ -254,7 +259,7 @@ private:
     ComPtr<ID3D12Resource> upscaled_;
 
     ComPtr<ID3D12DescriptorHeap> rtvHeap_; // 0 color, 1 motion
-    ComPtr<ID3D12DescriptorHeap> dsvHeap_; // 0 depth
+    ComPtr<ID3D12DescriptorHeap> dsvHeap_; // 0 scene depth, 1 headlight shadows
     ComPtr<ID3D12Resource> atlas_; // scene texture atlas (1x1 white when the scene has none)
     ComPtr<ID3D12Resource> fontTex_;
     static constexpr UINT kFontSrvSlot = 5;
@@ -275,6 +280,7 @@ private:
     ComPtr<ID3D12Resource> hdAtlas_, hdRects_;
     static constexpr UINT kPackSrvSlot = 8; // content pack texture array (t6), see CreatePackTextures
     static constexpr UINT kSkyHdSrvSlot = 9; // HD sky panorama (t8), see CreateSkyHd
+    static constexpr UINT kBeamSrvSlot = 10; // raster headlight depth (t9)
     ComPtr<ID3D12Resource> skyHd_;
     void CreateSkyHd(const IScene& scene);
     // The scene's screen backdrop (IScene::Backdrop) in the sky's slot: the sky pass draws it instead of the sky.
