@@ -17,8 +17,9 @@ accept                          # WEATHER AND TIME
 right 6
 expect row TIME OF DAY = NIGHT
 down 2
-right
-expect row DAY CYCLE = RUNNING
+expect row DAY CYCLE = 72 MIN
+left
+expect row DAY CYCLE = 36 MIN
 back
 down 3
 accept                          # AUDIO
@@ -33,7 +34,7 @@ roundtrip
 expect setting graphics.preset ultra
 expect setting graphics.vsync false
 expect setting weather_time.time_of_day night
-expect setting weather_time.day_cycle true
+expect setting weather_time.s1_day_minutes 36
 expect setting audio.music new
 expect setting audio.music_volume 50
 drain
@@ -50,7 +51,7 @@ expect arg --mode dlaa
 expect arg --motion-blur-samples 16
 expect arg --no-vsync
 expect arg --time-of-day 23
-expect arg --day-cycle 72
+expect arg --day-cycle 36
 expect arg --music new
 expect arg --music-volume 50
 launch

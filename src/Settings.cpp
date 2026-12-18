@@ -220,6 +220,7 @@ std::string FrontendSettings::ToJson() const
     env.Set("time_of_day", timeOfDay);
     env.Set("weather", weather);
     env.Set("day_cycle", dayCycle);
+    env.Set("s1_day_minutes", s1DayMinutes);
     j.Set("weather_time", env);
     Json as = Json::MakeObject();
     as.Set("steering", steeringAssist);
@@ -292,6 +293,11 @@ void FrontendSettings::Apply(const Json& j)
     Pick(timeOfDay, env["time_of_day"], {"track", "dawn", "morning", "noon", "afternoon", "sunset", "night"});
     Pick(weather, env["weather"], {"track", "clear", "cloudy", "overcast", "rain", "fog", "dynamic"});
     PickBool(dayCycle, env["day_cycle"]);
+    // Older profiles wrote day_cycle even though it never controlled the S1 pages.
+    const Json& period = env["s1_day_minutes"];
+    if (period.IsNumber())
+        for (int minutes : s1DayPeriods)
+            if (period.Number() == minutes) s1DayMinutes = minutes;
     PickBool(steeringAssist, j["assists"]["steering"]);
     PickBool(brakingAssist, j["assists"]["braking"]);
     PickBool(tractionControl, j["assists"]["traction"]);
