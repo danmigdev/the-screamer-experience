@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ClassicDriving.h"
-#include <algorithm>
 
 // A difficulty row belongs to a place among the rivals, independent of body,
 // paint and starting position of the player. A single row applies to all.
@@ -40,7 +39,9 @@ public:
         // never the velocity directly. A pass removes the allowance.
         constexpr float pursuit = 4.0f / 3.0f;
         const float top = driver.maxSpeed + (behind ? pursuit * driver.skill : 0.0f);
-        return top * std::min(markers_[marker].pace, 1.0f);
+        // The marker can raise the target above normal pace. The driver
+        // still accelerates and brakes at its own rates across the boundary.
+        return top * markers_[marker].pace;
     }
 
 private:
