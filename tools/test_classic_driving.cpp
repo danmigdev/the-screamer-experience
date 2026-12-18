@@ -2686,7 +2686,8 @@ void TestDifficulty()
     Check(pack.Target(row, marker, 0, 17) == 30 && marker == 1, "enter marker at the edge");
     Check(pack.Target(row, marker, 0, 24, true) == 39, "pursuit raises the row cap before the marker multiplier");
     Check(pack.Target(row, marker, 0, 25) == 30 && marker == 1, "keep pace beyond the marker");
-    Check(pack.Target(row, marker, 0, 40) == 40 && marker == 2, "oversize factor stays within the driver's top speed");
+    Check(pack.Target(row, marker, 0, 40) == 80 && marker == 2, "a fast marker raises the target above ordinary pace");
+    Check(pack.Target(row, marker, 0, 45, true) == 104, "pursuit and a fast marker both contribute until the next marker");
     Check(pack.Target(row, marker, 0, 1) == 40 && marker == 0, "pace wraps at the start of the next lap");
     Check(pack.Configure(d, 1, 4, 3) && pack.At(0)->maxSpeed == 44 && pack.At(2)->brake == 6,
           "one driver record is shared by the field");
