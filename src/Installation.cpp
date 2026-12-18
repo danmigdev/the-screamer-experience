@@ -326,6 +326,24 @@ bool HasTrackSets(const Json& content)
     return content["schema"].Number() == 2 || content["content_schema"].Number() == 2;
 }
 
+// This list is the generation's decision about completed rebuilds. The
+// presence of a rival mesh or an alternate paint alone says nothing about it.
+std::vector<int> ReadyCars(const Json& manifest)
+{
+    if (!manifest.Has("ready_cars")) return {};
+    const auto& list = manifest["ready_cars"];
+    Require(list.IsArray() && list.Size() && list.Size() <= s1car::kSpecialModel, "Invalid ready car list");
+    std::vector<int> models;
+    for (const auto& entry : list.Items())
+    {
+        const double model = entry.Number(-1);
+        Require(model >= 0 && model < s1car::kSpecialModel && std::floor(model) == model &&
+                (models.empty() || model > models.back()), "Invalid ready car ordinal or order");
+        models.push_back(int(model));
+    }
+    return models;
+}
+
 // Keep the receipt order everywhere, including the default circuit of a direct race.
 std::vector<const Json*> TrackRows(const Json& content)
 {
@@ -484,6 +502,7 @@ struct TrackInfo
 {
     uint32_t lines = 0, atlasWidth = 0, atlasHeight = 0, trackIndices = 0;
     double length = 0;
+    std::set<int> bodies;
 };
 
 TrackInfo ReadTrackInfo(const fs::path& path)
@@ -510,6 +529,11 @@ TrackInfo ReadTrackInfo(const fs::path& path)
         input.read(reinterpret_cast<char*>(record), sizeof(record));
         Require(input && uint64_t(record[8]) + record[9] <= header[3], "Invalid track part range");
         if (!record[10]) info.trackIndices = record[9];
+        if (record[10] == 1 && record[11] < s1car::kSpecialModel && record[9] && record[9] % 3 == 0)
+        {
+            const auto name = S1CarPart(int(record[11]));
+            if (!std::memcmp(record, name.c_str(), name.size() + 1)) info.bodies.insert(int(record[11]));
+        }
     }
     input.seekg(std::streamoff(offset));
     for (uint32_t line = 0; line < info.lines; ++line)
@@ -551,7 +575,7 @@ TrackInfo ReadTrackInfo(const fs::path& path)
 }
 
 // Check the SCKP v2 tables and index ranges without loading a second copy of the scene into memory.
-void CheckCockpit(const fs::path& path)
+std::set<int> CheckCockpit(const fs::path& path)
 {
     std::ifstream input(path, std::ios::binary);
     uint32_t header[7] = {};
@@ -563,12 +587,16 @@ void CheckCockpit(const fs::path& path)
     const uint64_t partOffset = sizeof(header) + 256ull * models;
     const uint64_t indexOffset = partOffset + 96ull * parts + uint64_t(vertices) * sizeof(Vertex);
     Require(indexOffset + 4ull * indices + 1024ull * rows == fs::file_size(path), "Invalid cockpit buffers");
+    // The model table includes padding for skipped ordinals. Only a part
+    // with an actual mesh makes the engine mark that cockpit usable.
+    std::set<int> cockpits;
     input.seekg(std::streamoff(partOffset));
     for (uint32_t i = 0; i < parts; ++i)
     {
         uint32_t part[24] = {};
         input.read(reinterpret_cast<char*>(part), sizeof(part));
         Require(input && part[8] < models && uint64_t(part[10]) + part[11] <= indices, "Invalid cockpit part");
+        if (part[11] && part[11] % 3 == 0) cockpits.insert(int(part[8]));
     }
     input.seekg(std::streamoff(indexOffset));
     uint32_t block[4096];
@@ -579,6 +607,7 @@ void CheckCockpit(const fs::path& path)
         Require(input && std::all_of(block, block + n, [&](uint32_t i) { return i < vertices; }), "Invalid cockpit index");
         left -= n;
     }
+    return cockpits;
 }
 
 // As in ScreamerScene::LoadHdPack, SCHD v2 adds one info word to each material.
@@ -707,7 +736,8 @@ std::string HudContent(const fs::path& root, const Json& content, const std::vec
            std::to_string(segments) + " radar walls for " + walls;
 }
 
-void TrackHeaders(const fs::path& root, const Json& content, const std::vector<File>* perTrackFiles, Json* report)
+void TrackHeaders(const fs::path& root, const Json& content, const std::vector<File>* perTrackFiles, Json* report,
+                  const std::vector<int>& ready)
 {
     const auto track = Relative(content["track"]), cockpit = Relative(content["cockpit"]);
     const auto info = ReadTrackInfo(Child(root, track));
@@ -743,7 +773,12 @@ void TrackHeaders(const fs::path& root, const Json& content, const std::vector<F
     }
     if (perTrackFiles)
     {
-        CheckCockpit(Child(root, cockpit));
+        const auto cockpits = CheckCockpit(Child(root, cockpit));
+        for (int model : ready)
+        {
+            Require(info.bodies.count(model), track + " lacks the body for " + S1CarPart(model));
+            Require(cockpits.count(model), track + " lacks the cockpit for " + S1CarPart(model));
+        }
         CheckHdPair(Child(root, Relative(content["hd_table"])), Child(root, Relative(content["hd_texture"])));
     }
     else
@@ -770,6 +805,8 @@ void TrackHeaders(const fs::path& root, const Json& content, const std::vector<F
         std::string expected = fs::u8path(track).stem().u8string();
         for (char& c : expected) c = char(std::toupper(static_cast<unsigned char>(c)));
         Require(data.track == expected, "The classic driving data is for track " + data.track + ", the content's track is " + expected);
+        for (int model : ready)
+            Require(data.Find(model, true) != nullptr, track + " lacks automatic driving data for " + S1CarPart(model));
     }
     const auto cameras = CameraPostsContent(root, content);
     const auto hud = HudContent(root, content, perTrackFiles);
@@ -798,6 +835,16 @@ void TrackHeaders(const fs::path& root, const Json& content, const std::vector<F
 // The optional report is for --install-check only. Never persist it in current.json.
 void ContentHeaders(const fs::path& root, const Json& content, const std::vector<File>& files, Json* report = nullptr)
 {
+    const auto ready = ReadyCars(content);
+    if (!ready.empty())
+    {
+        Require(HasTrackSets(content), "Ready cars require a track list");
+        const auto evidence = content["format"].String() == "tse-installed-version" ? "content/generation.json" : "generation.json";
+        if (Contains(files, evidence))
+            Require(ReadyCars(Read(Child(root, evidence), "tse-generation-evidence")) == ready,
+                    "Ready cars differ from the generation evidence");
+        if (report) report->Set("ready_cars", content["ready_cars"]);
+    }
     const auto frontend = FrontEndContent(root, content, files);
     if (report && !frontend.empty())
     {
@@ -808,14 +855,14 @@ void ContentHeaders(const fs::path& root, const Json& content, const std::vector
     }
     if (!HasTrackSets(content))
     {
-        TrackHeaders(root, content, nullptr, report);
+        TrackHeaders(root, content, nullptr, report, ready);
         return;
     }
     Json tracks = Json::MakeArray();
     for (const auto& row : content["tracks"].Items())
     {
         Json details = Json::MakeObject();
-        TrackHeaders(root, WithLegacyProps(row, content, files), &files, report ? &details : nullptr);
+        TrackHeaders(root, WithLegacyProps(row, content, files), &files, report ? &details : nullptr, ready);
         if (report) tracks.Push(details);
     }
     if (report) report->Set("tracks", tracks);
@@ -938,26 +985,20 @@ void CopyFiles(const fs::path& source, const fs::path& destination, const std::v
     }
 }
 
-// The installed car's title, read from the user's files: the first car of the front-end pack's CARDAT.TXT (the first
-// model's, as CAR SELECTION shows it). Content without the pack, or whose text holds no car, gets the remaster's
-// neutral title (the generated index's for the first S1 car); so does a name with bytes other than printable ASCII
-// (the index is UTF-8 JSON, the text is in the game's own code page).
-std::string InstalledCarTitle(const fs::path& content, const std::string& frontEnd)
+// CARDAT pairs the automatic and manual entry. Keep the neutral fallback for
+// missing names and non-ASCII text in the original code page.
+std::string InstalledCarTitle(const std::vector<S1CarStats>& cars, int model)
 {
-    const std::string neutral = "CAR 1";
-    if (frontEnd.empty()) return neutral;
-    FrontEndPack pack;
-    std::string error;
-    Require(pack.Load(Child(content, frontEnd).wstring(), &error), "Unsupported original front-end pack: " + error);
-    const auto cars = S1CarStatsFrom(pack.TextLines("CARDAT.TXT"));
-    if (cars.empty() || cars.front().name.empty()) return neutral;
-    const std::string& name = cars.front().name;
+    const std::string neutral = "CAR " + std::to_string(model + 1);
+    const size_t entry = 2 * size_t(model);
+    if (entry >= cars.size() || cars[entry].name.empty()) return neutral;
+    const std::string& name = cars[entry].name;
     const bool printable = std::all_of(name.begin(), name.end(), [](char c) { return c >= 0x20 && c < 0x7F; });
     return printable ? name : neutral;
 }
 
 // The installed index lives inside content/. Its paths are relative to that directory, unlike version.json.
-// Each circuit gets its own set, sharing the installed first car model and original front-end pack.
+// Each circuit gets its own set, sharing the ready models and original front-end pack.
 Json MakeIndex(const fs::path& content, const Json& manifest, bool legacyProps)
 {
     const bool installed = manifest["format"].String() == "tse-installed-version";
@@ -970,10 +1011,24 @@ Json MakeIndex(const fs::path& content, const Json& manifest, bool legacyProps)
     index.Set("format", "openscreamer-content-index");
     index.Set("version", 1);
     Json cars = Json::MakeArray(), carIds = Json::MakeArray();
-    Json car = Json::MakeObject();
-    car.Set("id", "s1_auto00"); car.Set("game", "s1"); car.Set("title", InstalledCarTitle(content, frontEnd));
-    car.Set("part", "auto00");
-    cars.Push(car); carIds.Push("s1_auto00");
+    std::vector<S1CarStats> titles;
+    if (!frontEnd.empty())
+    {
+        FrontEndPack pack;
+        std::string error;
+        Require(pack.Load(Child(content, frontEnd).wstring(), &error), "Unsupported original front-end pack: " + error);
+        titles = S1CarStatsFrom(pack.TextLines("CARDAT.TXT"));
+    }
+    auto ready = ReadyCars(manifest);
+    if (ready.empty()) ready.push_back(0); // Keep the exact index of older installations.
+    for (int model : ready)
+    {
+        const auto part = S1CarPart(model);
+        Json car = Json::MakeObject();
+        car.Set("id", "s1_" + part); car.Set("game", "s1"); car.Set("title", InstalledCarTitle(titles, model));
+        car.Set("part", part);
+        cars.Push(car); carIds.Push("s1_" + part);
+    }
     Json tracks = Json::MakeArray(), trackIds = Json::MakeArray();
     for (const auto* row : TrackRows(manifest))
     {
@@ -983,6 +1038,7 @@ Json MakeIndex(const fs::path& content, const Json& manifest, bool legacyProps)
         const auto id = perTrack ? "s1_" + Lower(base) : "s1_installed";
         Json sets = Json::MakeArray(), set = Json::MakeObject();
         set.Set("file", track); set.Set("cars", carIds); set.Set("hd", true);
+        if (ready.back() != int(ready.size()) - 1) set.Set("s1_models", manifest["ready_cars"]);
         if (!DrivingData(*row).empty()) set.Set("driving_data", relative(DrivingData(*row)));
         if (!Cameras(*row).empty()) set.Set("cameras", relative(Cameras(*row)));
         if (!Hud(*row).empty()) set.Set("hud", relative(Hud(*row)));
@@ -1116,6 +1172,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     version.Set("release", id);
     version.Set("profile_schema", 1);
     version.Set("engine", "runtime/bin/tse.exe");
+    if (content.Has("ready_cars")) version.Set("ready_cars", content["ready_cars"]);
     if (HasTrackSets(content))
     {
         version.Set("content_schema", 2);

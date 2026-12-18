@@ -128,7 +128,8 @@ class GenerationTests(unittest.TestCase):
         data = {'format': generation.DRIVING_DATA_FORMAT, 'version': generation.DRIVING_DATA_VERSION, 'track': circuit,
                 'sources': [{'file': name, 'sha256': generation.digest(extraction/name)}
                             for name in ('GEN/CARS.DTR', f'{circuit}/{base}.MRK', f'{base}H/{base}.UNR')],
-                'cars': [{'model': 0}], 'zones': [{'k': 0.5, 'pace': 0.625}], 'checks': {'racing_lines_inside': True},
+                'cars': [{'model': 0, 'automatic': True}], 'zones': [{'k': 0.5, 'pace': 0.625}],
+                'checks': {'racing_lines_inside': True},
                 'checkpoint_bonus_s': [44.0, 36.0, 29.0, 27.0, 26.0], 'opponents': opponents}
         data.update(changes)
         return data
@@ -153,6 +154,42 @@ class GenerationTests(unittest.TestCase):
                     self.generate()
                 self.assertFalse(self.output.exists())
 
+    def test_ready_cars_need_real_cockpit_parts_even_with_sparse_model_rows(self):
+        path = self.root/'cabins.bin'
+        header = struct.pack('<4s6I', b'SCKP', 2, 3, 2, 3, 6, 0)
+        parts = b''.join(struct.pack('<32s4I48x', b'dash', model, 1, start, 3)
+                         for model, start in ((0, 0), (2, 3)))
+        path.write_bytes(header + bytes(3*256) + parts + bytes(3*48) + struct.pack('<6I', 0, 1, 2, 2, 0, 1))
+        generation.check_ready_cockpits(path, [0, 2])
+        for missing in (1, 3):
+            with self.assertRaisesRegex(ValueError, 'Missing cockpit'):
+                generation.check_ready_cockpits(path, [0, missing])
+        path.write_bytes(path.read_bytes()[:-1])
+        with self.assertRaisesRegex(ValueError, 'extent'):
+            generation.check_ready_cockpits(path, [0])
+
+    def test_ready_car_must_have_a_body_and_automatic_data_on_every_layout(self):
+        def drop(stage, extraction, content, work, **kwargs):
+            result = self.stage(stage, extraction, content, work, **kwargs)
+            if stage == 'drive' and kwargs.get('track') == 'MAP1I':
+                if missing == 'automatic':
+                    path = content/'MAP1I_drive.json'
+                    data = json.loads(path.read_bytes())
+                    data['cars'][0]['automatic'] = False
+                    path.write_text(json.dumps(data))
+                else:
+                    path = content/'MAP1I.scrm'
+                    data = bytearray(path.read_bytes())
+                    struct.pack_into('<I', data, 60+44, 1)  # same body name, wrong owner
+                    path.write_bytes(data)
+            return result
+
+        for missing, reason in (('automatic', 'automatic driving data'), ('body', 'revision-5 body')):
+            with self.subTest(missing=missing), mock.patch.object(generation, 'run_stage', side_effect=drop):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.generate()
+                self.assertFalse(self.output.exists())
+
     def test_publishes_native_receipt_and_complete_sidecar_inventory(self):
         before = {item['path']: generation.digest(self.originals/item['path']) for item in self.recipe['inputs']}
         with mock.patch.object(generation, 'run_stage', side_effect=self.stage) as stages:
@@ -169,6 +206,7 @@ class GenerationTests(unittest.TestCase):
         self.assertFalse(result['gpu_used'])
         receipt = json.loads((self.output/'content.json').read_text())
         self.assertEqual(receipt['format'], 'tse-local-content')
+        self.assertEqual(receipt['ready_cars'], [0])
         self.assertEqual(receipt['schema'], 2)
         self.assertEqual([r['track'] for r in receipt['tracks']], [t+'.scrm' for t in generation.LAYOUTS])
         self.assertNotIn('track', receipt)
@@ -188,6 +226,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(receipt['tracks'][0]['driving_data'], 'MAP1_drive.json')
         self.assertIn('MAP1_drive.json', names)
         evidence = json.loads((self.output/'generation.json').read_text())
+        self.assertEqual(evidence['ready_cars'], receipt['ready_cars'])
         self.assertEqual(evidence['inputs'], self.recipe['inputs'])
         self.assertNotIn('edition', evidence)
         self.assertEqual([r['track'] for r in evidence['tracks']], list(generation.LAYOUTS))
@@ -536,7 +575,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '44'), (generation.CPU_RECIPE_PATH, '45')):
+        for path, version in ((generation.RECIPE_PATH, '46'), (generation.CPU_RECIPE_PATH, '47')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1075,6 +1114,8 @@ class GenerationTests(unittest.TestCase):
             original = generation.load_recipe(path)
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
+                           dict(ready_cars=[]), dict(ready_cars=[False]), dict(ready_cars=[0.0]),
+                           dict(ready_cars=[0, 0]), dict(ready_cars=[0, 1]), dict(ready_cars=None),
                            dict(animated_textures=False), dict(props=False), dict(manual_paint=False),
                            dict(rival_paint=False), dict(detail_layout=False), dict(sky_hd=False), dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
@@ -1128,9 +1169,19 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotEqual(rivals['tools'].pop(name), paint['tools'].pop(name))
             self.assertEqual(rivals, paint)
             rivals = json.loads(path.with_name(rival_paint).read_bytes())
-            previous_layout = path.with_name(path.name.replace('_v44.', '_v42.').replace('_v45.', '_v43.'))
+            previous_sky = path.with_name(path.name.replace('_v46.', '_v44.').replace('_v47.', '_v45.'))
+            sky = json.loads(previous_sky.read_bytes())
+            ready = generation.load_recipe(path)
+            self.assertEqual(ready.pop('ready_cars'), [0])
+            self.assertEqual(int(ready['version']), int(sky['version']) + 2)
+            self.assertEqual(ready['id'].rsplit('-v', 1)[0], sky['id'].rsplit('-v', 1)[0])
+            self.assertNotEqual(ready['tools']['s1_generate.py'], sky['tools']['s1_generate.py'])
+            ready['tools']['s1_generate.py'] = sky['tools']['s1_generate.py']
+            self.assertEqual(ready, dict(sky, id=ready['id'], version=ready['version']))
+            with self.assertRaises(ValueError):
+                generation.load_recipe(previous_sky)
+            previous_layout = path.with_name(path.name.replace('_v46.', '_v42.').replace('_v47.', '_v43.'))
             layout = json.loads(previous_layout.read_bytes())
-            sky = generation.load_recipe(path)
             self.assertEqual(int(sky.pop('version')), int(layout['version']) + 2)
             self.assertEqual(sky.pop('id').rsplit('-v', 1)[0], layout['id'].rsplit('-v', 1)[0])
             self.assertIs(sky.pop('sky_hd'), True)
@@ -1141,7 +1192,7 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(sky, {k: v for k, v in layout.items() if k not in ('version', 'id')})
             with self.assertRaisesRegex(ValueError, 'historical'):
                 generation.load_recipe(previous_layout)
-            previous_pace = path.with_name(path.name.replace('_v44.', '_v41.').replace('_v45.', '_v42.'))
+            previous_pace = path.with_name(path.name.replace('_v46.', '_v41.').replace('_v47.', '_v42.'))
             pace = json.loads(previous_pace.read_bytes())
             self.assertEqual(int(layout.pop('version')), int(pace['version']) + 1)
             self.assertEqual(layout.pop('id').rsplit('-v', 1)[0], pace['id'].rsplit('-v', 1)[0])

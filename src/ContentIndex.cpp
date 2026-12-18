@@ -10,6 +10,13 @@
 
 using namespace DirectX;
 
+std::string S1CarPart(int model)
+{
+    char name[16];
+    std::snprintf(name, sizeof(name), "auto%02d", model);
+    return name;
+}
+
 namespace
 {
 std::wstring DirOf(const std::wstring& path)
@@ -50,9 +57,8 @@ std::string SpecialCar(const ContentTrack::CarSet& set, const ContentIndex& inde
 {
     constexpr size_t model = s1car::kSpecialModel;
     if (set.drivingData.empty() || set.cars.empty()) return {};
-    char part[16];
-    std::snprintf(part, sizeof(part), "auto%02d", s1car::kSpecialModel);
-    std::string id = std::string("s1_") + part;
+    const auto part = S1CarPart(s1car::kSpecialModel);
+    std::string id = "s1_" + part;
     if (set.cars.size() > model)
     {
         const ContentCar* car = index.Car(set.cars[model]);
@@ -74,7 +80,7 @@ std::string SpecialCar(const ContentTrack::CarSet& set, const ContentIndex& inde
         input.read(reinterpret_cast<char*>(record), sizeof(record));
         if (!input) return {};
         if (record[10] == 1 && record[11] == model && record[9] && record[9] % 3 == 0 &&
-            uint64_t(record[8]) + record[9] <= header[3] && !std::memcmp(record, part, std::strlen(part) + 1))
+            uint64_t(record[8]) + record[9] <= header[3] && !std::memcmp(record, part.c_str(), part.size() + 1))
             return id;
     }
     return {};
@@ -109,7 +115,7 @@ bool ContentTrack::FindCar(const std::string& carId, size_t& set, int& model) co
             if (sets[s].cars[m] == carId)
             {
                 set = s;
-                model = int(m);
+                model = sets[s].ModelAt(m);
                 return true;
             }
     return false;
@@ -249,7 +255,30 @@ bool ContentIndex::Load(const std::wstring& file, std::string* error)
             if (!s["hud"].String().empty()) cs.hud = Resolve(dir, s["hud"].String());
             if (!s["props"].String().empty()) cs.props = Resolve(dir, s["props"].String());
             for (const Json& c : s["cars"].Items()) cs.cars.push_back(c.String());
-            if (tr.game == "s1") cs.s1SpecialCar = SpecialCar(cs, *this);
+            if (tr.game == "s1")
+            {
+                // Partial exports can renumber parts. Only the installed sparse list
+                // overrides the original position-based contract.
+                if (s.Has("s1_models"))
+                {
+                    const auto& models = s["s1_models"];
+                    bool valid = models.IsArray() && models.Size() == cs.cars.size() && models.Size() > 0;
+                    for (size_t i = 0; valid && i < cs.cars.size(); ++i)
+                    {
+                        const double model = models[i].Number(-1);
+                        const auto* car = Car(cs.cars[i]);
+                        valid = model >= 0 && model < s1car::kSpecialModel && int(model) == model &&
+                                (i == 0 || model > cs.s1Models.back()) && car && car->part == S1CarPart(int(model));
+                        if (valid) cs.s1Models.push_back(int(model));
+                    }
+                    if (!valid)
+                    {
+                        if (error) *error = "Invalid S1 car model mapping in " + tr.id;
+                        return false;
+                    }
+                }
+                cs.s1SpecialCar = SpecialCar(cs, *this);
+            }
             tr.sets.push_back(std::move(cs));
         }
         for (const Json& p : t["outline"].Items())

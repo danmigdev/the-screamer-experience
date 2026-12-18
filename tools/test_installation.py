@@ -46,12 +46,19 @@ def make_cd(directory, polarity=1):
     return cue
 
 
-def synthetic_track(version=5, *, side=10.):
-    header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, 1, 1, 1, 1, 0, *([0.0]*6))
-    part = b'auto00'.ljust(32,b'\0')+struct.pack('<4I4f',0,3,1,0,0,0,0,-5)
+def synthetic_track(version=5, *, side=10., models=(0,)):
+    header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, len(models), 1, 1, 1, 0, *([0.0]*6))
+    part = b''.join(struct.pack('<32s4I4f', f'auto{i:02d}'.encode(), 0, 3, 1, i, 0, 0, 0, -5) for i in models)
     points = [(0.,0.,0.),(side,0.,0.),(side,0.,side),(0.,0.,side)]
     path = struct.pack('<I',len(points))+b''.join(struct.pack('<4f',*p,0.) if version==5 else struct.pack('<3f',*p) for p in points)
     return header+part+bytes(3*48)+struct.pack('<3I',0,1,2)+b'\0\0\0\xff'+path
+
+
+def synthetic_cockpit(models=(0,)):
+    count = max(models) + 1
+    parts = b''.join(struct.pack('<32s4I12f', b'invented', i, 1, 0, 3, *([0.]*12)) for i in models)
+    return (struct.pack('<4s6I', b'SCKP', 2, count, len(models), 3, 3, 1) + bytes(count*256) + parts
+            + bytes(3*48) + struct.pack('<3I', 0, 1, 2) + bytes(1024))
 
 
 @unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
@@ -1107,9 +1114,7 @@ class TrackSetInstallationTests(unittest.TestCase):
         cls.fixture = Path(cls.pack_temp.name)/'tracks'
         cls.fixture.mkdir()
         # A single triangle, material and texture, plus a single HD atlas rectangle.
-        cockpit = (struct.pack('<4s6I', b'SCKP', 2, 1, 1, 3, 3, 1) + bytes(256)
-                   + struct.pack('<32s4I12f', b'invented', 0, 1, 0, 3, *([0.]*12))
-                   + bytes(3*48) + struct.pack('<3I', 0, 1, 2) + bytes(1024))
+        cockpit = synthetic_cockpit()
         hd = struct.pack('<4s5I', b'SCHD', 2, 4, 8, 8, 1) + struct.pack('<7I', 0, 0, 0, 0, 4, 4, 0)
         cls.rows = {}
         for n in (1, 2, 3):
@@ -1138,6 +1143,88 @@ class TrackSetInstallationTests(unittest.TestCase):
             for path in sorted(self.fixture.glob(f'MAP{n}*')):
                 shutil.copyfile(path, self.content/path.name)
                 self.local['files'].append(record(self.content, path.name))
+
+    def test_ready_car_preserves_the_legacy_index(self):
+        self.add_tracks(1)
+        self.stage('old')
+        self.activate('old')
+        original = (self.root/'versions/old/content/_tse_index.json').read_bytes()
+        self.local['ready_cars'] = [0]
+        self.stage()
+        self.activate()
+        self.assertEqual((self.root/'versions/r1/content/_tse_index.json').read_bytes(), original)
+        self.call('--install-rollback', exe=self.root/'tse.exe')
+        self.assertEqual(self.state()['current']['id'], 'old')
+
+    def add_sparse_cars(self):
+        self.add_tracks(1, 2)
+        self.local['ready_cars'] = [0, 2]
+        for row in self.local['tracks']:
+            (self.content/row['track']).write_bytes(synthetic_track(models=(0, 1, 2)))
+            (self.content/row['cockpit']).write_bytes(synthetic_cockpit((0, 2)))
+            data = synthetic_drive_data(track=Path(row['track']).stem)
+            data['cars'] += [dict(data['cars'][0], index=i*2, model=i) for i in (1, 2)]
+            write_json(self.content/row['driving_data'], data)
+        self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
+
+    def test_only_ready_cars_appear_with_their_own_titles_and_model_numbers(self):
+        self.add_sparse_cars()
+        write_json(self.content/'generation.json', dict(format='tse-generation-evidence', schema=1, ready_cars=[0, 2]))
+        self.local['files'].append(record(self.content, 'generation.json'))
+        self.add_frontend()
+        FrontEndInstallationTests.give_cardat(self, ''.join(
+            f'{title}\n{manual}\n200\n3\n2\n0\n' for title in ('FIRST', 'SKIPPED', 'THIRD') for manual in (0, 1)))
+        self.stage()
+        self.activate()
+        installed = self.root/'versions/r1'
+        self.assertEqual(json.loads((installed/'version.json').read_bytes())['ready_cars'], [0, 2])
+        index = json.loads((installed/'content/_tse_index.json').read_bytes())
+        ids = ['s1_auto00', 's1_auto02']
+        self.assertEqual([c['title'] for c in index['cars']], ['FIRST', 'THIRD'])
+        self.assertEqual(index['games'][0]['cars'], ids)
+        for row in index['tracks']:
+            self.assertEqual(row['sets'][0]['cars'], ids)
+            self.assertEqual(row['sets'][0]['s1_models'], [0, 2])
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['ready_cars'], [0, 2])
+        script = self.base/'sparse.txt'
+        script.write_text('expect key s1\naccept\nexpect command launch\nrace\nmenu\nexpect key normal\n'
+                          'accept\ntick 0.55\naccept\nexpect screen S1 TRACK ROW\naccept\n'
+                          'expect screen S1 CAR ROW\nexpect s1-cars 2\nexpect s1-drivable 1 yes\n'
+                          'expect s1-drivable 2 no\nexpect s1-drivable 3 no\nexpect s1-drivable 5 yes\n'
+                          'tick 0.55\nright\ntick 1.2\nexpect s1-car 5\naccept\nexpect command launch\n'
+                          'expect arg --player-car 2\n', encoding='utf-8')
+        self.assertIn('0 failed', self.call('--menu-test', script, exe=self.root/'tse.exe').stdout)
+
+    def test_ready_car_requires_body_cockpit_and_automatic_data_on_each_track(self):
+        self.add_sparse_cars()
+        manual = synthetic_drive_data(track='MAP2')
+        manual['cars'].append(dict(manual['cars'][0], model=2, index=5, automatic=False))
+        for name, bad in (('MAP2.scrm', synthetic_track()),
+                          ('MAP2.scrm', synthetic_track(models=(0, 2)).replace(b'auto02', b'auto01')),
+                          ('MAP2_cockpit.bin', synthetic_cockpit((0, 3))),
+                          ('MAP2_drive.json', json.dumps(manual).encode())):
+            with self.subTest(name=name):
+                path = self.content/name
+                old = path.read_bytes()
+                path.write_bytes(bad)
+                self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+                path.write_bytes(old)
+
+    def test_ready_list_rejects_malformed_or_conflicting_declarations(self):
+        self.add_sparse_cars()
+        for bad in (None, {}, [], [True], ['0'], [0.25], [-1], [6], [0, 0], [2, 0]):
+            with self.subTest(ready=bad):
+                self.local['ready_cars'] = bad
+                self.stage(success=False)
+                self.assertFalse(self.root.exists())
+        self.local['ready_cars'] = [0, 2]
+        write_json(self.content/'generation.json', dict(format='tse-generation-evidence', schema=1, ready_cars=[0]))
+        self.local['files'].append(record(self.content, 'generation.json'))
+        self.stage(success=False)
+        self.assertFalse(self.root.exists())
 
     def test_props_are_optional_and_match_layout_in_receipt_version_and_index(self):
         from test_animation_integration import synthetic_track as animated

@@ -983,8 +983,8 @@ RaceResultsView MakeResultsView(const RaceResults& r, const ScreamerScene& scene
     };
     auto name = [&](int slot) {
         const size_t model = scene.OriginalModel(size_t(slot));
-        if (set && model < set->cars.size())
-            if (const ContentCar* c = index->Car(set->cars[model])) return c->title;
+        if (set)
+            if (const ContentCar* c = index->Car(set->RecordingCar(int(model)))) return c->title;
         return "CAR " + std::to_string(model + 1);
     };
     if (track) v.track = (track->game == "s1" ? "S1 " : track->game == "s2" ? "S2 " : "RALLY ") + track->title;
