@@ -405,6 +405,8 @@ This protocol provides a bounded application-level transaction. It is not a secu
 The [local-generation worker](LOCAL_GENERATION.md) checks and extracts the S1 archives
 and builds both directions of all six circuits. **[Real-ESRGAN is the default](REALESRGAN.md)**,
 with pinned backend and model resources. CPU bicubic requires explicit selection.
+Run setup again with the original files to add the new skies to an older
+installation. Each circuit shares its locally generated sky across both directions.
 The [recipe history](LOCAL_GENERATION.md#earlier-revisions) covers older content.
 
 Fresh export/repair precedes HD generation in a clean directory, avoiding the repair-v1/HD-v2 sidecar ordering problem. Default model/tool files must be available and verified; unavailable resources stop generation rather than reduce quality. The earlier CPU proof remains historical evidence and does not define the current default. Neither generated candidate is automatically activated or visually approved.

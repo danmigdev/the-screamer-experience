@@ -37,7 +37,8 @@ struct Stage
     int weight;
 };
 constexpr Stage kTrackStages[] = {
-    {"export", "geometry", 47},
+    {"export", "geometry", 46},
+    {"sky", "sky", 1},
     {"hd", "HD textures", 16},
     {"cockpit", "cockpit", 1},
     {"drive", "driving data", 1},

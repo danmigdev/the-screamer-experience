@@ -54,6 +54,9 @@ int main()
         !check(14, "Estimating") || observer.Read().gpu != announcement) return 1;
     // The second track finishes exporting first. Only the completed report earns its points.
     write(second / "export_imports.json");
+    write(second / "sky.log");
+    if (!check(21, "Track 2 sky")) return 1;
+    write(second / "sky_imports.json");
     write(second / "hd.log");
     if (!check(21, "Track 2 HD textures") || !check(21, "About ")) return 1;
     const auto stable = observer.Read().detail;
@@ -71,6 +74,8 @@ int main()
     if (!check(24, "2/2 images")) return 1;
     // Two open HD logs still share just one inference batch.
     write(first / "export_imports.json");
+    write(first / "sky.log");
+    write(first / "sky_imports.json");
     write(first / "hd.log");
     write(first / "upscale_hd_0.log");
     if (!check(32, "2/2 images")) return 1;
@@ -108,7 +113,7 @@ int main()
     {
         const auto track = logs / ("MAP" + std::to_string(n));
         fs::create_directory(track);
-        for (const char* stage : {"export", "hd", "cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(track, stage);
+        for (const char* stage : {"export", "sky", "hd", "cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(track, stage);
     }
     if (!check(83, "6/12 layouts ready")) return 1;
     for (int n = 1; n <= 6; ++n)

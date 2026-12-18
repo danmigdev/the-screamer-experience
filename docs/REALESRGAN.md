@@ -13,7 +13,7 @@ GPU's resources before and during generation.
 
 The current profile uses the owner's explicitly approved **Upscayl 2.15.0 portable NCNN/Vulkan backend**, with its **upscayl-standard-4x** model. Upscayl's versioned upstream documentation identifies Real-ESRGAN as its underlying technology. This names the exact local backend/model variant; it does not assert that every other Real-ESRGAN model produces identical pixels.
 
-`tools/recipes/s1_tracks_realesrgan_v42.json` locks the SHA-256 identities and sizes of these files.
+`tools/recipes/s1_tracks_realesrgan_v44.json` locks the SHA-256 identities and sizes of these files.
 
 - `bin/upscayl-bin.exe`
 - `bin/vcomp140.dll`
@@ -62,7 +62,7 @@ requires exactly one eligible NVIDIA adapter.
 
 ## Recipe selection
 
-The default `s1-tracks-shadow-realesrgan-v42` recipe pins the renderer selection
+The default `s1-tracks-shadow-realesrgan-v44` recipe pins the renderer selection
 policy, adapter lookup and resource checks. See the [recipe hashes and archive
 list](LOCAL_GENERATION.md#fixed-original-input-recipe) for both quality options.
 
@@ -91,7 +91,7 @@ To select CPU bicubic explicitly, run the following command.
 python -I -B tools/s1_generate.py --quality cpu --originals ORIGINAL_INSTALLATION --out NEW_CONTENT_DIRECTORY
 ```
 
-That selects the `s1-tracks-shadow-cpu-v43` source lock. Earlier CPU and
+That selects the `s1-tracks-shadow-cpu-v45` source lock. Earlier CPU and
 Real-ESRGAN recipes retain their original hashes and require matching
 historical sources. Both current profiles omit optional SURF emission
 and ambient physics-table lookup.

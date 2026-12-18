@@ -112,7 +112,7 @@ whole game tree can mistake a replay placeholder or a saved profile for
 an archive. Extract once, then run scripts from the checkout. For each
 experiment, choose a new stage directory. Keep the full-resolution override
 directory empty. Run the commands in order so the
-HD and cockpit stages read the repaired export. These are the CPU options
+sky, HD and cockpit stages read the repaired export. These are the CPU options
 from [`stage_arguments`](../tools/s1_generate.py). The exporter and HD tool
 need their sibling Python modules, so keep the script directory on the import
 path with `-E -s -B` for those two commands.
@@ -129,6 +129,7 @@ $stage = (New-Item -ItemType Directory -Path "$run\stage-1" -ErrorAction Stop).F
 $empty = (New-Item -ItemType Directory -Path "$run\empty-fullres" -ErrorAction Stop).FullName
 $env:OMP_NUM_THREADS = $env:OPENBLAS_NUM_THREADS = $env:MKL_NUM_THREADS = '1'
 & $py -E -s -B tools\export_track.py $extract MAP1 AUTO00 "$stage\MAP1.scrm" --no-surfaces --no-terrain-blend --no-waterfalls --scenery-poses --roadside-clearance
+& $py -I -B tools\s1_sky.py --track "$stage\MAP1.scrm" --out "$stage\MAP1_skyhd.png"
 & $py -E -s -B tools\hd_textures.py "$stage\MAP1.scrm" --out $stage --jobs 1 --detail 0.6 --reflect 1 --full-res $empty --mlb "$extract\MAP1H\MAP1.MLB" --cpu-upscale --no-upscayl
 & $py -I -B tools\cockpit3d.py $extract MAP1 "$stage\MAP1.scrm" "$stage\MAP1_cockpit.bin" --cars 0
 & $py -I -B tools\s1_drive_data.py --extract $extract --track MAP1 --out "$stage\MAP1_drive.json"
