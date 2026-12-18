@@ -27,6 +27,7 @@
 #include "S1RaceEnd.h"
 #include "S1Records.h"
 #include "S1Select.h"
+#include "S1MenuScene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,13 +97,16 @@ void Layout()
         page.Open(lines, 0, true, 0);
         Check(page.HitTest(640, 360, 1280, 720) == -1, "no target during fly-in");
         for (int i = 0; i < 120; ++i) page.Advance(0.02);
-        for (float w : {960.0f, 1280.0f, 1680.0f})
+        for (float w : {960.0f, 1152.0f, 1280.0f, 1680.0f})
         {
+            const float scale = 360.0f * s1scene::kFocalRows / (4100.0f + 128.0f);
             for (int i = 0; i < n; ++i)
             {
-                const float y = 360.0f - 360.0f * s1scene::kFocalRows * S1MenuModel::RowY(i, n) / s1scene::kEyeZ;
+                const float y = 360.0f - scale * S1MenuModel::RowY(i, n);
                 Check(page.HitTest(w / 2, y, w, 720) == i, "visible line centre selects its own row");
-                Check(page.HitTest(0, y, 1680, 720) == -1, "margin beside the word is inactive");
+                const float edge = w / 2 + 0.5f * scale * s1scene::kLetterPitch * float(lines[i].size()) / s1scene::kPixelAspect;
+                Check(page.HitTest(edge - 1, y, w, 720) == i, "last pixel inside the line target");
+                Check(page.HitTest(edge + 1, y, w, 720) == -1, "margin beside the word is inactive");
             }
         }
         Check(page.HitTest(640, 0, 1280, 720) == -1, "logo is inactive");
@@ -121,6 +125,7 @@ void Layout()
     c = Cube(f, 0, 6);
     Check(c && c->ch == ' ' && std::fabs(c->rx) < 1e-6, "the chosen line shows its bright face, the space is a cube");
     Check(f.eyeZ == s1scene::kEyeZ && f.roll == 0.0f, "camera at z 4100, no roll");
+    Near(S1MenuScene::CameraFor(f).eye.z * s1scene::kUnitsPerMetre, 4228.0, 1e-3, "page eye behind the camera point");
     Near(2.0 * std::atan(1.0 / s1scene::kFocalRows) * 180.0 / kPi, 76.0, 0.01, "lens: focal 256 of the 400 lines (76.0 degrees high)");
     Check(f.picture == 1.0f && f.logoTime > 2.0, "faded in, logos at rest");
 }
@@ -416,6 +421,9 @@ void RingLayout()
     Check(f.freeCamera && std::fabs(f.eyeX + 4467.0f) < 2.0f && f.eyeY == 1800.0f && std::fabs(f.eyeZ - 542.0f) < 2.0f,
           "the camera on G's side (-4467, 1800, 542)", f.eyeX, -4467);
     Near(f.yaw, 6.0 / 26.0 * 6.28318531, 1e-4, "its yaw on G's angle");
+    const auto ringEye = S1MenuScene::CameraFor(f).eye;
+    Near(ringEye.x * s1scene::kUnitsPerMetre, f.eyeX - 128 * std::cos(f.pitch) * std::sin(f.yaw), 1e-3,
+         "ring eye follows the yaw as well as pitch");
     Near(f.pitch, -204 * kUnit, 1e-5, "looking down 204 of 2048");
     Check(f.picture == 1.0f, "faded in");
     // Between G and H the camera goes in a straight line (measured: x stays at -4467 while z runs 542 -> -542).
@@ -533,6 +541,8 @@ void TrackRow()
     Check(f.models[2].track == 3 && f.models[2].x == -80000.0f && f.models[2].z == 2900.0f && f.models[2].y == 0.0f,
           "the third at (-80000, 0, 2900) (measured)");
     Check(f.eyeX == -40000.0f && f.eyeY == 4800.0f && f.eyeZ == 13000.0f && f.yaw == 0.0f, "the camera at the second");
+    Near(S1MenuScene::CameraFor(f).eye.z * s1scene::kUnitsPerMetre, f.eyeZ + 128 * std::cos(f.pitch), 1e-3,
+         "the track camera uses the same eye distance");
     Near(f.models[0].ry, (512.0 + 256.0 * 0.15) * kUnit, 1e-4, "turning 256 a second from 512");
     row.Advance(1.0);
     Near(row.Frame().models[1].ry, (512.0 + 256.0 * 1.15) * kUnit, 1e-4, "together");
@@ -776,8 +786,9 @@ void CarRow()
     // The camera block measured at (-4000 k, 500, 4100); the eye 128 units behind it along the view axis (the original's
     // projection, as its race camera's).
     Check(f.freeCamera && f.eyeX == -8000.0f && f.yaw == 0.0f, "the camera at the third");
-    Near(f.eyeY, 500.0 + 128.0 * std::sin(128 * kUnit), 1e-3, "the eye above the camera block's 500 (back along the view)");
-    Near(f.eyeZ, 4100.0 + 128.0 * std::cos(128 * kUnit), 1e-3, "and behind its 4100");
+    const auto carEye = S1MenuScene::CameraFor(f).eye;
+    Near(carEye.y * s1scene::kUnitsPerMetre, 500.0 + 128.0 * std::sin(128 * kUnit), 1e-3, "the eye above the camera block");
+    Near(carEye.z * s1scene::kUnitsPerMetre, 4100.0 + 128.0 * std::cos(128 * kUnit), 1e-3, "the car offset applied once");
     Near(f.pitch, -128 * kUnit, 1e-6, "looking down 128 of 2048 (measured)");
     Near(f.cars[0].ry, 512 * kUnit, 1e-5, "the spin starts at 512 on the first frame (measured)");
     Near(f.picture, 0.15 / 0.67, 1e-3, "the first frame 0.15 s into the 0.67 s fade-in (measured again)");

@@ -42,7 +42,7 @@ constexpr int kNotFoundColour = 2;
 constexpr float kTitleY = 4.0f; // 3 in increment 4a (screenshots); 4 on the exact displayed frames (increment 4b)
 constexpr float kNameY = 152.0f, kNameX0 = 284.0f, kNamePitch = 45.0f, kDashY = 177.0f;
 constexpr float kTrackNameY = 324.0f; // 323 in increment 4a; 324 on the exact displayed frames (increment 4b)
-constexpr float kArrowY = 200.0f, kRightArrowX = 477.0f, kLeftArrowX = 17.0f;
+constexpr float kArrowY = 200.0f, kRightArrowInset = 640.0f - 477.0f, kLeftArrowInset = 17.0f;
 constexpr int kSelectColour = 2;
 // CAR SELECTION (increment 4b, measured on the original's displayed frames under DOSBox, frame units): the title and
 // the arrows as on the track row (the same places); the car's name in MENUH.FNT/0 centred under the title; AUTOMATIC /
@@ -740,14 +740,8 @@ void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const Se
             if (const FrontEndSprite* b = pack_->Sprite("MENUH.SPR/" + std::to_string(4 + s.grip))) Sprite(out, *b, kBarX, kGripBarY, f);
         if (s.accel >= 0 && s.accel <= 4)
             if (const FrontEndSprite* b = pack_->Sprite("MENUH.SPR/" + std::to_string(9 + s.accel))) Sprite(out, *b, kBarX, kAccelBarY, f);
-        if (s.left)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit < 0 ? "MENUH.SPR/2" : "MENUH.SPR/0")) Sprite(out, *a, kLeftArrowX, kArrowY, f);
-        if (s.right)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit > 0 ? "MENUH.SPR/3" : "MENUH.SPR/1")) Sprite(out, *a, kRightArrowX, kArrowY, f);
-        Hint(out, font, hint, width, height);
-        return;
     }
-    if (s.screen == 2)
+    else if (s.screen == 2)
     {
         // The name: each letter centred in its cell; the dash under the position being entered.
         for (size_t i = 0; i < s.name.size(); ++i)
@@ -769,11 +763,16 @@ void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const Se
         if (!s.trackName.empty())
             Text(out, *menuFont_, palette, kSelectColour, s.trackName, 320.0f - 0.5f * Width(*menuFont_, s.trackName),
                  kTrackNameY, 1.0f, f);
-        // The arrows towards the other tracks (MENUH.SPR/0 left, /1 right); the side just pressed lit (/2, /3).
+    }
+    if (s.screen == 3 || s.screen == 4)
+    {
+        // Keep the original insets from the real screen edges, including while a pressed arrow lights up.
         if (s.left)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit < 0 ? "MENUH.SPR/2" : "MENUH.SPR/0")) Sprite(out, *a, kLeftArrowX, kArrowY, f);
+            if (const FrontEndSprite* a = pack_->Sprite(s.lit < 0 ? "MENUH.SPR/2" : "MENUH.SPR/0"))
+                Sprite(out, *a, f.left + kLeftArrowInset, kArrowY, f);
         if (s.right)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit > 0 ? "MENUH.SPR/3" : "MENUH.SPR/1")) Sprite(out, *a, kRightArrowX, kArrowY, f);
+            if (const FrontEndSprite* a = pack_->Sprite(s.lit > 0 ? "MENUH.SPR/3" : "MENUH.SPR/1"))
+                Sprite(out, *a, f.right - kRightArrowInset, kArrowY, f);
     }
     Hint(out, font, hint, width, height);
 }
