@@ -148,6 +148,7 @@ def read_header(path, *, outline=True, course_sets=0):
         "version": version,
         "lines": npaths,
         "models": [models[k] for k in sorted(models)],
+        "model_by_owner": models,
         "outline": normalise(line),
         "length_m": round(length, 1),
         "triangles": ni // 3,
@@ -205,7 +206,7 @@ class Index:
         return ids
 
     def add_track(self, game, tid, title, subtitle, files, base=None, variant="original", extra=None,
-                  first_model_only=False):
+                  ready_cars=None):
         """files: list of .scrm paths of the same track (the first is the main one; others carry
         other car sets)."""
         sets = []
@@ -219,11 +220,12 @@ class Index:
             if info is None:
                 info = h
             stem = os.path.splitext(path)[0]
-            sets.append({
-                "file": rel(path, self.base),
-                "cars": self.add_cars(game, h["models"][:1] if first_model_only else h["models"]),
-                "hd": os.path.exists(stem + "_hd.png") and os.path.exists(stem + "_hd.bin"),
-            })
+            models = h["models"] if ready_cars is None else ready_models(path, h, ready_cars)
+            row = {"file": rel(path, self.base), "cars": self.add_cars(game, models),
+                   "hd": os.path.exists(stem + "_hd.png") and os.path.exists(stem + "_hd.bin")}
+            if ready_cars is not None and ready_cars[-1] != len(ready_cars) - 1:
+                row["s1_models"] = ready_cars
+            sets.append(row)
         if not sets:
             return False
         entry = {
@@ -427,6 +429,18 @@ def receipt_tracks(root, content):
     return declared
 
 
+def ready_models(path, header, indices):
+    """Match the installed ordinary model list, retaining the SCRM owner across gaps."""
+    if (not isinstance(indices, list) or not indices
+            or any(type(i) is not int or not 0 <= i < 6 for i in indices)  # paired entries before the award
+            or indices != sorted(set(indices))):
+        raise ValueError(f"{path}: invalid ready car list")
+    parts = [f"auto{i:02d}" for i in indices]
+    if parts != [header["model_by_owner"].get(i) for i in indices]:
+        raise ValueError(f"{path}: ready car body mismatch")
+    return parts
+
+
 def scan_s1(ix, work, variant_dirs):
     root = Path(work)
     receipt = root / "content.json"
@@ -470,9 +484,14 @@ def scan_s1(ix, work, variant_dirs):
         if "tracks" in generation and not os.path.isfile(path):
             raise ValueError(f"{evidence}: missing {stem}.scrm")
         if os.path.exists(path):
-            # Generated SCRM files also carry opponents. Expose the first model as in MakeIndex.
+            # Generated files contain rivals too. Older receipts expose just the first model.
+            ready = None
+            if declared or stem in installed:
+                ready = (content or generation).get("ready_cars", [0])
+                if ready is None:
+                    raise ValueError(f"{path}: invalid ready car list")
             ok = ix.add_track("s1", "s1_" + stem.lower(), "TRACK " + stem[3:], S1_NOTES[n], [path], base=stem,
-                              first_model_only=bool(declared) or stem in installed,
+                              ready_cars=ready,
                               extra={"sky": {4: "night", 5: "sunset", 6: "sunrise", 2: "dynamic"}.get(n, "day")})
             if (declared or "tracks" in generation) and not ok:
                 raise ValueError(ix.problems[-1])
@@ -664,8 +683,12 @@ def check(path):
         for car_set in track["sets"]:
             asset = os.path.join(base, car_set["file"])
             try:
-                read_header(asset, outline=False)
+                header = read_header(asset, outline=False)
                 if track.get("game") == "s1":
+                    if "s1_models" in car_set:
+                        parts = ready_models(asset, header, car_set["s1_models"])
+                        if car_set["cars"] != ["s1_" + p for p in parts]:
+                            raise ValueError(f"{asset}: incorrect S1 car mapping")
                     source = Path(os.path.abspath(asset))
                     if source.stem in S1_LAYOUTS:
                         s1_layouts.setdefault(source.parent, set()).add(source.stem)

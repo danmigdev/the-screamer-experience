@@ -31,6 +31,7 @@
 #include "S1MenuScene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -1466,6 +1467,46 @@ void Championship()
           "a new league keeps its number even before the first score");
 }
 
+void SparseCarModels()
+{
+    const auto id = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto dir = std::filesystem::temp_directory_path() / ("tse-s1-cars-" + id);
+    if (!std::filesystem::create_directory(dir)) { Check(false, "temporary car directory"); return; }
+    const auto path = dir / "index.json";
+    {
+        // Only existence of the referenced file matters for an index without driving data.
+        std::ofstream(dir / "track.scrm") << "test";
+        std::ofstream out(path);
+        out << R"({"format":"openscreamer-content-index",
+            "cars":[{"id":"a","game":"s1","part":"auto00"},{"id":"b","game":"s1","part":"auto02"}],
+            "tracks":[{"id":"course","game":"s1","sets":[{"file":"track.scrm","cars":["a","b"],"s1_models":[0,2]}]},
+                      {"id":"legacy","game":"s1","sets":[{"file":"track.scrm","cars":["a","b"]}]}]})";
+    }
+    ContentIndex index;
+    Check(index.Load(path.wstring()), "read a sparse installed car set");
+    {
+        std::ofstream out(path);
+        out << R"({"format":"openscreamer-content-index","cars":[{"id":"a","game":"s1","part":"auto00"}],
+            "tracks":[{"id":"course","game":"s1","sets":[{"file":"track.scrm","cars":["a"],"s1_models":[1]}]}]})";
+    }
+    ContentIndex mismatch;
+    Check(!mismatch.Load(path.wstring()), "reject a sparse index pointing to the wrong model");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(dir / "track.scrm", ec);
+    std::filesystem::remove(dir, ec);
+    const auto* t = index.Track("course");
+    size_t set = 99;
+    int model = -1;
+    Check(t && t->FindCar("b", set, model) && set == 0 && model == 2, "launch the selected body after a gap");
+    const auto* legacy = index.Track("legacy");
+    Check(legacy && legacy->FindCar("b", set, model) && model == 1, "preserve model positions for partial exports");
+    if (!t || t->sets.empty()) return;
+    const auto& cars = t->sets[0];
+    Check(cars.RecordingCar(0) == "a" && cars.RecordingCar(1).empty() && cars.RecordingCar(2) == "b",
+          "recordings resolve the original model and reject the missing one");
+}
+
 void TrackGrants()
 {
     S1Profile p;
@@ -1522,6 +1563,7 @@ int main()
     TrackRow();
     ProfileSelect();
     ProfileUnlocks();
+    SparseCarModels();
     TrackGrants();
     {
         S1RaceEffects effects;

@@ -220,7 +220,19 @@ installation/
   .staging/                     incomplete operations, never selected for launch
 ```
 
-The current recipes install twelve original layouts with the Shadow as the playable car.
+The current recipes install twelve original layouts. The Shadow is the
+first available model. The installer reads the ordinary models from
+`ready_cars` and their display names from the local front-end pack.
+Each entry keeps its original model index, even when another car between
+two ready cars is still being rebuilt. Older receipts without this list
+retain their original one-car index. The special car still needs its award.
+
+When the list has gaps, the installed and development indexes include an
+`s1_models` array alongside each set's car IDs. It maps the selected row to
+the original body and back again for recordings. Indexes without this field
+keep positional lookup. Before shipping a recipe with additional models,
+update any older bootstrap that still reconstructs a one-car index.
+
 Generating all layouts leaves the player's unlock level intact. A fresh profile offers
 three forward circuits. The first three league awards each open another forward circuit.
 The fourth opens the six reverse layouts. An older profile with all six forward circuits

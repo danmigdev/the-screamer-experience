@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v44.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v45.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v46.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v47.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v44'
-PROFILES = {RECIPE_ID: ('44', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v45': ('45', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v46'
+PROFILES = {RECIPE_ID: ('46', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v47': ('47', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -117,6 +117,7 @@ PROFILES = {RECIPE_ID: ('44', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v45': ('45
 # v41 / CPU v42 preserve individual rivals and marker pace in the classic driving data.
 # v42 / CPU v43 add LOW scenery placements from the paired graphics layouts.
 # v44 / CPU v45 reconstruct a sky per forward course, shared with the reverse layout.
+# v46 / CPU v47 record which ordinary models have a rebuilt body and cockpit on every layout.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -241,6 +242,11 @@ def load_recipe(path=RECIPE_PATH):
             or recipe.get('detail_layout') is not True or recipe.get('sky_hd') is not True
             or recipe.get('manual_paint') is not True or recipe.get('rival_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
+    # Only the first ordinary model has both rebuilds in this pair of source locks.
+    # Reject edited lists, including JSON booleans and floats that compare equal to integers.
+    ready = recipe.get('ready_cars')
+    if ready != [0] or type(ready[0]) is not int:
+        raise ValueError('Unsupported ready cars for this generation recipe')
     if recipe['hd_mode'] == 'realesrgan-x4':
         s1_upscaler.validate_spec(recipe.get('upscaler'))
     elif 'upscaler' in recipe:
@@ -293,8 +299,8 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
             raise ValueError('The default Real-ESRGAN stage requires verified resources')
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
     if stage == 'cockpit':
-        return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')), '--cars', '0',
-                '--manual-paint', '--rival-paint']
+        return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')),
+                '--cars', ','.join(map(str, recipe['ready_cars'])), '--manual-paint', '--rival-paint']
     if stage == 'drive':
         return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_drive.json'))]
     if stage == 'frontend':
@@ -379,7 +385,7 @@ def valid_opponents(pace):
                for key in ('max_speed_mps', 'accel_mps2'))
 
 
-def driving_data_record(path, reports, track):
+def driving_data_record(path, reports, track, ready_cars):
     """Checks the generated classic driving data (format, version, track, racing line inside the
     drivable area) and that every source it names is a member extracted from the recipe's archives
     with the same SHA256. Returns its receipt record (identity and source identities)."""
@@ -391,6 +397,10 @@ def driving_data_record(path, reports, track):
     if (not data.get('cars') or not isinstance(zones, list) or not zones
             or not data.get('checks', {}).get('racing_lines_inside')):
         raise ValueError('Classic driving data has no cars, no zones or a racing line off the drivable area')
+    automatic = {car['model'] for car in data['cars'] if isinstance(car, dict)
+                 and type(car.get('model')) is int and car.get('automatic') is True}
+    if not automatic.issuperset(ready_cars):
+        raise ValueError('Missing automatic driving data for a ready car on '+track)
     if not all(isinstance(z, dict) and s1_drive_data.valid_marker_pace(z.get('pace')) for z in zones):
         raise ValueError('Classic driving data needs a pace for each marker')
     opponents = data.get('opponents')
@@ -506,10 +516,30 @@ def validate_outputs(content, recipe, upscaler_identity=None):
             for path in paths]
 
 
+def check_ready_cockpits(path, ready_cars):
+    """A sparse SCKP has placeholder model rows. Require an actual part for each ready model."""
+    with path.open('rb') as stream:
+        header = stream.read(28)
+        if len(header) != 28 or header[:8] != struct.pack('<4sI', b'SCKP', 2):
+            raise ValueError('Invalid generated cockpit header')
+        models, parts, vertices, indices, rows = struct.unpack_from('<5I', header, 8)
+        size = 28 + models*256 + parts*96 + vertices*48 + indices*4 + rows*1024
+        if not vertices or not 1 <= parts <= 4096 or size != path.stat().st_size:
+            raise ValueError('Invalid generated cockpit extent')
+        stream.seek(models*256, 1)
+        present = set()
+        for _ in range(parts):
+            owner, _, start, count = struct.unpack_from('<4I', stream.read(96), 32)
+            if owner < models and count and count % 3 == 0 and start+count <= indices:
+                present.add(owner)
+        if not present.issuperset(ready_cars):
+            raise ValueError('Missing cockpit for a ready car in '+path.name)
+
+
 def validate_track(content, track, recipe, upscaler_identity):
     art = graphics_track(track)
-    for name, magic, versions in ((track+'.scrm', b'SCRM', {5}), (track+'_cockpit.bin', b'SCKP', {2}),
-                                 (art+'_hd.bin', b'SCHD', {2})):
+    check_ready_cockpits(content/(track+'_cockpit.bin'), recipe['ready_cars'])
+    for name, magic, versions in ((track+'.scrm', b'SCRM', {5}), (art+'_hd.bin', b'SCHD', {2})):
         with (content/name).open('rb') as stream:
             header = stream.read(8)
         if len(header) != 8 or header[:4] != magic or struct.unpack_from('<I', header, 4)[0] not in versions:
@@ -521,15 +551,19 @@ def validate_track(content, track, recipe, upscaler_identity):
         vertices, indices, parts, width, height, lines = struct.unpack_from('<6I', header, 8)
         if not all((vertices, indices, parts, width, height, lines)) or parts > 100000:
             raise ValueError('Generated track has no usable geometry/racing lines')
-        shadow = False
+        bodies = {}
         for _ in range(parts):
             part = stream.read(64)
             if len(part) != 64:
                 raise ValueError('Truncated generated part table')
-            if part[:32].split(b'\0', 1)[0] == b'auto00' and struct.unpack_from('<I', part, 40)[0] == 1:
-                shadow = struct.unpack_from('<f', part, 60)[0] == -5.0
-        if not shadow:
+            start, count, kind, owner = struct.unpack_from('<4I', part, 32)
+            if (kind == 1 and part[:32].split(b'\0', 1)[0] == f'auto{owner:02d}'.encode('ascii')
+                    and count and count % 3 == 0 and start+count <= indices):
+                bodies[owner] = struct.unpack_from('<f', part, 60)[0]
+        if bodies.get(0) != -5.0:
             raise ValueError('Generated Shadow is not the required pre-pod revision-5 body')
+        if not bodies.keys() >= set(recipe['ready_cars']):
+            raise ValueError('Missing body for a ready car on '+track)
     from PIL import Image
     if track == art:
         with Image.open(content/(art+'_skyhd.png')) as sky:
@@ -761,7 +795,7 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         inventory = {row['path']: row for row in generated}
         records = [dict(track=t, motion=inventory[t+'_motion.bin'], poses=inventory[t+'_poses.bin'],
                         props=inventory[t+'_props.bin'],
-                        driving_data=driving_data_record(content/(t+'_drive.json'), reports, t),
+                        driving_data=driving_data_record(content/(t+'_drive.json'), reports, t, recipe['ready_cars']),
                         cameras=cameras_record(content/(t+'_cameras.json'), reports, t),
                         hud=hud_record(content, reports, recipe, t, upscaler_identity)) for t in recipe['tracks']]
         if gpu_used:
@@ -777,6 +811,7 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
                       'hd_mode': recipe['hd_mode'], 'toolchain': toolchain, 'tools': recipe['tools'],
                       'inputs': inputs, 'extraction': reports, 'stage_imports': imports,
                       'generated_files': generated, 'tracks': records, 'frontend': frontend,
+                      'ready_cars': recipe['ready_cars'],
                       'original_input_generation_executed': True,
                       'gpu_used': gpu_used, 'upscaler': upscaler_identity, 'visual_acceptance': 'pending'}
         if differing:
@@ -785,7 +820,7 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         generated.append({'path': 'generation.json', 'size': (content/'generation.json').stat().st_size,
                           'sha256': digest(content/'generation.json')})
         receipt = {'format': 'tse-local-content', **content_layout(recipe.get('tracks'), generated),
-                   'frontend': FRONTEND_MANIFEST,
+                   'frontend': FRONTEND_MANIFEST, 'ready_cars': recipe['ready_cars'],
                    'originals': inputs, 'files': sorted(generated, key=lambda row: row['path']),
                    'recipe': {'id': recipe['id'], 'version': recipe['version'], 'sha256': recipe_identity,
                               'hd_mode': recipe['hd_mode'], 'generation_executed': True,

@@ -24,6 +24,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s1_frontend as fe  # noqa: E402
 import test_s1_frontend as synthetic  # noqa: E402
+from test_installation import synthetic_drive_data  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 EXE = Path(os.environ['TSE_INSTALL_TEST_EXE']).resolve() if os.environ.get('TSE_INSTALL_TEST_EXE') else None
@@ -65,8 +66,9 @@ def write_index(path, frontend, s1_bases=('MAP1',), cameras=True, props=None):
         if gid == 's1' and cameras:
             (path.parent/(base + '_cameras.json')).write_text(json.dumps(dict(CAMERAS, track=base)), encoding='utf-8')
             carset['cameras'] = base + '_cameras.json'
-        if gid == 's1':  # the classic driving data's path (the menus only pass it on)
-            (path.parent/(base + '_drive.json')).write_text('{}', encoding='utf-8')
+        if gid == 's1':  # the car row requires the selected model's automatic record
+            drive = synthetic_drive_data(track=base)
+            (path.parent/(base + '_drive.json')).write_text(json.dumps(drive), encoding='utf-8')
             carset['driving_data'] = base + '_drive.json'
             if props and base in props:
                 carset['props'] = base + '_props.bin'

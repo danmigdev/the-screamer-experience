@@ -1234,22 +1234,24 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
         return true;
     }
     // Its HD race model in the track's installed content (the set's cars name the .scrm's models by their part).
-    char part[16];
-    std::snprintf(part, sizeof(part), "auto%02d", s1car::Model(entry));
+    const int model = s1car::Model(entry);
+    const auto part = S1CarPart(model);
     bool installed = false;
     for (const std::string& id : set.cars)
         if (const ContentCar* c = index_->Car(id)) installed = installed || c->part == part;
     if (!installed) return no("its HD race model is not installed");
     if (set.drivingData.empty()) return no("the track has no classic driving data");
-    if (cars[size_t(entry)].manual)
+    const bool manual = cars[size_t(entry)].manual;
+    if (manual)
     {
         S1Paint paint;
-        if (!paint.Load(set.file) || int(paint.model) != s1car::Model(entry)) return no("its second paint is not installed");
-        ClassicDriveData data;
-        std::string error;
-        if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(s1car::Model(entry), false))
-            return no("the track has no manual driving data for this model");
+        if (!paint.Load(set.file) || int(paint.model) != model) return no("its second paint is not installed");
     }
+    ClassicDriveData data;
+    std::string error;
+    if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(model, !manual))
+        return no(manual ? "the track has no manual driving data for this model"
+                         : "the track has no automatic driving data for this model");
     return true;
 }
 

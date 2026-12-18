@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+std::string S1CarPart(int model);
+
 struct ContentCar
 {
     std::string id;    // e.g. s1_auto00
@@ -21,7 +23,7 @@ struct ContentCar
 
 struct ContentTrack
 {
-    // One .scrm of the track: the cars it carries, in model order (model index = position).
+    // One .scrm of the track. Installed S1 sets can omit unfinished models.
     struct CarSet
     {
         std::wstring file;
@@ -31,12 +33,14 @@ struct ContentTrack
         std::wstring cameras;     // the original S1 camera posts of the track (installed index, S1-072); empty: none
         std::wstring hud;         // the race screen's HUD art table, GAME_hud.bin next to the track (S1-072 inc. 5b)
         std::wstring props;       // optional per-layout race props
-        // Installed S1 indexes list the first player car. The award body is
-        // carried by the same track at its original, non-contiguous ordinal.
+        // The award body can exist even when it is absent from the player list.
         std::string s1SpecialCar;
+        std::vector<int> s1Models;
+        int ModelAt(size_t row) const { return row < s1Models.size() ? s1Models[row] : int(row); }
         std::string RecordingCar(int model) const
         {
-            if (model >= 0 && size_t(model) < cars.size()) return cars[size_t(model)];
+            for (size_t i = 0; i < cars.size(); ++i)
+                if (ModelAt(i) == model) return cars[i];
             return model == s1car::kSpecialModel ? s1SpecialCar : std::string();
         }
     };

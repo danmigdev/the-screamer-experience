@@ -138,6 +138,28 @@ class ContentIndexTests(unittest.TestCase):
             write_json(evidence, dict(generation, tracks=bad))
             self.assertIn(evidence.name, self.command("--work", self.root, "--out", self.out, ok=False))
 
+    def test_ready_cars_keep_sparse_owners_in_both_indexes(self):
+        track = write_layout(self.root, "MAP1", scenery=False)
+        receipt = self.root / "content.json"
+        doc = dict(format="tse-local-content", schema=2, tracks=[track], ready_cars=[0, 2])
+        write_json(receipt, doc)
+        self.assertIn("ready car body", self.command("--work", self.root, "--out", self.out, ok=False))
+        source = bytearray(track_bytes())
+        struct.pack_into("<32s4I", source, 60 + 2 * 64, b"auto02", 0, 3, 1, 2)
+        (self.root / track["track"]).write_bytes(source)
+        ix = self.build()
+        row = ix["tracks"][0]["sets"][0]
+        self.assertEqual(row["cars"], ["s1_auto00", "s1_auto02"])
+        self.assertEqual(row["s1_models"], [0, 2])
+        self.command("--check", self.out)
+        for bad in (None, [], [False], [0, 0], [2, 0], [0, 6]):
+            write_json(receipt, dict(doc, ready_cars=bad))
+            self.assertIn("ready car list", self.command("--work", self.root, "--out", self.out, ok=False))
+        receipt.unlink()
+        write_json(self.root / "generation.json", dict(format="tse-generation-evidence", schema=1,
+                   ready_cars=[0, 2], tracks=[dict(driving_data=dict(path=track["driving_data"]))]))
+        self.assertEqual(self.build()["tracks"], ix["tracks"])
+
     def test_twelve_original_layouts_share_only_the_forward_hd_pack(self):
         names = [f"MAP{n}{suffix}" for suffix in ("", "I") for n in range(1, 7)]
         rows = [write_layout(self.root, name) for name in names]
