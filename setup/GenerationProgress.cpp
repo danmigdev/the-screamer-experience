@@ -25,7 +25,7 @@ std::string GpuAnnouncement(const fs::path& log)
 
 // Each circuit uses a shared graphics archive and one data archive per direction.
 constexpr int kTracks = 6;
-constexpr int kInputs = 7 + 3 * kTracks;
+constexpr int kInputs = 7 + 4 * kTracks;
 constexpr int kConversionStart = 14;
 
 // Each worker opens its stage log before launch and writes its import report on success.

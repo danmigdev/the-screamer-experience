@@ -601,7 +601,7 @@ class FirstRunTests(unittest.TestCase):
     def test_setup_companion_waits_for_parent_and_can_cancel_before_worker(self):
         self.cancel_companion('cpu')
         inputs = json.loads(RECIPE_PATH.read_text(encoding='utf-8'))['inputs']
-        self.assertEqual(len(inputs), 25)
+        self.assertEqual(len(inputs), 31)
         hashes = '0123456789abcdef' * (4 * len(inputs))
         self.cancel_companion('cpu', '--source-hashes', hashes)
         self.cancel_companion('realesrgan', '--source-hashes', hashes, '--gpu-luid', '0123456789abcdef',

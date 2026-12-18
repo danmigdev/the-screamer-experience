@@ -39,11 +39,11 @@ int main()
     fs::create_directories(inputs / ".sample.extract-partial");
     fs::create_directory(logs);
     write(inputs / ".sample.lock");
-    if (!check(5, "0/25 archives")) return 1;
+    if (!check(5, "0/31 archives")) return 1;
     fs::rename(inputs / ".sample.extract-partial", inputs / "sample");
-    if (!check(5, "1/25 archives")) return 1;
-    for (int i = 2; i <= 25; ++i) fs::create_directory(inputs / ("sample" + std::to_string(i)));
-    if (!check(14, "25/25 archives") || !check(14, "Estimating")) return 1;
+    if (!check(5, "1/31 archives")) return 1;
+    for (int i = 2; i <= 31; ++i) fs::create_directory(inputs / ("sample" + std::to_string(i)));
+    if (!check(14, "31/31 archives") || !check(14, "Estimating")) return 1;
 
     const auto first = logs / "MAP1", second = logs / "MAP2";
     fs::create_directory(first);

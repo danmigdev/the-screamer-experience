@@ -21,6 +21,7 @@
 // Built and run by tools/test_s1_menu.bat.
 
 #include "ContentIndex.h"
+#include "S1Detail.h"
 #include "S1Menu.h"
 #include "S1Profile.h"
 #include "S1RaceEffects.h"
@@ -359,6 +360,38 @@ void Profile()
 // DETAIL and DIFFICULTY on the S1 races (increment 3b): the original's far depths per level (measured in guest memory at
 // a HI race on MAP1: 27808 / 27808 / 43808 units) as the engine's view distance (HI: the engine's full drawing, the
 // default race unchanged), the difficulty files A / B / C.
+void DetailLayout()
+{
+    // One omitted span, one alternate placement and two omitted plant slots.
+    uint32_t words[] = {0, 1, 21, 1, 1, 2, 3, 6, 12, 3, 1, 0, 0, 0, 0, 0, 2};
+    std::memcpy(words, "SLOD", 4);
+    S1DetailLayout layout;
+    auto read = [&](size_t bytes) { return layout.Read(reinterpret_cast<uint8_t*>(words), bytes, 21, 3); };
+    Check(read(sizeof(words)) == sizeof(words) && layout.omitted.size() == 1 && layout.extra.size() == 1 &&
+          layout.plants.size() == 2, "LOW layout with static and instanced scenery");
+    for (size_t n = 0; n < sizeof(words); ++n)
+        Check(!read(n), "reject a truncated LOW layout");
+    auto reject = [&](size_t slot, uint32_t value) {
+        const auto old = words[slot];
+        words[slot] = value;
+        Check(!read(sizeof(words)), "reject invalid LOW layout index, count or placement");
+        words[slot] = old;
+    };
+    reject(1, 8);
+    reject(2, 30);
+    reject(3, UINT32_MAX);
+    reject(4, UINT32_MAX);
+    reject(6, 1);
+    reject(7, 0);
+    reject(8, 21);
+    reject(9, UINT32_MAX);
+    reject(10, 4);
+    reject(11, 0x7f800000);
+    reject(15, 2);
+    reject(16, 3);
+    Check(layout.indices == 21 && layout.plants[1] == 2, "malformed data cannot replace a validated layout");
+}
+
 void OptionEffects()
 {
     Near(s1detail::ViewDistance(0), 27808.0 / 256.0, 1e-4, "LOW draws to the original's 27808 units (108.6 m)");
@@ -1454,6 +1487,7 @@ int main()
     Blink();
     Profile();
     OptionEffects();
+    DetailLayout();
     RingLayout();
     RingDrop();
     NameRules();

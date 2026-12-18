@@ -31,6 +31,9 @@ drain
 down 4
 expect key options
 accept
+accept
+accept
+expect profile detail mid
 down
 accept
 expect profile difficulty C
@@ -77,6 +80,8 @@ expect s1-ghost-line none
 accept
 expect command launch
 expect kind s1carnage
+expect arg --s1-detail 1
+expect arg --view-distance 108.6
 expect arg --s1-carnage
 expect no-arg --s1-slalom
 expect no-arg --s1-attack
@@ -105,6 +110,8 @@ accept
 tick 0.55
 expect command launch
 expect kind s1carnage
+expect arg --s1-detail 1
+expect arg --view-distance 108.6
 expect arg --s1-carnage
 expect arg --s1-race-again
 expect arg --difficulty C
@@ -147,6 +154,8 @@ expect s1-ghost-line none
 accept
 expect command launch
 expect kind s1slalom
+expect arg --s1-detail 1
+expect arg --view-distance 108.6
 expect arg --s1-slalom
 expect no-arg --s1-carnage
 expect no-arg --s1-attack
@@ -171,6 +180,8 @@ accept
 tick 0.55
 expect command launch
 expect kind s1slalom
+expect arg --s1-detail 1
+expect arg --view-distance 108.6
 expect arg --s1-slalom
 expect arg --s1-race-again
 expect arg --difficulty C
@@ -204,6 +215,8 @@ accept
 accept
 expect command launch
 expect kind s1attack
+expect arg --s1-detail 1
+expect arg --view-distance 108.6
 expect arg --s1-attack-ghost s1_ghost_t1.s1gh
 expect arg --grid-line 9
 expect arg --s1-best-lap 56.75

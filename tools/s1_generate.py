@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v41.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v42.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v42.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v43.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v41'
-PROFILES = {RECIPE_ID: ('41', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v42': ('42', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v42'
+PROFILES = {RECIPE_ID: ('42', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v43': ('43', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -115,6 +115,7 @@ PROFILES = {RECIPE_ID: ('41', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v42': ('42
 # v39 / CPU v40 add the installed model's second paint and matching cockpit colours.
 # v40 / CPU v41 extend the material table to the paired rival bodies.
 # v41 / CPU v42 preserve individual rivals and marker pace in the classic driving data.
+# v42 / CPU v43 add LOW scenery placements from the paired graphics layouts.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -132,6 +133,7 @@ def graphics_track(layout):
 INPUT_LAYOUT = {name: folder for t in TRACKS for name, folder in (
     (f'DATA/{t}.DAT', t), (f'GFX/{t}H.DAT', t+'H'))}
 INPUT_LAYOUT.update({f'DATA/{t}.DAT': t for t in REVERSED})
+INPUT_LAYOUT.update({f'GFX/{t}L.DAT': t+'L' for t in TRACKS})
 INPUT_LAYOUT.update({'GFX/GAME.DAT': 'GAME', 'DATA/GEN.DAT': 'GEN', 'GFX/GRAF.DAT': 'GRAF', 'GFX/MENU.DAT': 'MENU',
                      'DATA/LOCAL.DAT': 'LOCAL', 'DATA/SOUND.DAT': 'SOUND', 'DATA/MUSIC.DAT': 'MUSIC'})
 
@@ -139,6 +141,7 @@ INPUT_LAYOUT.update({'GFX/GAME.DAT': 'GAME', 'DATA/GEN.DAT': 'GEN', 'GFX/GRAF.DA
 def track_members(track):
     return ((f'{track}/{track}OPP.SPL', f'{track}/{track}.MRK', f'{track}H/{track}.COL',
              f'{track}H/{track}.MLB', f'{track}H/{track}.UNR', f'{track}H/{track}.MMP',
+             f'{track}L/{track}.UNR', f'{track}L/{track}.MMP',
              f'{track}/{track}DAT.DTR', f'{track}/{track}ANM.SPL',
              f'{track}/{track}OST.SPL', f'{track}/{track}CNG.SPL', f'{track}/{track}SLA.SPL', f'{track}/{track}SLA.MRK',
              f'{track}H/AUTO00.3DX', f'{track}/{track}CAM.SPL', f'{track}/{track}RPL.SPL')
@@ -233,6 +236,7 @@ def load_recipe(path=RECIPE_PATH):
             or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or 'track' in recipe
             or recipe.get('tracks') != list(LAYOUTS) or recipe.get('animated_textures') is not True
             or recipe.get('moving_scenery') is not True or recipe.get('props') is not True
+            or recipe.get('detail_layout') is not True
             or recipe.get('manual_paint') is not True or recipe.get('rival_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
     if recipe['hd_mode'] == 'realesrgan-x4':
@@ -273,7 +277,7 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     if stage == 'export':
         # SURF's legacy table lookup is outside the recipe's input closure.
         return [str(extraction), track, 'AUTO00', str(content/(track+'.scrm')), '--no-surfaces',
-                '--no-terrain-blend', '--no-waterfalls', '--scenery-poses', '--roadside-clearance']
+                '--no-terrain-blend', '--no-waterfalls', '--scenery-poses', '--roadside-clearance', '--detail-layout']
     if stage == 'hd':
         # --mlb: the track's material file, which names the materials that take the remaster's own class.
         args = [str(content/(track+'.scrm')), '--out', str(content), '--jobs', '1', '--detail', '0.6',

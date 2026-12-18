@@ -2672,6 +2672,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     if (screamer)
     {
         screamer->UseClassicVegetation(opt.vegClassic);
+        if (opt.s1Detail == 0 && !screamer->UseLowDetail())
+            LogInfo("S1 LOW: old track without a static layout. Regenerate local content for reduced scenery.");
         if (opt.checkVeg)
             return screamer->CheckVegetation(float(opt.width) / float(opt.height), 180.0, 1.0, WideToUtf8(opt.vegPath),
                                              float(opt.height));
@@ -2941,6 +2943,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     {
         renderer.SetViewDistance(opt.viewDistance);
         LogInfo("View distance: the scene is drawn to %.1f m along the view axis (--view-distance)", opt.viewDistance);
+    }
+    if (s1RaceStart)
+    {
+        const char* level = opt.s1Detail == 0 ? "LOW" : opt.s1Detail == 1 ? "MID" : "HI";
+        LogInfo("[s1-race] DETAIL %s, track %d, moving scenery %s, %s", level, opt.s1RaceStart,
+                opt.s1Detail == 0 ? "off" : "on", opt.viewDistance > 0.0f ? "limited distance" : "full distance");
     }
     loading.Complete();
     LARGE_INTEGER freq, last, titleTime;

@@ -1172,6 +1172,10 @@ def main():
         mats.flipbooks = flipbook.Flipbooks(mlb)
         mats.animate = True
     objects, inst = scrtrack.load_track(extract_dir, track)
+    detail = None
+    if "--detail-layout" in sys.argv[5:]:
+        from s1_detail import DetailLayout
+        detail = DetailLayout(objects, inst, *scrtrack.load_track(extract_dir, track, hi=False))
     poses = None
     if "--scenery-poses" in sys.argv[5:]:
         from s1_poses import PoseExport
@@ -1232,6 +1236,9 @@ def main():
     for n_inst, i in enumerate(inst):
         if i.obj >= len(objects) or not objects[i.obj].lods[0]:
             continue
+        plant = i.obj in veg_objs
+        output = plant_indices if plant else indices
+        begin = len(output)
         if i.obj in plants:
             polys, vary = plants[i.obj]
             # Plants: each placement turned and scaled a little, so copies do not look identical.
@@ -1268,9 +1275,10 @@ def main():
                         elif a8 == flipbook.FLIPBOOK_ALPHA:
                             a8 = 252
                     vertices.append((p, n, uv, s8 | (s8 << 8) | (s8 << 16) | (a8 << 24), pattern, base, size))
-                out_i = plant_indices if i.obj in veg_objs else indices
                 for t in range(1, len(q) - 1):
-                    out_i += [start_v, start_v + t, start_v + t + 1]
+                    output += [start_v, start_v + t, start_v + t + 1]
+            if detail:
+                detail.record(n_inst, plant, begin, len(output) - begin)
             plant_instances += 1
             used += 1
             continue
@@ -1284,6 +1292,8 @@ def main():
                            dilate=0.0 if "--no-dilate" in sys.argv[5:] else SEAM_DILATE_UNITS)
             if poses is not None:
                 poses.capture(i, n_block, mesh, first - start, len(indices) - first)
+        if detail:
+            detail.record(n_inst, False, begin, len(indices) - begin)
         used += 1
     if plants:
         print("  3D plants: %d kinds rebuilt, %d placements" % (len(plants), plant_instances))
@@ -1432,7 +1442,7 @@ def main():
     veg_chunk, veg_layers = b"", b""
     if veg_export is not None and "--no-veg3d" not in sys.argv[5:] and "--sprites" not in sys.argv[5:]:
         veg_chunk, veg_layers = veg_export.export(objects, inst, mats, track, extract_dir, gfx, mlb, vertices,
-                                                  indices, parts[0][1], classic, paths, out_path)
+                                                  indices, parts[0][1], classic, paths, out_path, detail=detail)
 
     atlas_w = 256
     mlb_rows = (len(mlb) + atlas_w - 1) // atlas_w
@@ -1471,6 +1481,8 @@ def main():
             for q in p:
                 f.write(struct.pack("<4f", *q))  # x, y, z (m), bank (rad, + = right side lower)
         f.write(veg_chunk)
+        if detail:
+            f.write(detail.encode(inst, classic[0], parts[0][2], UNITS_PER_METRE))
     if surfaces is not None and "--no-surfaces" not in sys.argv[5:]:
         # SURF after VEG1: older loaders stop before it.
         src = SURFACE_SOURCE or surfaces.Source("S1", track=track, mlb=mlb)
