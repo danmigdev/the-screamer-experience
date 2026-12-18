@@ -15,7 +15,7 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\post_picture_test.cpp" ^
    /Fe"%OUT%\post_picture_test.exe" || exit /b 1
 "%OUT%\post_picture_test.exe" || exit /b 1
-for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend toolchain_setup:ToolchainSetup) do (
+for %%t in (flipbook:Flipbook surfaces:Surfaces terrain_blend:TerrainBlend grass_clearance:Vegetation toolchain_setup:ToolchainSetup) do (
   for /f "tokens=1,2 delims=:" %%a in ("%%t") do (
     cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
        /Fo"%OUT%\\" "%ROOT%\tests\%%a_test.cpp" "%ROOT%\src\%%b.cpp" ^

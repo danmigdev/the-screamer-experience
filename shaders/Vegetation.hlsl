@@ -859,7 +859,12 @@ bool GrassPoint(GrassTri t, float2 p, out float3 pos, out float3 nrm, out float3
     const int2 maxT = int2(t.texSize & 0xFFFFu, t.texSize >> 16);
     const float2 tc = frac(uv / 256.0) * (float2(maxT) + 1.0);
     col = AtlasTexel(t.texBase, clamp(int2(floor(tc)), 0, maxT)).rgb;
-    return true;
+    // Grass materials can include strips of grey paving. Keep the
+    // pavement visible and grow only on coloured texels, using the
+    // same saturation test as the exporter at this individual root.
+    const float hi = max(col.r, max(col.g, col.b));
+    const float lo = min(col.r, min(col.g, col.b));
+    return hi - lo > hi * 0.18;
 }
 
 // Terrain blend (tools/terrain_blend.py): share of the neighbouring ground (earth, sand, road) at p
