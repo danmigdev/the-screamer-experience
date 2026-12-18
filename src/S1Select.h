@@ -298,6 +298,9 @@ public:
     // fixedSteps: a recording (--frames). picture false: PLAY AGAIN?'s YES (increment 5a, measured: no LOADING): black while
     // the race's first frames settle, then straight to the race's fade-in.
     void Begin(bool fixedSteps, bool picture = true);
+    // PLAY AGAIN? with the scene already resident. The original holds black
+    // for 0.05 s after the fade, then the countdown and fade-in start together.
+    void Retry();
     // One frame of dt seconds (the previous frame's length).
     void Advance(double dt);
     bool Active() const { return phase_ != Phase::Done; }
@@ -311,6 +314,6 @@ public:
 private:
     Phase phase_ = Phase::Done;
     double time_ = 0.0;
-    bool fixed_ = false, picture_ = true;
+    bool fixed_ = false, picture_ = true, retry_ = false;
     int frames_ = 0;
 };

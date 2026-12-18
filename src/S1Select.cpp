@@ -422,7 +422,14 @@ void S1RaceStart::Begin(bool fixedSteps, bool picture)
     time_ = 0.0;
     fixed_ = fixedSteps;
     picture_ = picture;
+    retry_ = false;
     frames_ = 0;
+}
+
+void S1RaceStart::Retry()
+{
+    Begin(false, false);
+    retry_ = true;
 }
 
 void S1RaceStart::Advance(double dt)
@@ -435,7 +442,8 @@ void S1RaceStart::Advance(double dt)
         // Held while the race's frames are still slow (its first frames), at least one frame; a recording holds a fixed
         // time instead (its steps are fixed, its frames take whatever the capture takes).
         time_ += fixed_ ? dt : std::min(dt, kMaxHold);
-        const bool ready = fixed_ ? time_ >= s1loading::kRecordedHold - 1e-9 : (frames_ >= 2 && dt < kSteady);
+        const bool ready = retry_ ? time_ >= 0.05 - 1e-9 :
+                           fixed_ ? time_ >= s1loading::kRecordedHold - 1e-9 : (frames_ >= 2 && dt < kSteady);
         if (ready || time_ >= kMaxHold)
         {
             phase_ = picture_ ? Phase::FadeOut : Phase::FadeIn; // no picture: nothing to fade out

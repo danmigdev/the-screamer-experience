@@ -1110,8 +1110,25 @@ bool MusicPlayer::StartOffline(const MusicOptions& o, const std::wstring& track,
     return music_ || effects_;
 }
 
+void MusicPlayer::RestartRace()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    sfx_.StopAll();
+    limiter_ = PeakLimiter{};
+    next_ = finish_ = false;
+    restart_ = music_;
+}
+
 void MusicPlayer::ApplyControls()
 {
+    // Keep decoder work on the playback thread. The live device keeps its queue and
+    // we reuse the race's playlist and samples instead of starting another player.
+    if (restart_)
+    {
+        deck_->Close();
+        deck_->PlaySlot(deck_->Slot(), 0.1, deck_->FromEnd());
+        restart_ = false;
+    }
     deck_->SetVolume(volume_ * fade_);
     deck_->SetMuted(muted_);
     deck_->SetPaused(paused_);

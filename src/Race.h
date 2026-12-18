@@ -116,6 +116,8 @@ class RaceSession
 public:
     ~RaceSession();
     bool Init(ScreamerScene& scene, const RaceOptions& opt);
+    // PLAY AGAIN? retains this event's loaded track, cars and driver data.
+    bool RestartS1(double lapToBeat, int gridLine, bool autopilot = false);
     static bool SetUpReplayLamps(ScreamerScene& scene, const std::wstring& track, const std::wstring& driving);
     void SetWindow(HWND hwnd, const FrontendSettings& settings) { input_.SetWindow(hwnd, settings); }
     // Input, network and race clock for this frame; returns the scene time to simulate to.

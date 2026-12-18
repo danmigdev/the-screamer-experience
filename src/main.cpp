@@ -1270,6 +1270,9 @@ struct S1AttackFlow
     {
         on = opt.s1Attack && opt.s1RaceStart > 0;
         if (!on) return;
+        // Reserve hidden slots before upload even on the first attempt. The next
+        // run can race this car's recording without another upload.
+        s.ConfigureGhost(0, ScreamerScene::GhostStyle::S1Attack);
         std::string err;
         if (!opt.s1AttackGhost.empty())
         {
@@ -1324,6 +1327,17 @@ struct S1AttackFlow
         }
         s.PlaceGhost(show ? &worlds : nullptr, !shown); // its first frame shown: no motion from a pose before
         shown = show;
+    }
+    void Retry(ScreamerScene& s)
+    {
+        if (!on) return;
+        if (kept)
+        {
+            ghost = std::move(rec);
+            s.UsePlayerGhost();
+        }
+        rec.Clear();
+        decided = beaten = kept = shown = false;
     }
     // The HUD's POSITION (measured: 2 while the ghost is further round the lap).
     int Position(double clock, float progress) const
@@ -2127,6 +2141,8 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
     return failures ? 1 : 0;
 }
 
+bool ParseArgList(const std::vector<std::wstring>& args, Options& o);
+
 int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
 {
     // COM first (WIC decodes the optional HD texture pack while the scene loads).
@@ -2910,6 +2926,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     bool engineReady = false;
     musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
+        if (music.Active())
+        {
+            music.RestartRace();
+            return;
+        }
         if (audioOffline) music.StartOffline(musicOptions, track, musicScripted);
         else music.Start(musicOptions, track, musicScripted);
         if (musicOptions.effects && music.Active())
@@ -3116,6 +3137,58 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
     uint32_t cameraResets = s1Keys ? race->CameraResets() : 0;
 
+    // Retain the posts, art, replay metadata and track resources from the first start.
+    // The frontend has already chosen the next lap to beat and the ghost's grid place.
+    const S1RaceFlow initialFlow = s1Flow;
+    const S1ReplayCamera initialReplayCam = s1ReplayCam;
+    const S1ReplayHeader initialHeader = s1Rec.header;
+    const Hud initialHud = hud;
+    auto retryS1 = [&](Frontend& fe) {
+        if (!race || !screamer || !s1RaceStart || !s1ViewOk || fe.Screen() != ScreenId::S1PlayAgain ||
+            fe.S1Question().Chosen() != S1PlayAgain::Choice::Yes) return false;
+        const LaunchRequest& next = fe.Launch();
+        Options again;
+        if (next.s1Track != link->launched.s1Track || next.kind != link->launched.kind ||
+            !ParseArgList(next.args, again) || !again.s1RaceAgain || again.track != opt.track ||
+            !race->RestartS1(again.race.s1LapToBeat, again.race.gridLine, link->autopilot)) return false;
+        opt.race.s1LapToBeat = again.race.s1LapToBeat;
+        opt.race.gridLine = again.race.gridLine;
+        s1Attack.Retry(*screamer);
+        link->launched = next;
+        fe.EnterRace(link->launched);
+        s1Rec.Clear();
+        s1Rec.header = initialHeader;
+        s1Flow = initialFlow;
+        s1Run = S1ReplayRun{};
+        s1ReplayCam = initialReplayCam;
+        s1RecSaved = s1ReplayOverSeen = s1ReplayFailed = false;
+        s1OverClock = 1e9;
+        finishedAt = -1.0;
+        resultsShown = false;
+        s1RaceFrame = 0;
+        s1Start.Retry();
+        s1StartPhase = s1Start.GetPhase();
+        simTime = 0.0;
+        effects.Reset();
+        lighting = EnvironmentFrame{};
+        lighting.Init(opt.env, opt.startTime, *scene, screamer);
+        screamer->SetScenery(0.0, opt.s1Detail);
+        cameraMode = opt.camera;
+        scene->Update(0.0, cameraMode);
+        hud = initialHud;
+        musicStarted = musicFinished = false;
+        if (s1Keys) fe.SaveS1RaceView(raceView);
+        hud.radarZoom = raceView.radar;
+        usingRaceView = race->SelectS1Camera(raceView.Camera(), true);
+        cameraResets = race->CameraResets();
+        renderer.ResetHistory();
+        g_menuRaw.Clear();
+        g_window.keys.clear();
+        LogInfo("[s1-race] PLAY AGAIN? YES in place at frame %d, grid line %d, previous recording cleared",
+                frame - sessionFirstFrame, opt.race.gridLine);
+        return true;
+    };
+
     bool running = true;
     while (running)
     {
@@ -3190,6 +3263,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             for (FrontendCommand c = fe.TakeCommand(); c.kind != FrontendCommand::Kind::None; c = fe.TakeCommand())
             {
                 using K = FrontendCommand::Kind;
+                if (c.kind == K::Launch && retryS1(fe)) continue;
                 if (c.kind == K::Launch || c.kind == K::Restart || c.kind == K::QuitToMenu)
                 {
                     link->end = c.kind == K::Launch ? SessionLink::End::Launch

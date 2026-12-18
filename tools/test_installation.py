@@ -259,7 +259,8 @@ class InstallationTests(unittest.TestCase):
 
     def test_frontend_preserves_explicit_installed_profile_paths(self):
         source = (Path(__file__).resolve().parents[1]/'src/main.cpp').read_text(encoding='utf-8')
-        keep = source[source.index('std::vector<std::wstring> FrontendBaseArgs'):source.index('bool ParseArgList')]
+        start = source.index('std::vector<std::wstring> FrontendBaseArgs')
+        keep = source[start:source.index('bool ParseArgList', start)]
         self.assertRegex(keep,r'\{L"--records",\s*1\}')
         self.assertRegex(keep,r'\{L"--ghost-dir",\s*1\}')
         self.assertRegex(keep,r'\{L"--music-cue",\s*1\}')
