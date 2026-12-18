@@ -188,7 +188,7 @@ StructuredBuffer<uint4> g_hdRects : register(t5);  // x, y, w, (h | material cla
 SamplerState g_aniso : register(s0);
 // Contributed content packs (src/ContentPack.*, pattern 7): one layer per texture, full mips.
 Texture2DArray<float4> g_packTex : register(t6);
-Texture2D<float4> g_skyHd : register(t8); // HD sky panorama (tools/sky_hd.py), or a null descriptor
+Texture2D<float4> g_skyHd : register(t8); // HD sky (tools/s1_sky.py), menu backdrop or null descriptor
 SamplerState g_wrap : register(s1); // anisotropic, wrapping (tiling UVs)
 
 struct VSIn
@@ -751,12 +751,14 @@ float3 GlintLight()
 
 // Panorama position of a direction, as SkyColor maps it: x column 0..512, y row (236 = the
 // painted horizon, 0 = ~35 degrees up, negative above the panorama).
-float2 PanoramaPos(float3 dir)
+// The third coordinate is one complete revolution for the polar cap.
+float3 PanoramaPos(float3 dir)
 {
     const float kPi = 3.14159265;
-    const float yaw = atan2(dir.x, dir.z);
+    const float yaw = any(dir.xz != 0.0) ? atan2(dir.x, dir.z) : 0.0;
     const float elev = asin(clamp(dir.y, -1.0, 1.0));
-    return float2(frac(yaw / (2.0 * kPi) * 2.0) * 512.0, 236.0 - elev / (35.0 * kPi / 180.0) * 236.0);
+    const float longitude = frac(yaw / (2.0 * kPi));
+    return float3(frac(longitude * 2.0) * 512.0, 236.0 - elev / (35.0 * kPi / 180.0) * 236.0, longitude);
 }
 
 // 1 where the panorama shows open sky or clouds in this direction, 0 on its painted skyline
@@ -765,7 +767,7 @@ float2 PanoramaPos(float3 dir)
 float SkyMask(float3 dir)
 {
     if (g_skyRow < 0.5) return smoothstep(-0.01, 0.02, dir.y);
-    const float2 p = PanoramaPos(dir);
+    const float2 p = PanoramaPos(dir).xy;
     if (p.y < 0.0) return 1.0;
     const uint col = min(uint(p.x), 511u);
     const uint word = g_skyline[col >> 4][(col >> 2) & 3u];
@@ -1269,6 +1271,22 @@ float3 SkyCloudDetail(float3 c, float3 dir)
     return r;
 }
 
+// The first third of an extended sky covers elevations from 90 to 35 degrees.
+// The curve keeps nearly the same texel density either side of the join
+// and reserves samples right up to the pole. Only longitude may wrap.
+float SkyTextureV(float row, bool extended, uint height)
+{
+    float v = row / 256.0;
+    if (extended)
+    {
+        const float u = saturate(1.0 + row / (236.0 * 55.0 / 35.0));
+        const float cap = u * (0.35 + 0.65 * u * u * u);
+        v = (row < 0.0 ? cap : 1.0 + 2.0 * v) / 3.0;
+    }
+    const float edge = 0.5 / float(height);
+    return clamp(v, edge, 1.0 - edge);
+}
+
 // Sky seen along a direction: the original panorama when the track has one, else a gradient
 // with a sun. Shared by the sky pass and reflection rays that escape the scene.
 float3 SkyPanorama(float3 dir)
@@ -1276,20 +1294,31 @@ float3 SkyPanorama(float3 dir)
     float3 c;
     if (g_skyRow > 0.5)
     {
-        // Original panorama (512x256): wraps twice around the horizon, skyline at row ~236,
-        // top row at ~35 degrees of elevation, flat zenith colour above.
-        const float kPi = 3.14159265;
-        float yaw = atan2(dir.x, dir.z);
-        float elev = asin(clamp(dir.y, -1.0, 1.0));
-        float x = frac(yaw / (2.0 * kPi) * 2.0) * 512.0;
-        float y = 236.0 - elev / (35.0 * kPi / 180.0) * 236.0;
+        const float3 p = PanoramaPos(dir);
+        const float x = p.x, y = p.y;
         uint hdW = 0, hdH = 0;
         if (g_skyDetail > 0.0) g_skyHd.GetDimensions(hdW, hdH);
+        // Legacy skies have no cap. Merge their upper edge into the track's zenith
+        // colour before the first row can stretch along the direction of view.
+        const float legacy = smoothstep(0.0, 16.0, y);
         if (hdW > 0)
         {
-            // The painted sky upscaled x4 (the HD world's textures went the same way).
-            const float2 uv = float2(x / 512.0, clamp(y, 0.5, 255.5) / 256.0);
-            c = lerp(PanoramaBicubic(x, clamp(y, 0.5, 255.5)), g_skyHd.SampleLevel(g_wrap, uv, 0).rgb, g_skyDetail);
+            const bool extended = 3u * hdW == 4u * hdH;
+            const float2 uv = float2(x / 512.0, SkyTextureV(y, extended, hdH));
+            c = g_skyHd.SampleLevel(g_wrap, uv, 0).rgb;
+            // The original repeats twice around the horizon. At the pole the
+            // reconstructed disk needs one revolution to avoid radial streaks.
+            if (extended && y < 0.0)
+            {
+                const float3 cap = g_skyHd.SampleLevel(g_wrap, float2(p.z, uv.y), 0).rgb;
+                c = lerp(c, cap, smoothstep(0.0, 110.0, -y));
+            }
+            if (!extended) c = lerp(g_skyTop, c, legacy);
+            if (g_skyDetail < 1.0)
+            {
+                const float3 base = lerp(g_skyTop, PanoramaBicubic(x, clamp(y, 0.5, 255.5)), legacy);
+                c = lerp(base, c, g_skyDetail);
+            }
         }
         else if (g_skyDetail > 0.0)
         {
@@ -1301,7 +1330,7 @@ float3 SkyPanorama(float3 dir)
             uint row = uint(g_skyRow) + uint(t.y) + (t.x >= 256 ? 256u : 0u);
             c = g_atlas.Load(int3(t.x & 255, row, 0)).rgb;
         }
-        if (y < 0.0) c = lerp(c, g_skyTop, saturate(-y / 120.0));
+        if (hdW == 0) c = lerp(g_skyTop, c, legacy);
         // The painted skyline (buildings, hills) keeps its edge; clouds and sky get detail.
         // (Procedural detail where there is no HD panorama: the course's blended legs, packs.)
         if (g_skyDetail > 0.0 && hdW == 0) c = lerp(c, SkyCloudDetail(c, dir), g_skyDetail * SkyMask(dir));

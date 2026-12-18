@@ -33,6 +33,7 @@ class GenerationTests(unittest.TestCase):
         cache = tempfile.TemporaryDirectory(prefix='synthetic-generation-')
         cls.addClassCleanup(cache.cleanup)
         cls.hud = Path(cache.name)
+        Image.new('RGBA', (4096, 3072), (60, 120, 194, 255)).save(cls.hud/'sky.png')
         for t in generation.TRACKS:
             write_minimal_hud(cls.hud, track=t, per_track=True)
 
@@ -68,6 +69,8 @@ class GenerationTests(unittest.TestCase):
             (content/(track+'.scrm')).write_bytes(synthetic_track())
             (content/(track+'_lights.bin')).write_bytes(b'Synthetic light sidecar.\n')
             (content/(track+'_poses.bin')).write_bytes(synthetic_poses(track))
+        elif stage == 'sky':
+            shutil.copyfile(self.hud/'sky.png', content/(track+'_skyhd.png'))
         elif stage == 'scenery':
             (content/(track+'_motion.bin')).write_bytes(synthetic_motion(content, track))
         elif stage == 'props':
@@ -134,17 +137,33 @@ class GenerationTests(unittest.TestCase):
         return generation.generate(self.originals, output or self.output, recipe_path=self.recipe_file,
                                    source_hashes=source_hashes)
 
+    def test_missing_or_invalid_sky_prevents_publication(self):
+        for kind in ('missing', 'size', 'mode'):
+            def bad_sky(stage, extraction, content, work, *, track, **kwargs):
+                if stage != 'sky' or track != generation.TRACKS[0]:
+                    return self.stage(stage, extraction, content, work, track=track, **kwargs)
+                if kind != 'missing':
+                    mode = 'RGB' if kind == 'mode' else 'RGBA'
+                    size = (64, 32) if kind == 'size' else (4096, 3072)
+                    Image.new(mode, size).save(content/(track+'_skyhd.png'))
+                return {}
+
+            with self.subTest(kind=kind), mock.patch.object(generation, 'run_stage', side_effect=bad_sky):
+                with self.assertRaisesRegex(ValueError, 'Missing or unexpected|Invalid generated HD sky'):
+                    self.generate()
+                self.assertFalse(self.output.exists())
+
     def test_publishes_native_receipt_and_complete_sidecar_inventory(self):
         before = {item['path']: generation.digest(self.originals/item['path']) for item in self.recipe['inputs']}
         with mock.patch.object(generation, 'run_stage', side_effect=self.stage) as stages:
             result = self.generate()
         for t in generation.TRACKS:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
-            self.assertEqual(calls, ['export', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props'])
+            self.assertEqual(calls, ['export', 'sky', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props'])
         for t in generation.REVERSED:
             calls = [call.args[0] for call in stages.call_args_list if call.kwargs['track'] == t]
             self.assertEqual(calls, ['reverse', 'drive', 'cameras'])
-        self.assertEqual(stages.call_count, 67)
+        self.assertEqual(stages.call_count, 73)
         self.assertEqual(stages.call_args.args[0], 'frontend')
         self.assertFalse(result['activated'])
         self.assertFalse(result['gpu_used'])
@@ -517,7 +536,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '42'), (generation.CPU_RECIPE_PATH, '43')):
+        for path, version in ((generation.RECIPE_PATH, '44'), (generation.CPU_RECIPE_PATH, '45')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1057,7 +1076,7 @@ class GenerationTests(unittest.TestCase):
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
                            dict(animated_textures=False), dict(props=False), dict(manual_paint=False),
-                           dict(rival_paint=False), dict(detail_layout=False), dict(inputs=original['inputs'][::-1])):
+                           dict(rival_paint=False), dict(detail_layout=False), dict(sky_hd=False), dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
                 self.write_recipe()
                 with self.assertRaises(ValueError):
@@ -1067,6 +1086,11 @@ class GenerationTests(unittest.TestCase):
                 self.assertEqual(args[1:4], [track, 'AUTO00', str(self.output/(track+'.scrm'))])
                 self.assertIn('--roadside-clearance', args)
                 self.assertIn('--detail-layout', args)
+                sky = generation.stage_arguments('sky', self.root, self.output, self.root, original, track=track)
+                self.assertEqual(sky, ['--track', str(self.output/(track+'.scrm')),
+                                       '--out', str(self.output/(track+'_skyhd.png'))])
+                with self.assertRaisesRegex(ValueError, 'Unsupported stage'):
+                    generation.stage_arguments('sky', self.root, self.output, self.root, original, track=track+'I')
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
@@ -1104,9 +1128,21 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotEqual(rivals['tools'].pop(name), paint['tools'].pop(name))
             self.assertEqual(rivals, paint)
             rivals = json.loads(path.with_name(rival_paint).read_bytes())
-            previous_pace = path.with_name(path.name.replace('_v42.', '_v41.').replace('_v43.', '_v42.'))
+            previous_layout = path.with_name(path.name.replace('_v44.', '_v42.').replace('_v45.', '_v43.'))
+            layout = json.loads(previous_layout.read_bytes())
+            sky = generation.load_recipe(path)
+            self.assertEqual(int(sky.pop('version')), int(layout['version']) + 2)
+            self.assertEqual(sky.pop('id').rsplit('-v', 1)[0], layout['id'].rsplit('-v', 1)[0])
+            self.assertIs(sky.pop('sky_hd'), True)
+            sky['tools'].pop('s1_sky.py')
+            for name in ('s1_generate.py', 's1_generation_worker.py'):
+                self.assertNotEqual(sky['tools'][name], layout['tools'][name])
+                sky['tools'][name] = layout['tools'][name]
+            self.assertEqual(sky, {k: v for k, v in layout.items() if k not in ('version', 'id')})
+            with self.assertRaisesRegex(ValueError, 'historical'):
+                generation.load_recipe(previous_layout)
+            previous_pace = path.with_name(path.name.replace('_v44.', '_v41.').replace('_v45.', '_v42.'))
             pace = json.loads(previous_pace.read_bytes())
-            layout = generation.load_recipe(path)
             self.assertEqual(int(layout.pop('version')), int(pace['version']) + 1)
             self.assertEqual(layout.pop('id').rsplit('-v', 1)[0], pace['id'].rsplit('-v', 1)[0])
             self.assertIs(layout.pop('detail_layout'), True)

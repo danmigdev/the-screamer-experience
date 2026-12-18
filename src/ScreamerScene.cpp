@@ -175,10 +175,11 @@ bool ScreamerScene::LoadSkyHd(const std::wstring& path)
     std::vector<uint8_t> rgba;
     UINT w = 0, h = 0;
     if (path.empty() || !ReadImageRgba(path, rgba, w, h)) return false;
-    // The panorama's layout: twice as wide as high (512 x 256 upscaled), at most 8192 wide.
-    if (w != 2 * h || w < 512 || w > 8192)
+    // The original panorama is 2:1. The extended version adds half that height above it
+    // for the cap up to the zenith. The shader uses the same aspect test.
+    if (w < 512 || w > 8192 || (w != 2 * h && 3 * w != 4 * h))
     {
-        LogWarn("HD sky %s: %ux%u is not a 2:1 panorama", WideToUtf8(path).c_str(), w, h);
+        LogWarn("HD sky %s: %ux%u, expected a 2:1 panorama or 4:3 extended sky", WideToUtf8(path).c_str(), w, h);
         return false;
     }
     skyHd_ = std::move(rgba);

@@ -4,11 +4,17 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v42`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v44`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v43`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v45`.
 Both recipes generate the same twelve layout names and six shared HD packs.
+They also build one 4096 × 3072 sky per circuit from its own exported
+panorama. The `sky` stage uses the same CPU method with either recipe.
+It keeps the horizon and extends the cloud cover over the camera. Forward
+and reverse races share `<forward>_skyhd.png`. A missing or invalid sky
+stops generation. Earlier installations keep their existing sky until
+you generate new content.
 They add the owner's LOW scenery layout to each track in an optional SLOD
 chunk. Run setup again with the original low and high graphics archives for
 this change. Existing tracks without the chunk keep the shorter view distance
@@ -27,6 +33,7 @@ and viewing distance.
 
 ### Earlier revisions
 
+v42 and CPU v43 added the sparse LOW scenery layout.
 v41 and CPU v42 added individual rival pace and marker data.
 v40 and CPU v41 added the second paint for the paired rival bodies.
 v39 and CPU v40 added the installed player's second paint and matching cockpit.
@@ -68,8 +75,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v42.json`](../tools/recipes/s1_tracks_realesrgan_v42.json) | `bcdbefd4ba34bcf24f59afa65ec3bcee43d593c10e052e40aacfe906159e2233` |
-| [`s1_tracks_cpu_v43.json`](../tools/recipes/s1_tracks_cpu_v43.json) | `09b051c19f2bc8c326af74ed58ef975fe10b448b252fe4a048925a34f3f0dca9` |
+| [`s1_tracks_realesrgan_v44.json`](../tools/recipes/s1_tracks_realesrgan_v44.json) | `eb631ab444d39510c42b2cdc3258f71c00df62a59bba9cfe02f7c947f7c1f62e` |
+| [`s1_tracks_cpu_v45.json`](../tools/recipes/s1_tracks_cpu_v45.json) | `dec016bfb3aa89204b98ccc4137e0043648ea1015e00c9b9c17ec0df64145aae` |
 
 Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 
@@ -160,7 +167,7 @@ The worker follows these steps.
 1. Check all 31 archives, recipe and source identities, required members,
    dependency versions and extraction limits. Extract into a new job area.
 2. Build all forward circuits. Each job runs `export` (including the selected
-   body repair), `cockpit`, `hd`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.
+   body repair), `sky`, `cockpit`, `hd`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.
 3. Once all six succeed, build the reverse layouts. Each job runs `reverse`,
    `drive` and `cameras`.
 4. Build the shared `frontend` pack once. Check every layout, sidecar and

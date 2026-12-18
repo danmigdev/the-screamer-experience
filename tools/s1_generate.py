@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v42.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v43.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v44.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v45.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v42'
-PROFILES = {RECIPE_ID: ('42', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v43': ('43', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v44'
+PROFILES = {RECIPE_ID: ('44', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v45': ('45', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -116,6 +116,7 @@ PROFILES = {RECIPE_ID: ('42', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v43': ('43
 # v40 / CPU v41 extend the material table to the paired rival bodies.
 # v41 / CPU v42 preserve individual rivals and marker pace in the classic driving data.
 # v42 / CPU v43 add LOW scenery placements from the paired graphics layouts.
+# v44 / CPU v45 reconstruct a sky per forward course, shared with the reverse layout.
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -172,10 +173,11 @@ def output_names(suffixes):
     return {t+s for t in LAYOUTS for s in suffixes if t in TRACKS or not s.startswith('_hd')}
 
 
-REQUIRED_OUTPUTS = output_names(REQUIRED_SUFFIXES) | {FRONTEND_DIR}
+SKY_OUTPUTS = {t+'_skyhd.png' for t in TRACKS}
+REQUIRED_OUTPUTS = output_names(REQUIRED_SUFFIXES) | SKY_OUTPUTS | {FRONTEND_DIR}
 ALLOWED_OUTPUTS = REQUIRED_OUTPUTS | output_names(OPTIONAL_SUFFIXES)
 REVERSE_STAGES = ('reverse', 'drive', 'cameras')
-TRACK_STAGES = ('export', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props')
+TRACK_STAGES = ('export', 'sky', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props')
 
 
 def digest(path):
@@ -236,7 +238,7 @@ def load_recipe(path=RECIPE_PATH):
             or profile is None or (recipe.get('version'), recipe.get('hd_mode')) != profile or 'track' in recipe
             or recipe.get('tracks') != list(LAYOUTS) or recipe.get('animated_textures') is not True
             or recipe.get('moving_scenery') is not True or recipe.get('props') is not True
-            or recipe.get('detail_layout') is not True
+            or recipe.get('detail_layout') is not True or recipe.get('sky_hd') is not True
             or recipe.get('manual_paint') is not True or recipe.get('rival_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
     if recipe['hd_mode'] == 'realesrgan-x4':
@@ -272,6 +274,8 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     graphics_track(track)
     if stage not in (REVERSE_STAGES if track in REVERSED else TRACK_STAGES + ('frontend',)):
         raise ValueError('Unsupported stage for layout')
+    if stage == 'sky':
+        return ['--track', str(content/(track+'.scrm')), '--out', str(content/(track+'_skyhd.png'))]
     if stage == 'reverse':
         return ['--extract', str(extraction), '--track', track, '--out', str(content)]
     if stage == 'export':
@@ -527,6 +531,11 @@ def validate_track(content, track, recipe, upscaler_identity):
         if not shadow:
             raise ValueError('Generated Shadow is not the required pre-pod revision-5 body')
     from PIL import Image
+    if track == art:
+        with Image.open(content/(art+'_skyhd.png')) as sky:
+            if sky.format != 'PNG' or sky.mode != 'RGBA' or sky.size != (4096, 3072) or sky.is_animated:
+                raise ValueError('Invalid generated HD sky for '+art)
+            sky.verify()
     with Image.open(content/(art+'_hd.png')) as image:
         atlas_size = image.size
         image.verify()
