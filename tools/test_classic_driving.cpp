@@ -2508,10 +2508,11 @@ void TestTumble()
         }
     }
     const float total = float(steps) * kTick;
-    Check(air.size() == 4 && air[0] == 50 && air[1] == 20 && air[2] == 8 && std::abs(air[3] - 3) <= 1,
-          "tumble: four landings after %d, %d, %d, %d steps (1.0, 0.4, 0.16, 0.064 s +- a step)", air.size() > 0 ? air[0] : -1,
+    // At 50 updates/s the original shows the same three rebound intervals in all three trials (#65).
+    Check(air.size() == 4 && air[0] == 50 && air[1] == 22 && air[2] == 10 && air[3] == 5,
+          "tumble: four landings after %d, %d, %d, %d steps (1.00, 0.44, 0.20, 0.10 s)", air.size() > 0 ? air[0] : -1,
           air.size() > 1 ? air[1] : -1, air.size() > 2 ? air[2] : -1, air.size() > 3 ? air[3] : -1);
-    Check(std::fabs(total - 1.624f) <= 1.5f * kTick && !core.Tumbling(), "tumble: over after %.2f s (1.624 s)", total);
+    Check(std::fabs(total - 1.74f) < 1e-4f && !core.Tumbling(), "tumble: over after %.2f s (1.74 s)", total);
     Check(std::fabs(peak * 256.0f - 750.0f) < 4.0f, "tumble: peak height %.0f units (750)", peak * 256.0f);
     Check(std::fabs(firstFlip - 8.42f) < 0.3f, "tumble: %.2f rad turned before the first landing (8.42)", firstFlip);
     Check(coasting, "the takeoff speed loss never repeats on a rebound");
@@ -3378,7 +3379,7 @@ void TestTumblePose()
     float worstLevel = 1.0f;
     for (float u : levelAtLanding) worstLevel = std::min(worstLevel, u);
     const float seconds = 30.0f / 60.0f + float(frames - 30) * kTick;
-    Check(landings == 4 && std::fabs(seconds - 1.624f) < 0.05f && std::fabs(jump * 256.0f - 750.0f) < 4.0f,
+    Check(landings == 4 && std::fabs(seconds - 1.74f) < 0.05f && std::fabs(jump * 256.0f - 750.0f) < 4.0f,
           "tumble pose: four landings in %.2f s, peak jump %.0f units (core timing unchanged)", seconds, jump * 256.0f);
     Check(lowest >= -1e-3f, "tumble pose: the turned box's lowest corner stays on or above the road (%.4f m)", lowest);
     Check(tilt > 1.5f && worstLevel > 0.99999f && levelBefore > 0.995f,
@@ -3429,7 +3430,7 @@ void TestTumblePose()
         XMStoreFloat3(&up, XMVector3Rotate(XMVectorSet(0, 1, 0, 0), q));
         turned = std::max(turned, std::acos(std::max(-1.0f, std::min(1.0f, up.y))));
     }
-    Check(roofed.Core().TumbleLandings() == 4 && std::fabs(float(n) / 60.0f - 1.624f) < 0.05f && low >= -1e-3f &&
+    Check(roofed.Core().TumbleLandings() == 4 && std::fabs(float(n) / 60.0f - 1.74f) < 0.05f && low >= -1e-3f &&
               high <= 3.0f - 0.02f + 1e-3f && turned > 0.2f,
           "tumble under a 3 m roof: %.2f s, the turned box between %.4f and %.4f m, turned up to %.2f rad (fitted per step: "
           "up to %.3f rad between frames)", float(n) / 60.0f, low, high, turned, jumpTurn);
