@@ -48,6 +48,7 @@ struct FrontendSettings
     // Game.
     std::string hud = "original"; // original (slight 3D) | flat | off
     std::string camera = "chase"; // chase | interior | trackside | orbit
+    bool s1Damage = true; // visual damage to the cars and course in Screamer 1
     // Weather and time defaults of new races.
     std::string timeOfDay = "track"; // track | dawn | morning | noon | afternoon | sunset | night
     std::string weather = "track";   // track | clear | cloudy | overcast | rain | fog | dynamic

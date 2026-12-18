@@ -715,6 +715,13 @@ std::vector<std::wstring> Frontend::S1SessionArgs(bool race) const
     return a;
 }
 
+void Frontend::ApplyS1RaceSettings(std::vector<std::wstring>& args, bool fromPages) const
+{
+    if (fromPages) SetArgs(args, S1SessionArgs(true));
+    // These are switches without values. Keep them out of the name/value pairs used by SetArgs.
+    if (!settings_->s1Damage) args.insert(args.end(), {L"--no-damage", L"--no-env-damage"});
+}
+
 void Frontend::Command(FrontendCommand::Kind k, const std::string& value)
 {
     FrontendCommand c;
@@ -902,8 +909,8 @@ LaunchRequest Frontend::BuildLaunch() const
     const std::vector<std::wstring> tod = TimeOfDayArgs(draft_.timeOfDay, settings_->dayCycle);
     a.insert(a.end(), tod.begin(), tod.end());
     if (draft_.weather != "track") a.insert(a.end(), {L"--weather", W(draft_.weather)});
-    if (s1Pages) // Screamer 1's OPTIONS on the races started from its pages
-        SetArgs(a, S1SessionArgs(true));
+    if (t->game == "s1" && (draft_.mode == "quick" || draft_.mode == "timetrial"))
+        ApplyS1RaceSettings(a, s1Pages);
     r.kind = draft_.mode;
     r.trackId = t->id;
     r.carId = draft_.car;
@@ -1291,7 +1298,7 @@ LaunchRequest Frontend::BuildS1Normal(const ContentTrack& t, int entry) const
     a.insert(a.end(), {L"--opponents", W(opponents), L"--player-slot", W(opponents)});
     CommonArgs(a);
     // The track's own sky and weather (the original has no time of day); the S1 OPTIONS: difficulty, DETAIL, MUSIC.
-    SetArgs(a, S1SessionArgs(true));
+    ApplyS1RaceSettings(a);
     if (championship) SetArg(a, L"--difficulty", std::wstring(1, rules.difficulty));
     // The original's start lights (increment 5a, measured): the race's clock starts 6 s before GO (off, one red, two red at
     // 2 s steps, green at GO), not the remaster's 3 s countdown.
@@ -1367,7 +1374,7 @@ LaunchRequest Frontend::BuildS1Special(const ContentTrack& t, int entry) const
     // the last two places).
     a.insert(a.end(), {L"--opponents", L"0", L"--grid-line", W(plan.playerSlot)});
     CommonArgs(a);
-    SetArgs(a, S1SessionArgs(true)); // the track's sky; the S1 OPTIONS: difficulty (the checkpoint clock's bonus), DETAIL, MUSIC
+    ApplyS1RaceSettings(a); // the track's sky; the S1 OPTIONS: difficulty (the checkpoint clock's bonus), DETAIL, MUSIC
     a.insert(a.end(), {L"--countdown", W(s1race::kCountdown)});              // the normal start lights (measured)
     a.insert(a.end(), {L"--s1-race-start", W(track)});                      // LOADING, then the run fades in
     a.insert(a.end(), {L"--s1-best-lap", std::to_wstring(plan.lapToBeat)}); // the ghost's time (0 without one, measured)
@@ -1875,7 +1882,7 @@ void Frontend::S1RecordsEnter()
     a = {L"--track", set.file, L"--s1-replay", file, L"--opponents", W(h.cars - 1), L"--player-slot", W(h.playerSlot)};
     if (h.playerModel != 0) a.insert(a.end(), {L"--player-car", W(h.playerModel)});
     CommonArgs(a);
-    SetArgs(a, S1SessionArgs(true)); // the track's sky and weather, DETAIL, MUSIC (as the race)
+    ApplyS1RaceSettings(a); // the track's sky and weather, DETAIL, MUSIC (as the race)
     a.insert(a.end(), {L"--s1-race-start", W(track)}); // its LOADING picture, then the replay fades in
     q.kind = "s1replay";
     q.trackId = t->id;
@@ -2202,7 +2209,7 @@ std::vector<MenuRow> Frontend::MultiplayerRows() const
 std::vector<MenuRow> Frontend::OptionsRows() const
 {
     return {Button("graphics", "GRAPHICS", "Quality preset, upscaling, vsync, display"),
-            Button("game", "GAME", "HUD and camera"),
+            Button("game", "GAME", "HUD, camera and damage"),
             Button("time", "WEATHER AND TIME", "Default time of day, weather and day cycle of new races"),
             Button("assists", "ASSISTS", "Optional steering and braking help for Screamer 1 races"),
             Button("controls", "CONTROLS", "Keyboard and gamepad"),
@@ -2229,6 +2236,8 @@ std::vector<MenuRow> Frontend::PageRows() const
     {
         rows.push_back(Choice("hud", "HUD", kHudNames, IndexOf(kHuds, s.hud), "The original race screen, with or without the slight 3D"));
         rows.push_back(Choice("camera", "CAMERA", kCameraNames, IndexOf(kCameras, s.camera), "Starting camera (C changes it in the race)"));
+        rows.push_back(Choice("damage", "DAMAGE", kOnOff, s.s1Damage ? 1 : 0,
+                              "Show damage to cars and the track in Screamer 1 races and replays"));
     }
     else if (page_ == "time")
     {
@@ -2389,6 +2398,7 @@ void Frontend::Change(const MenuRow& row, int d)
         else if (key == "fullscreen") s.fullscreen = k == 1;
         else if (key == "hud") s.hud = kHuds[size_t(k)];
         else if (key == "camera") s.camera = kCameras[size_t(k)];
+        else if (key == "damage") s.s1Damage = k == 1;
         else if (key == "time") s.timeOfDay = kTimes[size_t(k)];
         else if (key == "weather") s.weather = kWeathers[size_t(k)];
         else if (key == "cycle") s.dayCycle = k == 1;

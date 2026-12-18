@@ -250,6 +250,7 @@ public:
     // difficulty file of the classic race, DETAIL's view distance, MUSIC (off: the session's music silent). Laps:
     // BuildLaunch. Without the original front end (or outside the S1 pages) nothing is added.
     std::vector<std::wstring> S1SessionArgs(bool race) const;
+    void ApplyS1RaceSettings(std::vector<std::wstring>& args, bool fromPages = true) const;
     // The draft was started from the S1 pages (its race takes the S1 OPTIONS).
     bool FromS1Pages() const { return fromS1Main_ && draft_.section == "s1"; }
     // The user's MENU.TXT line i (comment lines removed; a synthetic stand-in when the pack's text is shorter).

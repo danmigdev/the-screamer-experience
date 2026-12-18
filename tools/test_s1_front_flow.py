@@ -129,6 +129,9 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)
 
+    def test_s1_damage(self):
+        self.menu_test(REPO/'tests/menu/s1_damage.txt', self.index)
+
     def test_s1_assists(self):
         self.menu_test(REPO/'tests/menu/s1_assists.txt', self.index)
 
