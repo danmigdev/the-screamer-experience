@@ -1,0 +1,48 @@
+# The launcher owns the optional visual damage switch, independent of the original pages.
+select settings
+accept
+select game
+accept
+expect row DAMAGE = ON
+select damage
+left
+expect row DAMAGE = OFF
+back
+roundtrip
+expect setting game.s1_damage false
+select game
+accept
+select damage
+right
+expect row DAMAGE = ON
+back
+roundtrip
+expect setting game.s1_damage true
+select game
+accept
+select damage
+left
+back
+roundtrip
+expect setting game.s1_damage false
+drain
+back
+select s1
+accept
+expect command launch
+expect no-arg --no-damage
+expect no-arg --no-env-damage
+race
+menu
+expect screen S1 MAIN PAGE
+drain
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --no-damage
+expect arg --no-env-damage
+expect arg --difficulty B
+expect arg --s1-race-start 1

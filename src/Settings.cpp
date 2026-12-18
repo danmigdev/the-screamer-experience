@@ -214,6 +214,7 @@ std::string FrontendSettings::ToJson() const
     Json game = Json::MakeObject();
     game.Set("hud", hud);
     game.Set("camera", camera);
+    game.Set("s1_damage", s1Damage);
     j.Set("game", game);
     Json env = Json::MakeObject();
     env.Set("time_of_day", timeOfDay);
@@ -286,6 +287,7 @@ void FrontendSettings::Apply(const Json& j)
     const Json& game = j["game"];
     Pick(hud, game["hud"], {"original", "flat", "off"});
     Pick(camera, game["camera"], {"chase", "interior", "trackside", "orbit"});
+    PickBool(s1Damage, game["s1_damage"]);
     const Json& env = j["weather_time"];
     Pick(timeOfDay, env["time_of_day"], {"track", "dawn", "morning", "noon", "afternoon", "sunset", "night"});
     Pick(weather, env["weather"], {"track", "clear", "cloudy", "overcast", "rain", "fog", "dynamic"});
