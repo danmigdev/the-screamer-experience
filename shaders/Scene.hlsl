@@ -119,7 +119,9 @@ cbuffer LightCB : register(b2)
     float4 g_poolDirCos[MAX_POOL_LIGHTS];       // axis, cos of the outer cone angle
     float4 g_poolColorCos[MAX_POOL_LIGHTS];     // colour * intensity, cos of the inner cone angle
     float4 g_lightScatter;                      // beams' look for Effects.hlsl (FrameCB here)
+    float4 g_highBeam;                          // gain, range, cos outer, cos inner
 };
+Texture2D<float> g_beamDepth : register(t9);    // raster shadow tiles, indexed by lamp
 
 // Fixture pools: street lamps and floodlights beyond the light list, as plain spots (the same
 // cone, window and falloff as LocalLights, no shadow ray, highlight, beam or wet streak).
@@ -968,6 +970,68 @@ struct LampLight
     float3 emissive; // added: headlight lenses
 };
 
+// Extra forward throw at night, sharing one lamp and one visibility test
+// with the dipped beam. Fade in beyond the bumper to keep near exposure.
+float HighBeam(float3 axis, float3 ray, float dist)
+{
+    const float cone = smoothstep(g_highBeam.z, g_highBeam.w, dot(axis, ray));
+    if (cone <= 0.0 || dist >= g_highBeam.y) return 0.0;
+    const float x = dist / g_highBeam.y;
+    const float window = 1.0 - x * x * x * x;
+    // Let the beam follow the car on a hill without flooding overhead signs.
+    const float cutoff = 1.0 - smoothstep(0.06, 0.17, ray.y - axis.y);
+    return g_highBeam.x * cone * cutoff * smoothstep(8.0, 30.0, dist) * window * window / (1.0 + 4.0 * x * x);
+}
+
+// Depth-only view from a lamp. Use identical coordinates in the caster
+// and receiver passes, with a reversed infinite projection for precision.
+float4 BeamClip(float3 axis, float3 delta)
+{
+    const float3 right = normalize(cross(abs(axis.y) < 0.99 ? float3(0, 1, 0) : float3(0, 0, 1), axis));
+    const float3 up = cross(axis, right);
+    // Cover the complete wider spill, with a little room around the cone.
+    return float4(dot(delta, right) * 1.65, dot(delta, up) * 1.65, 0.1, dot(delta, axis));
+}
+
+struct BeamVertex
+{
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint3 material : TEXCOORD1;
+};
+
+BeamVertex VSBeam(VSIn i, uint vertexId : SV_VertexID)
+{
+    float3 prev;
+    const DamageVertex dv = DeformVertexInput(vertexId, i.pos, prev, i.normal);
+    BeamVertex o;
+    o.pos = BeamClip(g_tint.xyz, mul(float4(i.pos, 1), g_world).xyz - g_extra.xyz);
+    if ((dv.flags & kDamageHidden) != 0u) o.pos = DamageCulledPosition();
+    o.uv = i.uv;
+    o.material = uint3(i.pattern & 255u, i.texBase, i.texSize);
+    return o;
+}
+
+void PSBeam(BeamVertex i)
+{
+    if (i.material.x == 6u) clip(SampleAtlas(i.uv, i.material.y, i.material.z, true).a - 0.5);
+}
+
+float BeamShadow(uint k, float3 axis, float3 delta, float3 normal, float dist)
+{
+    // Offset by roughly half a texel along the surface normal. This also
+    // handles the shallow angles between the lamp and the road surface.
+    const float4 q = BeamClip(axis, delta + normal * (0.01 + 0.00115 * dist));
+    const float2 uv = q.xy / max(q.w, 0.1) * float2(0.5, -0.5) + 0.5;
+    if (any(uv < 0.0) || any(uv >= 1.0)) return 1.0;
+    uint width, height;
+    g_beamDepth.GetDimensions(width, height);
+    const uint2 tile = uint2(width, height) / 4u;
+    const uint2 texel = uint2(k % 4u, k / 4u) * tile + uint2(uv * tile);
+    const float depth = g_beamDepth.Load(int3(texel, 0));
+    return depth * (q.w - 0.015) <= q.z ? 1.0 : 0.0;
+}
+
 // Car lamps (LightCB): spot lights with a smooth cone and range window, ray-traced shadows
 // (accept the first hit); lenses glow; on wet ground the lamps are mirrored as streaks
 // stretched along the view (rough water film), dimming with distance.
@@ -989,8 +1053,10 @@ LampLight LocalLights(float3 p, float3 n, float3 planeNormal, float3 v, float3 b
         const float4 prm = g_lightParams[k];
         const float3 d = posRange.xyz - p;
         const float dist = length(d);
+        const bool high = prm.z == 0.0 && g_highBeam.x > 0.0;
+        const float reach = high ? max(posRange.w, g_highBeam.y) : posRange.w;
         // Far beyond its range, its wet streak (4 x the streak distance) and its lens: nothing.
-        if (dist > max(posRange.w, 4.0 * g_streakLook.w) && dist > prm.x) continue;
+        if (dist > max(reach, 4.0 * g_streakLook.w) && dist > prm.x) continue;
         const float3 l = d / max(dist, 1e-4);
         float cone = smoothstep(dirCos.w, colorCos.w, dot(-l, dirCos.xyz));
         if (wet > 0.0 && cone > 0.0)
@@ -1008,7 +1074,7 @@ LampLight LocalLights(float3 p, float3 n, float3 planeNormal, float3 v, float3 b
             const float e = 1.0 - smoothstep(0.55 * prm.x, prm.x, dist);
             r.emissive += base * (e * smoothstep(0.4, 0.75, Lum3(base)) * prm.y);
         }
-        if (dist > posRange.w) continue;
+        if (dist > reach) continue;
         const float ndl = dot(n, l);
         if (ndl <= 0.0) continue;
         if (prm.z < 0.5)
@@ -1021,11 +1087,18 @@ LampLight LocalLights(float3 p, float3 n, float3 planeNormal, float3 v, float3 b
         const float x = dist / posRange.w;
         float window = saturate(1.0 - x * x * x * x);
         window *= window;
-        float3 c = colorCos.rgb * (cone * window / (1.0 + g_lampLook.x * x * x));
+        float beam = cone * window / (1.0 + g_lampLook.x * x * x);
+        if (high)
+        {
+            beam += HighBeam(dirCos.xyz, -l, dist);
+            if (beam > 0.0 && g_lightShadows < 0.5)
+                beam *= BeamShadow(k, dirCos.xyz, -d, planeNormal, dist);
+        }
+        float3 c = colorCos.rgb * beam;
         const float strength = Lum3(c);
         if (strength < 0.002) continue;
 #ifdef RT
-        if (g_lightShadows > 0.5 && prm.w > 0.5 && strength > g_envLook.w)
+        if (g_lightShadows > 0.5 && prm.w > 0.5 && (high || strength > g_envLook.w))
             c *= RayVisibility(p + planeNormal * 0.03, l, max(dist - 0.05, 0.03));
 #endif
         // n.l^0.3 by default: lamps sit low and the road receives them at grazing angles; the

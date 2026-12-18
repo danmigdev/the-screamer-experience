@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "EnvDamage.h"
 #include "Flipbook.h"
 
 #include <wincodec.h>
@@ -23,6 +24,8 @@
 #include "RainPS.h"
 #include "SceneRT_PS.h"
 #include "Scene_PS.h"
+#include "Beam_PS.h"
+#include "Beam_VS.h"
 #include "Scene_VS.h"
 #include "Sky_PS.h"
 #include "Sky_VS.h"
@@ -38,6 +41,8 @@ constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT kDepthResFormat = DXGI_FORMAT_R32_TYPELESS;
 constexpr DXGI_FORMAT kDepthDsvFormat = DXGI_FORMAT_D32_FLOAT;
 constexpr DXGI_FORMAT kDepthSrvFormat = DXGI_FORMAT_R32_FLOAT;
+constexpr UINT kBeamWidth = 640, kBeamHeight = 640;
+static_assert(kMaxLocalLights == 16, "4 by 4 shadow tiles, one for each possible light slot");
 // Resting state of all render targets between passes: readable by any shader stage.
 constexpr D3D12_RESOURCE_STATES kSrvState =
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -231,15 +236,38 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
     hd.NumDescriptors = 2;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap_)));
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    hd.NumDescriptors = 1;
+    hd.NumDescriptors = 2;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&dsvHeap_)));
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.NumDescriptors = 10; // 0 color, 1 upscaled, 2 motion, 3 depth, 4 atlas, 5 font, 6 HD atlas, 7 HD rects,
-                            // 8 content pack texture array, 9 HD sky panorama
+    hd.NumDescriptors = 11; // 0 color, 1 upscaled, 2 motion, 3 depth, 4 atlas, 5 font, 6 HD atlas, 7 HD rects,
+                            // 8 content pack texture array, 9 HD sky panorama, 10 headlight shadows
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srvHeap_)));
 
     CreatePipelines();
+    {
+        const auto heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+        const auto rd = Tex2DDesc(kDepthResFormat, 4 * kBeamWidth, 4 * kBeamHeight, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        D3D12_CLEAR_VALUE clear = {};
+        clear.Format = kDepthDsvFormat;
+        CHECK_HR(d->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, kSrvState, &clear,
+                                            IID_PPV_ARGS(&beamDepth_)));
+        beamDepth_->SetName(L"Headlight shadows");
+        auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
+        dsv.ptr += d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        D3D12_DEPTH_STENCIL_VIEW_DESC depth = {};
+        depth.Format = kDepthDsvFormat;
+        depth.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        d->CreateDepthStencilView(beamDepth_.Get(), &depth, dsv);
+        auto srv = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+        srv.ptr += SIZE_T(kBeamSrvSlot) * srvStride_;
+        D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.Format = kDepthSrvFormat;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = 1;
+        d->CreateShaderResourceView(beamDepth_.Get(), &view, srv);
+    }
     if (IStagedContent* staged = scene.Staged())
     {
         // Streamed content (coast-to-coast course): arenas, paged atlas and HD regions.
@@ -311,6 +339,10 @@ void Renderer::Shutdown()
     scenePsoCullRT_.Reset();
     glassPso_.Reset();
     glassPsoRT_.Reset();
+    beamPso_.Reset();
+    beamDepth_.Reset();
+    beamVertices_.Reset();
+    beamIndices_.Reset();
     if (frameCb_ && frameCbMapped_) frameCb_->Unmap(0, nullptr);
     frameCbMapped_ = nullptr;
     frameCb_.Reset();
@@ -354,8 +386,8 @@ void Renderer::CreatePipelines()
         atlasRanges[2].NumDescriptors = 1;
         atlasRanges[2].BaseShaderRegister = 6;
         atlasRanges[2].OffsetInDescriptorsFromTableStart = kPackSrvSlot - kAtlasSrvSlot;
-        atlasRanges[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; // t8: HD sky panorama
-        atlasRanges[3].NumDescriptors = 1;
+        atlasRanges[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; // t8: HD sky, t9: beam shadows
+        atlasRanges[3].NumDescriptors = 2;
         atlasRanges[3].BaseShaderRegister = 8;
         atlasRanges[3].OffsetInDescriptorsFromTableStart = kSkyHdSrvSlot - kAtlasSrvSlot;
         D3D12_ROOT_PARAMETER params[7] = {};
@@ -460,6 +492,12 @@ void Renderer::CreatePipelines()
         pd.RTVFormats[0] = kColorFormat;
         pd.RTVFormats[1] = kMotionFormat;
         pd.DSVFormat = kDepthDsvFormat;
+        auto beam = pd;
+        beam.VS = Bytecode(g_BeamVS, sizeof(g_BeamVS));
+        beam.PS = Bytecode(g_BeamPS, sizeof(g_BeamPS));
+        beam.NumRenderTargets = 0;
+        beam.RTVFormats[0] = beam.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+        CHECK_HR(d->CreateGraphicsPipelineState(&beam, IID_PPV_ARGS(&beamPso_)));
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePso_)));
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK; // clockwise = front (D3D default)
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCull_)));
@@ -1036,7 +1074,10 @@ void Renderer::CreateGeometry(const IScene& scene)
     ID3D12Device* d = dev_->Get();
     const auto& v = scene.Vertices();
     const auto& i = scene.Indices();
-    // Small static data: upload heap is sufficient for the test scene.
+    // Keep these CPU-visible for ApplyEnvEdits. Invalidate the optional
+    // GPU-local copies on reload, even when the mesh sizes match.
+    beamVertices_.Reset();
+    beamIndices_.Reset();
     vertexBuffer_ = CreateUploadBuffer(d, v.data(), v.size() * sizeof(Vertex));
     indexBuffer_ = CreateUploadBuffer(d, i.data(), i.size() * sizeof(uint32_t));
     vbView_.BufferLocation = vertexBuffer_->GetGPUVirtualAddress();
@@ -1167,6 +1208,74 @@ UpscaleMode Renderer::SetMode(UpscaleMode mode)
 void Renderer::OnDisplayResized()
 {
     SetMode(mode_);
+}
+
+// Without DXR, capture the same casters from each working headlight.
+// Hidden cockpit bodywork still casts shadows. Ghosts never do.
+void Renderer::DrawBeamShadows(const IScene& scene)
+{
+    auto* cmd = dev_->Cmd();
+    // A separate read of the upload heap for every lamp saturates the bus.
+    // Reuse device-local buffers for every depth view and the main pass.
+    // Moving draws and deformed vertices are still bound per instance.
+    if (!stages_)
+    {
+        const auto* damage = scene.EnvDamage();
+        const uint64_t serial = damage ? damage->editSerial : 0;
+        auto cache = [&](ComPtr<ID3D12Resource>& dst, ID3D12Resource* src) {
+            if (!dst || serial != beamEditSerial_)
+            {
+                if (!dst)
+                {
+                    const auto heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+                    const auto desc = src->GetDesc();
+                    CHECK_HR(dev_->Get()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&dst)));
+                }
+                // Buffers decay to COMMON between command list submissions.
+                cmd->CopyResource(dst.Get(), src);
+                auto ready = TransitionBarrier(dst.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ);
+                cmd->ResourceBarrier(1, &ready);
+            }
+            return dst->GetGPUVirtualAddress();
+        };
+        auto vb = vbView_;
+        auto ib = ibView_;
+        vb.BufferLocation = cache(beamVertices_, vertexBuffer_.Get());
+        ib.BufferLocation = cache(beamIndices_, indexBuffer_.Get());
+        beamEditSerial_ = serial;
+        cmd->IASetVertexBuffers(0, 1, &vb);
+        cmd->IASetIndexBuffer(&ib);
+    }
+    auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
+    dsv.ptr += dev_->Get()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+    auto begin = TransitionBarrier(beamDepth_.Get(), kSrvState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    cmd->ResourceBarrier(1, &begin);
+    cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+    cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
+    cmd->SetPipelineState(beamPso_.Get());
+    for (UINT k = 0; k < lights_.count; ++k)
+    {
+        if (lights_.params[k].z != 0.0f) continue;
+        const UINT x = k % 4 * kBeamWidth, y = k / 4 * kBeamHeight;
+        const D3D12_VIEWPORT vp = {float(x), float(y), float(kBeamWidth), float(kBeamHeight), 0.0f, 1.0f};
+        const D3D12_RECT sc = {LONG(x), LONG(y), LONG(x + kBeamWidth), LONG(y + kBeamHeight)};
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &sc);
+        ObjectConstants oc{};
+        oc.extra = lights_.posRange[k];
+        oc.tint = lights_.dirCos[k];
+        for (const DrawItem& item : scene.Draws())
+        {
+            if (!item.mesh.indexCount || (item.flags & (kDrawHidden | kDrawGhost))) continue;
+            oc.world = item.world;
+            cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
+            SetDeformConstants(scene, item);
+            cmd->DrawIndexedInstanced(item.mesh.indexCount, 1, item.mesh.indexStart, 0, 0);
+        }
+    }
+    auto end = TransitionBarrier(beamDepth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kSrvState);
+    cmd->ResourceBarrier(1, &end);
 }
 
 void Renderer::Render(const IScene& scene, float time)
@@ -1428,6 +1537,13 @@ void Renderer::Render(const IScene& scene, float time)
         cmd->IASetIndexBuffer(&ibView_);
     };
     bindScene(true);
+    if (hasEnv_ && fc.rtShadows == 0.0f && lights_.highBeam.x > 0.0f && lights_.count)
+    {
+        DrawBeamShadows(scene);
+        cmd->OMSetRenderTargets(2, rtvs, FALSE, &dsv);
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &sc);
+    }
     const bool cull = rtActive || scene.BackfaceCulling();
     auto* worldPso = rtActive ? scenePsoCullRT_.Get() : (cull ? scenePsoCull_.Get() : scenePso_.Get());
     auto* cabinPso = rtActive ? interiorPsoRT_.Get() : (cull ? interiorPso_.Get() : scenePso_.Get());

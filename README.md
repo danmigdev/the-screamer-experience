@@ -583,10 +583,10 @@ on from there), F11 next weather (clear, cloudy, overcast, rain, fog, dynamic).
   phase, which changes day by day, and lights the night with ray-traced shadows.
 - Dusk and night blend the unlit original into a lit model: sky light plus sun or moon with
   ray-traced shadows plus the car lamps; the fog follows the sky.
-- Car lamps, found on each model's textures: two headlights per car (spot lights with RT
-  shadows, low-beam cut-off, glowing lenses) and a red brake / tail light for the five cars
-  nearest the camera (16 lights at most); glow sprites for every lamp, with wider halos in fog
-  and rain; tail lights dim at night, bright when braking; beams visible in fog and rain.
+- At night, each working headlight illuminates a broad area near the car and a narrower
+  area farther down the road. Shadows use ray tracing when available and a depth map
+  otherwise. Nearby cars share a budget of 16 local lights. The lamps glow in fog and rain.
+  Tail lights dim at night and brighten when braking.
 - Weather, at any time of day: only rain wets the road, which dries slowly afterwards; with ray
   tracing, covered ground (tunnels, bridges) stays dry. Wet ground is darker, in puddle patches,
   and mirrors the lamps as streaks. Fog and clouds never wet it. Dynamic weather changes from

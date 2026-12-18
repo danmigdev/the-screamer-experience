@@ -49,6 +49,8 @@ echo [1/3] Shaders
 call :shader Scene.hlsl vs_6_0 VSMain Scene_VS g_SceneVS || exit /b 1
 call :shader Scene.hlsl ps_6_0 PSMain Scene_PS g_ScenePS || exit /b 1
 call :shader Scene.hlsl ps_6_5 PSMain SceneRT_PS g_SceneRTPS -DRT || exit /b 1
+call :shader Scene.hlsl vs_6_0 VSBeam Beam_VS g_BeamVS || exit /b 1
+call :shader Scene.hlsl ps_6_0 PSBeam Beam_PS g_BeamPS || exit /b 1
 call :shader Scene.hlsl ps_6_0 PSGlass Glass_PS g_GlassPS || exit /b 1
 call :shader Scene.hlsl ps_6_5 PSGlass GlassRT_PS g_GlassRTPS -DRT || exit /b 1
 call :shader Scene.hlsl vs_6_0 VSSky Sky_VS g_SkyVS || exit /b 1

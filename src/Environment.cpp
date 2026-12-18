@@ -890,6 +890,12 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
     std::vector<uint32_t> chosen;
     if (lamps.empty()) return chosen;
     const LookParams& L = env.look;
+    // Preserve the dusk preset and daytime tunnel lighting. The extra reach
+    // comes in after twilight and shares each working headlight's own slot.
+    const float night = SmoothStep(-10.0f, -16.0f, env.sunElevation);
+    if (night > 0 && L.headThrow > 0 && L.headGain > 0)
+        out.highBeam = XMFLOAT4(night * L.headGain, std::min(L.headThrow, 500.0f),
+                                std::cos(19.0f * kDeg), std::cos(8.0f * kDeg));
 
     // Cars by distance to the camera (their nearest lamp).
     std::vector<std::pair<float, uint32_t>> cars;
