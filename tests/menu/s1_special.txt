@@ -94,6 +94,8 @@ expect arg --s1-attack-out s1_ghost_t1.s1gh
 expect no-arg --s1-attack-ghost
 expect no-arg --player-slot
 expect no-arg --s1-replay-out
+expect arg --day-cycle 72
+expect arg --sky-run track
 expect sound none
 loading
 expect screen S1 LOADING

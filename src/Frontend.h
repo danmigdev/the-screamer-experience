@@ -374,6 +374,7 @@ public:
     std::string DumpScreen() const; // title, rows and focus as text
     static std::vector<std::wstring> GraphicsPresetArgs(const std::string& preset);
     static std::vector<std::wstring> TimeOfDayArgs(const std::string& tod, bool dayCycle);
+    std::vector<std::wstring> S1TimeOfDayArgs(const std::string& tod) const;
 
 private:
     struct Draft

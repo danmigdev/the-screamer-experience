@@ -178,6 +178,42 @@ class S1FrontFlowTests(unittest.TestCase):
         # cycling and their persistence in the S1 profile (tests/menu/s1_menu.txt).
         self.menu_test(REPO/'tests/menu/s1_menu.txt', self.full)
 
+    def test_s1_day_cycle(self):
+        for steps, start, moves, period in ((0, '--sky-run track', 0, 72),
+                                              (1, '--sky-run sunrise', 1, 36),
+                                              (5, '--sky-run sunset', 2, 12),
+                                              (6, '--time-of-day 23', 0, 72),
+                                              (0, '--sky-run track', 3, 0)):
+            with self.subTest(steps=steps, period=period):
+                script = self.root / 'cycle.txt'
+                args = f'expect arg --day-cycle {period}\nexpect arg {start}\nexpect no-arg --weather\n'
+                script.write_text(
+                    'select settings\naccept\nselect time\naccept\n' + 'right\n' * steps +
+                    'select cycle\nexpect row DAY CYCLE = 72 MIN\n' + 'left\n' * moves +
+                    'back\nroundtrip\n' + f'expect setting weather_time.s1_day_minutes {period}\n'
+                    'drain\nback\nselect s1\naccept\nexpect command launch\nexpect no-arg --day-cycle\n'
+                    'race\nmenu\ndrain\naccept\ntick 0.55\naccept\naccept\naccept\nexpect command launch\n' + args +
+                    'race\nplay-again\ntick 0.35\naccept\ntick 0.51\nexpect command launch\nexpect arg --s1-race-again\n' + args,
+                    encoding='utf-8')
+                self.menu_test(script, self.index)
+
+    def test_s1_day_cycle_saved_profiles(self):
+        for old, extra, expected in ((False, {}, 72), (True, {}, 72), (True, {'s1_day_minutes': 0}, 0),
+                                     (False, {'s1_day_minutes': 12}, 12), (False, {'s1_day_minutes': 3.5}, 72)):
+            with self.subTest(old=old, extra=extra):
+                settings = {'format': 'openscreamer-settings', 'version': 1,
+                            'weather_time': {'day_cycle': old, **extra}}
+                (self.root/'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+                script = self.root/'cycle-settings.txt'
+                script.write_text(
+                    'reload-settings\nroundtrip\n'
+                    f'expect setting weather_time.day_cycle {str(old).lower()}\n'
+                    f'expect setting weather_time.s1_day_minutes {expected}\n'
+                    'select s1\naccept\nexpect command launch\nexpect no-arg --day-cycle\n'
+                    'race\nmenu\ndrain\naccept\ntick 0.55\naccept\naccept\naccept\nexpect command launch\n'
+                    f'expect arg --sky-run track\nexpect arg --day-cycle {expected}\n', encoding='utf-8')
+                self.menu_test(script, self.index)
+
     def test_track_changes_at_car_selection(self):
         tracks = tuple(f'MAP{i}{suffix}' for suffix in ('', 'I') for i in range(1, 7))
         index = write_index(self.root/'content/live.json', 'frontend/' + fe.MANIFEST, tracks)

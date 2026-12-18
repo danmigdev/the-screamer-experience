@@ -546,7 +546,15 @@ car-selection swaps.
 
 ### Time of day and weather
 
-The default is the original look: noon, clear sky, the clock frozen. Some tracks have their
+Local Screamer 1 races start at the circuit’s usual hour and run a full
+day in **72 minutes** of race time by default, in either direction.
+In **Settings → Weather and Time → Day Cycle**, choose **36 min** or
+**12 min** for a faster day. **Off** keeps the sky at the starting hour.
+Use **Time of Day → Track Default** for the original lighting, or choose
+another starting hour. Existing profiles get the new 72-minute default
+on their first run with this option.
+
+Standalone command-line races keep their original defaults. Some tracks have their
 own sky (`--track-sky off` gives every track the plain default): MAP2 dynamic weather, MAP4 a
 night with the moon near full and the stars, MAP5 a sunset, MAP6 a sunrise (both run 75 minutes
 of sky in a 4-minute race).

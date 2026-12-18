@@ -58,6 +58,7 @@ const char* RunProfileName(RunProfile p)
     case RunProfile::DawnToDusk: return "dawn-to-dusk";
     case RunProfile::DuskToNight: return "dusk-to-night";
     case RunProfile::Night: return "night";
+    case RunProfile::Track: return "track";
     default: return "?";
     }
 }
@@ -202,7 +203,7 @@ bool ParseEnvironmentOption(int argc, wchar_t** argv, int& i, EnvironmentOptions
     else if (a == L"--sky-run")
     {
         if (value(v) && !ParseRunProfile(v, o.profile))
-            error = "unknown sky run '" + v + "' (none|sunrise|sunset|dawn-to-dusk|dusk-to-night|night)";
+            error = "unknown sky run '" + v + "' (none|sunrise|sunset|dawn-to-dusk|dusk-to-night|night|track)";
         o.profileGiven = true;
     }
     else if (a == L"--run-minutes")
@@ -250,6 +251,7 @@ const char* EnvironmentUsage()
            "                           50-lap MAP1 race runs from the start hour into the night)\n"
            "  --sky-run R              none|sunrise|sunset|dawn-to-dusk|dusk-to-night|night: start time and\n"
            "                           day-cycle speed so that --run-minutes M (default 4) cover it\n"
+           "                           track keeps the usual start hour with an explicit --day-cycle\n"
            "  --weather W              clear|cloudy|overcast|rain|fog|rain-fog|dynamic (default clear; MAP2\n"
            "                           dynamic); only rain wets the road; fog brings fog banks (a few\n"
            "                           metres of visibility, the AI slows down); independent of the time\n"
@@ -328,10 +330,11 @@ Environment MakeEnvironment(const EnvironmentOptions& o, double startTime)
     env.minWetness = o.wetness;
     env.wind = o.wind;
     env.windForce = o.windStrength;
-    // Start time and cycle: given values win; otherwise the run profile (given, or the track's
-    // when neither the time nor the cycle was given) sets them from this sky's sunrise / sunset.
-    const RunProfile profile = o.profileGiven ? o.profile
-                                              : ((t && !o.timeGiven && !o.cycleGiven) ? t->profile : RunProfile::None);
+    // A standalone --day-cycle keeps its usual noon start. The race menu can explicitly
+    // ask for the track's profile with its own cycle speed. Individual overrides still win.
+    RunProfile profile = o.profileGiven ? o.profile : RunProfile::None;
+    if (profile == RunProfile::Track || (!o.profileGiven && !o.timeGiven && !o.cycleGiven))
+        profile = t ? t->profile : RunProfile::None;
     const float runMinutes = (o.runGiven || !t) ? o.runMinutes : t->runMinutes;
     float start = o.timeOfDay, cycle = o.dayCycle;
     if (profile != RunProfile::None)

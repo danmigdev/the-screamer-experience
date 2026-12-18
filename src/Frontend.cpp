@@ -163,6 +163,16 @@ std::vector<std::wstring> Frontend::TimeOfDayArgs(const std::string& tod, bool d
     return a;
 }
 
+std::vector<std::wstring> Frontend::S1TimeOfDayArgs(const std::string& tod) const
+{
+    auto a = TimeOfDayArgs(tod, false);
+    if (tod == "track") a = {L"--sky-run", L"track"};
+    // Keep the starting sun position, but replace the short profile's clock.
+    // Pass zero explicitly to hold even a sunrise or sunset at its first frame.
+    a.insert(a.end(), {L"--day-cycle", W(settings_->s1DayMinutes)});
+    return a;
+}
+
 void Frontend::CommonArgs(std::vector<std::wstring>& a) const
 {
     const FrontendSettings& s = *settings_;
@@ -708,6 +718,7 @@ std::vector<std::wstring> Frontend::S1SessionArgs(bool race) const
     if (race)
     {
         a.insert(a.end(), {L"--difficulty", W(std::string(1, s1difficulty::File(p.difficulty)))});
+        SetArgs(a, S1TimeOfDayArgs(settings_->timeOfDay));
         const float view = s1detail::ViewDistance(p.detail);
         if (view > 0.0f) a.insert(a.end(), {L"--view-distance", W(view)});
     }
@@ -906,8 +917,12 @@ LaunchRequest Frontend::BuildLaunch() const
     if (draft_.mode == "quick") a.insert(a.end(), {L"--opponents", W(draft_.opponents)});
     else if (draft_.mode == "timetrial") a.insert(a.end(), {L"--opponents", L"0"});
     CommonArgs(a);
-    const std::vector<std::wstring> tod = TimeOfDayArgs(draft_.timeOfDay, settings_->dayCycle);
-    a.insert(a.end(), tod.begin(), tod.end());
+    const bool localS1 = draft_.section == "s1" && (draft_.mode == "quick" || draft_.mode == "timetrial");
+    if (!s1Pages)
+    {
+        const auto tod = localS1 ? S1TimeOfDayArgs(draft_.timeOfDay) : TimeOfDayArgs(draft_.timeOfDay, settings_->dayCycle);
+        a.insert(a.end(), tod.begin(), tod.end());
+    }
     if (draft_.weather != "track") a.insert(a.end(), {L"--weather", W(draft_.weather)});
     if (t->game == "s1" && (draft_.mode == "quick" || draft_.mode == "timetrial"))
         ApplyS1RaceSettings(a, s1Pages);
@@ -2243,8 +2258,15 @@ std::vector<MenuRow> Frontend::PageRows() const
     {
         rows.push_back(Choice("time", "TIME OF DAY", kTimeNames, IndexOf(kTimes, s.timeOfDay), "Default of new races and of the menu backdrop"));
         rows.push_back(Choice("weather", "WEATHER", kWeatherNames, IndexOf(kWeathers, s.weather), "Default of new races and of the menu backdrop"));
-        rows.push_back(Choice("cycle", "DAY CYCLE", {"FROZEN", "RUNNING"}, s.dayCycle ? 1 : 0,
-                              "Running: 72 real minutes per day, the sky moves with the race clock"));
+        std::vector<std::string> periods;
+        int selected = 0;
+        for (int minutes : FrontendSettings::s1DayPeriods)
+        {
+            if (s.s1DayMinutes == minutes) selected = int(periods.size());
+            periods.push_back(minutes ? std::to_string(minutes) + " MIN" : "OFF");
+        }
+        rows.push_back(Choice("cycle", "DAY CYCLE", periods, selected,
+                              "Screamer 1 race minutes per day. Off holds the starting time."));
     }
     else if (page_ == "assists")
     {
@@ -2401,7 +2423,7 @@ void Frontend::Change(const MenuRow& row, int d)
         else if (key == "damage") s.s1Damage = k == 1;
         else if (key == "time") s.timeOfDay = kTimes[size_t(k)];
         else if (key == "weather") s.weather = kWeathers[size_t(k)];
-        else if (key == "cycle") s.dayCycle = k == 1;
+        else if (key == "cycle") s.s1DayMinutes = FrontendSettings::s1DayPeriods[k];
         else if (key == "steer") s.s1SteeringAssist = k == 1;
         else if (key == "brake") s.s1BrakingAssist = k == 1;
         else if (key == "deadzone") s.padDeadzone = 0.10f + 0.02f * float(k);

@@ -115,6 +115,8 @@ accept                                          # row 2's replay
 expect command launch
 expect kind s1replay
 expect arg --s1-replay s1_replay_t1_2.s1rp
+expect arg --day-cycle 72
+expect arg --sky-run track
 expect arg --s1-race-start 1
 expect arg --opponents 1
 expect arg --player-slot 1

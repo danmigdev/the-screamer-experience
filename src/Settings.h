@@ -52,7 +52,9 @@ struct FrontendSettings
     // Weather and time defaults of new races.
     std::string timeOfDay = "track"; // track | dawn | morning | noon | afternoon | sunset | night
     std::string weather = "track";   // track | clear | cloudy | overcast | rain | fog | dynamic
-    bool dayCycle = false;           // the clock runs (72 real minutes per day)
+    bool dayCycle = false;           // legacy switch outside local Screamer 1 races
+    static constexpr std::array<int, 4> s1DayPeriods = {0, 12, 36, 72};
+    int s1DayMinutes = 72;           // race minutes per day, zero holds the start hour
     // Older builds stored inactive placeholders. Keep them on disk so an
     // update never silently opts an existing player into assisted driving.
     bool steeringAssist = false;

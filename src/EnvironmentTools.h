@@ -28,6 +28,7 @@ enum class RunProfile : uint32_t
     DawnToDusk,
     DuskToNight,
     Night,
+    Track, // start at the course's usual time even with an explicit period
     Count
 };
 const char* RunProfileName(RunProfile p);
