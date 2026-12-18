@@ -238,6 +238,7 @@ struct PSOut
 };
 
 #include "Damage.hlsli"
+#include "RearLamp.hlsli"
 
 // ---- Animated crowd (pattern 9, tools/crowd3d.py) -----------------------------------------------
 // The spectators are part of the static track mesh. Their pose comes from per-vertex data in the
@@ -2240,6 +2241,7 @@ PSOut PSMain(VSOut i)
     // Two-sided lighting: original faces are not guaranteed to be wound consistently.
     if (dot(n, g_cameraPos - i.worldPos) < 0.0) n = -n;
     LampCoverage(i.fade, i.svPos.xy); // emissive draws fading in
+    float emission = i.emissive;
     float3 base;
     float envReflect = 0.0; // reflectivity of the texel (opaque HD materials: 1 - alpha)
     uint materialClass = 0u;
@@ -2278,6 +2280,16 @@ PSOut PSMain(VSOut i)
         }
         if (alphaTest) clip(t.a - 0.5);
         base = t.rgb;
+        if (g_extra.x == -3.0)
+        {
+            // Paired rear panel (RearLampPanel.h). Compare the original frames even
+            // with HD paint so sharpening and upscaling cannot turn trim into a lens.
+            const float3 off = SampleAtlas(i.uv, uint(g_extra.y), i.texSize, false).rgb;
+            const float3 on = hd ? SampleAtlas(i.uv, i.texBase, i.texSize, false).rgb : t.rgb;
+            emission = RearLampMask(on.r, max(on.g, on.b), off.r, max(off.g, off.b), g_extra.z, g_extra.w);
+            clip(emission - 0.001);
+            base = lerp(off, base, emission);
+        }
         // Rebuilt 3D plants also draw leaf materials opaque: there the HD alpha is coverage.
         if (!alphaTest && i.shade == 0 && g_hdTextures > 0.5 && i.material != 0) envReflect = 1.0 - t.a;
         if (i.shade != 0)
@@ -2320,7 +2332,7 @@ PSOut PSMain(VSOut i)
         }
 #endif
         // Time of day, weather, car lamps (lit unchanged at noon in clear weather).
-        lit = ShadeEnvironment(lit, base, i.worldPos, n, planeNormal, sunVis, rainWet, i.emissive);
+        lit = ShadeEnvironment(lit, base, i.worldPos, n, planeNormal, sunVis, rainWet, emission);
         // Painted noon still shows the small change in sun-facing angle.
         if (relief > 0.0)
             lit *= 1.0 + 0.55 * (1.0 - g_lightBlend) * sunVis *

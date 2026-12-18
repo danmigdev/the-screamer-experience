@@ -1,4 +1,5 @@
 #include "ScreamerScene.h"
+#include "RearLampPanel.h"
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
 #include "S1RaceGrid.h"
@@ -1009,9 +1010,11 @@ void ScreamerScene::FindLamps(CarModel& m) const
         float w = 0.0f;
     };
     // facing: -1 = lamps shining towards -Z (nose), +1 = towards +Z (tail).
-    auto gather = [&](const MeshRange& r, float facing, auto&& weight, Side sides[2]) {
-        constexpr int kGrid = 8;
-        constexpr float kSamples = kGrid * (kGrid + 1) / 2;
+    auto gather = [&](const MeshRange& r, float facing, auto&& weight, Side sides[2], uint32_t offBase = UINT32_MAX) {
+        // A lens can occupy only a few texels of a large panel triangle.
+        // Increase sampling only on these small overlays during loading.
+        const int grid = offBase == UINT32_MAX ? 8 : 32;
+        const float samples = float(grid * (grid + 1) / 2);
         for (uint32_t t = 0; t + 2 < r.indexCount; t += 3)
         {
             const Vertex& a = vertices_[indices_[r.indexStart + t]];
@@ -1026,15 +1029,25 @@ void ScreamerScene::FindLamps(CarModel& m) const
             if (len < 1e-6f) continue;
             XMVECTOR n = XMVectorScale(cr, 1.0f / len);
             if (XMVectorGetZ(n) * facing < 0.0f) n = XMVectorNegate(n);
-            const float sampleArea = 0.5f * len / kSamples;
-            for (int i = 0; i < kGrid; ++i)
-                for (int j = 0; i + j < kGrid; ++j)
+            const float sampleArea = 0.5f * len / samples;
+            for (int i = 0; i < grid; ++i)
+                for (int j = 0; i + j < grid; ++j)
                 {
-                    const float u = (float(i) + 1.0f / 3.0f) / kGrid, v = (float(j) + 1.0f / 3.0f) / kGrid;
+                    const float u = (float(i) + 1.0f / 3.0f) / float(grid), v = (float(j) + 1.0f / 3.0f) / float(grid);
                     const XMVECTOR p = pa + XMVectorScale(pb - pa, u) + XMVectorScale(pc - pa, v);
                     const float tu = a.uv.x + (b.uv.x - a.uv.x) * u + (c.uv.x - a.uv.x) * v;
                     const float tv = a.uv.y + (b.uv.y - a.uv.y) * u + (c.uv.y - a.uv.y) * v;
-                    const float w = weight(texel(a, tu, tv), p, n) * sampleArea;
+                    const XMFLOAT3 col = texel(a, tu, tv);
+                    float w = weight(col, p, n) * sampleArea;
+                    if (offBase != UINT32_MAX)
+                    {
+                        // Centre the glow on the same lenses as the emissive overlay.
+                        Vertex body = a;
+                        body.texBase = offBase;
+                        const XMFLOAT3 off = texel(body, tu, tv);
+                        w *= rearLamp::RearLampMask(col.x, std::max(col.y, col.z), off.x, std::max(off.y, off.z),
+                                                    1.0f, 0.0f);
+                    }
                     if (w <= 0.0f) continue;
                     Side& s = sides[XMVectorGetX(p) >= 0.0f ? 0 : 1];
                     s.p += XMVectorScale(p, w);
@@ -1116,11 +1129,12 @@ void ScreamerScene::FindLamps(CarModel& m) const
     {
         Side rears[2];
         const bool exhaust = m.lampKind == 5;
+        const uint32_t offBase = exhaust ? UINT32_MAX : rearLamp::PairedBase(m.lamps, m.body, vertices_, indices_);
         gather(m.lamps, 1.0f, [&](const XMFLOAT3& c, XMVECTOR, XMVECTOR) {
             const float mx = std::max(c.x, std::max(c.y, c.z));
             if (exhaust) return smooth(0.45f, 0.85f, mx);
             return smooth(0.08f, 0.35f, c.x - std::max(c.y, c.z)) * smooth(0.3f, 0.7f, c.x);
-        }, rears);
+        }, rears, offBase);
         if (rears[0].w <= 1e-6f && rears[1].w <= 1e-6f)
             gather(m.lamps, 1.0f, [](const XMFLOAT3&, XMVECTOR, XMVECTOR) { return 1.0f; }, rears);
         for (const Side& s : rears) finish(s, 1.0f, m.rears);
@@ -1650,6 +1664,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                 DrawItem lamps = track;
                 lamps.mesh = m.lamps;
                 lamps.reflect = body.reflect; // drawn over the body: same coat
+                const uint32_t offBase = rearLamp::PairedBase(m.lamps, m.body, vertices_, indices_);
+                if (offBase != UINT32_MAX) lamps.extra = XMFLOAT4(rearLamp::kPanel, float(offBase), 0.0f, 0.0f);
                 draws_.push_back(lamps);
             }
             // Glass, then the cockpit parts (placed by UpdateCockpits).
@@ -1854,12 +1870,11 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         car.inTunnel = tunnels_.Inside(car.pos, car.fwd, m.halfL,
                                        [&](const XMFLOAT3& p) { return CoveredRoad(p); });
         if (m.lamps.indexCount == 0) continue;
-        const float tail = m.lampKind == 4 ? (car.RunningLights(std::clamp(lampsOn_, 0.0f, 1.0f))) : 0.0f;
+        const float running = car.RunningLights(std::clamp(lampsOn_, 0.0f, 1.0f));
         const size_t d = carDrawStart_[k] + 1 + m.wheels.size();
-        const bool lit = m.lampKind == 5 ? cars_[k].thrust && !hideThrusterLamps_ : cars_[k].braking;
         draws_[d].world = draws_[carDrawStart_[k]].world;
-        draws_[d].mesh.indexCount = (lit || tail > 0.01f) ? m.lamps.indexCount : 0;
-        draws_[d].tint = XMFLOAT4(lit ? 1.0f : tail, 1.0f, 1.0f, 1.0f + (lit ? 1.0f : tailLevel_ * tail) + 1e-3f);
+        rearLamp::SetLevels(draws_[d], m.lamps.indexCount, m.lampKind == 5, car.thrust && !hideThrusterLamps_,
+                            car.braking, running, tailLevel_);
     }
     UpdateDamage(t); // car damage: contacts -> dents, broken parts, debris, smoke (ScreamerDamage.cpp)
     UpdateEnvDamage(t); // environment damage: marks, wall patches, trampled grass (ScreamerEnvDamage.cpp)
