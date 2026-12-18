@@ -94,10 +94,6 @@ constexpr float kSpin = 512.0f * s1select::kUnit;
 constexpr float kSpinStart = 512.0f * s1select::kUnit;
 constexpr float kCamHeight = 500.0f, kCamZ = 4100.0f;
 constexpr float kPitch = -128.0f * s1select::kUnit;
-// The original's projection puts the eye kEyeBack behind its camera point along the view axis (its race projection's,
-// src/ClassicCamera.h [5]); on the car row, the nearest object of the menu scene, it shows: the race car's height on
-// screen within -4 .. +5 % of the original's at five angles (the camera point alone: +3 .. +10 %).
-constexpr float kEyeBack = 128.0f;
 // The arrow of the side pressed lights for kLit (measured: lit 0.1-0.42 s after the key); a second press 0.12 s after
 // a move is not taken and a held key moves once (measured); the gate's length is the track row's (inferred: kLit).
 constexpr double kLit = 0.4;

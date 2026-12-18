@@ -29,6 +29,9 @@ constexpr float kUnitsPerMetre = 256.0f;
 // Camera: on the z axis looking along -z (the first letter of a line is at +x: on the left), the race lens (focal
 // 256 px of the 400-line frame, axis at the frame's centre) and the 640x400 frame's tall pixels on a 4:3 screen.
 constexpr float kEyeZ = 4100.0f;
+// All menu cameras use the race projection's eye behind the camera point along the viewing axis.
+// The car silhouettes and the near letter on the name ring expose this offset most clearly.
+constexpr float kEyeBack = 128.0f;
 constexpr float kFocalRows = 256.0f / 200.0f; // focal over half the frame height
 constexpr float kPixelAspect = 1.2f;          // 640x400 shown at 4:3
 // Layout: rows 768 apart around y = -608, letters 640 apart around x = 0, cubes 516 wide.
@@ -159,7 +162,7 @@ struct S1MenuFrame
     std::vector<S1MenuModelPlace> models; // the track maquettes (TRACK SELECTION)
     std::vector<S1MenuCarPlace> cars;     // the race cars (CAR SELECTION)
     int loadingTrack = 1;                 // picture number for LOADnH (screen 5) or CHAMPnH (screen 6)
-    float eyeZ = s1scene::kEyeZ; // camera on the z axis
+    float eyeZ = s1scene::kEyeZ; // camera point before the projection offset
     float roll = 0.0f;           // radians, positive turns the picture counter-clockwise
     // A camera anywhere (the name ring, the track row): at (eyeX, eyeY, eyeZ), looking along -z turned by pitch about
     // its horizontal axis and then by yaw about the vertical axis, both in the cubes' sense (radians): a cube turned by

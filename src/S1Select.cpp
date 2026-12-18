@@ -398,8 +398,8 @@ S1MenuFrame S1CarRow::At() const
     }
     f.freeCamera = true;
     f.eyeX = -s1car::kSpacing * float(camera_);
-    f.eyeY = s1car::kCamHeight - s1car::kEyeBack * std::sin(s1car::kPitch); // the eye behind the camera point
-    f.eyeZ = s1car::kCamZ + s1car::kEyeBack * std::cos(s1car::kPitch);
+    f.eyeY = s1car::kCamHeight;
+    f.eyeZ = s1car::kCamZ;
     f.yaw = 0.0f;
     f.pitch = s1car::kPitch;
     f.picture = float(std::min(1.0, clock_ / s1select::kFadeIn));

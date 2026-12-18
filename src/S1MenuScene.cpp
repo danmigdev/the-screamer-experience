@@ -85,7 +85,8 @@ bool S1MenuScene::Load(const FrontEndPack& pack, std::string* error)
         }
         letters_[v] = {parts[0]->indexStart, parts[0]->indexCount};
     }
-    // The track maquettes (TRACK SELECTION): every part of AMAPn, all drawn with one placement.
+    // Keep the maquettes' measured face colours through the unlit menu pass. A moving light
+    // would change the original palette as each preview turns. Only the car row gets race lighting.
     size_t modelParts = 0;
     for (int t = 0; t < kTracks; ++t)
     {
@@ -149,13 +150,15 @@ CameraState S1MenuScene::CameraFor(const S1MenuFrame& frame)
         XMFLOAT3 f, u;
         XMStoreFloat3(&f, XMVector3TransformNormal(XMVectorSet(0, 0, -1, 0), r));
         XMStoreFloat3(&u, XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), r));
-        c.eye = XMFLOAT3(frame.eyeX * m, frame.eyeY * m, frame.eyeZ * m);
+        // Back up along the view, including the yaw of the moving name ring.
+        const float back = s1scene::kEyeBack;
+        c.eye = XMFLOAT3((frame.eyeX - back * f.x) * m, (frame.eyeY - back * f.y) * m, (frame.eyeZ - back * f.z) * m);
         c.target = XMFLOAT3(c.eye.x + 10.0f * f.x, c.eye.y + 10.0f * f.y, c.eye.z + 10.0f * f.z);
         c.up = u;
     }
     else
     {
-        const float z = frame.eyeZ * m;
+        const float z = (frame.eyeZ + s1scene::kEyeBack) * m;
         c.eye = XMFLOAT3(0.0f, 0.0f, z);
         c.target = XMFLOAT3(0.0f, 0.0f, z - 10.0f);
         // A positive roll turns the picture counter-clockwise: the camera's top leans to its right (world -x).

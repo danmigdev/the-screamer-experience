@@ -15,8 +15,8 @@ set "OUT=%ROOT%\build\s1-menu-tests"
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c++17 /EHsc /W4 /permissive- /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tools\test_s1_menu.cpp" "%ROOT%\src\S1Menu.cpp" "%ROOT%\src\S1Select.cpp" "%ROOT%\src\S1Profile.cpp" ^
-   "%ROOT%\src\S1RaceEnd.cpp" "%ROOT%\src\S1Records.cpp" ^
-   "%ROOT%\src\ContentIndex.cpp" "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
+   "%ROOT%\src\S1RaceEnd.cpp" "%ROOT%\src\S1Records.cpp" "%ROOT%\src\S1MenuScene.cpp" ^
+   "%ROOT%\src\FrontEndPack.cpp" "%ROOT%\src\ContentIndex.cpp" "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\test_s1_menu.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\test_s1_menu.exe"
 exit /b %errorlevel%
