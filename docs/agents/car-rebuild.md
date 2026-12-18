@@ -36,8 +36,8 @@ worked example, reuse the generic pieces, and write a new adapter for your car.
 | `tools/shadow_interior.py` | The Shadow's own 3D interior (dashboard, instrument pod, console, seats, mirror) | Shadow only: the pattern to follow |
 | `tools/cockpit_check.py`, `tools/cockpit_preview.py`, `tools/softraster.py` | CPU checks and previews of a cockpit sidecar | Generic |
 | `tools/hole_finder.py` | CPU rasteriser that follows the engine's camera, culling and alpha test; counts see-through pixels | Generic |
-| `tools/check_shadow_views.py` | Full-sphere silhouette check with steering, suspension and spin poses | Shadow identification: adapt it |
-| `tools/check_shadow_contacts.py`, `tools/physics/ptrace.py` | Headless contact scenarios and physics trace measurements | Shadow slots: adapt them |
+| `tools/check_car_views.py` | Full-sphere silhouette check with steering, suspension and spin poses | Generic |
+| `tools/check_car_contacts.py`, `tools/physics/ptrace.py` | Headless contact scenarios and physics trace measurements | Generic |
 | `tools/test_tyre_support.bat` | Asset-free native tyre and road contact tests | Generic |
 
 The engine side: `src/ScreamerScene.*` (model selection, wheel transforms, body pose),
@@ -77,6 +77,12 @@ see-through check). Design history: `docs/plans/20261130_184350_shadow_closed_bo
 2. Confirm which files the engine really loads: the content index (`tools/content_index.py`,
    `_tse_index.json` of an installed version) names them. A menu label is not an identification.
 3. Write down in the plan which paint jobs the car has (#19) and what the issue asks for.
+
+For both checks below, replace `MEMBER` with the model's graphics archive
+member (for example `AUTO01.3DX`) and `N` with the body part's zero-based
+owner in the SCRM. Missing members are skipped on export. Both checks match
+the wheels against the member's pivots in `EXTRACT\MAP1H`. Use the source
+track for a reversed layout too. Choose fresh output paths for each run.
 
 ### 3. Diagnose before rebuilding
 
@@ -121,11 +127,20 @@ Write a body adapter for this car, guarded by its identity, that runs from the e
   and suspension transforms. Do not add a second visual body lean that moves panels through the
   tyres after the suspension constraints.
 - Check model swaps (`--player-car N`), cache invalidation, bump stops and droop.
-- Exercise real contacts, not a quiet race: rear, side, T-bone and wall impacts (`--crash-test`,
-  and a scenario runner adapted from `tools/check_shadow_contacts.py`), tyre and road contact
+- Exercise rear, side, T-bone and wall impacts with the headless runner, tyre and road contact
   (`tools/test_tyre_support.bat`), poses and residuals from `--physics-trace <file>` read with
   `tools/physics/ptrace.py`. Use the engine's world scale and limits. Never weaken a threshold to
   get a pass.
+
+```
+python -I -B tools\check_car_contacts.py CONTENT\MAP1.scrm --extract EXTRACT --track MAP1 --member MEMBER --slot N --exe <candidate>\tse.exe --out work\<run>\contacts
+```
+
+The runner swaps the selected model into each scripted role. In `contacts.json`,
+`slot` is the input model owner and each run's `slots` lists the grid positions
+that used that model, including repeated positions. Keep the traces and logs.
+The old `check_shadow_contacts.py` command still works on a known Shadow pack.
+It takes no extraction, so use the generic command for identity verification.
 
 ### 6. Build the cockpit
 
@@ -183,9 +198,15 @@ glazing, fix the glazing first.
    `cockpit_check.py` writes `checks.json`: finite values, the cockpit inside the body, no edge
    crossing the shell, wiper blades on the glass, arm reach over the steering range.
    `cockpit_preview.py` renders the eye view at 4:3 and 2.4:1, off-axis and at night.
-3. The silhouette over a full sphere, with steering, suspension and spin poses: adapt
-   `tools/check_shadow_views.py` to the car (`--jobs` 4 at most). It separates real holes from
-   background enclosed between separate moving solids; keep both lists in the evidence.
+3. Check the silhouette over a full sphere with steering, suspension and spin poses.
+
+   ```
+   python -I -B tools\check_car_views.py CONTENT\MAP1.scrm --extract EXTRACT --track MAP1 --member MEMBER --slot N --out work\<run>\views.json
+   ```
+
+   The checker separates real holes from background enclosed between moving
+   solids. Keep both lists in the evidence. Use `--jobs` 4 at most for multiple
+   files. The original `check_shadow_views.py` command still selects the Shadow.
 
 ### 8. Engine checks (GPU, one at a time)
 

@@ -17,6 +17,7 @@ MODULES = [
     'test_s1_front_flow', 'test_first_run_setup', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
     'test_s1_replay', 'test_s1_attack', 'test_s1_challenges', 'test_props_rules', 'test_plants_rules',
     'test_cockpit_gauges', 'test_materials_rules',
+    'test_car_checks',
     'test_cockpit_hood',
     'test_cockpit_shape',
     'test_cockpit_samples',
