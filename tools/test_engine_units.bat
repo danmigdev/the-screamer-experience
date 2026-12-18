@@ -63,4 +63,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src"
    /Fo"%OUT%\\" "%ROOT%\tests\tunnel_lighting_test.cpp" "%ROOT%\src\Environment.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\tunnel_lighting_test.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\tunnel_lighting_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\rear_lamp_panel_test.cpp" ^
+   /Fe"%OUT%\rear_lamp_panel_test.exe" || exit /b 1
+"%OUT%\rear_lamp_panel_test.exe" || exit /b 1
 exit /b 0

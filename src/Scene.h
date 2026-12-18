@@ -130,6 +130,7 @@ struct DrawItem
     uint32_t flags = 0; // DrawFlags
     // Per-draw shader data (ObjectCB g_extra). Car glass: x = car model (wiper table), y = wiper
     // cycle time in s (< 0: parked), z = rain flow offset along the glass (m), w = speed 0..1.
+    // Rear lamps: x = -3, y = unlit atlas address, z = lamp intensity, w = exhaust intensity.
     DirectX::XMFLOAT4 extra = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
