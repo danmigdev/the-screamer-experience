@@ -101,6 +101,9 @@ public:
     bool Load(const std::wstring& path, const std::wstring& propFile = {});
 
     void Update(double t, CameraMode cameraMode) override;
+    // Same loaded event. The session binds its driver before this synchronous
+    // grid reset and calls Update with the new clock before the next render.
+    void RestartRace();
     // The race clock includes the grid. Standalone scenes use Update's time.
     void SetScenery(double seconds, int detail)
     {
@@ -427,6 +430,7 @@ public:
     }
     void CarPoseDraws(size_t car, std::vector<size_t>& out) const;
     void PlaceGhost(const std::vector<DirectX::XMFLOAT4X4>* worlds, bool cut);
+    void UsePlayerGhost(); // Time Attack kept the just-finished run
     size_t GhostDrawCount() const { return ghostDrawCount_; }
     size_t GhostDrawStart() const { return ghostDrawStart_; }
     // The place in the model list of the .scrm's model m after PutModelAt's swaps (S1 TIME ATTACK's ghost, increment 7a: the
@@ -704,6 +708,7 @@ private:
     int ghostModel_ = -1;              // ConfigureGhost
     GhostStyle ghostStyle_ = GhostStyle::TimeTrial;
     size_t ghostDrawStart_ = 0, ghostDrawCount_ = 0;
+    std::vector<DrawItem> playerGhost_; // undamaged player mesh and finish, saved before damage preparation
     // Post-processing: kDrawCameraCar on the camera car's draws (chase, interior, orbit views);
     // the chase camera's speed FOV (eased share 0..1, time of the last update).
     void MarkCameraCar(CameraMode cameraMode);

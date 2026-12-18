@@ -400,6 +400,8 @@ void Effects::Reset()
     fallDebt_.clear();
     fallPuffs_ = 0;
     time_ = 0.0f;
+    lastSimTime_ = -1.0;
+    rng_ = 0x9E3779B9u;
     testClock_ = -1.0f;
 }
 

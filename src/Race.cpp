@@ -337,6 +337,55 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     return true;
 }
 
+bool RaceSession::RestartS1(double lapToBeat, int gridLine, bool autopilot)
+{
+    if (!scene_ || !s1ClocksOn_ || Networked() || localSlot_ < 0 || !classic_ || testDriver_) return false;
+    if (gridLine != opt_.gridLine)
+    {
+        // A newly kept TIME ATTACK ghost occupies our previous grid place.
+        if (lines_.size() != 1 || gridLine < 0 || size_t(gridLine) >= scene_->paths_.size()) return false;
+        const auto& path = scene_->paths_[size_t(gridLine)];
+        lines_[0].Build(path.points, path.bank);
+        opt_.gridLine = gridLine;
+    }
+    if (autopilot)
+    {
+        opt_.autopilot = true;
+        if (!opt_.recordsGiven) keepRecords_ = false;
+    }
+    opt_.s1LapToBeat = lapToBeat;
+    if (newRecord_) previousRecord_ = bestLap_;
+    newRecord_ = false;
+    phase_ = net::kCountdown;
+    clock_ = -double(opt_.countdown);
+    sceneTime_ = frameDt_ = finishTime_ = 0.0;
+    stepDt_ = 0.0f;
+    lastWall_ = -1.0;
+    finishPosition_ = 0;
+    resets_ = contacts_ = propsKnocked_ = 0;
+    lastBanner_ = RaceHudInfo::Banner::None;
+    std::fill(lastTouch_.begin(), lastTouch_.end(), -10.0);
+    classicContactCar_ = -1;
+    classicZone_ = -2;
+    classicSliding_ = classicSpinning_ = classicLocked_ = classicLaunch_ = classicTumbling_ = false;
+    nextClassicLog_ = nextStateLog_ = 0.0;
+    lastWallLog_ = lastContactLog_ = lastEnvTouch_ = -10.0;
+    maxOutside_ = -1e9f;
+    classicCam_ = ClassicChaseCamera{};
+    classicCam_.SetView(opt_.classicCamera == "far" ? ClassicView::Far : ClassicView::Near);
+    classicCamShown_ = classicCrashView_ = s1ViewSelected_ = false;
+    classicCamResets_ = 0;
+    input_.RestartRace();
+    frameInput_ = {};
+    inputBlocked_ = false;
+    autopilot_ = Autopilot{};
+    // Construct a clean driver on the same road. The scene's onReset places it on the grid
+    // and resets laps, checkpoints, challenge targets and clocks with the standing props.
+    SetLocalSlot(localSlot_);
+    scene_->RestartRace();
+    return true;
+}
+
 void RaceSession::Shutdown()
 {
     if (scene_)

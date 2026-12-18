@@ -79,6 +79,7 @@ public:
     bool Start(const MusicOptions& o, const std::wstring& track, bool scriptedRun);
     void Update(bool paused); // the music pauses with the game
     void OnKey(UINT vk);
+    void RestartRace(); // replay or retry on the same course, with the current audio device
     void RaceFinished(); // crossfade to the menu music (for a race with a finish line)
     // A level over the volume for fades that move picture and sound together (the S1 intro): 0..1.
     void SetFade(float level);
@@ -115,6 +116,7 @@ private:
     float fade_ = 1.0f;
     bool muted_ = false;
     bool paused_ = false;
+    bool restart_ = false;
     bool next_ = false;
     bool finish_ = false;
     bool music_ = false;   // the deck has music to play (else only the effects)

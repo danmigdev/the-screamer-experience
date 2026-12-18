@@ -995,7 +995,24 @@ void PlayAgain()
     slow.Advance(0.3); // a slow frame counts a tenth of a second at most
     Near(slow.Level(), 0.8, 1e-6, "a slow frame is no jump in the fade");
 
-    // PLAY AGAIN?'s YES starts the race again without LOADING: black until it is ready, then the 0.5 s fade-in.
+    for (int hz : {60, 120})
+    {
+        S1RaceStart warm;
+        warm.Retry();
+        warm.Advance(0.0);
+        for (int i = 1; i < hz / 20; ++i) warm.Advance(1.0 / hz);
+        Check(!warm.ShowsPicture() && !warm.RaceRuns() && warm.RaceLevel() == 0.0f, "retry holds black");
+        warm.Advance(1.0 / hz);
+        Check(warm.RaceRuns() && warm.GetPhase() == S1RaceStart::Phase::FadeIn, "retry starts at 50 ms");
+        for (int i = 0; i < hz / 4; ++i) warm.Advance(1.0 / hz);
+        Near(warm.RaceLevel(), 0.5, 1e-6, "retry fades in linearly");
+        for (int i = 0; i < hz / 4; ++i) warm.Advance(1.0 / hz);
+        Check(!warm.Active() && warm.RaceLevel() == 1.0f, "retry finishes fading after 0.5 s");
+        warm.Begin(true);
+        warm.Advance(0.05);
+        Check(warm.ShowsPicture(), "a subsequent cold start still waits for loading");
+    }
+    // A standalone --s1-race-again session still waits for loading.
     S1RaceStart again;
     again.Begin(true, false);
     Check(!again.ShowsPicture() && again.PictureLevel() == 0.0f && again.RaceLevel() == 0.0f && !again.RaceRuns(),

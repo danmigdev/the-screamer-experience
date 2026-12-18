@@ -41,6 +41,12 @@ public:
     }
     bool LoadScript(const std::wstring& path);
     bool HasScript() const { return !script_.empty(); }
+    void RestartRace()
+    {
+        scriptLine_ = SIZE_MAX;
+        keySteer_ = 0.0f;
+        upHeld_ = downHeld_ = padSteers_ = resetHeld_ = startHeld_ = false;
+    }
     // raceTime selects the script line; dt ramps the keyboard steering.
     InputFrame Poll(double raceTime, float dt);
     // A snapshot avoids polling devices in the mapping tests.

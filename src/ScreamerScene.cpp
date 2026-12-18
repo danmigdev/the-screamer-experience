@@ -810,6 +810,18 @@ void ScreamerScene::PlaceGhost(const std::vector<XMFLOAT4X4>* worlds, bool cut)
     }
 }
 
+void ScreamerScene::UsePlayerGhost()
+{
+    if (playerGhost_.empty()) return;
+    // Hide any surplus parts of the old ghost. Draw offsets and the ray
+    // tracing instance map must stay fixed for the duration of this event.
+    PlaceGhost(nullptr, true);
+    ghostModel_ = 0;
+    ghostBody_ = {};
+    ghostDrawCount_ = playerGhost_.size();
+    std::copy(playerGhost_.begin(), playerGhost_.end(), draws_.begin() + ghostDrawStart_);
+}
+
 size_t ScreamerScene::KeepCarsOnly()
 {
     // The terrain blend belongs to the dropped track (course legs carry their own).
@@ -1350,6 +1362,48 @@ float ScreamerScene::Curvature(const Path& p, float distance)
     return std::atan2(cross, dot) / (2.0f * kHalf);
 }
 
+void ScreamerScene::RestartRace()
+{
+    ShowReplay(nullptr, 0.0);
+    replayShown_ = -1;
+    replaySeen_.clear();
+    PlaceGhost(nullptr, true);
+
+    // Restore existing buffers in place. In particular the environment
+    // queues the index edits needed to show the original walls again.
+    if (damage_.Ready()) damage_.RepairAll();
+    ResetEnvironment();
+    damageTime_ = envTime_ = -1.0;
+    damageCheckpoint_ = scorchCheckpoint_ = envDumpCheckpoint_ = 0;
+    damagePrevPos_.clear();
+    damageEvents_.clear();
+    damageSmokers_ = 0;
+    scorchPlumes_.clear();
+    emitters_.clear();
+    tyres_.clear();
+    thrusters_.clear();
+    contacts_.clear();
+    stepContacts_.clear();
+    externalResponded_.clear();
+    propCues_ = 0;
+
+    // A restart is a camera cut even if the old and new clocks coincide.
+    firstUpdate_ = true;
+    camera_ = {};
+    fixedStart_ = speedFovTime_ = cockpitTime_ = -1.0;
+    speedFovShare_ = 0.0f;
+    cockpitAnim_.assign(cars_.size(), CockpitAnim{});
+    cockpitPrevVel_.clear();
+    cockpitLight_ = {};
+    const int laps = telemetry_.laps;
+    telemetry_ = {};
+    telemetry_.laps = laps;
+    telemetry_.cars = static_cast<int>(cars_.size());
+    // This also restores props, invokes the session's grid callback and
+    // resets suspension, collisions and rival spacing on the loaded lines.
+    ResetSimulation();
+}
+
 void ScreamerScene::ResetSimulation()
 {
     for (CarState& c : cars_)
@@ -1684,29 +1738,40 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         {
             // The time trial's ghost (src/Ghost.*): body, wheels, glass of its model, in the order
             // of CarPoseDraws; tint.w < 0 = dithered coverage (Scene.hlsl), never ray traced.
-            const CarModel& m = models_[size_t(ghostModel_)];
             const XMFLOAT4 tint = ghostStyle_ == GhostStyle::S1Attack ? XMFLOAT4(1, 1, 1, 1)
                                                                      : XMFLOAT4(0.82f, 0.92f, 1.12f, -0.45f);
+            auto append = [&](std::vector<DrawItem>& out, size_t model, MeshRange paint) {
+                const CarModel& m = models_[model];
+                DrawItem body = track;
+                body.mesh = paint.indexCount ? paint : m.body;
+                body.cabin = m.cabin;
+                body.tint = tint;
+                body.flags = kDrawHidden | kDrawGhost;
+                out.push_back(body);
+                for (const Wheel& w : m.wheels)
+                {
+                    DrawItem wheel = body;
+                    wheel.mesh = w.mesh;
+                    wheel.cabin = XMFLOAT4(0, 0, 0, 0);
+                    out.push_back(wheel);
+                }
+                DrawItem glass = body;
+                glass.mesh = m.glass;
+                glass.flags |= kDrawCarGlass;
+                glass.extra = XMFLOAT4(float(model), -1.0f, 0.0f, 0.0f);
+                out.push_back(glass);
+            };
             ghostDrawStart_ = draws_.size();
-            DrawItem body = track;
-            body.mesh = ghostBody_.indexCount ? ghostBody_ : m.body;
-            body.cabin = m.cabin;
-            body.tint = tint;
-            body.flags = kDrawHidden | kDrawGhost;
-            draws_.push_back(body);
-            for (const Wheel& w : m.wheels)
-            {
-                DrawItem wheel = body;
-                wheel.mesh = w.mesh;
-                wheel.cabin = XMFLOAT4(0, 0, 0, 0);
-                draws_.push_back(wheel);
-            }
-            DrawItem glass = body;
-            glass.mesh = m.glass;
-            glass.flags = kDrawCarGlass | kDrawHidden | kDrawGhost;
-            glass.extra = XMFLOAT4(float(ghostModel_), -1.0f, 0.0f, 0.0f);
-            draws_.push_back(glass);
+            append(draws_, size_t(ghostModel_), ghostBody_);
             ghostDrawCount_ = draws_.size() - ghostDrawStart_;
+            if (ghostStyle_ == GhostStyle::S1Attack)
+            {
+                // The solo player's selected model occupies slot zero. Reserve
+                // enough hidden slots even if the kept model has fewer wheels.
+                append(playerGhost_, 0, {});
+                if (playerGhost_.size() > ghostDrawCount_)
+                    draws_.insert(draws_.end(), playerGhost_.begin() + ghostDrawCount_, playerGhost_.end());
+            }
         }
         // Knock-over props (classic races, ScreamerKnockProps.cpp): each its own draw, turned
         // about its base as it falls.
