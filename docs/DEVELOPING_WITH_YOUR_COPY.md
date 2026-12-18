@@ -54,7 +54,7 @@ whose hashes differ. Check `edition` in `generation.json` for
 structures, changed inputs or failed conversions still stop generation.
 Extraction and individual stages below have no reference hash requirement.
 Extraction checks every DAT in the selected tree, including archives outside
-the worker's [25 inputs](LOCAL_GENERATION.md#fixed-original-input-recipe).
+the worker's [31 inputs](LOCAL_GENERATION.md#fixed-original-input-recipe).
 Each stage still needs compatible members.
 In a [controlled test](plans/20261216_231606_contributor_workflow.md), changing only
 the packaging of one archive preserved the generated payload. Other

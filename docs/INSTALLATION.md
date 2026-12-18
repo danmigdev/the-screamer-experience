@@ -68,7 +68,7 @@ installation. Press Esc to go back one page. The menu
 shows characters outside its Latin-1 font as bracketed hexadecimal codes. The folder picker and
 saved path retain the original Unicode spelling.
 
-The check reads the [25 archives in the active recipes](LOCAL_GENERATION.md#known-editions).
+The check reads the [31 archives in the active recipes](LOCAL_GENERATION.md#known-editions).
 For each circuit it needs both `DATA/MAPn.DAT` and `DATA/MAPnI.DAT`, plus
 the shared `GFX/MAPnH.DAT`. Seven other archives supply common assets.
 The build embeds their relative names, sizes and SHA256 hashes. The engine checks archive bounds,

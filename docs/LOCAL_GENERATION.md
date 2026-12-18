@@ -4,11 +4,15 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v41`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v42`** builds all six
 circuits in both directions, the Shadow and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v42`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v43`.
 Both recipes generate the same twelve layout names and six shared HD packs.
+They add the owner's LOW scenery layout to each track in an optional SLOD
+chunk. Run setup again with the original low and high graphics archives for
+this change. Existing tracks without the chunk keep the shorter view distance
+and hide moving scenery on LOW. MID and HI retain their existing layouts.
 Each layout carries [rival pace data](#rival-pace) for the difficulty files
 and markers in that direction.
 Each pack includes the [second paint for all paired cars](#manual-paint).
@@ -23,6 +27,7 @@ and viewing distance.
 
 ### Earlier revisions
 
+v41 and CPU v42 added individual rival pace and marker data.
 v40 and CPU v41 added the second paint for the paired rival bodies.
 v39 and CPU v40 added the installed player's second paint and matching cockpit.
 v38 and CPU v39 added two alternate model sets to ordinary race layouts.
@@ -63,15 +68,16 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v41.json`](../tools/recipes/s1_tracks_realesrgan_v41.json) | `fb513713168e7b559bcba835bb99980500b7c98d29c6f6c9d7a133f1f0f66f02` |
-| [`s1_tracks_cpu_v42.json`](../tools/recipes/s1_tracks_cpu_v42.json) | `972c983b9d5709016b8ddd422e0eafbaf1d0d04a7af25a8527ed35e36b9f5a51` |
+| [`s1_tracks_realesrgan_v42.json`](../tools/recipes/s1_tracks_realesrgan_v42.json) | `bcdbefd4ba34bcf24f59afa65ec3bcee43d593c10e052e40aacfe906159e2233` |
+| [`s1_tracks_cpu_v43.json`](../tools/recipes/s1_tracks_cpu_v43.json) | `09b051c19f2bc8c326af74ed58ef975fe10b448b252fe4a048925a34f3f0dca9` |
 
-Each circuit needs three archives. In the paths below, n runs from 1 to 6.
+Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 
 ```text
 DATA/MAPn.DAT    forward markers, racing lines, difficulty tables, camera posts and race props
 DATA/MAPnI.DAT   reverse markers, racing lines, difficulty tables, camera posts and race props
 GFX/MAPnH.DAT    shared geometry, layout, car and prop models, materials, palette and radar
+GFX/MAPnL.DAT    low-detail scenery placement and mesh matching for both directions
 GFX/GAME.DAT     cockpit
 DATA/GEN.DAT     car records (CARS.DTR), added in v5/v6 for the classic driving data; menu tables (MENU.DTR)
 GFX/GRAF.DAT     front end (v6/v7): pictures (MENU1-4H, LOAD1-6H, CHAMP0-7H, NETH .PCX), logos and menu sprites (LOGOH/MENUH.SPR), fonts (ATTRH/MENUH.FNT)
@@ -84,7 +90,7 @@ DATA/MUSIC.DAT   front end (v6/v7): the FM music (MUSIC1-7.HMP, MELODIC/DRUM.BNK
 ### Known editions
 
 The verified reference is **Screamer (1995), GOG**. These SHA-256 values identify the
-25 archives used by both active recipes. Each match also requires the recorded byte
+31 archives used by both active recipes. Each match also requires the recorded byte
 count. Other releases with identical inputs pass the same checks.
 
 | Archive | SHA-256 |
@@ -107,6 +113,12 @@ count. Other releases with identical inputs pass the same checks.
 | `DATA/MAP4I.DAT` | `1589a738ea0c6cab399c30ed6edec3676e203f1af4ab3a9ce36ba16d085b59fd` |
 | `DATA/MAP5I.DAT` | `8594ecb4fcdace92ff40bfe964e4cf58bf6e0c09aeb9ecf564e98c66208c8eeb` |
 | `DATA/MAP6I.DAT` | `19ed2400bf464b00f941ff81d813d26821127cae069ef88316b85ccdd6d4e3d6` |
+| `GFX/MAP1L.DAT` | `66c1a4c2d5f241cf4162b44a45c6b2fea8e3300e48d67ea59a8236d20b0a523a` |
+| `GFX/MAP2L.DAT` | `9e06237a3f724bd378b4137e7fa2b699961185f056143f7aa4570430f7f1f47d` |
+| `GFX/MAP3L.DAT` | `8c1b5bc237d284118b47b5c5cc5f7d85b9a14052859a88614ac39bb8c49a0986` |
+| `GFX/MAP4L.DAT` | `bee6b2c83a1eec2e98df223d72fe6e467f51e51095beea4512c3c46b250dddec` |
+| `GFX/MAP5L.DAT` | `4ab0de166be4432da27f33488f3ff3db753d4bdfa57c0cdd6b3adc6d3265cdc1` |
+| `GFX/MAP6L.DAT` | `0bd89f4f96abb8ee1b6176a379c664e010f0399f55191ba1296aab2c7744cb9d` |
 | `GFX/GAME.DAT` | `3868ed8ecf3ef0a9f063e4fb7574abe83cf939f46cc85e2e21e4779c116819c5` |
 | `DATA/GEN.DAT` | `60d26d7f7ec1e11885a7f8025113bf82e0934372120cc383e1be806573c75ceb` |
 | `GFX/GRAF.DAT` | `a2808c4da16cb86a734fcbbb242bb3b52d6aefad79b9d0a66f92b71d991a9431` |
@@ -145,7 +157,7 @@ The worker requires CPython 3.12.6 on Windows AMD64 with NumPy 2.5.5, Pillow 13.
 
 The worker follows these steps.
 
-1. Check all 25 archives, recipe and source identities, required members,
+1. Check all 31 archives, recipe and source identities, required members,
    dependency versions and extraction limits. Extract into a new job area.
 2. Build all forward circuits. Each job runs `export` (including the selected
    body repair), `cockpit`, `hd`, `drive`, `scenery`, `cameras`, `hud` and `props` in order.

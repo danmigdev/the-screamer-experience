@@ -106,7 +106,7 @@ def build(objects, inst, mats, track, log=print, variants=None, only=None):
         phase = ((h >> 8) & 0xFF) / 255.0
         instances.append({"proto": proto, "pos": (pos[0] / UNITS, pos[1] / UNITS, pos[2] / UNITS),
                           "cos": math.cos(theta), "sin": math.sin(theta), "scale": sc, "tint": tint,
-                          "phase": phase, "obj": i.obj})
+                          "phase": phase, "obj": i.obj, "source": n_inst})
     log("  realistic vegetation: %d plant objects, %d prototypes, %d placements (%.1f s)" % (
         len(by_obj), len(protos), len(instances), time.time() - t0))
     return {"protos": protos, "instances": instances, "kinds": kinds, "sprites": sprites, "by_obj": by_obj}
@@ -354,7 +354,7 @@ def mesh_checks(veg):
 
 
 def export(objects, inst, mats, track, extract_dir, gfx, mlb, vertices, indices, track_start, classic, paths,
-           out_path, log=print):
+           out_path, log=print, detail=None):
     """Everything export_track.py needs: grows the vegetation, appends it to the buffers, finds
     the grass terrain, writes <out>_veg_stats.json. Returns (VEG1 chunk, atlas layer rows)."""
     veg = build(objects, inst, mats, track, log)
@@ -379,6 +379,8 @@ def export(objects, inst, mats, track, extract_dir, gfx, mlb, vertices, indices,
     grass = grass_triangles(vertices, indices, track_start, classic[0], gmats)
     area = sum(triangle_area(vertices, indices, t) for t in grass)
     log("  grass terrain: %d triangles, %.0f m2" % (len(grass), area))
+    if detail:
+        detail.plants = {item["source"]: slot for slot, item in enumerate(veg["instances"])}
     chunk_bytes = chunk(layer_base, v_start, v_count, wind, veg, ranges, classic, grass)
     st = stats(veg, classic[1] // 3, (classic[0] - track_start) // 3)
     st["grass_triangles"] = len(grass)

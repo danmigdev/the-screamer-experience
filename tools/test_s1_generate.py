@@ -517,12 +517,12 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '41'), (generation.CPU_RECIPE_PATH, '42')):
+        for path, version in ((generation.RECIPE_PATH, '42'), (generation.CPU_RECIPE_PATH, '43')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
                 self.assertEqual({row['path'] for row in recipe['inputs']}, set(generation.INPUT_LAYOUT))
-                self.assertEqual(len(generation.INPUT_LAYOUT), 25)
+                self.assertEqual(len(generation.INPUT_LAYOUT), 31)
                 self.assertEqual(recipe['tracks'], list(generation.LAYOUTS))
                 self.assertIs(recipe['animated_textures'], True)
                 self.assertIs(recipe['moving_scenery'], True)
@@ -531,6 +531,7 @@ class GenerationTests(unittest.TestCase):
                     self.assertIn(f'DATA/{t}.DAT', generation.INPUT_LAYOUT)
                     self.assertIn(f'DATA/{t}I.DAT', generation.INPUT_LAYOUT)
                     self.assertIn(f'GFX/{t}H.DAT', generation.INPUT_LAYOUT)
+                    self.assertIn(f'GFX/{t}L.DAT', generation.INPUT_LAYOUT)
                 for archive in ('DATA/GEN.DAT',) + generation.FRONTEND_ARCHIVES:
                     self.assertIn(archive, generation.INPUT_LAYOUT)
                 for name in ('s1_drive_data.py', 'scr3d.py', 'scrmap.py', 'scrspl.py', 'scrtrack.py',
@@ -1056,7 +1057,7 @@ class GenerationTests(unittest.TestCase):
             generation.verify_toolchain(original)
             for change in (dict(tracks=['MAP1']), dict(tracks=original['tracks'][::-1]),
                            dict(animated_textures=False), dict(props=False), dict(manual_paint=False),
-                           dict(rival_paint=False), dict(inputs=original['inputs'][::-1])):
+                           dict(rival_paint=False), dict(detail_layout=False), dict(inputs=original['inputs'][::-1])):
                 self.recipe = dict(original, **change)
                 self.write_recipe()
                 with self.assertRaises(ValueError):
@@ -1065,6 +1066,7 @@ class GenerationTests(unittest.TestCase):
                 args = generation.stage_arguments('export', self.root, self.output, self.root, original, track=track)
                 self.assertEqual(args[1:4], [track, 'AUTO00', str(self.output/(track+'.scrm'))])
                 self.assertIn('--roadside-clearance', args)
+                self.assertIn('--detail-layout', args)
                 self.assertNotIn('--no-anim', args)
 
     def test_prop_revision_reuses_inputs_and_the_selected_upscaler(self):
@@ -1102,7 +1104,21 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotEqual(rivals['tools'].pop(name), paint['tools'].pop(name))
             self.assertEqual(rivals, paint)
             rivals = json.loads(path.with_name(rival_paint).read_bytes())
-            pace = generation.load_recipe(path)
+            previous_pace = path.with_name(path.name.replace('_v42.', '_v41.').replace('_v43.', '_v42.'))
+            pace = json.loads(previous_pace.read_bytes())
+            layout = generation.load_recipe(path)
+            self.assertEqual(int(layout.pop('version')), int(pace['version']) + 1)
+            self.assertEqual(layout.pop('id').rsplit('-v', 1)[0], pace['id'].rsplit('-v', 1)[0])
+            self.assertIs(layout.pop('detail_layout'), True)
+            low = {f'GFX/{t}L.DAT' for t in generation.TRACKS}
+            layout['inputs'] = [row for row in layout['inputs'] if row['path'] not in low]
+            layout['tools'].pop('s1_detail.py')
+            for name in ('s1_generate.py', 'export_track.py', 'veg_export.py'):
+                self.assertNotEqual(layout['tools'][name], pace['tools'][name])
+                layout['tools'][name] = pace['tools'][name]
+            self.assertEqual(layout, {k: v for k, v in pace.items() if k not in ('version', 'id')})
+            with self.assertRaisesRegex(ValueError, 'historical'):
+                generation.load_recipe(previous_pace)
             self.assertEqual(int(pace.pop('version')), int(rivals.pop('version')) + 1)
             self.assertEqual(pace.pop('id').rsplit('-v', 1)[0], rivals.pop('id').rsplit('-v', 1)[0])
             for name in ('s1_generate.py', 's1_drive_data.py'):

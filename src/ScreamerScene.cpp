@@ -478,6 +478,11 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             LoadSurfaces(chunk, data.size() - p, used);
         else if (std::memcmp(chunk, "BLND", 4) == 0)
             used = TrailingChunkSize(chunk, data.size() - p);
+        else if (std::memcmp(chunk, "SLOD", 4) == 0)
+        {
+            used = lowLayout_.Read(chunk, data.size() - p, track_.indexCount, vegetation_.instances.size());
+            if (!used) LogWarn("SLOD chunk invalid. Keeping the full static layout.");
+        }
         if (used == 0 || used > data.size() - p) break;
         p += used;
     }
@@ -1645,6 +1650,59 @@ void ScreamerScene::TraceScenery(const char* mode) const
     }
 }
 
+// Called once after choosing the vegetation renderer. Keep the original track
+// indices for contacts, surface queries and props. Only the draw uses this copy.
+bool ScreamerScene::UseLowDetail()
+{
+    if (!lowLayout_.indices || !track_.indexCount || !draws_.empty() ||
+        size_t(track_.indexStart) + lowLayout_.indices > indices_.size() ||
+        indices_.size() + track_.indexCount > UINT32_MAX) return false;
+
+    const size_t start = indices_.size();
+    indices_.reserve(start + track_.indexCount);
+    uint32_t first = 0;
+    auto keep = [&](uint32_t end) {
+        while (first < end) indices_.push_back(indices_[track_.indexStart + first++]);
+    };
+    for (const auto& span : lowLayout_.omitted)
+    {
+        keep(std::min(span.first, track_.indexCount));
+        first = span.first + span.count;
+    }
+    keep(track_.indexCount);
+    lowTrack_ = {uint32_t(start), uint32_t(indices_.size() - start)};
+
+    auto& plants = vegetation_.instances;
+    for (const auto& e : lowLayout_.extra)
+    {
+        const XMMATRIX placement = XMMatrixRotationY(e.yaw) * XMMatrixTranslation(e.x, e.y, e.z);
+        if (e.plant && e.plant <= plants.size())
+        {
+            VegetationInstance copy = plants[e.plant - 1];
+            XMStoreFloat3(&copy.pos, XMVector3TransformCoord(XMLoadFloat3(&copy.pos), placement));
+            const float angle = std::atan2(copy.sinYaw, copy.cosYaw) - e.yaw;
+            copy.cosYaw = std::cos(angle);
+            copy.sinYaw = std::sin(angle);
+            plants.push_back(copy);
+        }
+        else
+        {
+            DrawItem item;
+            item.mesh = {track_.indexStart + e.span.first, e.span.count};
+            XMStoreFloat4x4(&item.world, placement);
+            item.prevWorld = item.world;
+            item.tint = {1, 1, 1, 1};
+            lowExtras_.push_back(item);
+        }
+    }
+    if (!plants.empty())
+        for (auto it = lowLayout_.plants.rbegin(); it != lowLayout_.plants.rend(); ++it)
+            plants.erase(plants.begin() + *it);
+    LogInfo("S1 LOW scenery: %u of %u track triangles, %zu plants, %zu additional placements",
+            lowTrack_.indexCount / 3, track_.indexCount / 3, plants.size(), lowLayout_.extra.size());
+    return true;
+}
+
 void ScreamerScene::UpdateScenery(double t)
 {
     const double seconds = scenerySeconds_ < 0.0 ? t : scenerySeconds_;
@@ -1698,6 +1756,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         track.tint = XMFLOAT4(1, 1, 1, 1);
         draws_.push_back(track);
         draws_.back().flags = kDrawGroundRelief;
+        if (lowTrack_.indexCount) draws_.back().mesh = lowTrack_;
         for (size_t k = 0; k < cars; ++k)
         {
             const CarModel& m = models_[k % models_.size()];
@@ -1798,6 +1857,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         };
         for (const auto& object : scenery_) movingDraw(object);
         for (const auto& block : sceneryPoses_) movingDraw(block);
+        draws_.insert(draws_.end(), lowExtras_.begin(), lowExtras_.end());
         cockpitAnim_.assign(cars, CockpitAnim{});
     }
     for (auto& d : draws_) d.prevWorld = d.world;

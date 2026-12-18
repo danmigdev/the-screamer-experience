@@ -12,6 +12,7 @@ import scr3d
 import scrmap
 import scrtrack
 import s1_poses
+import s1_detail
 
 
 SWAP = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0]])
@@ -23,6 +24,41 @@ def synthetic_poses(track, track_indices=3):
     header = struct.pack('<4sI8sII', b'SPOS', 1, track.encode('ascii'), track_indices, 1)
     return (header + struct.pack('<III', 0, 3, 2) + struct.pack('<12f', *SWAP.flat, 0, 0, 0)
             + struct.pack('<12f', *np.eye(3).flat, 0, 0, 0) + struct.pack('<12f', *TURN.flat, 0, 0, 0))
+
+
+class DetailTests(unittest.TestCase):
+    @staticmethod
+    def placement(obj, x, road=False):
+        return scrmap.Instance(obj, x, 0, 0, 0, (obj, int(road)), 1, (0, 0))
+
+    def test_selects_by_geometry_and_location_before_roadside_correction(self):
+        def model(height):
+            mesh = scr3d.Mesh('example', 10, 0, [(0, 0, 0), (0, height, 0), (3, 0, 0)], [], [])
+            return scr3d.Object3D(10, 1, [[mesh]])
+        models = [model(1), model(2)]
+        full = [self.placement(0, 0, True), self.placement(1, 10), self.placement(1, 20),
+                self.placement(0, 30), self.placement(1, 40)]
+        low = [self.placement(0, 10), self.placement(0, 42)]
+        layout = s1_detail.DetailLayout(models, full, models[::-1], low)
+        layout.plants = {1: 0, 4: 1}
+        layout.record(0, False, 0, 3)
+        layout.record(1, True, 0, 3)
+        layout.record(2, False, 3, 6)
+        layout.record(3, False, 9, 3)
+        layout.record(4, True, 3, 3)
+        full[4] = self.placement(1, 39)
+        data = layout.encode(full, 12, 18, 2)
+        self.assertEqual(struct.unpack_from('<4s5I', data), (b'SLOD', 1, 18, 2, 1, 1))
+        self.assertEqual(struct.unpack_from('<4I', data, 24), (3, 9, 15, 3))
+        self.assertEqual(struct.unpack_from('<3I4fI', data, 40), (15, 3, 2, 0, 1.5, 0, 0, 1))
+
+    def test_rejects_an_unsafe_span(self):
+        m = scr3d.Object3D(1, 1, [[]])
+        items = [self.placement(0, 1)]
+        layout = s1_detail.DetailLayout([m], items, [], [])
+        layout.record(0, False, 3, 6)
+        with self.assertRaisesRegex(ValueError, 'span'):
+            layout.encode(items, 0, 6, 1)
 
 
 def _unr():

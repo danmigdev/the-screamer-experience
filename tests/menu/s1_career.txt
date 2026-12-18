@@ -4,6 +4,13 @@ accept
 expect command launch
 race
 menu
+down 4
+expect key options
+accept
+accept
+expect profile detail low
+back
+up 4
 down
 accept
 down
@@ -37,6 +44,8 @@ accept
 accept
 expect command launch
 expect kind s1championship
+expect arg --s1-detail 0
+expect arg --view-distance 108.6
 expect arg --s1-race-start 1
 expect arg --laps 3
 expect arg --difficulty A

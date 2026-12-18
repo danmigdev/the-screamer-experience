@@ -33,6 +33,7 @@ struct CarTelemetry
     float clock = -1.0f;
 };
 
+#include "S1Detail.h"
 #include "Vegetation.h" // realistic vegetation (VEG1 chunk)
 #include "Surfaces.h"   // road surfaces (SURF chunk)
 #include "TerrainBlend.h" // soft transitions between ground materials (BLND chunk)
@@ -151,6 +152,7 @@ public:
     // Before the first Update: true keeps the classic plants (vegetation3d) and drops the realistic
     // data; false cuts the classic plants off the track draw (the renderer draws the new trees).
     void UseClassicVegetation(bool classic);
+    bool UseLowDetail();
     // --check-veg: headless checks and statistics along the race (no device). Returns 0 if OK.
     int CheckVegetation(float aspect, double seconds, double step, const std::string& pathCsv = std::string(),
                         float renderHeight = 1600.0f);
@@ -694,6 +696,9 @@ private:
     uint64_t bankLimitedSteps_ = 0;
 
     MeshRange track_;
+    S1DetailLayout lowLayout_;
+    MeshRange lowTrack_;
+    std::vector<DrawItem> lowExtras_;
     std::vector<CarModel> models_;
     S1RivalPace rivalPace_;
     size_t rivalPlayer_ = SIZE_MAX;
