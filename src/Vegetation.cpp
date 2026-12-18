@@ -324,6 +324,17 @@ void GrassField::Build(const std::vector<Vertex>& vertices, const std::vector<ui
     };
     // Blockers: ground faces of the track that are not grass (road, kerbs, pavements), opaque.
     constexpr float kBlockCell = 4.0f;
+    // A blade can lean through an upright face even when the root is
+    // behind it. Bound the root offset (0.08), height (0.875), curl,
+    // lean and full gust in BladePoint. This also covers a far card
+    // rotating around its centre and blades flattened by a tyre.
+    constexpr float kReach = 1.45f;
+    struct Wall
+    {
+        XMFLOAT2 footprint[3];
+        float bottom, top;
+    };
+    std::unordered_map<uint64_t, std::vector<Wall>> walls;
     std::unordered_map<uint64_t, std::vector<uint32_t>> blockers;
     std::unordered_map<uint64_t, std::vector<uint32_t>> grassOver; // the track's grass terrain: covers the fill
     {
@@ -336,14 +347,30 @@ void GrassField::Build(const std::vector<Vertex>& vertices, const std::vector<ui
             if (isGrass[t] && (fill_.triangles == 0 || (t < fillTri.size() && fillTri[t]))) continue;
             const Vertex& a = vertices[indices[t * 3]];
             const uint32_t pat = a.pattern & 0xFFu;
-            if (pat != 0 && pat != 5) continue; // alpha-tested decals (painted shadows) do not block
+            if (pat != 0 && pat != 5 && pat != 6) continue;
             const Vertex& b = vertices[indices[t * 3 + 1]];
             const Vertex& c = vertices[indices[t * 3 + 2]];
             const float ux = b.pos.x - a.pos.x, uy = b.pos.y - a.pos.y, uz = b.pos.z - a.pos.z;
             const float vx = c.pos.x - a.pos.x, vy = c.pos.y - a.pos.y, vz = c.pos.z - a.pos.z;
             const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
             const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-            if (len < 1e-9f || std::fabs(ny) / len < 0.5f) continue;
+            if (len < 1e-9f) continue;
+            if (std::fabs(ny) < 0.5f * len)
+            {
+                // Bin the finite wall expanded by the reach so each
+                // grass cell only needs to search its own bucket.
+                const Wall wall = {{{a.pos.x, a.pos.z}, {b.pos.x, b.pos.z}, {c.pos.x, c.pos.z}},
+                                   std::min({a.pos.y, b.pos.y, c.pos.y}), std::max({a.pos.y, b.pos.y, c.pos.y})};
+                const int x0 = int(std::floor((std::min({a.pos.x, b.pos.x, c.pos.x}) - kReach) / kBlockCell));
+                const int x1 = int(std::floor((std::max({a.pos.x, b.pos.x, c.pos.x}) + kReach) / kBlockCell));
+                const int z0 = int(std::floor((std::min({a.pos.z, b.pos.z, c.pos.z}) - kReach) / kBlockCell));
+                const int z1 = int(std::floor((std::max({a.pos.z, b.pos.z, c.pos.z}) + kReach) / kBlockCell));
+                if ((int64_t(x1) - x0 + 1) * (int64_t(z1) - z0 + 1) > 100000) continue;
+                for (int x = x0; x <= x1; ++x)
+                    for (int z = z0; z <= z1; ++z) walls[BucketKey(x, z)].push_back(wall);
+                continue;
+            }
+            if (pat == 6) continue; // alpha-tested ground decals such as painted shadows
             const int x0 = int(std::floor(std::min({a.pos.x, b.pos.x, c.pos.x}) / kBlockCell));
             const int x1 = int(std::floor(std::max({a.pos.x, b.pos.x, c.pos.x}) / kBlockCell));
             const int z0 = int(std::floor(std::min({a.pos.z, b.pos.z, c.pos.z}) / kBlockCell));
@@ -354,6 +381,19 @@ void GrassField::Build(const std::vector<Vertex>& vertices, const std::vector<ui
                 for (int z = z0; z <= z1; ++z) map[BucketKey(x, z)].push_back(t);
         }
     }
+    // Test the footprint even when it projects to a line. The grass
+    // and the wall must be on the same level. Far cards follow the
+    // slope at both ends and can reach farther vertically than blades.
+    auto crossesWall = [&](float x, float z, float y, bool farCard) {
+        const auto it = walls.find(BucketKey(int(std::floor(x / kBlockCell)), int(std::floor(z / kBlockCell))));
+        if (it == walls.end()) return false;
+        for (const Wall& wall : it->second)
+        {
+            if (wall.bottom > y + (farCard ? 2.0f : 0.9f) || wall.top < y - (farCard ? 1.4f : 0.06f)) continue;
+            if (TriangleOverlapsSquare(wall.footprint, x - kReach, z - kReach, 2 * kReach)) return true;
+        }
+        return false;
+    };
     // Height of a blocker triangle above (x, z), or false outside it.
     auto heightOn = [&](uint32_t t, float x, float z, float& h) {
         const XMFLOAT3 &p0 = vertices[indices[t * 3]].pos, &p1 = vertices[indices[t * 3 + 1]].pos,
@@ -454,7 +494,8 @@ void GrassField::Build(const std::vector<Vertex>& vertices, const std::vector<ui
                     GrassCellPoint(tile.cellX + j % kGrassTileCells, tile.cellZ + j / kGrassTileCells, x, z, hsh);
                     bary(x, z, l1, l2);
                     if (l1 < 0.0f || l2 < 0.0f || l1 + l2 > 1.0f) continue;
-                    if (coveredAt(x, z, planeY(l1, l2), fill))
+                    const float y = planeY(l1, l2);
+                    if (coveredAt(x, z, y, fill) || crossesWall(x, z, y, false))
                     {
                         if (j < 32) tile.maskLo |= 1u << j;
                         else tile.maskHi |= 1u << (j - 32);
@@ -483,10 +524,10 @@ void GrassField::Build(const std::vector<Vertex>& vertices, const std::vector<ui
                     FarCellPoint(tx * kFarTileCells + j % kFarTileCells, tz * kFarTileCells + j / kFarTileCells, x, z);
                     bary(x, z, l1, l2);
                     if (l1 < 0.0f || l2 < 0.0f || l1 + l2 > 1.0f) continue; // another triangle's cell
-                    uint32_t cls = 3;
-                    if (anyBlocker)
+                    const float y = planeY(l1, l2);
+                    uint32_t cls = crossesWall(x, z, y, true) ? 0u : 3u;
+                    if (anyBlocker && cls != 0)
                     {
-                        const float y = planeY(l1, l2);
                         if (coveredAt(x, z, y, fill)) cls = 0;
                         // 8 samples on the inner ring, 16 on the outer ones (thin kerbs between).
                         for (int ring = 0; ring < 3 && cls == 3; ++ring)
