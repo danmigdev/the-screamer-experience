@@ -141,8 +141,10 @@ the body, its HD pair and this sidecar. A sidecar staged elsewhere is not an ins
 3. The driver-side mirror's visibility from the cockpit: rays from the eye, moved through the head's
    range of motion, to the reflective face, against the opaque body, the static cabin and the
    wheel. This is a sample, not a proof for every head position: say so.
-4. The silhouette over a full sphere for the body before and after (adapt
-   `tools/check_shadow_views.py`, `--jobs` 4 at most). The mirrors are appended to the body part,
+4. Compare the silhouette over a full sphere before and after with
+   [the generic view check](car-rebuild.md#7-cpu-checks). Use `tools/check_car_views.py`
+   with the same `--member`, `--slot`, extraction and source track for both
+   files. The mirrors are appended to the body part,
    so this tool counts them in the body component and cannot tell mirror-to-body clearance from a
    hole: expect flagged views on the mirrored body that the bare body does not have, keep them, and
    classify them as in step 6 (body without the mirrors, mirrors without the body).
@@ -153,6 +155,8 @@ Use one candidate engine (own `BUILD_NAME`) for the baseline and the candidate:
 
 - **Handling unchanged.** Chassis dimensions, mass and identical-input traces (`--physics-trace`,
   `--headless-dump`, 1200 frames) are the same with and without the mirrors.
+  Repeat [the headless contact scenarios](car-rebuild.md#5-keep-animation-and-collisions-coherent)
+  with `tools/check_car_contacts.py` on both files and compare the selected car's traces.
 - **Both exterior mirrors**, front, side and three-quarter, with `--camera orbit`; they stay when no
   cockpit is loaded (`--cockpit` naming a missing file).
 - **The driver's view** with `--camera interior`, by day and at night (`--time-of-day 23`), with

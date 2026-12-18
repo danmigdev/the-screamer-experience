@@ -126,6 +126,7 @@ struct Options
     bool hudFlat = false; // original HUD without the slight 3D
     bool noHd = false;
     bool crashTest = false; // scripted collisions on the start straight
+    int crashSlot = -1;     // put --player-car in this scripted AI role
     double simOnly = 0.0;   // > 0: simulate this many seconds without window or GPU, then exit
     std::wstring physicsTrace; // per-frame poses and contact measurements (src/PhysicsTrace.cpp)
     bool physicsLegacy = false; // the collision branch's first round (before / after comparisons)
@@ -363,6 +364,7 @@ void PrintUsage()
         "  --debug                  enable the D3D12 debug layer\n"
         "  --verbose                verbose Streamline logging, contacts and lamps of the followed car\n"
         "  --crash-test             scripted collisions (rear-end, wall, T-bone, side swipe) at the start\n"
+        "  --crash-test-slot N      swap --player-car into AI slot 0..6 (--crash-test --sim-only)\n"
         "  --sim-only S             simulate S seconds (1/60 s frames) without window or GPU, then exit\n"
         "                           (with --player / --host / --join: the race, in real time when networked)\n"
         "  --physics-trace FILE     write every frame's car poses and contact measurements to FILE\n"
@@ -593,6 +595,12 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             o.s1AttackOut = v;
             continue;
         }
+        if (a == L"--crash-test-slot" && next(v))
+        {
+            if (v.size() != 1 || v[0] < L'0' || v[0] > L'6') return false;
+            o.crashSlot = int(v[0] - L'0');
+            continue;
+        }
         if (a == L"--player-slot" && next(v))
         {
             o.race.playerSlot = std::clamp(_wtoi(v.c_str()), 0, 15);
@@ -784,6 +792,13 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         }
     }
     if (o.race.timeTrial && o.opponents < 0) o.opponents = 0; // a time trial is run alone
+    if (o.crashSlot >= 0 && (!o.crashTest || !(o.simOnly > 0) || o.track.empty() || o.race.Enabled() ||
+                             o.s1Intro || !o.s1Replay.empty() || o.race.challenge != S1Challenge::None ||
+                             !o.trackPack.empty() || !o.carPacks.empty() || !o.course.empty() || !o.routeSet.empty()))
+    {
+        LogError("--crash-test-slot needs a headless AI run with --track, --sim-only and --crash-test");
+        return false;
+    }
     if (!o.holeCheck.empty() && o.track.empty()) { LogError("--hole-check needs --track"); return false; }
     if (o.width < 64 || o.height < 64) { LogError("Window size too small"); return false; }
     o.env.wetness = o.wetness; // --wetness: the Environment's road is at least this wet (film, spray, driving)
@@ -2338,7 +2353,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                            : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
                                                rivalDifficulty, opt.race.manual);
         });
-        if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
+        if (opt.crashSlot >= 0)
+        {
+            // SetupCrashTest scripts seven cars. Swap only the requested model and its chosen role.
+            if (roster || s->CarCount() < 7 || size_t(opt.crashSlot) >= s->ModelCount() ||
+                size_t(opt.playerCar) >= s->ModelCount())
+            {
+                LogError("Crash test requires seven cars and valid model and slot indices");
+                return 1;
+            }
+            if (!s->PutModelAt(size_t(opt.crashSlot), size_t(opt.playerCar))) return 1;
+        }
+        else if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
         if (attract && roster)
         {
             ContentIndex own;
