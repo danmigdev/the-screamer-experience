@@ -204,6 +204,7 @@ private:
         std::vector<DirectX::XMFLOAT3> lampCentre; // per lamp unit
         std::vector<DirectX::XMFLOAT3> rayTris;    // original body triangles (3 points each)
         DirectX::XMFLOAT3 lo = {}, hi = {};
+        DirectX::XMFLOAT3 smokeOutlet = {};         // centre of the engine cover in model space
         struct Wheel
         {
             MeshRange mesh;
@@ -229,8 +230,6 @@ private:
         std::array<float, 8> camber = {}, wobble = {};
         std::array<bool, 8> hubGone = {};
         float level = 0.0f;
-        DirectX::XMFLOAT3 worst = {}; // model-space centre of the heaviest impact
-        float worstDepth = 0.0f;
         uint32_t impacts = 0, scrapes = 0;
         float maxSeverity = 0.0f;
         // Jet scorch (DamageHeat.cpp), per vertex once a jet reached the car: surface heat (0..~1,

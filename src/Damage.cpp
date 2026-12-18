@@ -238,6 +238,44 @@ bool RayTriangle(XMFLOAT3 o, XMFLOAT3 d, XMFLOAT3 a, XMFLOAT3 b, XMFLOAT3 c, flo
     return t > 0.0f;
 }
 
+// The supplied models have no engine tag. A rear window extending beyond the rear tyre
+// with a separate boot lid behind it marks a front engine. Glass reaching the tail covers
+// a mid engine. The other cars vent by the rear axle or on the short deck behind it.
+XMFLOAT3 SmokeOutlet(XMFLOAT3 lo, XMFLOAT3 hi, float glassBack,
+                     const std::vector<DamageModelDesc::Wheel>& wheels, const std::vector<XMFLOAT3>& shell)
+{
+    const XMFLOAT3 centre = Mul(Add(lo, hi), 0.5f);
+    float z = 0.5f * (centre.z + hi.z);
+    if (!wheels.empty())
+    {
+        const auto axles = std::minmax_element(wheels.begin(), wheels.end(),
+            [](const auto& a, const auto& b) { return a.offset.z < b.offset.z; });
+        const XMFLOAT3 rear = axles.second->offset;
+        const float radius = rear.y; // wheel centre above the ground
+        if (axles.first->offset.z < rear.z && radius > 0.0f)
+        {
+            if (glassBack > rear.z + radius && glassBack < hi.z - radius)
+                z = axles.first->offset.z; // nose is -Z
+            else if (glassBack > rear.z && glassBack < hi.z - radius)
+                z = glassBack + 0.25f * radius; // inside the vent strip before the rear wing
+            else
+                z = rear.z;
+        }
+    }
+
+    // Drop onto the actual bonnet or engine cover. The highest point of the body may be a wing.
+    const XMFLOAT3 origin(centre.x, hi.y + 1.0f, Clamp(z, lo.z, hi.z));
+    float nearest = std::numeric_limits<float>::max();
+    for (size_t i = 0; i + 2 < shell.size(); i += 3)
+    {
+        float distance;
+        if (RayTriangle(origin, {0, -1, 0}, shell[i], shell[i + 1], shell[i + 2], distance))
+            nearest = std::min(nearest, distance);
+    }
+    const float y = nearest < std::numeric_limits<float>::max() ? origin.y - nearest : centre.y;
+    return {origin.x, y, origin.z};
+}
+
 // Point-in-triangle on (nearly) the triangle's plane.
 bool OnTriangle(XMFLOAT3 p, XMFLOAT3 a, XMFLOAT3 b, XMFLOAT3 c, float planeTol)
 {
@@ -640,6 +678,12 @@ void CarDamage::Prepare(std::vector<Vertex>& vertices, std::vector<uint32_t>& in
                 m.lamp[v] = static_cast<int16_t>(lampUnitOfTri[t]);
                 m.lit[v] = 1;
             }
+
+        float glassBack = m.lo.z;
+        if (glassJoined)
+            for (uint32_t j = 0; j < desc.glass.indexCount; ++j)
+                glassBack = std::max(glassBack, vertices[indices[desc.glass.indexStart + j]].pos.z);
+        m.smokeOutlet = SmokeOutlet(m.lo, m.hi, glassBack, desc.wheels, m.rayTris);
 
         // Wheels: mesh bounds for debris.
         for (const DamageModelDesc::Wheel& w : desc.wheels)
@@ -1052,11 +1096,6 @@ void CarDamage::Impact(size_t car, XMFLOAT3 p, XMFLOAT3 dir, float severity, uin
     counters_.hubsOff += hubs;
     counters_.panelsTorn += panels;
     c.level = std::min(1.0f, c.level + gain / 0.45f + ((heavy && (hubs + panels) > 0) ? 0.25f : 0.0f));
-    if (depth >= c.worstDepth)
-    {
-        c.worstDepth = depth;
-        c.worst = s;
-    }
     c.dirty = true;
     if (severity >= 8.0f)
         LogInfo("Damage: car %zu %s %.1f m/s at (%.2f %.2f %.2f), dent %.2f m r %.2f m, level %.2f%s%s%s",
@@ -1502,11 +1541,9 @@ void CarDamage::EmitSmoke(const std::vector<DamageCarPose>& poses, std::vector<S
         const Car& c = cars_[k];
         if (!c.damaged || c.level < kSmokeLevel) continue;
         const Model& m = ModelOf(k);
-        // From under the bonnet / engine cover nearest the worst impact.
-        const XMFLOAT3 local = XMFLOAT3(c.worst.x * 0.4f, m.hi.y - 0.15f, Clamp(c.worst.z, m.lo.z + 0.5f, m.hi.z - 0.5f));
         const XMMATRIX body = XMLoadFloat4x4(&poses[k].body);
         SmokeEmitter e;
-        XMStoreFloat3(&e.pos, XMVector3TransformCoord(XMLoadFloat3(&local), body));
+        XMStoreFloat3(&e.pos, XMVector3TransformCoord(XMLoadFloat3(&m.smokeOutlet), body));
         e.vel = Add(Mul(poses[k].velocity, 0.3f), XMFLOAT3(0, 1.2f, 0));
         e.strength = Clamp((c.level - 0.4f) * 1.6f, 0.15f, 0.9f);
         out.push_back(e);

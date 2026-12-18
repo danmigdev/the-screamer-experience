@@ -1057,9 +1057,8 @@ void Effects::EmitWater(const TyreContact& t, TyreTrack& tr, const GroundHit& g,
     }
 }
 
-// Generic smoke sources (SmokeEmitter: e.g. the engine smoke of damaged cars, feat/damage). The
-// source moving with a car (within 4 m of its centre) gets that car's wake and the same
-// speed-dependent size and rate as tyre smoke, so it stays one plume at racing speed.
+// Engine smoke follows the car's wake. Leave gaps in its trail at speed so following
+// drivers can still see the road. Tyre smoke has its own emission and lifetime in EmitTyre.
 void Effects::EmitGeneric(const SmokeEmitter& e, size_t index, float dt)
 {
     const QualityParams q = Params(settings.quality);
@@ -1077,10 +1076,10 @@ void Effects::EmitGeneric(const SmokeEmitter& e, size_t index, float dt)
         }
     }
     const float speed = Len(carVel);
-    const float base0 = 0.26f + 0.01f * speed;
+    const float base0 = 0.19f + 0.003f * speed;
     if (genericDebt_.size() <= index) genericDebt_.resize(index + 1, 0.0f);
     float& debt = genericDebt_[index];
-    debt += std::max(30.0f, 1.0f * speed / base0) * e.strength * q.smokeRate * dt;
+    debt += std::max(12.0f, 0.4f * speed / (0.26f + 0.01f * speed)) * e.strength * q.smokeRate * dt;
     const int count = int(debt);
     debt -= float(count);
     const float sun = Covered(e.pos.x, e.pos.z, e.pos.y) ? 0.0f : 1.0f;
@@ -1098,10 +1097,10 @@ void Effects::EmitGeneric(const SmokeEmitter& e, size_t index, float dt)
         p.color = XMFLOAT3(grey, grey, grey * 1.02f);
         p.heat = 1.0f;
         p.size0 = base0 * Random(0.8f, 1.2f);
-        p.sizeMax = Random(1.4f, 2.4f) * (1.0f + speed / 60.0f);
-        p.growTau = Random(1.0f, 1.6f) / (1.0f + speed / 25.0f);
-        p.life = Random(2.2f, 3.4f) * q.lifeScale / (1.0f + speed / 60.0f);
-        p.alpha = 0.35f + 0.4f * e.strength;
+        p.sizeMax = Random(0.75f, 1.35f) * (1.0f + speed / 120.0f);
+        p.growTau = Random(0.9f, 1.35f) / (1.0f + speed / 30.0f);
+        p.life = Random(1.15f, 1.65f) * q.lifeScale / (1.0f + speed / 80.0f);
+        p.alpha = 0.19f + 0.22f * e.strength;
         p.rot = Random(0.0f, 2.0f * kPi);
         p.rotVel = Random(-0.5f, 0.5f);
         p.variant = float(int(Random() * 4.0f) & 3);
