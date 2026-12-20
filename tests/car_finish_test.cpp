@@ -1,4 +1,5 @@
 #include "CarFinish.h"
+#include "RoadBounce.h"
 
 #include <cstdio>
 #include <limits>
@@ -84,5 +85,65 @@ int main()
         check(!FinishInterior(role), "keep glass, exterior paint and running gear separate");
     for (float role : {0.0f, -1.0f, -2.0f, -3.0f, kFinishTyre, kFinishHub, kArchWheel})
         check(!FinishShell(role), "non-body role");
+    DrawItem draw{};
+    draw.extra.x = kFinishShell - 0.1f;
+    draw.world._22 = 1.0f;
+    EnvironmentParams env{};
+    LocalLightConstants lights{};
+    auto sample = [&]() { return roadBounce::Sample(draw, lights, env); };
+    env.darkness = 1.0f;
+    check(sample().x == 0.0f, "unlit stretch stays dark");
+    lights.count = 1;
+    lights.posRange[0] = {0, 5, 0, 16};
+    lights.dirCos[0] = {0, -1, 0, 0.6f};
+    lights.colorCos[0] = {3, 2, 1, 0.9f};
+    check(sample().x == 0.0f, "headlight cannot light its own car through the road");
+    lights.params[0].z = float(LampKind::Fixture);
+    const auto lit = sample();
+    check(lit.x > lit.y && lit.y > lit.z && lit.z > 0.0f && lit.x < 0.42f,
+          "a fixture returns its colour within the shadow fade");
+    lights.colorCos[0] = {0.003f, 0.002f, 0.001f, 0.9f};
+    check(sample().x > 0.0f && sample().x < 0.007f, "a faint light cannot lift the door out of shadow");
+    lights.colorCos[0] = {3, 2, 1, 0.9f};
+    env.wetness = 1.0f;
+    check(sample().x > 0.0f && sample().x < lit.x, "wet roads return less diffuse light");
+    env.wetness = 0.0f;
+    lights.dirCos[0].y = 1.0f;
+    check(sample().x == 0.0f, "a fixture facing away has no bounce");
+    lights.dirCos[0].y = -1.0f;
+    lights.posRange[0].w = 4;
+    check(sample().x == 0.0f, "no contribution outside fixture reach");
+    lights.posRange[0].w = 16;
+    lights.count = 0;
+    lights.poolCount = 1;
+    lights.poolPosRange[0] = lights.posRange[0];
+    lights.poolDirCos[0] = lights.dirCos[0];
+    lights.poolColorCos[0] = lights.colorCos[0];
+    check(sample().x == lit.x, "fixture pools follow the same cone and attenuation");
+    env.darkness = 0.0f;
+    check(sample().x == 0.0f, "daylight remains unchanged");
+    env.darkness = 1.0f;
+    draw.flags = kDrawCarGlass;
+    check(sample().x == 0.0f, "glass has no extra lighting");
+    draw.flags = 0;
+    draw.extra.x = kFinishCabin;
+    check(sample().x == 0.0f, "the instrument panel has no road fill");
+    for (float role : {kFinishTyre, kFinishHub, kArchWheel})
+    {
+        draw.extra = {role, 0.3f, 0, 0.3f};
+        draw.world._42 = 0.3f;
+        draw.world._22 = 1.0f;
+        const auto tyre = sample();
+        check(tyre.x > 0.0f && tyre.x < 0.28f && tyre.x < lit.x, "subdued wheel response");
+        draw.world._22 = -1.0f; // spinning wheel
+        check(sample().x == tyre.x, "the wheel samples its road height regardless of spin");
+    }
+    using roadBounce::RoadBounceWeight;
+    const float lower = RoadBounceWeight(0.5f, 0, 0.7f, 0.05f);
+    check(lower > RoadBounceWeight(1.0f, 0, 0.7f, 0.05f) &&
+              RoadBounceWeight(0, 0, 0.7f, 0.05f) == 0 &&
+              RoadBounceWeight(0.5f, 1, 0.7f, 0.05f) == 0 &&
+              RoadBounceWeight(0.5f, 0, 0.7f, 0.5f) == 0,
+          "fill favours lower shaded sides while preserving contacts, roofs and direct light");
     return errors ? 1 : 0;
 }

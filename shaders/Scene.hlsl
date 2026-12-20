@@ -2,6 +2,7 @@
 // Matrices use the row-vector convention (mul(v, M)), same as DirectXMath and Streamline.
 
 #include "FinishRoles.hlsli"
+#include "RoadBounce.hlsli"
 
 cbuffer FrameCB : register(b0)
 {
@@ -98,6 +99,7 @@ cbuffer ObjectCB : register(b1)
     float4 g_extra;                     // x = -2 for static track draws with ground relief
                                         // car glass: x = car model, y = wiper cycle time (s, < 0 parked),
                                         // z = rain flow offset (m), w = speed 0..1
+    float4 g_roadBounce;                // xyzw = night road light RGB, ground height
 };
 
 // Local lights: car lamps of the cars nearest to the camera (src/Environment.cpp,
@@ -2522,6 +2524,14 @@ PSOut PSMain(VSOut i)
         float ndl = saturate(dot(n, g_sunDir));
         float sky = 0.5 + 0.5 * n.y;
         lit = base * (ndl * float3(1.0, 0.96, 0.88) * 0.85 + lerp(float3(0.18, 0.17, 0.16), float3(0.30, 0.36, 0.45), sky));
+    }
+    // Apply the fixture return before the paint and tyre finish so seams,
+    // tread, damage, direct lighting and reflections retain their contrast.
+    if (any(g_roadBounce.rgb > 0.0) && i.pattern != kPatternMirror && i.refl.y == 0.0 &&
+        (!FinishShell(g_extra.x) || i.refl.x > 0.0))
+    {
+        const float h = i.worldPos.y - g_roadBounce.w;
+        lit += base * g_roadBounce.rgb * RoadBounceWeight(h, planeNormal.y, Lum3(base), Lum3(lit));
     }
     float3 reflectionNormal = planeNormal;
     float2 lacquer = 0.0;
