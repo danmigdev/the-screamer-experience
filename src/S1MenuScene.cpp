@@ -364,7 +364,7 @@ void S1MenuScene::Apply(const S1MenuFrame& frame)
         for (const S1RaceCarModel::Wheel& wh : m.wheels)
         {
             XMFLOAT4X4 ww;
-            XMStoreFloat4x4(&ww, XMMatrixTranslation(wh.offset.x, wh.offset.y, wh.offset.z) * world);
+            XMStoreFloat4x4(&ww, XMMatrixTranslation(wh.offset.x + wh.displayX, wh.offset.y, wh.offset.z) * world);
             place(carSlot++, wh.mesh, ww);
         }
         ++carsShown_;

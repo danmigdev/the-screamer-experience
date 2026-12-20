@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "S1Paint.h"
 #include "S1Scenery.h"
+#include "WheelArch.h"
 #include <filesystem>
 
 #include <algorithm>
@@ -140,6 +141,8 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
         if (!Get(d, p, f)) return fail("truncated header");
     if (atlasW != 256 || partCount > 100000) return fail("unexpected atlas width or part count");
     // Parts: the cars' (kind 1 body, 2 tyre, 3 hub disc, 4 / 5 lit lamps), by their model (owner).
+    bool frontLip = false, frontContacts = false;
+    float frontRadius[2] = {};
     std::vector<Part> parts;
     for (uint32_t i = 0; i < partCount; ++i)
     {
@@ -150,6 +153,9 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
         if (!Get(d, p, q.start) || !Get(d, p, q.count) || !Get(d, p, kind) || !Get(d, p, owner) || !Get(d, p, q.offset.x) ||
             !Get(d, p, q.offset.y) || !Get(d, p, q.offset.z) || !Get(d, p, radius))
             return fail("truncated part table");
+        if (kind == 1 && owner == 0) frontLip = wheelArch::FlushFront(owner, radius);
+        if (kind == 6 && owner == 0) frontContacts = radius == -15.0f && q.count > 0;
+        if (kind == 2 && owner == 0 && q.offset.z < 0 && radius > 0) frontRadius[q.offset.x > 0 ? 1 : 0] = radius;
         q.kind = kind;
         q.owner = owner;
         if (kind >= 1 && kind <= 5 && owner < 16) parts.push_back(q);
@@ -200,6 +206,10 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
             S1RaceCarModel::Wheel w;
             w.mesh = copyRange(q);
             w.offset = q.offset;
+            // CAR SELECTION shows the same assembly at rest. Keep the
+            // original pivot for the dimensions used to frame the model.
+            if (frontLip && frontContacts && q.owner == 0 && w.offset.z < 0)
+                w.displayX = std::copysign(wheelArch::kFrontShift * frontRadius[w.offset.x > 0 ? 1 : 0], w.offset.x);
             if (w.mesh.indexCount > 0) m.wheels.push_back(w);
         }
     }

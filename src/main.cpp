@@ -129,6 +129,7 @@ struct Options
     bool crashTest = false; // scripted collisions on the start straight
     int crashSlot = -1;     // put --player-car in this scripted AI role
     double simOnly = 0.0;   // > 0: simulate this many seconds without window or GPU, then exit
+    bool traceDisplayWheels = false;
     std::wstring physicsTrace; // per-frame poses and contact measurements (src/PhysicsTrace.cpp)
     bool physicsLegacy = false; // the collision branch's first round (before / after comparisons)
     float orbitRadius = 0.0f, orbitHeight = 0.0f; // --orbit R H (0 = default)
@@ -368,6 +369,7 @@ void PrintUsage()
         "  --crash-test-slot N      swap --player-car into AI slot 0..6 (--crash-test --sim-only)\n"
         "  --sim-only S             simulate S seconds (1/60 s frames) without window or GPU, then exit\n"
         "                           (with --player / --host / --join: the race, in real time when networked)\n"
+        "  --wheel-view-trace FILE  like --physics-trace with displayed wheel positions for clearance checks\n"
         "  --physics-trace FILE     write every frame's car poses and contact measurements to FILE\n"
         "  --physics-legacy         first-round collisions: rigid road plane, wheels fixed to the chassis\n"
         "  --orbit R H              orbit camera radius and height in metres (default 5.8 1.7)\n"
@@ -696,7 +698,12 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         else if (a == L"--no-hd") o.noHd = true;
         else if (a == L"--crash-test") o.crashTest = true;
         else if (a == L"--sim-only" && next(v)) o.simOnly = _wtof(v.c_str());
-        else if (a == L"--physics-trace" && next(v)) o.physicsTrace = v;
+        else if ((a == L"--physics-trace" || a == L"--wheel-view-trace") && next(v))
+        {
+            if (!o.physicsTrace.empty()) return false;
+            o.physicsTrace = v;
+            o.traceDisplayWheels = a == L"--wheel-view-trace";
+        }
         else if (a == L"--physics-legacy") o.physicsLegacy = true;
         else if (a == L"--orbit" && i + 2 < argc)
         {
@@ -2295,7 +2302,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         s->Cars().logLamps_ = opt.verbose;
         s->Cars().logContacts_ = opt.verbose;
         if (opt.noScorch) s->Cars().ConfigureScorch(false, false); // jet scorch (on by default with the damage)
-        if (!opt.physicsTrace.empty()) s->Cars().OpenTrace(opt.physicsTrace); // world space, every car
+        if (!opt.physicsTrace.empty()) s->Cars().OpenTrace(opt.physicsTrace, opt.traceDisplayWheels); // world space, every car
         course = s.get();
         screamer = &s->Cars();
         scene = std::move(s);
@@ -2399,7 +2406,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         s->crashTest_ = opt.crashTest;
         s->logContacts_ = opt.verbose;
         s->hideThrusterLamps_ = opt.effects; // the effects draw the Bullet's flame
-        if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace);
+        if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace, opt.traceDisplayWheels);
         if (opt.orbitRadius > 0.0f)
         {
             s->orbitRadius_ = opt.orbitRadius;

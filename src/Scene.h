@@ -136,6 +136,22 @@ struct DrawItem
     // wheel-to-body rotation in modified Rodrigues parameters and cabin.w stays zero.
     // Rear lamps: x = -3, y = unlit atlas address, z = lamp intensity, w = exhaust intensity.
     DirectX::XMFLOAT4 extra = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    // Wheel presentation stays out of chassis physics, replay poses and the standard trace.
+    DirectX::XMFLOAT3 wheelShift{}, prevWheelShift{};
+
+    DirectX::XMFLOAT4X4 DisplayWorld(bool previous = false) const
+    {
+        DirectX::XMFLOAT4X4 pose = previous ? prevWorld : world;
+        const auto& delta = previous ? prevWheelShift : wheelShift;
+        if (delta.x != 0 || delta.y != 0 || delta.z != 0)
+        {
+            pose._41 += delta.x;
+            pose._42 += delta.y;
+            pose._43 += delta.z;
+        }
+        return pose;
+    }
 };
 
 // DrawItem::flags

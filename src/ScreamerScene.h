@@ -265,7 +265,7 @@ public:
     const std::vector<ContactEvent>& Contacts() const { return contacts_; }
     // --physics-trace FILE: every Update() appends the poses as drawn and their measured contact
     // with the world (tyres vs road, bodies vs bodies and walls) to FILE (src/PhysicsTrace.cpp).
-    void OpenTrace(const std::wstring& path);
+    void OpenTrace(const std::wstring& path, bool displayWheels = false);
     // --physics-legacy (set before Load): the collision branch's first round, for before / after
     // comparisons: chassis on a rigid road plane with the wheels fixed to it, lateral moves without
     // heading, racing lines as exported.
@@ -531,6 +531,7 @@ private:
         MeshRange lamps;     // lit lamp faces (drawn over the body while they are on)
         uint32_t lampKind = 0; // 4 = brake lights, 5 = exhaust glow (on when accelerating hard)
         float wheelbase = 2.8f;
+        bool flushFront = false; // Render the paired wheels at the revised front lip.
         bool finishCandidate = false; // original model slot and supported shell revision
         bool reconstructed = false; // Physical wheelhouses; acceleration lean belongs to the suspension.
         std::vector<DirectX::XMFLOAT3> collisionPoints; // Unique shell positions for the actual sprung-body bounds.
@@ -771,6 +772,7 @@ private:
     };
     std::vector<TraceModel> traceModels_;
     std::FILE* trace_ = nullptr;
+    bool traceDisplayWheels_ = false;
     uint32_t traceSubsteps_ = 0; // substeps since the last traced frame
     void TraceFrame();
     float TraceTravel(size_t car, size_t corner) const;  // suspension travel of a tyre (m)

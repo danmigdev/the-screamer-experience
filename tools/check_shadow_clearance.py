@@ -4,6 +4,9 @@ Use the repaired or mirror-equipped SCRM and its matching extraction.
 The output is a finite set of measurements in metres at imposed suspension
 and steering positions.
 Run check_shadow_contacts.py separately for the moving car on real roads.
+For displayed wheels, run the same simulation twice, once with --physics-trace
+and once with --wheel-view-trace. Supply the first file as --trace and the
+second as --wheel-view-trace. The physical file still identifies the slot.
 """
 
 import argparse
@@ -245,7 +248,7 @@ def sweep(body, wheels, spins):
                                tyre_road_m=float(tread[:, :, 1].min() - pivot[1] - travel + radius))
 
 
-def tyre_in_body(tyre, pivot, center, axes, origin, body, steer):
+def tyre_in_body(tyre, pivot, center, axes, origin, body, steer, displayed=None):
     """The trace records world-space wheel centres and the actual drawn body."""
     # The original models face -Z. Convert from model to chassis by the
     # same half turn as ScreamerScene. Check the slot against the pivots.
@@ -253,18 +256,41 @@ def tyre_in_body(tyre, pivot, center, axes, origin, body, steer):
     x, _, z = (center - origin) @ np.linalg.inv(basis)
     if abs(x - pivot[0]) > .001 or abs(z - pivot[2]) > .001:
         raise ValueError('Trace slot does not match the model pivots')
+    if displayed is not None:
+        center = displayed
     angle = steer if pivot[2] < 0 else 0
     c, s = math.cos(angle), math.sin(angle)
     turn = np.array(((c, 0, -s), (0, 1, 0), (s, 0, c)))
     return (tyre @ turn @ basis + center - body[3]) @ np.linalg.inv(body[:3])
 
 
-def recorded(body, wheels, path, slot, samples):
+def paired_view(trace, view, slot):
+    """Only drawn contacts and front tyre measurements may differ."""
+    if (trace['idx'] != view['idx'] or trace['d'].shape != view['d'].shape
+            or not np.array_equal(trace['t'], view['t'])):
+        raise ValueError('Wheel view must match the physics trace format, grid and timing')
+    physical = trace['d'][:, slot]
+    shown = view['d'][:, slot]
+    if not np.isfinite(shown).all():
+        raise ValueError('Invalid wheel view pose')
+    centres = {f't{i}{k}' for i in (0, 1) for k in 'xyz'}
+    allowed = centres | {'carPen', 'carPenWith', 'wallPen'}
+    allowed.update(f't{i}{k}' for i in (0, 1) for k in ('ground', 'step', 'ny', 'pen'))
+    changed = {k for k, j in trace['idx'].items() if not np.array_equal(physical[:, j], shown[:, j])}
+    if changed - allowed:
+        raise ValueError('Wheel view has a different simulation pose')
+    if not changed & centres:
+        raise ValueError('No front wheel movement between traces for this slot')
+    return shown
+
+
+def recorded(body, wheels, path, slot, samples, view_path=None):
     """Check selected trace frames. Spin phase is absent so only the tyre is recoverable."""
     from physics import ptrace
     trace = ptrace.load(path)
     if not 0 <= slot < trace['cars']:
         raise ValueError('Slot outside physics trace')
+    view = paired_view(trace, ptrace.load(view_path), slot) if view_path else None
     for frame in samples:
         if not 0 <= frame < len(trace['t']):
             raise ValueError('Sample outside physics trace')
@@ -280,11 +306,13 @@ def recorded(body, wheels, path, slot, samples):
         for pivot, parts in wheels.items():
             i = (0 if pivot[2] < 0 else 2) + (0 if pivot[0] > 0 else 1)
             center = read(f't{i}' + k for k in 'xyz')
-            placed = tyre_in_body(parts[2], pivot, center, axes, origin, transform, steer)
+            measured = values if view is None else view[frame]
+            displayed = None if view is None else measured[[trace['idx'][f't{i}{k}'] for k in 'xyz']]
+            placed = tyre_in_body(parts[2], pivot, center, axes, origin, transform, steer, displayed)
             distance, surface, wheel = body.closest(placed)
             yield dict(frame=frame, slot=slot, corner=('FL', 'FR', 'RL', 'RR')[i], steer_rad=steer,
                        tyre_body_m=distance, body_triangle=surface, wheel_triangle=wheel,
-                       tyre_road_m=-float(values[trace['idx'][f't{i}pen']]))
+                       tyre_road_m=-float(measured[trace['idx'][f't{i}pen']]))
 
 
 def main():
@@ -295,11 +323,12 @@ def main():
     parser.add_argument('--spins', type=int, default=5, help='phases per full hub turn')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--trace', type=Path, help='measure indicated physics trace samples instead of the flat rig')
+    parser.add_argument('--wheel-view-trace', type=Path, help='measure displayed positions from a matching run')
     parser.add_argument('--slot', type=int, help='runtime slot occupied by this model')
     parser.add_argument('--sample', type=int, action='append', help='zero-based trace frame, repeatable')
     args = parser.parse_args()
     given = (args.trace is not None, args.slot is not None, args.sample is not None)
-    if any(given) and not all(given):
+    if (any(given) or args.wheel_view_trace) and not all(given):
         parser.error('Supply --trace, --slot and --sample together')
     if args.spins < 1:
         parser.error('Expected at least one spin phase')
@@ -310,7 +339,7 @@ def main():
         digest = hashlib.file_digest(f, 'sha256').hexdigest()
     model = load_shadow(args.file, args.extract, args.track)
     if args.trace:
-        rows = list(recorded(*model, args.trace, args.slot, args.sample))
+        rows = list(recorded(*model, args.trace, args.slot, args.sample, args.wheel_view_trace))
         # As in check_shadow_contacts.py, road measurements here include
         # solver margins and world-space float error.
         field, road_limit = 'tyre_body_m', .002
@@ -321,7 +350,10 @@ def main():
     findings = [i for i, row in enumerate(rows) if row[field] <= 1e-6 or row['tyre_road_m'] < -road_limit]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x', encoding='utf-8') as f:
-        json.dump(dict(sha256=digest, poses=rows, findings=findings), f, indent=2)
+        report = dict(sha256=digest, poses=rows, findings=findings)
+        if args.wheel_view_trace:
+            report['displayed_wheels'] = True
+        json.dump(report, f, indent=2)
     print(f'{len(rows)} wheel poses, {len(findings)} findings')
     return int(bool(findings))
 

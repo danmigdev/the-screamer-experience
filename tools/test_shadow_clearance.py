@@ -253,6 +253,36 @@ class ClearanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'pivots'):
             clearance.tyre_in_body(points, pivot, centre + [1, 0, 0], *args)
 
+    def test_paired_recording_checks_physical_slot_and_measures_displayed_tyre(self):
+        from physics import ptrace
+        fields = dict(px=0., py=0., pz=0., rx=-1., ry=0., rz=0., ux=0., uy=1., uz=0.,
+                      fx=0., fy=0., fz=-1., steer=0., t0x=1., t0y=1., t0z=-1., t0pen=-.1)
+        fields.update({f'b{i}{j}': float(i == j) for i in range(4) for j in range(3)})
+
+        def sample(**changes):
+            return dict(d=np.array([[list((fields | changes).values())]]), cars=1, t=[0.],
+                        idx={key: i for i, key in enumerate(fields)})
+
+        # A vertical panel beside the tyre. The displayed shift leaves a
+        # smaller gap and the recorded tread touches a higher piece of road.
+        panel = np.array([[[1.25, 0., -2.], [1.25, 2., -2.], [1.25, 1., 1.]]])
+        tyre = np.array([[[0., 0., 0.], [0., .1, 0.], [0., 0., .1]]])
+        wheels = {(1., 1., -1.): {2: tyre}}
+        args = clearance.Body(panel), wheels, 'control', 0, [0], 'view'
+        with patch.object(ptrace, 'load', side_effect=[sample(), sample(t0x=1.08, t0pen=.001)]):
+            row, = clearance.recorded(*args)
+        self.assertAlmostEqual(row['tyre_body_m'], .17)
+        self.assertAlmostEqual(row['tyre_road_m'], -.001)
+        for control, view, error in (
+                (sample(), sample(), 'No front wheel movement'),
+                (sample(), sample(t0x=1.08, steer=.4), 'simulation pose'),
+                (sample(), sample(t0x=1.08, t0pen=np.nan), 'Invalid wheel'),
+                (sample(), dict(sample(t0x=1.08), t=[1.]), 'timing'),
+                (sample(t0x=1.08), sample(), 'pivots')):
+            with self.subTest(error=error), patch.object(ptrace, 'load', side_effect=[control, view]):
+                with self.assertRaisesRegex(ValueError, error):
+                    list(clearance.recorded(*args))
+
     def test_trace_reports_crossing_despite_sufficient_road_clearance(self):
         from physics import ptrace
         # Chassis at the origin, facing -Z. The tyre intersects the body

@@ -706,8 +706,9 @@ void Renderer::BuildTlas(const IScene& scene, UINT slot, wheelArch::Table& arche
         if (!blas) continue;
         D3D12_RAYTRACING_INSTANCE_DESC d = {};
         // DXR wants a 3x4 column-vector matrix: the transpose of our row-vector world matrix.
+        const XMFLOAT4X4 pose = item.DisplayWorld();
         for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 4; ++c) d.Transform[r][c] = item.world.m[c][r];
+            for (int c = 0; c < 4; ++c) d.Transform[r][c] = pose.m[c][r];
         d.InstanceID = item.mesh.indexStart / 3; // first triangle: lets the shader find the vertices
         // Masks: 1 = everything else, 2 = car glass in front of the shader cabin (blocks the sun),
         // 4 = car glass over a drawn cockpit (sun and reflection rays pass through it, tinted;
@@ -1277,7 +1278,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
         for (const DrawItem& item : scene.Draws())
         {
             if (!item.mesh.indexCount || (item.flags & (kDrawHidden | kDrawGhost))) continue;
-            oc.world = item.world;
+            oc.world = item.DisplayWorld();
             // The depth-only beam pass has no motion history. Keep lamp
             // parameters in extra and use two spare rows for the arch.
             oc.surface = item.cabin;
@@ -1581,8 +1582,8 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         if (hideCameraCar && (item.flags & kDrawCameraCar)) return;
         if (ownView) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
-        oc.world = item.world;
-        oc.prevWorld = item.prevWorld;
+        oc.world = item.DisplayWorld();
+        oc.prevWorld = item.DisplayWorld(true);
         oc.tint = item.tint;
         // Cabin: w packs the seat-back z (-5..5 m) and the half width in cm: z + 10 * cm.
         oc.surface = XMFLOAT4(item.reflect, item.cabin.x, item.cabin.y,

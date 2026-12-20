@@ -24,6 +24,7 @@ struct S1RaceCarModel
     DirectX::XMFLOAT4 cabin = {0, 0, 0, 0};   // DrawItem::cabin, from the glass faces
     struct Wheel
     {
+        float displayX = 0.0f; // lateral presentation at rest
         MeshRange mesh;
         DirectX::XMFLOAT3 offset = {}; // the wheel's centre in the model (metres; nose -Z, y up from the road)
     };
