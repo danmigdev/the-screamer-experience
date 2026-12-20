@@ -18,6 +18,7 @@ MODULES = [
     'test_repair_panther',
     'test_repair_yankee',
     'test_repair_bullet',
+    'test_car_contacts',
     'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_surfaces',
     'test_terrain_contract', 'test_flipbook', 'test_animation_integration', 'test_s1_scenery', 'test_s1_props', 'test_s1_poses', 'test_s1_paint', 'test_s1_reverse', 'test_s1_drive_data', 'test_s1_frontend',
     'test_s1_front_flow', 'test_first_run_setup', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
