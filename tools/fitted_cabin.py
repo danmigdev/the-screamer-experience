@@ -5,6 +5,7 @@ with their own picture. All dimensions below describe the new upholstery and
 hardware. The metal and glass of the current car determine the available space.
 """
 
+import copy
 import math
 from pathlib import Path
 
@@ -188,6 +189,7 @@ class FittedCabin(dash3d.DashKit):
         self.info['design'] = 'fitted'
         self.info['single_seat'] = self.single
         self.info['vents'] = []
+        self.knob_mounts = []
 
     def build(self, dial_hd=None):
         super().build(dial_hd)
@@ -271,6 +273,56 @@ class FittedCabin(dash3d.DashKit):
             c3.tube(m, [joint, tip, panel], [1.15*radius, 1.22*radius, 1.19*radius],
                     self.rubber, sides=10)
             c3.torus(m, joint, along, 1.13*radius, .12*radius, self.ck.wall*.78, nu=12, nv=5)
+
+    def build_knob(self, knob):
+        """Seat a control on the crest if its collar straddles the rolled rim."""
+        base = self.local(*knob['c'])
+        if base is None or not hasattr(self, 'cluster'):
+            return super().build_knob(knob)
+        # Probe both the raised surround and the actual backing at the
+        # collar's perimeter. Depth is measured along the camera axis.
+        t = np.arange(12) * (math.pi / 6)
+        radial = np.cos(t)[:, None] * self.right + np.sin(t)[:, None] * self.up
+        ray = self.at(*knob['c'], 1.) - self.E
+        radius = self.px(1.) * knob['r']
+        rays = ray + radial * (1.6 * radius)
+        cuts = dict(self.ranges)
+        rim = self.mesh_tris(self.mesh, cuts['cluster'])[:cuts['dials'] - cuts['cluster']]
+        hits, _ = self.c3.ray_tris(self.E, rays, rim)
+        length = knob.get('length', .018)
+        if hits.min() >= (base['p'] - self.E) @ self.fwd - length:
+            return super().build_knob(knob)
+
+        # The lower edge of the hood curves away from the driver. Return
+        # the sleeve into that surface while keeping the cap concentric
+        # with its picture at the nearer depth.
+        backing, _ = self.c3.ray_tris(self.E, rays, self.place_T[0])
+        seat = self.cluster['D'] - .003
+        if not np.isfinite(backing).all() or backing.min() < seat or length >= seat:
+            return super().build_knob(knob)
+        # The door meets the backing at the original control footprint.
+        # Keep that attachment separate from the projecting knob and its
+        # sleeve so this local detail cannot move an entire door.
+        mount = copy.copy(self)
+        mount.mesh = self.c3.Mesh()
+        dash3d.DashKit.build_knob(mount, knob)
+        start = len(self.mesh.P)
+        shape = [(1.6, backing + .003), (1.6, seat + .002), (1.38, seat),
+                 (1., seat), (.9, seat - length * .9), (0., seat - length)]
+        points = np.stack([self.E + (ray + radial * (scale * radius)) *
+                           np.asarray(depth)[..., None] for scale, depth in shape], axis=1)
+        side = radial - (radial @ ray)[:, None] * self.fwd
+        face = np.broadcast_to(-self.fwd, side.shape)
+        normals = np.stack([side, side + face, face, side + face, side + face, face], axis=1)
+        colours = [self.M[m].colour for m in ('dark', 'rim', 'rim', 'black', 'silver', 'chrome')]
+        self.grid(self.mesh, points, 'bolt', normals, closed=True, normals=normals, colour=colours)
+        if knob.get('marker', True):
+            mark = self.E + ray * (seat - length - .0003)
+            size = radius * (seat - length)
+            ids = [self.V(self.mesh, mark + size * (x * self.right + y * self.up), -self.fwd, 'black')
+                   for x, y in ((-.08, .15), (.08, .15), (.08, .8), (-.08, .8))]
+            self.mesh.quad(*ids, -self.fwd)
+        self.knob_mounts.append((start, len(self.mesh.P), mount.mesh.P))
 
     def build_vent(self, vent):
         start = self.mesh.tris()
@@ -617,7 +669,12 @@ class FittedCabin(dash3d.DashKit):
         # The leading corner fits just outboard of the silhouette of the
         # vents and controls. The rest falls away towards the seat bolster.
         lo, hi = self.info['ranges']['details']
-        details = np.asarray(self.mesh.P)[np.unique(self.mesh.T[lo:hi]).astype(int)]
+        ids = np.unique(self.mesh.T[lo:hi]).astype(int)
+        for start, stop, _ in self.knob_mounts:
+            ids = ids[(ids < start) | (ids >= stop)]
+        details = np.asarray(self.mesh.P)[ids]
+        if self.knob_mounts:
+            details = np.concatenate([details] + [np.asarray(p) for _, _, p in self.knob_mounts])
         slope, upper = .56, 0.
         if len(details) and side * eye[0] > 0:
             outer = details[side * (details[:,0] - eye[0]) > .12]

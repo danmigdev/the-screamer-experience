@@ -36,11 +36,67 @@ def example(slot=1, revision=-1.):
 
 def fixture(single=False):
     kit = cabin.FittedCabin.__new__(cabin.FittedCabin)
+    kit.knob_mounts = []
     kit.single, kit.car, kit.c3 = single, example(), c3
     kit.E = np.array([0. if single else .38, 1.3, .61])
     kit.ck = SimpleNamespace(wall=np.array([70., 80., 88.]), head=np.array([85., 92., 102.]))
     kit.rubber = kit.ck.wall*.5
     return kit
+
+
+class KnobClearanceTests(unittest.TestCase):
+    knob = dict(c=(262., 210.), r=8., length=.017)
+
+    def make(self, depth, width=.6):
+        kit = fixture()
+        kit.mesh = c3.Mesh()
+        kit.right, kit.up, kit.fwd = np.diag([-1., 1., -1.])
+        kit.tx, kit.ty = .8, .6
+        kit.M = {name: cabin.dash3d.Mat([42., 48., 54.])
+                 for name in ('dark', 'rim', 'black', 'silver', 'chrome', 'bolt')}
+
+        def surface(z, w):
+            return kit.E + np.array([[-w, -.4, -z], [w, -.4, -z], [w, .4, -z], [-w, .4, -z]])
+
+        kit.place_T = [surface(.74, .6)[[[0, 1, 2], [0, 2, 3]]]]
+        for point in surface(depth, width):
+            kit.mesh.vert(point, -kit.fwd, (0., 0., 0.))
+        kit.mesh.quad(0, 1, 2, 3)
+        kit.cluster = dict(D=depth)
+        kit.ranges = [('cluster', 0), ('dials', 2)]
+        return kit
+
+    def test_projected_control_clears_the_rim_and_stays_seated(self):
+        kit = self.make(.58)
+        kit.build_knob(self.knob)
+        shape = kit.mesh_tris(kit.mesh, 2)
+        x, y = self.knob['c']
+        rays = kit.at(x + np.arange(-5, 6), np.full(11, y), 1.) - kit.E
+        hit, _ = c3.ray_tris(kit.E, rays, shape)
+        self.assertTrue(np.all(hit < kit.cluster['D']))
+        depth = (shape - kit.E) @ kit.fwd
+        self.assertGreater(depth.max(), .74)
+        self.assertGreater(depth.min(), .55)
+        np.testing.assert_allclose(np.linalg.norm(kit.mesh.N, axis=1), 1., atol=1e-6)
+
+    def test_keep_the_original_control_mount_for_the_door_fit(self):
+        kit = self.make(.62)
+        frame = self.make(.62)
+        kit.build_knob(self.knob)
+        cabin.dash3d.DashKit.build_knob(frame, self.knob)
+        (start, stop, footprint), = kit.knob_mounts
+        self.assertEqual((start, stop), (4, len(kit.mesh.P)))
+        np.testing.assert_array_equal(footprint, frame.mesh.P[4:])
+        self.assertEqual(kit.mesh.tris(), frame.mesh.tris())
+
+    def test_clear_or_unrelated_rims_keep_the_standard_knob(self):
+        for depth, width in ((.8, .6), (.59, .04)):
+            expected, actual = self.make(depth, width), self.make(depth, width)
+            cabin.dash3d.DashKit.build_knob(expected, self.knob)
+            actual.build_knob(self.knob)
+            self.assertFalse(actual.knob_mounts)
+            for key in ('P', 'N', 'T', 'C'):
+                np.testing.assert_array_equal(getattr(expected.mesh, key), getattr(actual.mesh, key))
 
 
 class IndicatorTests(unittest.TestCase):
