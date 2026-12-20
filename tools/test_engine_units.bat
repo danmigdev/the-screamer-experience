@@ -82,4 +82,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\car_finish_test.cpp" ^
    /Fe"%OUT%\car_finish_test.exe" || exit /b 1
 "%OUT%\car_finish_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\mountain_coverage_test.cpp" ^
+   /Fe"%OUT%\mountain_coverage_test.exe" || exit /b 1
+"%OUT%\mountain_coverage_test.exe" || exit /b 1
 exit /b 0
