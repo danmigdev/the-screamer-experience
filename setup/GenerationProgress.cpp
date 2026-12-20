@@ -39,8 +39,9 @@ struct Stage
 constexpr Stage kTrackStages[] = {
     {"export", "geometry", 46},
     {"sky", "sky", 1},
-    {"hd", "HD textures", 16},
     {"cockpit", "cockpit", 1},
+    {"hd", "HD textures", 16},
+    {"mirrors", "exterior mirrors", 0},
     {"drive", "driving data", 1},
     {"scenery", "moving scenery", 1},
     {"cameras", "cameras", 1},

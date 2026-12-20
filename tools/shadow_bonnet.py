@@ -82,6 +82,98 @@ def _panel_boundary(triangles, reference, mapping, side):
     return np.asarray(lower[:-1] + upper[:-1])
 
 
+def _mark_axis(atlas, base, size):
+    """UV of the upright stroke in the middle of a painted panel, in the engine's 256-unit space.
+
+    Read the contiguous high-contrast ink across successive rows. The median ignores a sloping
+    serif. Require a single narrow upright surrounded by paint, never a highlight on a wing.
+    """
+    width, height = (size & 65535) + 1, (size >> 16) + 1
+    # AtlasTexel in Scene.hlsl uses a linear address. A tile can straddle a 256-texel row.
+    if atlas is None or base < 0 or width > 256 or base + (height - 1) * 256 + width > len(atlas):
+        return None
+    margin = width // 3
+    if margin < 2:
+        return None
+    columns = np.arange(margin, width - margin)
+    rgb = atlas[base + np.arange(height)[:, None] * 256 + columns, :3].astype(float)
+    contrast = np.abs(rgb - np.median(rgb, axis=(0, 1))).max(axis=2)
+    ink = contrast > max(64., contrast.max() * .5)
+    ink = ink[~ink[:, 0] & ~ink[:, -1] & ink.any(axis=1)]
+    if len(ink) < max(3, height // 6):
+        return None
+    start, stop = ink.argmax(axis=1), ink.shape[1] - ink[:, ::-1].argmax(axis=1)
+    if np.any(ink.sum(axis=1) != stop - start):
+        return None
+    centres = margin + (start + stop) * .5
+    axis = np.median(centres)
+    if np.count_nonzero(np.abs(centres - axis) <= .5) <= len(centres) / 2:
+        return None
+    return axis * 256. / width
+
+
+def align_marking(triangles, atlas, treads):
+    """Give the centre panel one planar projection. Leave the wings and the source pixels alone."""
+    if atlas is None or not all(side in treads for side in (-1, 1)):
+        return triangles
+    p = triangles['pos'].astype(float)
+    x, z = p[:, :, 0], p[:, :, 2]
+    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    pattern = triangles['pattern'][:, 0]
+    paint = ((pattern & 0x80ff) == 5) & (pattern >> 29 != 7) & (n[:, 1] > .8 * np.linalg.norm(n, axis=1))
+    # Identify the patch crossing both the body centre plane and the front axle. Follow its
+    # material up to the two panel seams. Cuts at the wheel wells can subdivide either edge.
+    axle = np.mean([treads[s][1] for s in (-1, 1)])
+    cross = paint & (x.min(1) < 0) & (x.max(1) > 0) & (z.min(1) <= axle) & (z.max(1) >= axle)
+    keys = np.unique(triangles[['tex_base', 'tex_size']][cross, 0])
+    if len(keys) != 1:
+        return triangles
+    base, size = int(keys[0]['tex_base']), int(keys[0]['tex_size'])
+    axis = _mark_axis(atlas, base, size)
+    if axis is None:
+        return triangles
+    tile = paint & (triangles['tex_base'][:, 0] == base) & (triangles['tex_size'][:, 0] == size)
+    centre = tile & (x.min(1) < 0) & (x.max(1) > 0)
+    left, right = x[centre].min(), x[centre].max()
+    front, rear = z[centre].min(), z[centre].max()
+    if not np.isclose(-left, right, atol=1e-5) or rear <= front:
+        return triangles
+    selected = tile & ((x >= left) & (x <= right) & (z >= front) & (z <= rear)).all(1)
+    # Use the original corner spans, independent of how many extra vertices each cut produced.
+    sides = []
+    for edge in (front, rear):
+        pair = []
+        for side in (left, right):
+            uv = triangles['uv'][selected][(x[selected] == side) & (z[selected] == edge)]
+            if not len(uv):
+                return triangles
+            pair.append(np.mean(uv, axis=0, dtype=float))
+        sides.append(pair)
+    corners = np.asarray(sides)
+    du = np.mean(corners[:, 1, 0] - corners[:, 0, 0]) / (right - left)
+    v0, v1 = corners[:, :, 1].mean(axis=1)
+    if not du or v0 == v1 or abs(du * right) > min(axis, 256. - axis):
+        return triangles
+    u, v = axis + x * du, v0 + (z - front) * ((v1 - v0) / (rear - front))
+    original = triangles['uv']
+    if (np.allclose(original[selected, :, 0], u[selected], atol=1e-4, rtol=0.) and
+            np.allclose(original[selected, :, 1], v[selected], atol=1e-4, rtol=0.)):
+        return triangles
+    # Wings share UVs at the join but can reuse the opposite half of the same tile.
+    # Carry the depth projection onto the matching UV island, tapering to the front tyres.
+    span = min(abs(treads[s][0]) for s in (-1, 1)) - right
+    if span <= 0:
+        return triangles
+    same_side = x * du * (original[:, :, 0] - axis) > 0
+    wings = tile[:, None] & same_side & (z >= front) & (z <= rear)
+    weight = np.clip(1. - (np.abs(x) - right) / span, 0., 1.)
+    weight = np.where(selected[:, None], 1., weight**3 * wings)
+    result = triangles.copy()
+    result['uv'][:, :, 0] = np.where(weight == 1., u, original[:, :, 0])
+    result['uv'][:, :, 1] = original[:, :, 1] + weight * (v - original[:, :, 1])
+    return result
+
+
 def restore_bonnet_paint(triangles, atlas, treads):
     """Reparameterize the complete original panels, including exposed exterior skin.
 
@@ -162,4 +254,4 @@ def restore_bonnet_paint(triangles, atlas, treads):
     if np.any(lengths < 1e-8):
         raise ValueError('Bonnet reconstruction produced a zero-length normal')
     result['normal'] /= lengths[:, :, None]
-    return result
+    return align_marking(result, atlas, treads)

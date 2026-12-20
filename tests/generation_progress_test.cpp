@@ -57,8 +57,10 @@ int main()
     write(second / "sky.log");
     if (!check(21, "Track 2 sky")) return 1;
     write(second / "sky_imports.json");
+    write(second / "cockpit.log");
+    write(second / "cockpit_imports.json");
     write(second / "hd.log");
-    if (!check(21, "Track 2 HD textures") || !check(21, "About ")) return 1;
+    if (!check(22, "Track 2 HD textures") || !check(22, "About ")) return 1;
     const auto stable = observer.Read().detail;
     if (observer.Read().detail != stable) return 1;
     const auto hd = attempt / "temp/schd_example";
@@ -67,7 +69,7 @@ int main()
     write(hd / "mask/example.png");
     write(hd / "rgb_up/other.txt");
     write(second / "upscale_hd_0.log");
-    if (!check(21, "0/2 images")) return 1;
+    if (!check(22, "0/2 images")) return 1;
     write(hd / "rgb_up/example.png");
     if (!check(23, "1/2 images")) return 1;
     write(hd / "mask_up/example.png");
@@ -76,6 +78,8 @@ int main()
     write(first / "export_imports.json");
     write(first / "sky.log");
     write(first / "sky_imports.json");
+    write(first / "cockpit.log");
+    write(first / "cockpit_imports.json");
     write(first / "hd.log");
     write(first / "upscale_hd_0.log");
     if (!check(32, "2/2 images")) return 1;
@@ -87,7 +91,10 @@ int main()
         write(track / (stage + "_imports.json"));
     };
     write(second / "hd_imports.json");
-    for (const char* stage : {"cockpit", "drive", "scenery", "cameras"}) finish(second, stage);
+    write(second / "mirrors.log");
+    if (observer.Read().detail.find("exterior mirrors") == std::string::npos) return 1;
+    write(second / "mirrors_imports.json");
+    for (const char* stage : {"drive", "scenery", "cameras"}) finish(second, stage);
     write(second / "hud.log");
     write(second / "upscale_hud_0.log");
     const auto hud = attempt / "temp/tse_s1fe_hud";
@@ -107,13 +114,13 @@ int main()
     write(second / "props_imports.json");
     if (!check(33, "1/12 layouts ready")) return 1;
     write(first / "hd_imports.json");
-    for (const char* stage : {"cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(first, stage);
+    for (const char* stage : {"mirrors", "drive", "scenery", "cameras", "hud", "props"}) finish(first, stage);
     if (!check(37, "2/12 layouts ready")) return 1;
     for (int n = 3; n <= 6; ++n)
     {
         const auto track = logs / ("MAP" + std::to_string(n));
         fs::create_directory(track);
-        for (const char* stage : {"export", "sky", "hd", "cockpit", "drive", "scenery", "cameras", "hud", "props"}) finish(track, stage);
+        for (const char* stage : {"export", "sky", "cockpit", "hd", "mirrors", "drive", "scenery", "cameras", "hud", "props"}) finish(track, stage);
     }
     if (!check(83, "6/12 layouts ready")) return 1;
     for (int n = 1; n <= 6; ++n)

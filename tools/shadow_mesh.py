@@ -157,15 +157,21 @@ def solid_faces(points, color):
     return result
 
 
-def wheel_clearance_profile(radius, half_width, front, centre_y, floor_y):
+def wheel_clearance_profile(radius, half_width, front, centre_y, floor_y, *, axle=None):
     """Size the well from the wheel's steering/bump/droop envelope, not a paint mask.
 
     Steering +/-0.55 rad and travel +0.08/-0.12 m match the current vehicle model.
-    Relative body tilt and a small construction margin cover the sprung panel pose.
+    Transform the entire wheel into the sprung body's frame. The body pitches
+    and rolls about the centreline at kBodyPivot. With no axle, retain
+    revision 5's fixed-centre profile for the collision shell.
     """
     angle = np.arange(128) * (2 * math.pi / 128)
     points = np.concatenate([np.column_stack((np.full(len(angle), x), radius * np.cos(angle),
                                               radius * np.sin(angle))) for x in (-half_width, half_width)])
+    # Work in model space, relative to kBodyPivot. wheel_opening mirrors
+    # the positive-X profile for the opposite flank.
+    if axle is not None:
+        rest = np.array((abs(axle[0]), centre_y - .55, axle[1]))
     maximum, cloud = radius, []
     for steer in (np.linspace(-.55, .55, 9) if front else (0.,)):
         yaw = np.array(((math.cos(steer), 0, math.sin(steer)), (0, 1, 0),
@@ -177,9 +183,20 @@ def wheel_clearance_profile(radius, half_width, front, centre_y, floor_y):
             for roll in (-.12, 0., .12):
                 rz = np.array(((math.cos(roll), -math.sin(roll), 0),
                                (math.sin(roll), math.cos(roll), 0), (0, 0, 1)))
-                tilted = turned @ rx.T @ rz.T
+                if axle is None:
+                    tilted = turned @ rx.T @ rz.T
+                else:
+                    # The mount rises with the slope of the spring plane at
+                    # the axle. Its normal is the body's Y axis in the chassis.
+                    to_body = rx.T @ rz.T
+                    up = to_body[:, 1]
+                    rise = -(rest[0] * up[0] + rest[2] * up[2]) / up[1]
                 for travel in (-.12, .08):
-                    posed = tilted + (0., travel, 0.)
+                    if axle is None:
+                        posed = tilted + (0., travel, 0.)
+                    else:
+                        centre = rest + (0., rise + travel, 0.)
+                        posed = (turned + centre) @ to_body - rest
                     above_floor = posed[:, 1] + centre_y >= floor_y
                     if above_floor.any():
                         cloud.append(posed[above_floor])

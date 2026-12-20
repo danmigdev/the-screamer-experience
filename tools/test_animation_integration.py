@@ -20,10 +20,19 @@ STATIC = 80
 SIZE = 7 | (7 << 16)
 
 
-def synthetic_track(animated=True):
+def synthetic_track(animated=True, *, contacts=False):
     """A car triangle and a scenery triangle, with invented 8x8 textures and an optional ANM1 row."""
-    header = struct.pack('<4s8I6f', b'SCRM', 5, 6, 6, 2, 256, 9, 1, 0, *([0.0] * 6))
-    car = struct.pack('<32s4I4f', b'auto00', 0, 3, 1, 0, 0, 0, 0, -5)
+    revision, contact = -5, b''
+    indices = list(range(6))
+    if contacts:
+        import repair_shadow
+        revision = repair_shadow.REVISION
+        part = repair_shadow.contact_part(0)
+        part[1:3] = [len(indices), 3]
+        contact = repair_shadow.PART.pack(*part)
+        indices.extend((0, 1, 2))
+    header = struct.pack('<4s8I6f', b'SCRM', 5, 6, len(indices), 2 + int(contacts), 256, 9, 1, 0, *([0.0] * 6))
+    car = struct.pack('<32s4I4f', b'auto00', 0, 3, 1, 0, 0, 0, 0, revision)
     scenery = struct.pack('<32s4I4f', b'track', 3, 3, 0, 0, 0, 0, 0, 0)
     vertices = np.zeros(6, dtype=hd.VERTEX)
     vertices['pos'] = [(0, 0, 0), (1, 0, 0), (0, 1, 0)] * 2
@@ -40,14 +49,15 @@ def synthetic_track(animated=True):
         vertices['color'][3:] = (253 << 24) | ((len(FRAMES) - 1) << 16) | 8
         struct.pack_into('<4I8i', atlas.data, 8 * 1024, flipbook.MAGIC, FRAMES[0], SIZE, len(FRAMES),
                          *(base - FRAMES[0] for base in FRAMES))
-    return (header + car + scenery + vertices.tobytes() + struct.pack('<6I', *range(6))
+    return (header + car + scenery + contact + vertices.tobytes() + struct.pack(f'<{len(indices)}I', *indices)
             + atlas.tobytes() + struct.pack('<I', 4) + bytes(4 * 16))
 
 
-def write_synthetic_hd(content, track, base='cpu-bicubic', *, second_paint=None):
+def write_synthetic_hd(content, track, base='cpu-bicubic', *, second_paint=None, extra_stills=()):
     """The three matching HD files for synthetic_track(), without running a converter."""
     stem = Path(content) / (track + '_hd')
     stills = (STATIC,) if second_paint is None else (STATIC, second_paint)
+    stills += tuple(extra_stills)
     keys = sorted(set(FRAMES) | set(stills))
     image = Image.new('RGBA', (8192, 64))
     table = bytearray(struct.pack('<4s5I', b'SCHD', 2, 4, *image.size, len(FRAMES) + len(stills)))

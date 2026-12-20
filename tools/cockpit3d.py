@@ -127,7 +127,8 @@ def read_scrm(path):
         name = b[o:o + 32].split(b"\0")[0].decode()
         s, n, kind, owner = struct.unpack_from("<4I", b, o + 32)
         off = struct.unpack_from("<3f", b, o + 48)
-        parts.append(dict(name=name, start=s, count=n, kind=kind, owner=owner, offset=off))
+        radius, = struct.unpack_from("<f", b, o + 60)
+        parts.append(dict(name=name, start=s, count=n, kind=kind, owner=owner, offset=off, radius=radius))
         o += 64
     v = np.frombuffer(b, VERTEX, nv, o).copy()
     o += 48 * nv
@@ -508,6 +509,8 @@ class Car:
         self.title = title
         body = next(p for p in scrm["parts"] if p["kind"] == 1 and p["owner"] == model)
         self.name = body["name"]
+        self.parts = scrm["parts"]
+        self.body_revision = body.get("radius", 0.)
         v, idx = scrm["v"], scrm["idx"]
         tri = idx[body["start"]:body["start"] + body["count"]].reshape(-1, 3)
         # feat/glitch-fixes' exporter adds a dark inner skin to car bodies (every body polygon
@@ -598,8 +601,12 @@ def floor_below(car, x, z, y=0.9):
 # ---- the original picture -----------------------------------------------------------------------
 
 class Art:
+    read_panel = staticmethod(read_pkc)
+
     def __init__(self, extract, model, pal, spec):
         idx, mask = read_pkc(os.path.join(extract, "GAME", "COCK%02dAH.PKC" % model))
+        self.extract = extract
+        self.palette = pal
         self.rgb = pal[idx].astype(np.uint8)
         self.mask = mask.copy()
         self.opaque = mask.copy()
@@ -1220,6 +1227,432 @@ class Cockpit:
         return m
 
     # -- steering wheel, hands, arms, driver --------------------------------------------------------
+    def _padded_wheel(self, mesh, hub, column_length, grips):
+        """Sculpt the three-spoke centre and wrap the gloves around the existing grip circles."""
+        C, axis, up, R = (self.wheel[k] for k in ('C', 'axis', 'wup', 'R'))
+        across = np.cross(up, axis)
+        leather = self.leather if getattr(self, 'leather', None) is not None else self.wall
+        charcoal = self.trim * .68
+        boot = hub - axis * column_length
+        # A visible centre can still leave a stroke behind the rim or shaft.
+        # Test the edges of the fitted display artwork after the reach fit.
+        round_row = any('indicator' in lamp for lamp in getattr(self.kit, 'spec', {}).get('lamps', ()))
+        marks = []
+        for name, fn, _, _, lamp in self.kit.lamps:
+            if fn != dash3d.LAMP_GEAR or not (round_row or name.startswith('indicator_')):
+                continue
+            points = np.asarray(lamp.P)
+            marks.append(points.mean(axis=0))
+            marks.extend(points)
+            marks.extend((points + np.roll(points, 1, axis=0)) * .5)
+        slim = False
+        if marks:
+            rays = np.asarray(marks) - self.E
+            # At this stage the wheel mesh contains only its rim. Roll the
+            # padding back at the crown without touching the gripped sides.
+            if mesh.T and np.any(ray_tris(self.E, rays, np.asarray(mesh.P)[np.asarray(mesh.T)])[0] < 1.):
+                for p, n in zip(mesh.P, mesh.N):
+                    crown = np.clip(((p - C) @ up / R - .5) * 3., 0., 1.)
+                    p -= n * (.004 * crown)
+            shaft = tube(Mesh(), [hub, boot], [.13*R, .16*R], charcoal*.52, sides=16, up=up)
+            hits, _ = ray_tris(self.E, rays, np.asarray(shaft.P)[np.asarray(shaft.T)])
+            slim = np.any(hits < 1.)
+        # Leave the shaft coaxial under steering. Taper it inside the boot
+        # and flatten the cushion to clear the lower edge of the digit too.
+        taper = .10 if round_row else .035
+        tube(mesh, [hub, boot], [.13*R, (taper if slim else .16)*R], charcoal*.52, sides=16, up=up)
+        # Bellows on the column above the fascia.
+        for back in np.linspace(.22, .58, 6):
+            torus(mesh, hub - axis*back*R, axis, .134*R, .022*R, charcoal, nu=14, nv=6, up_hint=up)
+        for direction in (across, -across, -up):
+            tube(mesh, [hub + direction*.32*R, C + (.71*direction - .06*axis)*R,
+                        C + direction*.91*R, C + direction*.985*R],
+                 [.106*R, .068*R, .079*R, .086*R], charcoal*.91, sides=12, up=axis, flat=1.65)
+
+        # A shallow cushion rolls over a shadow line at the three spoke roots.
+        # The inset welt follows the entire perimeter, including the two waists.
+        half = np.array([(.10, .26), (.28, .254), (.41, .235), (.51, .21), (.54, .194), (.555, .165),
+                         (.557, .096), (.555, .016), (.542, -.016), (.52, -.04), (.39, -.11),
+                         (.32, -.16), (.26, -.22), (.19, -.35), (.15, -.52), (.11, -.56)])
+        # A flatter crown clears the low indicators on the fitted dashboard.
+        if slim or getattr(self.kit, 'low_pad', False):
+            half[half[:, 1] > 0, 1] *= .60
+        outline = np.vstack([half, half[::-1]*(-1, 1)])
+        offset = (outline[:, :1]*across + outline[:, 1:]*up)*R
+        edges = np.roll(offset, -1, axis=0) - np.roll(offset, 1, axis=0)
+        outward = nrm(np.cross(axis, edges))
+        rings = []
+        for scale, depth, roll, shade in ((.93, -.12, -.75, .42), (1., -.026, 0., .75),
+                                         (.982, .098, .64, .98), (.935, .14, 1.8, 1.1),
+                                         (.914, .138, 2., .57), (.891, .15, 2.4, 1.08), (.57, .17, 5., 1.)):
+            rings.append([mesh.vert(hub + axis*depth*R + p*scale, n + axis*roll, leather*shade)
+                          for p, n in zip(offset, outward)])
+        for front, rear in zip(rings[1:], rings):
+            for i in range(len(front)):
+                mesh.quad(rear[i-1], rear[i], front[i], front[i-1], mesh.N[front[i]] + mesh.N[rear[i]])
+        for ring, depth, sign in ((rings[0], -.12, -1), (rings[-1], .18, 1)):
+            mid = mesh.vert(hub + axis*depth*R, axis*sign, leather*(1. if sign > 0 else .42))
+            for i in range(len(ring)):
+                mesh.tri(mid, ring[i-1], ring[i], axis*sign)
+
+        # Each finger bends around its own section of the torus. The palm
+        # meets the cuff at the existing wrist, which still drives the arm IK.
+        for grip, wrist, side in grips:
+            radial = nrm(grip - C)
+            along = nrm(np.cross(axis, radial))*side
+            fore = nrm(wrist - grip)
+            frame = np.array([along, radial, axis])
+            glove = self.trim*.82
+            superellipsoid(mesh, grip + .017*radial + .031*axis, (.043, .021, .017),
+                           glove, frame, .74, .74, 12, 6)
+            for shift, size in ((.030, 1.), (.010, 1.04), (-.010, 1.), (-.029, .86)):
+                turn = shift/R
+                normal = math.cos(turn)*radial + math.sin(turn)*along
+                centre = C + R*normal
+                curl = [centre + normal*x + axis*z for x, z in
+                        ((.015, .035), (.028, .021), (.028, -.001), (.020, -.020), (.004, -.027), (-.011, -.022))]
+                tube(mesh, curl, np.array([.011, .0105, .010, .0095, .009, .008])*size,
+                     glove, sides=8, up=along)
+                # Raised leather knuckles with a darker gap between fingers.
+                superellipsoid(mesh, centre + .018*normal + .046*axis, (.009*size, .015, .010),
+                               glove*1.6, frame, .72, .72, 8, 5)
+            thumb = [grip + along*t + radial*x + axis*z for t, x, z in
+                     ((.008, .004, .034), (.023, -.010, .029), (.037, -.023, .020),
+                      (.047, -.030, .006), (.053, -.028, -.005))]
+            tube(mesh, thumb, [.016, .015, .013, .012, .010], glove*1.14, sides=10, up=along)
+            # Raised seam along the thumb gusset, with its ends let into the glove.
+            seam = [p + along*x + axis*z for p, x, z in zip(thumb, (.002, .007, .008, .009, .005),
+                                                          (.012, .012, .010, .007, .003))]
+            tube(mesh, seam, [.0015]*len(seam), self.head, sides=6, up=radial)
+            cuff = self.accent*.84
+            tube(mesh, [grip + fore*t for t in (.034, .052, .059)] + [wrist],
+                 [.028, .033, .036, .038], glove*.72, sides=16, up=along)
+            tube(mesh, [wrist - fore*t for t in (.019, .015, .005, .002)],
+                 [.033, .037, .039, .037], cuff, sides=16, up=along)
+            torus(mesh, wrist - fore*.009, fore, .038, .0016, self.head*1.7, nu=20, nv=6, up_hint=along)
+
+    @staticmethod
+    def _suit_panels(mesh, rings, colour):
+        """Close a stack of cloth sections. Split colours at seams, share normals across them."""
+        rings = np.asarray(rings)
+        count = rings.shape[1]
+        along = np.gradient(rings, axis=0)
+        across = np.roll(rings, -1, axis=1) - np.roll(rings, 1, axis=1)
+        normals = nrm(np.cross(along, across))
+        # The right sleeve mirrors one axis.
+        if np.sum((rings[0] - rings[0].mean(0)) * normals[0]) < 0:
+            normals *= -1
+        verts = {}
+
+        def corner(row, col, tint):
+            key = row, col, tuple(tint)
+            if key not in verts:
+                verts[key] = mesh.vert(rings[row, col], normals[row, col], tint)
+            return verts[key]
+
+        for k in range(len(rings)-1):
+            for i in range(count):
+                j = (i+1) % count
+                tint = colour(k, i)
+                mesh.quad(corner(k, i, tint), corner(k+1, i, tint),
+                          corner(k+1, j, tint), corner(k, j, tint), normals[k, i] + normals[k+1, j])
+        for k, other in ((0, 1), (-1, -2)):
+            centre = rings[k].mean(0)
+            n = nrm(centre - rings[other].mean(0))
+            fabric = colour(0 if k == 0 else len(rings)-2, 0)
+            cap = mesh.vert(centre, n, fabric)
+            for i in range(count):
+                mesh.tri(cap, corner(k, i, fabric), corner(k, (i+1) % count, fabric), n)
+
+    def _sleeve(self, mesh, kind, length, fabric, panel, piping):
+        """Sleeve in the solver's segment frame. The closed ends overlap through elbow flexion."""
+        upper = kind in (KIND_UPPER_L, KIND_UPPER_R)
+        side = 1 if kind in (KIND_UPPER_L, KIND_FORE_L) else -1
+        # Fraction along the animated bone, fitted radius (m). Gather cloth at
+        # the inside of the elbow and ease it into the ribbed wrist closure.
+        if upper:
+            section = [(-.175, .017), (-.143, .044), (-.08, .061), (.03, .069), (.14, .070), (.27, .064),
+                       (.31, .061), (.33, .062), (.40, .059), (.54, .058), (.63, .055), (.68, .056),
+                       (.72, .050), (.74, .054), (.79, .051), (.82, .046), (.85, .052), (.89, .049),
+                       (.92, .045), (.97, .046), (1.02, .042), (1.08, .026)]
+        else:
+            section = [(-.132, .014), (-.105, .029), (-.047, .042), (.025, .047), (.083, .048), (.11, .044),
+                       (.15, .052), (.24, .054), (.38, .051), (.53, .047), (.59, .043), (.62, .046),
+                       (.68, .041), (.72, .045), (.77, .039), (.81, .043), (.85, .037), (.87, .037),
+                       (.885, .039), (.90, .038), (.93, .034), (.96, .034), (1.02, .030)]
+        angle = np.arange(24) * (2*math.pi/24)
+        rings = []
+        for t, radius in section:
+            folds = np.clip(min(t, .88-t)*10, 0., 1.)
+            a = angle + .18 * math.sin(t*4)
+            r = radius * (1. + folds * (.036*np.cos(a*3 + 7*t) + .022*np.sin(5*a - 13*t)))
+            y = t*length + folds * (.011*np.sin(a + 3*t) + .006*np.cos(2*a - 8*t))
+            rings.append(np.column_stack((side*r*np.cos(a), y, r*np.sin(a)*1.06)))
+
+        def colour(k, i):
+            t = section[k][0]
+            if not upper and t >= .87:
+                if k == 18:
+                    return piping
+                return panel * (1.4 if k == 20 else .82)
+            if upper and .27 <= t < .33:
+                return piping if k == 6 else panel
+            # The black gusset and narrow contrasting tape run down the
+            # outside seam, visible from the side window and the driver's eye.
+            if i in (9, 15):
+                return piping*.87
+            if 9 < i < 15:
+                return panel * (1.45 if i in (11, 12) else 1.)
+            if i in (1, 2, 3):
+                return panel
+            # Recessed folds receive less of the broad daylight bake.
+            recessed = (12, 15, 18) if upper else (5, 10, 12, 14)
+            return fabric*.75 if k in recessed else fabric
+
+        self._suit_panels(mesh, rings, colour)
+        # A raised narrow seam follows the edge of the inset from shoulder
+        # to elbow and stops at the ribbed end of the forearm.
+        for i in (9, 16):
+            ridge = [row[i] for row in rings[3:18]]
+            tube(mesh, ridge, [.00125]*len(ridge), piping*.66, sides=5, up=(0., 0., 1.))
+
+    def _racing_suit(self, mesh, hip, shoulders, fabric, panel, piping):
+        """Seated driver with a shaped waist, quilted collar and four-point webbing."""
+        spine = nrm(shoulders - hip)
+        across = np.array([1., 0., 0.])
+        back = np.cross(across, spine)
+        # Horizontal sections in the reclined seat frame. Flatten the back
+        # against the cushion, leaving clearance at the side bolsters.
+        sections = [(.018, .111, .075), (.052, .147, .106), (.108, .158, .112), (.145, .153, .102),
+                    (.171, .146, .100), (.186, .150, .105), (.205, .143, .098), (.227, .151, .105),
+                    (.244, .142, .096), (.292, .149, .105), (.353, .168, .117), (.407, .183, .124),
+                    (.463, .191, .116), (.500, .204, .102), (.531, .209, .092), (.562, .204, .081),
+                    (.588, .169, .069), (.604, .122, .058), (.612, .075, .047)]
+        def point(k, x):
+            y, w, depth = sections[k]
+            z = -.033 - depth * math.sqrt(max(0., 1.-(x/w)**2))
+            return hip + spine*y + across*x + back*z
+
+        angle = np.arange(32) * (2*math.pi/32)
+        rings = []
+        for y, w, depth in sections:
+            x = w * np.cos(angle)
+            z = -.033 + depth*np.sin(angle)
+            z = np.minimum(z, .078 - .07*np.clip((np.abs(x)-.105)/.053, 0., 1.))
+            rings.append(hip + spine*y + np.outer(x, across) + np.outer(z, back))
+
+        def colour(k, i):
+            if k < 4 or i in (0, 1, 14, 15, 16, 17, 30, 31):
+                return panel
+            if k == 13:
+                return piping
+            return fabric
+
+        self._suit_panels(mesh, rings, colour)
+        collar = self.E + (0., -.180, .083)
+        tube(mesh, [shoulders, collar, self.E + (0., -.095, .085)],
+             [.065, .066, .058], panel*.68, sides=18, up=across)
+        torus(mesh, collar, spine, .067, .016, fabric, nu=24, nv=8)
+        torus(mesh, collar + spine*.013, spine, .072, .003, piping, nu=24, nv=5)
+        zip_line = [point(i, 0.) for i in range(3, len(sections))]
+        tube(mesh, zip_line, [.005]*len(zip_line), panel, sides=6, up=across)
+        steel = piping*.79
+        latch = point(3, 0.) - back*.017
+        # Use the same chest sections to fit both belts over the shoulders.
+        # Tuck their ends behind the seat, with narrow woven borders.
+        for side in (-1, 1):
+            strap = []
+            for k in range(3, len(sections)-1):
+                y = sections[k][0]
+                x = np.interp(y, [.145, .28, .455, .54, .604], [.028, .071, .116, .122, .087])
+                row = [point(k, side*(x+dx))-back*.007 for dx in (-.03, -.026, .026, .03)]
+                strap.append(np.array(row))
+            # The tensioned straps bridge wrinkles at the waist.
+            for k in range(1, 6):
+                strap[k] = .25*(strap[k-1] + 2*strap[k] + strap[k+1]) - .002*back
+            strap.append(strap[-1] + spine*.004 + back*.053)
+            strap.append(strap[-1] - spine*.059 + back*.060)
+            for i, row in enumerate(strap):
+                normal = nrm(np.cross(across, strap[max(0, i-1)][1] -
+                                      strap[min(i+1, len(strap)-1)][1]))
+                current = []
+                for j, tint in enumerate((panel*2., panel*.77, panel*2.)):
+                    pair = [mesh.vert(p, normal, tint) for p in row[j:j+2]]
+                    if i:
+                        mesh.quad(prev[j][0], prev[j][1], pair[1], pair[0], normal)
+                    current.append(pair)
+                prev = current
+            # Shoulder adjuster with a webbing slot.
+            top, bottom = strap[10], strap[9]
+            frame = [top[0], top[-1], bottom[-1], bottom[0], top[0]]
+            tube(mesh, frame, [.004]*5, steel, sides=6, up=back, caps=False)
+            tube(mesh, [latch, point(2, side*.11), hip + spine*.083 + across*side*.155],
+                 [.009, .009, .009], panel, sides=8, up=back, flat=3.)
+        disc(mesh, latch-back*.009, -back, .037, panel, sides=20)
+        disc(mesh, latch-back*.010, -back, .026, steel, sides=20)
+        box(mesh, latch-back*.014, (.022, .008, .006), fabric, np.array([across, spine, back]))
+
+        # Bent knees and tapered boots follow the existing pedal positions.
+        for side in (-1, 1):
+            root = hip + (side*.083, .076, -.047)
+            knee = hip + (side*.128, .148, -.46)
+            ankle = np.array([hip[0] + side*.12, self.floor_y + .12, knee[2] - .40])
+            points = [root, root*.68+knee*.32, root*.28+knee*.72, root*.14+knee*.86,
+                      root*.09+knee*.91, knee, knee*.91+ankle*.09, knee*.77+ankle*.23,
+                      knee*.60+ankle*.40, knee*.20+ankle*.80, ankle]
+            radii = [.073, .075, .066, .062, .066, .064, .057, .055, .057, .042, .038]
+            tube(mesh, points, radii, fabric*.84, sides=14, flat=.91)
+            seam = [p + across*side*r*.90 for p, r in zip(points[:6], radii)]
+            tube(mesh, seam, [.003]*6, piping, sides=6)
+            superellipsoid(mesh, ankle + (0., -.016, -.059), (.05, .056, .117), panel,
+                           e1=.63, e2=.66, nu=12, nv=6)
+
+    def _racing_helmet(self, drv, hc, suit):
+        """One opaque driver mesh, with a fitted smoke shield and body-colour striping.
+
+        Work in millimetres around the head anchor. The suit only colours paint,
+        keeping both liveries on exactly the same mesh and animation pivots.
+        """
+        white = np.array([233., 235., 231.])
+        trim = np.array([23., 26., 31.])
+        steel = np.array([162., 173., 186.])
+        gasket = np.array([10., 12., 15.])
+        paint = np.asarray(suit, float)
+        paint = np.clip(paint * (222. / max(80., paint.max())), 0., 255.)
+
+        def vertex(p, n, colour, gloss=0.):
+            return drv.vert(hc + p * .001, n, colour, bake=2, gloss=gloss)
+
+        def bands(rows, colours, closed=True, gloss=0., bevel=False):
+            # Smooth through the section, keeping a hard colour break at
+            # each paint boundary. Both edges share the same position.
+            rows = np.array(rows)
+            tangent = (np.roll(rows, -1, axis=1) - np.roll(rows, 1, axis=1)
+                       if closed else np.gradient(rows, axis=1))
+            normals = nrm(np.cross(nrm(np.gradient(rows, axis=0)), nrm(tangent)))
+            count = rows.shape[1]
+            for j, colour in enumerate(colours):
+                faces = normals[j:j+2]
+                if bevel:
+                    faces = nrm(np.cross(rows[j+1]-rows[j], tangent[j:j+2]))
+                ids = [[vertex(p, n, c, gloss) for p, n in zip(row, ns)]
+                       for row, ns, c in zip(rows[j:j+2], faces, colour)]
+                for i in range(count if closed else count-1):
+                    nxt = (i+1) % count
+                    drv.quad(ids[0][i], ids[1][i], ids[1][nxt], ids[0][nxt], faces[0,i])
+
+        # Forehead, cheeks and extended chin share a single continuous shell.
+        # Each station gives its elevation, half breadth and fore/aft reach.
+        heights, breadth, nose, back = np.array([
+            (-128, 72, 131, 73), (-118, 87, 147, 84), (-89, 103, 151, 110),
+            (-50, 114, 150, 131), (-24, 118, 144, 139), (16, 120, 139, 144),
+            (47, 118, 135, 141), (70, 111, 130, 131), (88, 102, 119, 118),
+            (105, 88, 103, 104), (120, 67, 76, 80), (132, 39, 43, 46),
+            (136, 18, 19, 20)]).T
+
+        def skin(angle, y, lift=0.):
+            c, s = math.cos(angle), math.sin(angle)
+            x = np.interp(y, heights, breadth)
+            z = np.interp(y, heights, nose if c >= 0 else back)
+            return np.array([s*(x+lift), y, -c*(z+lift)])
+
+        # Shift the band boundaries up towards the nape, carrying the paint
+        # right around the shell with a continuous join on the chin.
+        sections = [(-126,-84,trim), (-120,-77,gasket), (-116,-73,white),
+                    (-110,-62,paint), (-105,-56,white), (-95,-44,trim),
+                    (-87,-28,white), (-83,-21,paint), (-58,10,trim),
+                    (-53,16,white), (-26,27,white), (6,38,white),
+                    (31,49,white), (55,61,trim), (63,67,paint),
+                    (75,83,white), (79,88,trim), (83,92,white),
+                    (99,105,white), (111,115,white), (122,124,white),
+                    (131,132,white), (136,136,white)]
+        angles = np.linspace(-math.pi, math.pi, 56, endpoint=False)
+        rings = [[skin(a, lo+(hi-lo)*(.5-.5*math.cos(a))) for a in angles]
+                 for lo, hi, _ in sections]
+        bands(rings, [(c, c) for _, _, c in sections[:-1]], gloss=.17)
+        pole = vertex(np.array([0., 137., 0.]), (0,1,0), white)
+        edge = [vertex(p, nrm(p), white) for p in rings[-1]]
+        for k in range(len(edge)):
+            drv.tri(edge[k-1], edge[k], pole, (0,1,0))
+
+        # Rolled lower edge turning in to a fluted neck seal over the balaclava.
+        seal = [rings[0]]
+        for x, y, z, slope in ((81,-122,95,15), (71,-122,77,8), (69,-131,75,5),
+                              (64,-134,71,4), (63,-136,67,3), (54,-136,53,2)):
+            seal.append([np.array([x*math.sin(a), y-slope*math.cos(a), 5-z*math.cos(a)]) for a in angles])
+        bands(seal[::-1], [(c,c) for c in (trim,gasket,trim,gasket,trim,gasket)])
+
+        # Shield narrows into the side pivots. A thick black lip surrounds
+        # a convex blue smoke lens with a narrow, cool sky band near its top.
+        shield = []
+        lens = [(0., -3., trim), (.035, 4., gasket), (.08, 7., trim*2),
+                (.115, 8., (15,23,36)), (.30, 11., (23,34,52)),
+                (.55, 12., (38,59,86)), (.65, 12., (64,102,137)),
+                (.70, 12., (92,134,168)), (.78, 11., (44,68,99)),
+                (.87, 10., (22,34,52)), (.90, 8., trim*2),
+                (.955, 6., gasket), (1., -3., trim)]
+        for t, lift, _ in lens:
+            row = []
+            for u in np.linspace(-1., 1., 41):
+                angle = u*(1.46 - .11*(2*t-1)**4)
+                y0 = -25 + 15*u*u + 9*u**6
+                y1 = 58 - 9*u*u - 19*u**6
+                row.append(skin(angle, y0+(y1-y0)*t, lift*(1-.65*u*u)))
+            shield.append(row)
+        bands(shield, [(a[2],b[2]) for a,b in zip(lens,lens[1:])], closed=False, gloss=.31)
+
+        # Leading edge of the aerodynamic chin lip. The lower return
+        # blends back into the shell before it reaches the neck roll.
+        chin = []
+        for offset, lift in ((0.,-3.), (3.,5.), (9., 7.), (12.,3.), (18.,-3.)):
+            row = []
+            for u in np.linspace(-1.,1.,33):
+                y = -107 + 39*u*u + (offset-9.)*(1.-.85*u**4)
+                row.append(skin(1.34*u, y, (lift+1.)*(1.-u**6)-3.))
+            chin.append(row)
+        bands(chin, [(trim,trim),(trim,trim*2),(steel*.83,steel),(white,white)], False, .15)
+
+        def port(angle, y, span, half, rake):
+            # A tapered intake seated in the shell, with a raised outer
+            # lip, rolled edge and shadowed throat. Angles run around Y.
+            shape = [(-1.,-.66),(-.78,-1.),(.78,-1.),(1.,-.66),
+                     (1.,.66),(.78,1.),(-.78,1.),(-1.,.66)]
+            lips = []
+            for size, lift in ((1.05,-2.), (1.,2.), (.77,4.), (.68,1.)):
+                lips.append([skin(angle+size*x*span, y+size*(v*half+x*rake), lift) for x,v in shape])
+            bands(lips, [(trim,trim),(steel*.65,trim),(gasket,gasket)], bevel=True)
+            face = np.array([math.sin(angle),0.,-math.cos(angle)])
+            point = vertex(skin(angle,y,1.), face, gasket)
+            lip = [vertex(p, face, gasket) for p in lips[-1]]
+            for j in range(len(lip)):
+                drv.tri(lip[j-1], lip[j], point, face)
+
+        for s in (-1, 1):
+            # Two-stage aluminium pivot, dark ratchet, socket head and
+            # a contrasting release tab on each side of the visor.
+            normal = nrm((s, .025, -.115))
+            axis = np.cross(normal, (0.,1.,0.))
+            up = np.cross(axis, normal)
+            axis = -axis
+            pivot = skin(s*1.436, 15.)
+            sockets = [(21,-4),(22,1),(20,4),(16,5),(14,7),(9,7),(7,5),(4,5)]
+            rings = [[pivot + normal*h + r*(up*math.cos(a)+axis*math.sin(a))
+                      for a in np.linspace(0,2*math.pi,20,endpoint=False)] for r,h in sockets]
+            bands(rings, [(c,c) for c in (trim,steel*.64,gasket,trim,steel,steel*.5,trim)], gloss=.25)
+            disc(drv, hc+(pivot+normal*5)*.001, normal, .004, gasket, sides=20)
+            latch = hc + (pivot - 20*up + 1.4*normal + 7*s*axis)*.001
+            box(drv, latch, (.007, .011, .004), trim, np.stack((axis,up,normal)))
+            box(drv, latch + normal*.004, (.004, .006, .0015), paint, np.stack((axis,up,normal)))
+            # Forward and side vents follow the local curvature and rake.
+            port(s*.155,-57,.125,12.,s*1.5)
+            for y in (-60., -54.):
+                lip = [hc + skin(s*a, y+1.5*(a-.155)/.125, 3.)*.001 for a in (.06,.155,.25)]
+                tube(drv, lip, [.0013]*3, steel*.6, sides=6)
+            for k in range(3):
+                port(s*(.87+.115*k), -65+5*k, .038, 11., -s*2.)
+            port(s*.39, 89., .145, 5., s*1.5)
+            port(s*2.42, 44., .16, 5., s*3.)
+
     def build_wheel_and_driver(self):
         E, sp = self.E, self.spec
         right, up, fwd = self.basis()
@@ -1241,9 +1674,11 @@ class Cockpit:
         shoulder_l = E + np.array([0.20, -0.215, 0.11])
         shoulder_r = E + np.array([-0.20, -0.215, 0.11])
         L1, L2 = 0.33, 0.31
+        # Use the same hand position for the reach sweep, posed wrists and meshes.
+        grip_angle = getattr(self.kit, "grip_angle", math.radians(60))
         # Move the wheel towards the driver until the hands reach it comfortably.
         for _ in range(40):
-            grip_l = C + R * (math.cos(math.radians(60)) * wup + math.sin(math.radians(60)) * left)
+            grip_l = C + R * (math.cos(grip_angle) * wup + math.sin(grip_angle) * left)
             wrist_l = grip_l + nrm(shoulder_l - grip_l) * 0.07
             if np.linalg.norm(wrist_l - shoulder_l) <= 0.90 * (L1 + L2):
                 break
@@ -1254,8 +1689,8 @@ class Cockpit:
             hip = E + np.array([0.0, -0.72, -0.095])
             maximum = math.inf
             for _ in range(64):
-                grip_l = C + R * (math.cos(math.radians(60)) * wup + math.sin(math.radians(60)) * left)
-                grip_r = C + R * (math.cos(math.radians(60)) * wup - math.sin(math.radians(60)) * left)
+                grip_l = C + R * (math.cos(grip_angle) * wup + math.sin(grip_angle) * left)
+                grip_r = C + R * (math.cos(grip_angle) * wup - math.sin(grip_angle) * left)
                 wrist_l = grip_l + nrm(shoulder_l - grip_l) * 0.07
                 wrist_r = grip_r + nrm(shoulder_r - grip_r) * 0.07
                 maximum = 0.0
@@ -1268,88 +1703,101 @@ class Cockpit:
                     break
                 C = C + np.array([0.0, 0.0, .005])
                 if E[2] - C[2] < .30:
-                    raise ValueError('Shadow wheel reach would put the rim too close to the driver')
+                    raise ValueError('Steering reach would put the rim too close to the driver')
             if maximum > L1 + L2 - .006:
-                raise ValueError('Cannot fit the Shadow steering reach inside its cabin')
+                raise ValueError('Cannot fit the steering reach inside its cabin')
             self.info['wheel_reach'] = dict(max_distance=maximum, arm_length=L1+L2,
                                            steering_limits=[-2.4,2.4], lean_limits=[-.08,.08])
-        grip_r = C + R * (math.cos(math.radians(60)) * wup - math.sin(math.radians(60)) * left)
+        grip_r = C + R * (math.cos(grip_angle) * wup - math.sin(grip_angle) * left)
         wrist_r = grip_r + nrm(shoulder_r - grip_r) * 0.07
         self.wheel = dict(C=C, axis=axis, wup=wup, R=R)
         wheel = Mesh()
-        black = np.array([22.0, 22.0, 24.0])
         detailed_wheel = hasattr(self.kit, 'wheel_centre')
-        torus(wheel, C, axis, R, 0.017, black, nu=64 if detailed_wheel else 24,
-              nv=10 if detailed_wheel else 6, up_hint=wup)
+        black = self.trim*.56 if detailed_wheel else np.array([22.0, 22.0, 24.0])
+        torus(wheel, C, axis, R, 0.017, black, nu=80 if detailed_wheel else 24,
+              nv=12 if detailed_wheel else 6, up_hint=wup)
         hub = C + axis * -0.04
-        superellipsoid(wheel, hub, (0.055, 0.055, 0.03), black, frame_from(-axis, wup), 0.5, 0.5, 10, 4)
-        disc(wheel, hub + axis * 0.031, axis, 0.03, self.accent, sides=10, up_hint=wup)
-        for a in (90, -90, 180):  # three spokes: left, right, down
-            d = (math.cos(math.radians(a)) * wup + math.sin(math.radians(a)) * left)
-            tube(wheel, [hub + d * 0.04, C + d * (R - 0.012)], [0.012, 0.010], np.array([60.0, 60.0, 64.0]), sides=4,
-                 up=axis, flat=2.2)
         column_length = .30 + (getattr(self.kit, 'dash_recess', 0.) / axis[2] if detailed_wheel else 0.)
-        tube(wheel, [hub, hub - axis * column_length], [0.022, 0.026], black, sides=8, up=wup)
+        grips = ((grip_l, wrist_l, 1), (grip_r, wrist_r, -1))
         if detailed_wheel:
+            self._padded_wheel(wheel, hub, column_length, grips)
             self.info['steering_column_end'] = (hub - axis * column_length).tolist()
-        glove = np.array([18.0, 18.0, 20.0])
-        cuff = self.accent * 0.9
-        for grip, wrist, s in ((grip_l, wrist_l, 1), (grip_r, wrist_r, -1)):
-            tang = nrm(np.cross(axis, grip - C))
-            Rg = frame_from(tang, axis)
-            superellipsoid(wheel, grip + axis * 0.012, (0.045, 0.03, 0.05), glove, Rg, 0.5, 0.5, 8, 5)
-            superellipsoid(wheel, grip + axis * 0.02 + tang * 0.045 * s, (0.012, 0.012, 0.025), glove, Rg, 0.8, 0.8, 6, 4)
-            tube(wheel, [grip + nrm(wrist - grip) * 0.03, wrist], [0.032, 0.036], cuff, sides=8)
+        else:
+            superellipsoid(wheel, hub, (0.055, 0.055, 0.03), black, frame_from(-axis, wup), 0.5, 0.5, 10, 4)
+            disc(wheel, hub + axis * 0.031, axis, 0.03, self.accent, sides=10, up_hint=wup)
+            for a in (90, -90, 180):  # three spokes: left, right, down
+                d = (math.cos(math.radians(a)) * wup + math.sin(math.radians(a)) * left)
+                tube(wheel, [hub + d * 0.04, C + d * (R - 0.012)], [0.012, 0.010], np.array([60.0, 60.0, 64.0]), sides=4,
+                     up=axis, flat=2.2)
+            tube(wheel, [hub, hub - axis * column_length], [0.022, 0.026], black, sides=8, up=wup)
+            glove = np.array([18.0, 18.0, 20.0])
+            cuff = self.accent * 0.9
+            for grip, wrist, s in grips:
+                tang = nrm(np.cross(axis, grip - C))
+                Rg = frame_from(tang, axis)
+                superellipsoid(wheel, grip + axis * 0.012, (0.045, 0.03, 0.05), glove, Rg, 0.5, 0.5, 8, 5)
+                superellipsoid(wheel, grip + axis * 0.02 + tang * 0.045 * s, (0.012, 0.012, 0.025), glove, Rg, 0.8, 0.8, 6, 4)
+                tube(wheel, [grip + nrm(wrist - grip) * 0.03, wrist], [0.032, 0.036], cuff, sides=8)
         self.parts.append(("wheel", KIND_WHEEL, wheel, list(C) + list(axis) + [8.0, 2.4] + [0.0] * 4))
         # Driver: helmet, suit, legs (one rigid part, leaning about the hip).
         suit = self.paint if self.paint.max() - self.paint.min() > 50 and self.paint.max() > 80 else self.accent
         self.info["suit"] = [int(x) for x in suit]
         drv = Mesh()
         H = E + np.array([0.0, -0.72, -0.095])
-        recl = math.radians(22)
-        tdir = np.array([0.0, math.cos(recl), math.sin(recl)])
-        Rt = np.stack([np.array([1.0, 0.0, 0.0]), tdir, np.cross(np.array([1.0, 0.0, 0.0]), tdir)])
-        superellipsoid(drv, H + tdir * 0.12, (0.17, 0.13, 0.12), suit * 0.8, Rt, 0.6, 0.6, 10, 6)   # pelvis
-        superellipsoid(drv, H + tdir * 0.40, (0.20, 0.19, 0.125), suit, Rt, 0.6, 0.6, 10, 6)         # chest
-        Sc = (shoulder_l + shoulder_r) / 2
-        for sh in (shoulder_l, shoulder_r):
-            superellipsoid(drv, sh, (0.06, 0.06, 0.06), suit, np.eye(3), 1.0, 1.0, 8, 5)
-        neck_top = E + np.array([0.0, -0.09, 0.10])
-        tube(drv, [Sc + np.array([0.0, 0.0, 0.0]), neck_top], [0.065, 0.058], np.array([30.0, 30.0, 32.0]), sides=8)
-        superellipsoid(drv, Sc + np.array([0.0, 0.035, 0.0]), (0.085, 0.03, 0.08), suit * 0.85, np.eye(3), 0.6, 0.6, 8, 4)  # collar
-        hc = E + np.array([0.0, -0.025 if detailed_wheel else 0.02, 0.085])
         if detailed_wheel:
-            self.info['driver_headroom'] = float(self.roof_y - (hc[1] + .14))
+            fabric = np.minimum(.88*suit + self.trim*.32, 255.)
+            panel, piping = self.trim*.87, np.minimum(self.head*1.95, 255.)
+            self._racing_suit(drv, H, (shoulder_l + shoulder_r)*.5, fabric, panel, piping)
+            hc = E + np.array([0., -.025, .085])
+            self._racing_helmet(drv, hc, suit)
+            crown = max(p[1] for p in drv.P)
+            self.info['driver_headroom'] = float(self.roof_y - crown)
             if self.info['driver_headroom'] < .02:
-                raise ValueError('Shadow driver has less than 2 cm of head clearance')
-        white = np.array([228.0, 228.0, 225.0])
-        superellipsoid(drv, hc, (0.125, 0.135, 0.145), white, np.eye(3), 1.0, 1.0, 14, 9)
-        # stripe over the top in the accent colour, visor in front of the eyes
-        superellipsoid(drv, hc + np.array([0.0, 0.004, 0.0]), (0.04, 0.136, 0.147), self.accent, np.eye(3), 1.0, 0.5, 8, 5,
-                       vmin=0.05, vmax=0.5)
-        Rv = frame_from(np.array([0.0, 0.0, -1.0]), (0.0, 1.0, 0.0))
-        # visor: the front of a slightly larger shell, cut to a band at eye height
-        superellipsoid(drv, hc + np.array([0.0, 0.020 if detailed_wheel else -0.022, -0.006]), (0.128, 0.052, 0.150), np.array([14.0, 16.0, 22.0]),
-                       np.eye(3), 0.5, 1.0, 14, 4, vmin=-0.5, vmax=0.5)
-        # legs to the pedals
-        for s in (1, -1):
-            hip = H + np.array([0.11 * s, 0.0, 0.0])
-            knee = H + np.array([0.13 * s, 0.13, -0.46])
-            ankle = np.array([H[0] + 0.12 * s, self.floor_y + 0.12, knee[2] - 0.40])
-            tube(drv, [hip, knee], [0.085, 0.065], suit * 0.9, sides=8)
-            tube(drv, [knee, ankle], [0.06, 0.045], suit * 0.9, sides=8)
-            superellipsoid(drv, ankle + np.array([0.0, 0.0, -0.06]), (0.05, 0.05, 0.12), np.array([20.0, 20.0, 22.0]),
-                           np.eye(3), 0.5, 0.5, 8, 4)
+                raise ValueError('Driver has less than 2 cm of head clearance')
+        else:
+            recl = math.radians(22)
+            tdir = np.array([0.0, math.cos(recl), math.sin(recl)])
+            Rt = np.stack([np.array([1.0, 0.0, 0.0]), tdir, np.cross(np.array([1.0, 0.0, 0.0]), tdir)])
+            superellipsoid(drv, H + tdir * 0.12, (0.17, 0.13, 0.12), suit * 0.8, Rt, 0.6, 0.6, 10, 6)   # pelvis
+            superellipsoid(drv, H + tdir * 0.40, (0.20, 0.19, 0.125), suit, Rt, 0.6, 0.6, 10, 6)         # chest
+            Sc = (shoulder_l + shoulder_r) / 2
+            for sh in (shoulder_l, shoulder_r):
+                superellipsoid(drv, sh, (0.06, 0.06, 0.06), suit, np.eye(3), 1.0, 1.0, 8, 5)
+            neck_top = E + np.array([0.0, -0.09, 0.10])
+            tube(drv, [Sc + np.array([0.0, 0.0, 0.0]), neck_top], [0.065, 0.058], np.array([30.0, 30.0, 32.0]), sides=8)
+            superellipsoid(drv, Sc + np.array([0.0, 0.035, 0.0]), (0.085, 0.03, 0.08), suit * 0.85, np.eye(3), 0.6, 0.6, 8, 4)  # collar
+            hc = E + np.array([0.0, 0.02, 0.085])
+            white = np.array([228.0, 228.0, 225.0])
+            superellipsoid(drv, hc, (0.125, 0.135, 0.145), white, np.eye(3), 1.0, 1.0, 14, 9)
+            # stripe over the top in the accent colour, visor in front of the eyes
+            superellipsoid(drv, hc + np.array([0.0, 0.004, 0.0]), (0.04, 0.136, 0.147), self.accent, np.eye(3), 1.0, 0.5, 8, 5,
+                           vmin=0.05, vmax=0.5)
+            Rv = frame_from(np.array([0.0, 0.0, -1.0]), (0.0, 1.0, 0.0))
+            # visor: the front of a slightly larger shell, cut to a band at eye height
+            superellipsoid(drv, hc + np.array([0.0, -0.022, -0.006]), (0.128, 0.052, 0.150), np.array([14.0, 16.0, 22.0]),
+                           np.eye(3), 0.5, 1.0, 14, 4, vmin=-0.5, vmax=0.5)
+            # legs to the pedals
+            for s in (1, -1):
+                hip = H + np.array([0.11 * s, 0.0, 0.0])
+                knee = H + np.array([0.13 * s, 0.13, -0.46])
+                ankle = np.array([H[0] + 0.12 * s, self.floor_y + 0.12, knee[2] - 0.40])
+                tube(drv, [hip, knee], [0.085, 0.065], suit * 0.9, sides=8)
+                tube(drv, [knee, ankle], [0.06, 0.045], suit * 0.9, sides=8)
+                superellipsoid(drv, ankle + np.array([0.0, 0.0, -0.06]), (0.05, 0.05, 0.12), np.array([20.0, 20.0, 22.0]),
+                               np.eye(3), 0.5, 0.5, 8, 4)
         self.parts.append(("driver", KIND_DRIVER, drv, list(H) + [0.0] * 9))
         # Arm segments: canonical, along +Y from 0 to their length (the engine places them).
         for kind, name, L, r0, r1 in ((KIND_UPPER_L, "upper_l", L1, 0.055, 0.045), (KIND_UPPER_R, "upper_r", L1, 0.055, 0.045),
                                       (KIND_FORE_L, "fore_l", L2, 0.045, 0.034), (KIND_FORE_R, "fore_r", L2, 0.045, 0.034)):
             seg = Mesh()
-            # 12 sides: the sleeves cross the view when the wheel turns far (8 showed facets)
-            sleeve = suit * 0.88
-            tube(seg, [np.zeros(3), np.array([0.0, L * 0.5, 0.0]), np.array([0.0, L, 0.0])], [r0, (r0 + r1) / 2, r1],
-                 sleeve, sides=12, up=(0.0, 0.0, 1.0))
-            superellipsoid(seg, np.zeros(3), (r0, r0, r0), sleeve, np.eye(3), 1.0, 1.0, 12, 6)
+            if detailed_wheel:
+                self._sleeve(seg, kind, L, fabric, panel, piping)
+            else:
+                # 12 sides: the sleeves cross the view when the wheel turns far (8 showed facets)
+                sleeve = suit * 0.88
+                tube(seg, [np.zeros(3), np.array([0.0, L * 0.5, 0.0]), np.array([0.0, L, 0.0])], [r0, (r0 + r1) / 2, r1],
+                     sleeve, sides=12, up=(0.0, 0.0, 1.0))
+                superellipsoid(seg, np.zeros(3), (r0, r0, r0), sleeve, np.eye(3), 1.0, 1.0, 12, 6)
             self.parts.append((name, kind, seg, [L] + [0.0] * 11))
         self.arms = dict(shoulder_l=shoulder_l, shoulder_r=shoulder_r, L1=L1, L2=L2,
                          wrist_l=wrist_l - C, wrist_r=wrist_r - C, H=H)
@@ -1429,7 +1877,7 @@ class Cockpit:
         tmin += 0.04 * height
         width = smax - smin
         count = self.spec.get("wipers", 2)
-        lift = 0.022
+        lift = getattr(self.kit, 'wiper_standoff', .022)
         Ws = W[same]
 
         def bottom(sv):
@@ -1557,7 +2005,7 @@ class Cockpit:
         if custom_shadow:
             # Keep the dashboard fixed in the car; adjust the real seat/eye and
             # steering position together, following the period cockpit reference.
-            self.E = np.array((self.spec['seat_x'], *self.spec['eye'])) + (0., .07, -.23)
+            self.E = ShadowInterior.nominal_eye(self.spec)
             self.floor_y = floor_below(self.car, self.E[0], self.E[2]-.4) + .06
             self.roof_y = roof_above(self.car, self.E[0], self.E[2])
             self.pitch = math.radians(8.0)
@@ -1568,17 +2016,17 @@ class Cockpit:
         static = Mesh()
         self.kit = None
         if custom_shadow:
-            # Its needles turn over its own dials' sweep (shadow_interior.dial_texture, the remaster's
-            # design), on the scales measured on the car's picture.
-            self.spec = dict(self.spec, gauges=[tuple([*g[:4], -132, 132, g[6]]) for g in self.spec['gauges']])
-            self.kit = ShadowInterior(self).build()
+            # The bespoke pod now carries the user's original dial faces.
+            # Keep their measured zero angles, sweeps and scales.
+            self.kit = ShadowInterior(self).build(dial_hd)
             self.trim, self.wall, self.head = np.array([61., 63., 66.]), np.array([130., 101., 73.]), np.array([105., 101., 95.])
             static.add(self.kit.mesh)
             self.info['dash3d'] = self.kit.info
         elif not round1 and self.car.model in dash3d.DASH:
             # Round 2: the dashboard modelled in 3D (tools/dash3d.py), its dials on the measured gauges,
             # its shape (the cluster's outline, the lip, the bands) measured on the picture.
-            self.kit = dash3d.DashKit(self, self.art.layout(dash3d.DASH[self.car.model], self.spec["gauges"])).build(dial_hd)
+            from fitted_cabin import dashboard
+            self.kit = dashboard(self, self.art.layout(dash3d.DASH[self.car.model], self.spec["gauges"])).build(dial_hd)
             static.add(self.kit.mesh)
             self.info["dash3d"] = self.kit.info
             self.info["shape"] = self.art.shape
@@ -1710,19 +2158,27 @@ def main():
     if "--manual-paint" in opts:
         import s1_paint
 
-        if only != [0] or len(cockpits) != 1 or round1:
-            raise ValueError("Second paint requires the installed cockpit")
-        original = cockpits[0]
-        pairs = s1_paint.apply(extract, track, scrm, original.car.model, rivals='--rival-paint' in opts)
-        # Car samples the in-memory scene vertices. Only their paint addresses have changed.
+        if not only or only[0] != 0 or [ck.car.model for ck in cockpits] != only or round1:
+            raise ValueError("Second paint requires every selected cockpit")
+        combined = len(only) > 1
+        result = s1_paint.apply(extract, track, scrm, only[0], rivals='--rival-paint' in opts,
+                                cockpit_models=only if combined else None)
+        pairs, paired = result if combined else (result, None)
+        # Rebuild in identical order to preserve global vertex indices and the
+        # shared dashboard atlas. The single-entry car retains its stock paint.
         alt_atlas = Atlas()
-        alternate = Cockpit(original.car, original.art, dict(CARS[0], gauges=original.art.gauges), alt_atlas)
-        alternate.build(dial_hd)
+        alternates = []
+        for original in cockpits:
+            spec = dict(CARS[original.car.model], gauges=original.art.gauges)
+            alternate = Cockpit(original.car, original.art, spec, alt_atlas)
+            alternate.build(dial_hd)
+            alternates.append(alternate)
         stream = io.BytesIO()
-        write_bin(stream, [alternate], alt_atlas)
+        write_bin(stream, alternates, alt_atlas)
         height, width = scrm['atlas'].shape[:2]
         with open(out, "rb") as source:
-            data = s1_paint.encode(track, original.car.model, width, height, pairs, source.read(), stream.getvalue())
+            data = s1_paint.encode(track, only[0], width, height, pairs, source.read(), stream.getvalue(),
+                                   cockpit_models=paired)
         with open(os.path.join(os.path.dirname(out), track + "_hd_paint.bin"), "xb") as target:
             target.write(data)
     info = {ck.car.name: ck.info for ck in cockpits}

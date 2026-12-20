@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import s1_generate as generation
 
-STAGES = {'export': 'export_track.py', 'hd': 'hd_textures.py', 'cockpit': 'cockpit3d.py', 'drive': 's1_drive_data.py',
+STAGES = {'export': 'export_track.py', 'hd': 'hd_textures.py', 'mirrors': 'add_shadow_mirrors.py', 'cockpit': 'cockpit3d.py', 'drive': 's1_drive_data.py',
           'sky': 's1_sky.py', 'scenery': 's1_scenery.py', 'reverse': 's1_reverse.py', 'props': 's1_props.py',
            'frontend': 's1_frontend.py', 'cameras': 's1_cameras.py', 'hud': 'hud_assets.py'}
 # Stages that run guarded Real-ESRGAN inference in the default recipe.
@@ -45,7 +45,13 @@ def main():
     script = TOOLS/STAGES[args.stage]
     sys.argv = [str(script), *args.arguments]
     try:
-        if args.stage in INFERENCE_STAGES and real:
+        if args.stage == 'mirrors':
+            from add_shadow_mirrors import finish_generated
+            content, track, extraction = args.arguments
+            if track not in generation.TRACKS:
+                raise ValueError('Expected a forward course for exterior mirrors')
+            finish_generated(Path(content), track, Path(extraction), all_bodies=True)
+        elif args.stage in INFERENCE_STAGES and real:
             hd = importlib.import_module(INFERENCE_STAGES[args.stage])
             if not args.gpu_luid:
                 raise ValueError('GPU selection failed: missing preflight adapter')

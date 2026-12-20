@@ -81,6 +81,39 @@ class PaintTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Ambiguous'):
             paint.material_union(shared, pairs)
 
+    def test_multiple_cockpits_share_the_atlas_but_only_paired_rows_can_change(self):
+        def cabins(colours):
+            head = struct.pack('<4s6I', b'SCKP', 2, 4, 3, 9, 9, 0)
+            parts = bytearray()
+            vertices = bytearray(9 * 48)
+            for i, owner in enumerate((0, 3, 1)):
+                parts.extend(struct.pack('<32s4I12f', b'panel', owner, 1, i * 3, 3, *([0.] * 12)))
+                struct.pack_into('<I', vertices, 3 * i * 48 + 32, colours[i])
+            return head + bytes(4 * 256) + parts + vertices + struct.pack('<9I', *range(9))
+
+        original = cabins([41, 52, 63])
+        self.cockpit.write_bytes(original)
+        keys = [(STATIC, SIZE, ALTERNATE)]
+        def encode(changed, owners):
+            return paint.encode('MAP1', 0, 256, 9, keys, original, cabins(changed), cockpit_models=owners)
+
+        data = encode([23, 45, 63], {0, 3})
+        self.assertEqual(paint.HEADER.unpack_from(data)[1:4:2], (2, 9))
+        self.path.write_bytes(data)
+        self.assertEqual(paint.read(self.path, 'MAP1I', 256, 9, self.cockpit),
+                         [((STATIC, SIZE), (ALTERNATE, SIZE))])
+        for mask in (0, 1, 5, 1 << 16):
+            bad = bytearray(data)
+            struct.pack_into('<I', bad, 16, mask)
+            self.path.write_bytes(bad)
+            with self.subTest(mask=mask), self.assertRaises(ValueError):
+                paint.read(self.path, 'MAP1', 256, 9, self.cockpit)
+        for owners in (set(), {0, 2, 3}, {0, 17}, {False, 3}, {True, 3}):
+            with self.subTest(owners=owners), self.assertRaises(ValueError):
+                encode([23, 45, 63], owners)
+        with self.assertRaisesRegex(ValueError, 'outside a paired cockpit'):
+            encode([23, 45, 97], {0, 3})
+
     def test_paired_layout_keys_and_sparse_colour(self):
         self.assertEqual(len(self.data), paint.HEADER.size + 2 * paint.ROW.size)
         self.assertEqual(paint.ROW.unpack_from(self.data, -paint.ROW.size), (1, 0xff2671af, 0xff77c923))
@@ -110,6 +143,31 @@ class PaintTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'geometry'):
                 paint.encode('MAP1', 0, 256, 9, [(STATIC, SIZE, ALTERNATE)], base, changed)
 
+    def test_hd_usage_excludes_replaced_faces_and_contact_geometry(self):
+        scene = self.root / 'MAP1.scrm'
+        raw = synthetic_track()
+        scene.write_bytes(raw)
+        mats, _, expected, frames = hd.load_scrm(scene, self.path)
+        # Keep the original car triangle twice more, once unreferenced
+        # and once indexed only by the collision mesh.
+        header = struct.Struct('<4s8I6f')
+        part = struct.Struct('<32s4I4f')
+        fields = list(header.unpack_from(raw))
+        vertices, indices, parts = fields[2:5]
+        table_end = header.size + parts * part.size
+        index_end = table_end + vertices * hd.VERTEX.itemsize + indices * 4
+        fields[3] += 6
+        fields[4] += 1
+        contact = part.pack(b'contact', indices + 3, 3, 6, 0, 0, 0, 0, 0)
+        scene.write_bytes(header.pack(*fields) + raw[header.size:table_end] + contact
+                          + raw[table_end:index_end] + struct.pack('<6I', 0, 1, 2, 0, 1, 2) + raw[index_end:])
+        keys, _, actual, animations = hd.load_scrm(scene, self.path)
+        self.assertEqual(keys, mats)
+        self.assertEqual(animations, frames)
+        self.assertEqual(actual, expected)
+        for base in (STATIC, ALTERNATE):
+            self.assertEqual(actual[(base, SIZE)]['car'], 1.0)
+
     def test_hd_includes_the_second_paint_only_when_requested(self):
         scene = self.root / 'MAP1.scrm'
         scene.write_bytes(synthetic_track())
@@ -121,9 +179,18 @@ class PaintTests(unittest.TestCase):
         write_synthetic_hd(self.root, 'MAP1', second_paint=ALTERNATE)
         metadata = json.loads((self.root / 'MAP1_hd_materials.json').read_bytes())
         args = (scene, self.root / 'MAP1_hd.bin', metadata, metadata['atlas_size'])
-        self.assertEqual(hd.validate_animations(*args, paint=self.path), 1)
+        jobs = set()
+        self.assertEqual(hd.validate_animations(*args, paint=self.path, paint_jobs=jobs), 1)
+        self.assertEqual(jobs, {(0, True), (0, False)})
         with self.assertRaisesRegex(ValueError, 'HD'):
             hd.validate_animations(*args)
+        # A valid sidecar alone is insufficient. Neither paint can be
+        # reported after a failed HD check.
+        jobs.clear()
+        write_synthetic_hd(self.root, 'MAP1')
+        with self.assertRaisesRegex(ValueError, 'HD'):
+            hd.validate_animations(*args, paint=self.path, paint_jobs=jobs)
+        self.assertEqual(jobs, set())
 
     def test_refuses_unrelated_or_animated_replacement_keys(self):
         scene = self.root / 'MAP1.scrm'

@@ -1,7 +1,8 @@
 """Measure the rebuilt Shadow's wheel surfaces against its body and a flat road.
 
-Use the SCRM and matching extraction side by side. The output is a finite
-set of measurements in metres at imposed suspension and steering positions.
+Use the repaired or mirror-equipped SCRM and its matching extraction.
+The output is a finite set of measurements in metres at imposed suspension
+and steering positions.
 Run check_shadow_contacts.py separately for the moving car on real roads.
 """
 
@@ -18,6 +19,8 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hole_finder
 import repair_shadow
+from cockpit3d import PATTERN_GLASS, PATTERN_MIRROR
+from shadow_mirrors import EXTERIOR_MIRROR
 
 
 def dot(a, b):
@@ -121,33 +124,82 @@ class Body:
         return math.sqrt(best[0]), best[1], best[2]
 
 
+def check_body_faces(faces, mirrored):
+    """The renderer draws the shell, windows and attached pods, never the rigid proxy."""
+    pattern = faces['pattern']
+    glass = (pattern & PATTERN_GLASS) != 0
+    tag = pattern >> 29
+    pod = tag == (EXTERIOR_MIRROR >> 29)
+    plate = (pattern & 255) == PATTERN_MIRROR
+    if any((flag != flag[:, :1]).any() for flag in (glass, tag, plate)):
+        raise ValueError('Mixed body surface tags on one triangle')
+    if not glass.any() or not ((tag == 0) & ~glass).any() or tag[glass].any():
+        raise ValueError('Missing or invalid body and window glass')
+    if (plate & ~pod).any() or mirrored != pod.any():
+        raise ValueError('Exterior mirror tags disagree with body revision')
+    if mirrored:
+        x = faces['pos'][:, :, 0]
+        for side in (-1, 1):
+            attached = pod[:, 0] & (side * x > 0).all(axis=1)
+            if not (attached & plate[:, 0]).any() or not (attached & ~plate[:, 0]).any():
+                raise ValueError('Each side needs a mirror housing and reflector')
+
+
 def load_shadow(path, extract, track):
     scrm = hole_finder.Scrm(path)
     parts = [[p['name'].encode(), p['start'], p['count'], p['kind'], p['owner'],
               *p['offset'], p['radius']] for p in scrm.parts]
     bodies = [p for p in parts if p[0] == b'auto00' and p[3] == 1]
     pivots = repair_shadow.source_pivots(extract, track)
-    if (len(bodies) != 1 or bodies[0][8] != repair_shadow.REVISION
+    if (len(bodies) != 1 or bodies[0][8] not in repair_shadow.CURRENT_REVISIONS
+            or bodies[0][4] >= 16
+            or any(not np.isfinite(p[5:9]).all() for p in parts
+                   if p[4] == bodies[0][4] and p[3] in (2, 3))
             or not repair_shadow.is_shadow(parts, bodies[0], pivots)):
         raise ValueError('Expected the current Shadow repair and matching extraction')
     wheels = {}
     body = None
+    contacts = False
+    ranges = []
     for p in scrm.parts:
-        if p['owner'] != bodies[0][4] or p['kind'] not in (1, 2, 3):
+        if p['owner'] != bodies[0][4] or p['kind'] not in (1, 2, 3, repair_shadow.CONTACT_KIND):
             continue
-        triangles = mesh(scrm.V['pos'][scrm.tris(p)])
+        start, count = p['start'], p['count']
+        end = start + count
+        if (not count or start % 3 or count % 3 or end > len(scrm.I)
+                or any(start < b and a < end for a, b in ranges)):
+            raise ValueError('Invalid or overlapping Shadow index ranges')
+        ranges.append((start, end))
+        indices = scrm.tris(p)
+        if indices.max() >= len(scrm.V):
+            raise ValueError('Invalid Shadow vertex index')
+        faces = scrm.V[indices]
+        if p['kind'] == repair_shadow.CONTACT_KIND:
+            # The mirror stage relocates only the visible body. The contact
+            # range can now precede it, but retains the original repair tag.
+            if (contacts or body is None or p['radius'] != repair_shadow.REVISION or any(p['offset'])
+                    or faces['pattern'].any() or not np.isfinite(faces['pos']).all()):
+                raise ValueError('Invalid Shadow contact shell')
+            contacts = True
+            continue
+        triangles = mesh(faces['pos'])
         if p['kind'] == 1:
-            if body is not None:
-                raise ValueError('Duplicate body')
+            if body is not None or any(p['offset']):
+                raise ValueError('Duplicate or displaced body')
+            check_body_faces(faces, p['radius'] == repair_shadow.MIRROR_REVISION)
             body = Body(triangles)
             continue
         pivot = tuple(p['offset'])
-        if not np.isfinite(pivot).all():
-            raise ValueError('Non-finite wheel pivot')
+        pattern = faces['pattern']
+        if (p['radius'] <= 0 or (pattern & PATTERN_GLASS).any() or ((pattern & 255) == PATTERN_MIRROR).any()
+                or ((pattern >> 29) == (EXTERIOR_MIRROR >> 29)).any()):
+            raise ValueError('Invalid wheel radius or surface')
         parts_at_pivot = wheels.setdefault(pivot, {})
         if p['kind'] in parts_at_pivot:
             raise ValueError('Duplicate wheel part')
         parts_at_pivot[p['kind']] = triangles
+    if not contacts:
+        raise ValueError('Missing Shadow contact shell')
     if len(wheels) != 4 or any(set(pair) != {2, 3} for pair in wheels.values()):
         raise ValueError('Each corner needs one tyre and a spinning hub at the same pivot')
     return body, wheels

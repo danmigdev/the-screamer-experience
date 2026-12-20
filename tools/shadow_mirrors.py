@@ -99,29 +99,186 @@ def exterior_paint(car):
     return np.average(values[lit],axis=0,weights=area[lit])
 
 
+def _side_paint(c3, car, pigment):
+    """Keep the same paint address as an opaque side panel for livery swaps."""
+    panels = np.flatnonzero(~car.glass & ((car.pattern&255)==c3.PATTERN_ATLAS)
+                            & ((car.pattern>>29)==0) & (np.abs(car.Nf[:,0])>.7)
+                            & (car.area>1e-5) & (car.T[:,:,1].mean(1)>.55))
+    if not len(panels):
+        raise ValueError('No textured side panel for exterior mirror paint')
+    colours = np.array([car.texel_colour(int(i)) for i in panels])
+    # Prefer broad panels over small trim if both sample the same pigment.
+    distance = np.linalg.norm(colours-pigment,axis=1)
+    face = panels[np.lexsort((-car.area[panels],distance))[0]]
+    vertices = car.v[car.tri_v[face]]
+    base,size = int(vertices['tb'][0]),int(vertices['ts'][0])
+    extent = np.array([(size&65535)+1,(size>>16)+1])
+    texel = np.floor(vertices['uv'].astype(float).mean(0)*extent/256).clip(0,extent-1)
+    return dict(uv=(texel+.5)*256/extent,tb=base,ts=size)
+
+
+def _outline(count, exponent):
+    """Superellipse in section, with the four axis intercepts exactly on axis."""
+    angle = 2*np.pi*np.arange(count)/count
+    def power(v):
+        return (np.sign(v)*np.where(abs(v)<1e-8,0.,abs(v))**exponent)[:,None]
+    return power(np.cos(angle)), power(np.sin(angle))
+
+
+def _loft(c3, mesh, rings, materials, *, reverse=False, sample=None):
+    """Close the ends and smooth across rings up to a change in material.
+
+    Section zero is the first cap, followed by one section between each
+    pair of rings and finally the last cap. Material ranges end exclusive.
+    """
+    count = len(rings[0])
+    points = np.vstack([*rings,rings[0].mean(0),rings[-1].mean(0)])
+    a = np.arange(count)
+    b = (a+1)%count
+    last = (len(rings)-1)*count
+    sections = [np.column_stack((np.full(count,len(points)-2),a,b))]
+    for offset in range(0,last,count):
+        lower = np.column_stack((a,a+count,b+count))
+        upper = np.column_stack((a,b+count,b))
+        sections.append(np.vstack((lower,upper))+offset)
+    sections.append(np.column_stack((np.full(count,len(points)-1),b+last,a+last)))
+    start = 0
+    for stop,colour,pattern in materials:
+        faces = np.vstack(sections[start:stop])
+        if reverse:
+            faces = faces[:,::-1]
+        tri = points[faces]
+        normals = c3.nrm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]))
+        smooth = np.zeros_like(points)
+        for corner in range(3):
+            np.add.at(smooth,faces[:,corner],normals)
+        ids,local = np.unique(faces.ravel(),return_inverse=True)
+        base = len(mesh.P)
+        texture = sample if (pattern&255)==c3.PATTERN_ATLAS else {}
+        for i in ids:
+            mesh.vert(points[i],smooth[i],colour,pat=pattern,bake=pattern!=c3.PATTERN_MIRROR,**texture)
+        mesh.T.extend(map(tuple,base+local.reshape(-1,3)))
+        start = stop
+
+
+_PLATE_HALF = (.14, .05)
+
+
+def _left_target(c3, triangles, eye, centre, fallback):
+    """Put the rear flank near the inner edge of the driver's glass."""
+    from mirror_optics import reflect_direction
+    opaque = triangles['pos'][(triangles['pattern'][:,0]&0x8000)==0].astype(float)
+    rear = opaque[(opaque[:,:,0].max(1)>0.) & (opaque[:,:,2].max(1)>eye[2])]
+    if not len(rear):
+        return None
+    # Keep road below the skyline and following cars above it. At the tail
+    # the centre ray drops a quarter of the driver's height above the glass.
+    tail = rear[:,:,2].max()
+    height = centre[1] - .25*(eye[1]-centre[1])
+    def blocked(x):
+        target = np.array([x,height,tail])
+        n = c3.nrm(c3.nrm(eye-centre)+c3.nrm(target-centre))
+        inward = c3.frame_from(-n,(0,1,0))[0]
+        # Reserve the inner eighth of the central row as a reference. Use the same
+        # ray origin offset as the mirror shader and measure the actual opaque shell.
+        point = centre+.75*_PLATE_HALF[0]*inward
+        t,_ = c3.ray_tris(point+.01*n,reflect_direction(point-eye,n),rear)
+        return np.isfinite(t[0])
+
+    inner = centre[0]
+    outer = inner+(tail-centre[2])*(fallback[0]-inner)/(fallback[2]-centre[2])
+    if not blocked(inner) or blocked(outer):
+        return None
+    for _ in range(16):
+        mid = .5*(inner+outer)
+        if blocked(mid):
+            inner = mid
+        else:
+            outer = mid
+    return np.array([outer,height,tail])
+
+
+def _exterior_pod(c3, mesh, side, centre, normal, mount, axis, paint, sample, plate_normal=None):
+    # Design C. Dimensions in metres are art direction for this assembly.
+    # The long axis of each section points outboard on both sides.
+    right,up = c3.frame_from(-normal,(0,1,0))[:2]
+    out = -side*right
+    width,height = _PLATE_HALF
+    a,b = _outline(48,.65)
+    def ring(rx,ry,z,dx=0.,dy=0.,taper=0.,bank=0.,sweep=0.):
+        return (centre+out*(dx+rx*a)+up*(dy+ry*b*(1.-taper*a)+a*bank)
+                +normal*(z+sweep*a))
+
+    # A level glass face, two rubber returns and a narrow rim. The painted
+    # crown then tapers into a nose that sweeps towards the car.
+    pod = [ring(width+extra,height+extra,z) for extra,z in
+           ((0.,0.),(.002,.003),(.009,.005),(.010,.004),(.014,.004),(.018,.001))]
+    if plate_normal is not None:
+        # Tilt only the glass and its welded rubber return inside the fixed C shell.
+        glass_right,glass_up = c3.frame_from(-plate_normal,(0,1,0))[:2]
+        pod[0] = centre-side*glass_right*width*a+glass_up*height*b
+    pod.extend([
+        ring(.161,.071,-.014,-.001, .001,.04,.000,.000),
+        ring(.162,.071,-.049,-.005, .003,.10,.001,.012),
+        ring(.151,.067,-.090,-.013, .003,.16,.002,.021),
+        ring(.127,.059,-.127,-.030, .002,.18,.002,.027),
+        ring(.103,.050,-.156,-.043, .000,.16,.001,.024),
+        ring(.069,.038,-.182,-.056,-.003,.12,.000,.017),
+        ring(.045,.025,-.195,-.065,-.004,.10,.000,.012),
+        ring(.022,.012,-.203,-.072,-.005,.05,.000,.006)])
+    rubber = (18,21,24)
+    finish = c3.PATTERN_ATLAS|c3.PATTERN_SHADE if sample else c3.PATTERN_FLAT
+    _loft(c3,mesh,pod,[(1,(205,210,215),c3.PATTERN_MIRROR),
+                       (3,rubber,0),(4,(43,46,49),0),(len(pod)+1,paint,finish)],
+          reverse=side<0,sample=sample)
+
+    # Embed the mounting gasket in the opaque door panel. The painted
+    # support starts inside the gasket and ends inside the housing.
+    a,b = _outline(24,.73)
+    def ellipse(origin,direction,w,h):
+        u,v = c3.frame_from(-direction,(0.,1.,0.))[:2]
+        return origin+w*u*a+h*v*b
+    gasket = [ellipse(mount+axis*d,axis,.057*scale,.035*scale)
+              for d,scale in ((-.008,.94),(.003,1.),(.009,.98),(.014,.90))]
+    _loft(c3,mesh,gasket,[(1,rubber,0),(len(gasket)+1,rubber,0)])
+    start = mount+axis*.008
+    end = centre-.075*out-.105*normal-.036*up
+    direction = c3.nrm(end-start)
+    support = []
+    for f,w,h in ((0.,.047,.024),(.20,.040,.019),(.50,.034,.018),(.75,.041,.023),(1.,.044,.025)):
+        origin = start+(end-start)*f-np.array((0.,.012*f*(1.-f),0.))
+        support.append(ellipse(origin,c3.nrm(axis*(1.-f)+direction*f),w,h))
+    stalk = paint*.94
+    _loft(c3,mesh,support,[(1,stalk,finish),(len(support)+1,stalk,finish)],sample=sample)
+    if plate_normal is not None:
+        normal,right,up = plate_normal,glass_right,glass_up
+    return dict(centre=centre.tolist(),normal=normal.tolist(),half_size=[width,height],
+                right=right.tolist(),up=up.tolist(),corners=pod[0].tolist())
+
+
 def build_exterior_mirrors(c3, car, triangles, eye, paint=None):
     from shadow_interior import is_shadow_car
     if not is_shadow_car(car):raise ValueError('Exterior adapter is only for the S1 Shadow')
     eye=np.asarray(eye,float)
-    if paint is None:paint=exterior_paint(car)
+    sample=None
+    if paint is None:
+        paint=exterior_paint(car)
+        sample=_side_paint(c3,car,paint)
     paint=np.asarray(paint,float)
+    finish=np.full(3,255.) if sample else paint
     mesh=c3.Mesh();reports=[]
     for side in (1,-1):
         centre=np.array((side*1.50,1.03,-1.40))
         target=np.array((side*2.3,.85,6.0))
         normal=c3.nrm(c3.nrm(eye-centre)+c3.nrm(target-centre))
         mount,mount_normal=body_mount(c3,triangles,side,centre[2])
-        base=c3.Mesh()
-        closed_housing(c3,base,mount+mount_normal*.007,(.055,.035,.012),(20,21,23),
-                       c3.frame_from(-mount_normal,(0,1,0)),16,8)
-        base.PAT=[MATTE]*len(base.PAT)
-        mesh.add(base)
-        end=centre-normal*.055
-        middle=mount*.45+end*.55
-        c3.tube(mesh,[mount+mount_normal*.012,middle,end],[.020,.018,.024],paint*.75,
-                sides=12,flat=1.6)
-        housing,report=mirror_assembly(c3,centre,normal,(.14,.05),paint,body_material=True)
-        mesh.add(housing)
+        plate_normal=None
+        if side>0:
+            aim=_left_target(c3,triangles,eye,centre,target)
+            if aim is not None:
+                target=aim
+                plate_normal=c3.nrm(c3.nrm(eye-centre)+c3.nrm(target-centre))
+        report=_exterior_pod(c3,mesh,side,centre,normal,mount,mount_normal,finish,sample,plate_normal)
         report.update(side='left' if side>0 else 'right',driver_side=bool(side*eye[0]>0),
                       rear_target=target.tolist(),mount=mount.tolist(),mount_normal=mount_normal.tolist())
         reports.append(report)
@@ -160,11 +317,13 @@ def build_interior_mirror(c3, car, eye):
     optics=evaluate_aperture(eye,centre,normal,aperture['vertices'],half_size)
     mesh,report=mirror_assembly(c3,centre,optics['normal'],half_size,(25,26,28),
                                housing_margin=(.010,.006),depth=.012,setback=.015,bezel=.005)
-    # Seat the upper rim of the angled stalk against the windscreen.
-    mount=np.array((x,windscreen-.003,mount_z))
+    # The tube cap extends 0.35 radii beyond its ring. Seat it on the
+    # inside of the windscreen with a thin adhesive layer under the tip.
+    radius=.009
+    mount=np.array((x,windscreen-.35*radius-.0003,mount_z))
     # Anchor the short stalk in the back of the case, clear of the glass.
     socket=centre-optics['normal']*.015+optics['up']*.020
-    c3.tube(mesh,[mount,socket],[.009,.007],(24,25,27),sides=12)
+    c3.tube(mesh,[mount,socket],[radius,.007],(24,25,27),sides=12)
     ray=reflect_direction(c3.nrm(centre-eye),optics['normal'])
     plane_point=aperture['vertices'][0];plane_normal=aperture['normal']
     distance=float((plane_point-centre)@plane_normal/(ray@plane_normal))
@@ -179,12 +338,14 @@ def build_interior_mirror(c3, car, eye):
 
 
 def mesh_vertices(mesh, dtype):
-    """Convert generated geometry without atlas references or edits to old buffers."""
+    """Convert generated geometry, reusing existing paint tiles without editing them."""
     vertices=np.zeros(len(mesh.P),dtype=dtype)
     vertices['pos']=mesh.P
     normal_name='normal' if 'normal' in dtype.names else 'n'
     vertices[normal_name]=mesh.N
     vertices['uv']=mesh.UV
+    vertices['tex_base' if 'tex_base' in dtype.names else 'tb']=mesh.TB
+    vertices['tex_size' if 'tex_size' in dtype.names else 'ts']=mesh.TS
     light=np.array((0.,.85,-.5));light/=np.linalg.norm(light)
     for i,(colour,pattern) in enumerate(zip(mesh.C,mesh.PAT)):
         rgb=np.asarray(colour,float)

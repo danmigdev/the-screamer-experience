@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import repair_shadow as repair
 from scrm_io import VERTEX_DTYPE
-from shadow_bonnet import bonnet_reference, restore_bonnet_paint
+from shadow_bonnet import align_marking, bonnet_reference, restore_bonnet_paint
 from shadow_mesh import MATTE_TAG
 from test_repair_shadow import NO_WINDOWS, PIVOTS, fixture, read_mesh
 
@@ -276,7 +276,7 @@ class BonnetTests(unittest.TestCase):
             new_parts, new_vertices, new_indices, rest = read_mesh(output)
             self.assertEqual(rest, self.atlas.tobytes() + b'SURFtest')
             body = new_parts[0]
-            self.assertEqual(body[8], repair.REVISION)
+            self.assertEqual(body[8], repair.LEGACY_REVISION)
             faces = new_vertices[new_indices[body[1]:body[1] + body[2]]].reshape(-1, 3)
             for side in (-1, 1):
                 np.testing.assert_array_equal(hit(faces, self.atlas, side * LINER_MIDDLE[0], LINER_MIDDLE[1])[1], PAINT)
@@ -295,9 +295,87 @@ class BonnetTests(unittest.TestCase):
             self.assertTrue(repair.repair(path, output, pivots=PIVOTS, windows=NO_WINDOWS))
             after, _, _, new_tail = read_mesh(output)
             self.assertEqual(before[1:], after[1:])
-            self.assertEqual(after[0][8], repair.REVISION)
+            self.assertEqual(after[0][8], repair.LEGACY_REVISION)
             self.assertEqual(tail, new_tail)
             self.assertFalse(repair.repair(output, pivots=PIVOTS, windows=NO_WINDOWS))
+
+
+class BonnetAlignmentTests(unittest.TestCase):
+    """An invented sloping centre strip, redistributable paint and a narrow vertical motif."""
+
+    def setUp(self):
+        self.atlas = np.zeros((256 * 32, 4), dtype=np.uint8)
+        tile = self.atlas.reshape(32, 256, 4)[:, 9:57]
+        tile[:] = (30, 45, 70, 255)
+        tile[8:24, 21:25] = (230, 220, 200, 255)
+        tile[8:11, 19:21] = (230, 220, 200, 255)
+        corners = np.zeros(4, VERTEX_DTYPE)
+        corners['pos'] = [(-.5, .6, -2.7), (-.5, .8, -2.), (.5, .8, -2.), (.5, .6, -2.7)]
+        corners['uv'] = [(62., 240.), (82., 4.), (196., 12.), (177., 250.)]
+        corners['pattern'] = 5
+        corners['tex_base'] = 9
+        corners['tex_size'] = 47 | (31 << 16)
+        self.faces = corners[[[0, 1, 2], [2, 3, 0]]]
+
+    def test_painted_axis_uses_texel_centres_and_both_triangles(self):
+        original = self.faces.copy()
+        atlas = self.atlas.copy()
+        aligned = align_marking(self.faces, self.atlas, treads())
+        np.testing.assert_array_equal(self.faces, original)
+        np.testing.assert_array_equal(self.atlas, atlas)
+        self.assertFalse(np.array_equal(aligned['uv'], original['uv']))
+        for key in VERTEX_DTYPE.names:
+            if key != 'uv':
+                np.testing.assert_array_equal(aligned[key], original[key])
+        for z in np.linspace(-2.68, -2.02, 12):
+            for face in aligned:
+                design = np.column_stack((face['pos'][:, (0, 2)], np.ones(3)))
+                bary = np.linalg.solve(design.T, (0., z, 1.))
+                if min(bary) >= 0.:
+                    self.assertAlmostEqual(bary @ face['uv'][:, 0] * 48 / 256, 23., places=5)
+                    break
+            else:
+                self.fail('Uncovered centre line')
+        np.testing.assert_array_equal(align_marking(aligned, self.atlas, treads()), aligned)
+        np.testing.assert_array_equal(align_marking(self.faces[::-1], self.atlas, treads()), aligned[::-1])
+
+    def test_linear_tile_crossing_an_atlas_row_still_aligns(self):
+        expected = align_marking(self.faces, self.atlas, treads())
+        base = 237
+        moved = self.faces.copy()
+        moved['tex_base'] = base
+        atlas = np.zeros((base + 31 * 256 + 48, 4), dtype=np.uint8)
+        offsets = np.arange(32)[:, None] * 256 + np.arange(48)
+        atlas[base + offsets] = self.atlas[9 + offsets]
+        aligned = align_marking(moved, atlas, treads())
+        np.testing.assert_array_equal(aligned['uv'], expected['uv'])
+        np.testing.assert_array_equal(align_marking(moved, atlas[:-1], treads()), moved)
+
+    def test_matching_join_moves_but_mirrored_island_and_glass_do_not(self):
+        wing = self.faces[1, [1, 0, 2]].copy()
+        wing[2]['pos'] = (.85, .66, -2.4)
+        wing[2]['uv'] = (243., 116.)
+        reverse = wing.copy()
+        reverse['uv'][:, 0] = 256. - reverse['uv'][:, 0]
+        glass = self.faces[0].copy()
+        glass['pattern'] |= 0x8000
+        faces = np.vstack((self.faces, wing, reverse, glass))
+        repaired = align_marking(faces, self.atlas, treads())
+        np.testing.assert_array_equal(repaired[2, :2], repaired[1, [1, 0]])
+        np.testing.assert_array_equal(repaired[2, 2], faces[2, 2])
+        np.testing.assert_array_equal(repaired[3:], faces[3:])
+
+    def test_missing_ambiguous_or_unrelated_art_stays_as_exported(self):
+        for atlas in (None, self.atlas[:256], np.zeros_like(self.atlas)):
+            np.testing.assert_array_equal(align_marking(self.faces, atlas, treads()), self.faces)
+        for wheels in ({}, {-1: (-1., -3.), 1: (1., -3.)}):
+            np.testing.assert_array_equal(align_marking(self.faces, self.atlas, wheels), self.faces)
+        other = self.faces.copy()
+        other['tex_base'] = 4
+        combined = np.vstack((self.faces, other))
+        np.testing.assert_array_equal(align_marking(combined, self.atlas, treads()), combined)
+        self.atlas.reshape(32, 256, 4)[8:24, 9 + 28] = (230, 211, 200, 255)
+        np.testing.assert_array_equal(align_marking(self.faces, self.atlas, treads()), self.faces)
 
 
 if __name__ == '__main__':

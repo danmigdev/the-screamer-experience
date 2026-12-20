@@ -60,7 +60,7 @@ def layer(n):
 # Part kinds added by round 2 (engine: src/Cockpit.h).
 KIND_GLOW, KIND_LAMP, KIND_COVER = 12, 13, 14
 # Lamp functions (CockpitPart p[6]); p[7] = argument (gear), p[8] = emission.
-LAMP_INSTRUMENT, LAMP_HIGHBEAM, LAMP_GEAR, LAMP_ALWAYS, LAMP_SHIFT = 0, 1, 2, 3, 4
+LAMP_INSTRUMENT, LAMP_HIGHBEAM, LAMP_GEAR, LAMP_ALWAYS, LAMP_SHIFT, LAMP_MANUAL = 0, 1, 2, 3, 4, 5
 
 
 def nrm(v):
@@ -2386,10 +2386,18 @@ class DashKit:
         P = np.array([[p0 + rad[i] * a + n * b for a, b in prof] for i in range(seg)])
         self.grid(m, P, "bolt", lambda q: (q - p0) + n * 0.002, closed=True)
 
-    def textured_disc(self, mesh, c, right, up, n, R, img_box, lay=0, mat_shade=False, emis=None, seg=20):
+    def textured_disc(self, mesh, c, right, up, n, R, img_box, lay=0, mat_shade=False, emis=None, seg=20,
+                      indicator=None):
         art = self.art
         res = 32 if img_box[2] - img_box[0] < 40 else 64
-        img = crop_texture(art.rgb, art.mask, img_box, res, res)
+        rgb = art.rgb
+        if indicator is not None:
+            # Apply the original transparent symbol before resampling the lens.
+            x, y, rgba = indicator
+            h, w = rgba.shape[:2]
+            rgb = rgb.copy()
+            np.copyto(rgb[y:y+h, x:x+w], rgba[..., :3], where=rgba[..., 3:] != 0)
+        img = crop_texture(rgb, art.mask, img_box, res, res)
         tb, ts = self.tex(img)
         mat = Mat((255, 255, 255), tex=(tb, ts), shade=False)
         ang = np.linspace(0, 2 * np.pi, seg, endpoint=False)
@@ -2424,7 +2432,8 @@ class DashKit:
         func = L.get("func")
         if func is not None:
             lm = self.c3.Mesh()
-            self.textured_disc(lm, c, f["right"], f["up"], n, R, box, lay=2, seg=seg)
+            self.textured_disc(lm, c, f["right"], f["up"], n, R, box, lay=2, seg=seg,
+                               indicator=L.get("indicator"))
             fn, arg = func if isinstance(func, tuple) else (func, 0)
             self.lamps.append((L.get("name", "lamp%d" % len(self.lamps)), fn, arg, L.get("emission", 2.2), lm))
 
@@ -2451,6 +2460,25 @@ class DashKit:
         uv = [((q[0] - lo[0]) / (hi[0] - lo[0]) * 255.0, (hi[1] - q[1]) / (hi[1] - lo[1]) * 255.0) for q in o_in]
         pts = np.array([W(q, proud * 0.3) for q in o_in])
         self.fan(m, pts, f["n"], mat, uv=uv)
+        # A switched symbol lies on the same recessed face as the static art.
+        # Keep transparent texels clear so both lit marks and dark LCD digits
+        # retain their original contrast over the instrument backlight.
+        def symbol(x, y, rgba, depth):
+            ih, iw = rgba.shape[:2]
+            left, top = (x - X0) / (X1 - X0), (y - Y0) / (Y1 - Y0)
+            right, bottom = left + iw / (X1 - X0), top + ih / (Y1 - Y0)
+            corners = np.array([(left, top), (right, top), (right, bottom), (left, bottom)])
+            outline = lo + (hi - lo) * (corners * (1., -1.) + (0., 1.))
+            face = np.array([W(q, proud * 0.3) for q in outline])
+            ink = Mat((255, 255, 255), tex=self.tex(rgba), shade=False, alpha=True)
+            mark = self.c3.Mesh()
+            self.fan(mark, face, f["n"], ink, uv=[(0, 0), (255, 0), (255, 255), (0, 255)], lay=depth)
+            return mark
+
+        for i, patch in enumerate(P.get("alternate_marks", ())):
+            self.lamps.append(("unlit_%d" % i, LAMP_MANUAL, 0, 0., symbol(*patch, 3)))
+        for gear, patch in enumerate(P.get("indicators", ())):
+            self.lamps.append(("indicator_%d" % gear, LAMP_GEAR, gear, 1.5, symbol(*patch, 4)))
         if P.get("glow") or P.get("func") is not None:
             if P.get("glow_tex") == "alpha":
                 lum = img[..., :3].astype(float) @ np.array([0.3, 0.59, 0.11])
@@ -2608,6 +2636,35 @@ class DashKit:
         right, up, n = self.frame_at(p, nn)
         self.box(m, p, (right, up, n), (0.055, 0.008, 0.008), self.spec.get("handle_mat", "silver"))
 
+    def fit_console_lip(self, sections):
+        """Stop the top of the stack below a measured grille crossing its front edge."""
+        vents = self.info.get("vents", ())
+        if not vents:
+            return
+        left, right = sections[0, :2]
+        _, drop, setback = left - sections[1, 0]
+        points = np.asarray(self.mesh.P)
+        fraction = 0.0
+        for vent in vents:
+            grille = points[np.asarray(self.mesh.T[slice(*vent["faces"])])]
+            hit, _ = self.c3.ray_tris(left, right - left, grille)
+            if hit[0] > 1.0:
+                continue
+            # The face recedes as it descends. Clear both the lowest point
+            # and the sight line to the bottom of the projecting blades.
+            rays = self.E - grille.reshape(-1, 3)
+            slope = np.max(rays[:, 1] / rays[:, 2])
+            apparent = drop - slope * setback
+            if drop <= 0 or apparent <= 0:
+                raise ValueError("Console does not descend below the vent")
+            gap = 0.001
+            fraction = max(fraction, (left[1] - grille[:, :, 1].min() + gap) / drop,
+                           (left[1] - self.E[1] + slope * (self.E[2] - left[2]) + gap) / apparent)
+        if fraction >= 1:
+            raise ValueError("Vent extends beyond the upper console section")
+        if fraction > 0:
+            sections[0] += fraction * (sections[1] - sections[0])
+
     def build_console(self):
         """Centre stack from the facia down to the console between the seats (two-seaters): a
         tapered housing with a radio and three climate knobs."""
@@ -2630,6 +2687,7 @@ class DashKit:
             secs.append([c + right * (w / 2) + front * 0.01, c - right * (w / 2) + front * 0.01,
                          c - right * (w / 2) - front * d, c + right * (w / 2) - front * d])
         S = np.array(secs)  # (5, 4, 3)
+        self.fit_console_lip(S)
         mat = self.spec.get("stack_mat", "plastic")
         t0 = len(m.T)
         self.grid(m, S[:, 0:2], mat, np.array([0.0, 0.3, 1.0]))

@@ -14,7 +14,7 @@ import cockpit3d as c3
 import repair_shadow as repair
 from shadow_mirrors import build_exterior_mirrors, mesh_vertices
 
-MIRROR_REVISION=-6.0
+MIRROR_REVISION=repair.MIRROR_REVISION
 
 
 def digest(path):
@@ -57,7 +57,7 @@ def add_mirrors(source,destination,cockpit,pivots):
         sides=np.sign(faces['pos'][mirrors,:,0].mean(1))
         if not (np.any(sides>0) and np.any(sides<0)):raise ValueError('Mirror revision lacks both mirrors')
         return {'status':'already-present','source':str(source),'source_sha256':before}
-    if body[8]!=-5.:raise ValueError('Start from the accepted revision-5 body/glazing candidate')
+    if body[8]!=repair.REVISION:raise ValueError('Start from the current repaired Shadow body')
     if mirrors.any():raise ValueError('Existing mirror surfaces need inspection before adding duplicates')
     if destination.exists():raise FileExistsError('Refusing to overwrite an existing candidate')
     sidecars=[source.with_name(source.stem+s) for s in ('_hd.bin','_hd.png')]
@@ -107,12 +107,52 @@ def add_mirrors(source,destination,cockpit,pivots):
                   output_sha256=digest(destination),repair_revision=MIRROR_REVISION,
                   old_buffers_other_parts_and_trailing_payload_unchanged=True,body_bounds_before=old_bounds,
                   body_bounds_after=new_bounds,added_vertices=len(added_v),added_triangles=len(added_i)//3,
-                  styling='body-coloured rounded angular pods and flattened pedestals, referenced to early-1990s mid-engined supercar mirrors',
-                  design_status='prototype exterior shape; S1-064 redesign and owner visual acceptance are pending',
+                  styling='body-coloured deep teardrop housings with separate bezels and painted pedestals',
+                  design_status='option C selected for #21, final in-engine review pending',
                   runtime_requirement='exterior accessory tag 6 must be excluded from rigid-chassis bounds and inferred mass; mirror material 8 must not receive paint clearcoat',
-                  collision_scope='visual accessories excluded from the rigid chassis; no separate mirror breakaway physics is implemented')
+                  collision_scope='accessories excluded from the rigid chassis, detachment requires engine support and damage enabled')
     destination.with_suffix('.mirrors.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
+
+
+def finish_generated(content, track, extraction, *, all_bodies=False):
+    """Complete one private forward export after HD classification, before reversing it."""
+    source = content/(track+'.scrm')
+    cockpit = content/(track+'_cockpit.bin')
+    if not all((content/(track+suffix)).is_file() for suffix in ('_hd.bin', '_hd.png')):
+        raise ValueError('Exterior mirrors require the completed HD pair')
+    pivots = repair.source_pivots(extraction, track)
+    # Retain the pre-mirror file if any geometric or payload check fails.
+    # The candidate's diagnostic report and HD copies stay outside the receipt.
+    with tempfile.TemporaryDirectory(dir=content.parent, prefix='mirrors-') as scratch:
+        candidate = Path(scratch)/source.name
+        result = add_mirrors(source, candidate, cockpit, pivots)
+        if result['status'] != 'created' or digest(source) != result['source_sha256']:
+            raise ValueError('Expected an unchanged pre-mirror export')
+        if digest(candidate) != result['output_sha256']:
+            raise ValueError('Exterior mirror candidate changed')
+        if all_bodies:
+            import add_fitted_mirrors
+            from s1_bodies import ADAPTERS
+            for index, adapter in enumerate(ADAPTERS):
+                member = adapter.MEMBER
+                pivots, windows = add_fitted_mirrors.reference(extraction, track, member)
+                updated = Path(scratch) / f'mirrors{index}.scrm'
+                report = add_fitted_mirrors.add_mirrors(candidate, updated, cockpit, member=member,
+                                                        pivots=pivots, windows=windows, sidecars=False)
+                if (report['status'] != 'created' or digest(candidate) != report['source_sha256']
+                        or digest(updated) != report['output_sha256']):
+                    raise ValueError('Inconsistent fitted exterior mirrors')
+                candidate.unlink()
+                candidate = updated
+            # The rotating hub and its back share the original alpha cut-out.
+            # Complete both in the same transaction before building the reverse.
+            import wheel_backs
+            backed = Path(scratch) / 'backed.scrm'
+            if not wheel_backs.repair_all(candidate, backed, extraction, track):
+                raise ValueError('Expected fresh single-sided wheel pictures')
+            candidate = backed
+        candidate.replace(source)
 
 
 def main():
