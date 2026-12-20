@@ -125,6 +125,7 @@ struct Options
     bool noHud = false;
     bool hudFlat = false; // original HUD without the slight 3D
     bool noHd = false;
+    carFinish::Request finishMode = carFinish::Request::Automatic;
     bool crashTest = false; // scripted collisions on the start straight
     int crashSlot = -1;     // put --player-car in this scripted AI role
     double simOnly = 0.0;   // > 0: simulate this many seconds without window or GPU, then exit
@@ -373,6 +374,8 @@ void PrintUsage()
         "  --camera-pitch DEG       chase / orbit / trackside view raised by DEG (sky, moon, stars)\n"
         "  --camera-fix EX,EY,EZ,TX,TY,TZ[,EX2,EY2,EZ2,S]  fixed camera (track metres): eye, target; with\n"
         "                           EX2.. the eye moves there over S seconds (shots and videos of a place)\n"
+        "  --no-car-finish          disable detailed materials on fitted HD cars\n"
+        "  --car-finish             also preview them on compatible earlier HD shells\n"
         "  --sky-hd FILE.png        HD sky panorama (tools/sky_hd.py; default <track>_skyhd.png)\n"
         "Keys: F1 mode, F2 vsync, F3 debug view, F4 flip DLSS jitter sign, F5 jitter on/off,\n"
         "      F6 nearest/bilinear texels, F7 ray-traced shadows, F9 ray-traced reflections,\n"
@@ -477,6 +480,11 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         };
         std::wstring v;
         std::string envError;
+        if (a == L"--car-finish" || a == L"--no-car-finish")
+        {
+            o.finishMode = a == L"--car-finish" ? carFinish::Request::Preview : carFinish::Request::Disabled;
+            continue;
+        }
         // The S1 front end's options (S1-072), outside the chain below (the compiler's nesting limit).
         if (a == L"--s1-intro")
         {
@@ -2407,6 +2415,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             s->fixedEye2_ = f.size() == 10 ? DirectX::XMFLOAT3(f[6], f[7], f[8]) : s->fixedEye_;
             s->fixedTravel_ = f.size() == 10 ? std::max(0.0f, f[9]) : 0.0f;
         }
+        s->carFinish_ = opt.noHd ? carFinish::Request::Disabled : opt.finishMode;
         screamer = s.get();
         scene = std::move(s);
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
@@ -4610,6 +4619,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 {L"--gbv", 0},          {L"--debug", 0},     {L"--no-streamline", 0}, {L"--waitable", 0}, {L"--frame-log", 1},
                 {L"--seconds", 1},      {L"--no-vsync", 0},  {L"--screenshot", 1}, {L"--look", 1},      {L"--look-file", 1},
                 {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1},
+                {L"--no-car-finish", 0}, {L"--car-finish", 0}, {L"--no-hd", 0},
                 {L"--no-waterfalls", 0}, {L"--waterfall-flow", 1}, {L"--waterfall-foam", 1},
                 {L"--waterfall-ripple", 1}, {L"--waterfall-mist", 1}, {L"--no-rainbow", 0},
                 {L"--no-anim", 0}, {L"--original-anim", 0}, {L"--camera-fix", 1}, {L"--audio-capture", 1}};
