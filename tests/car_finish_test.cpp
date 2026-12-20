@@ -75,7 +75,11 @@ int main()
     m.heads.pop_back();
     check(!Ready(m), "incomplete lamp pair");
     check(FinishShell(kFinishShell - 0.1f), "folded lamp radius");
-    for (float role : {0.0f, -1.0f, -2.0f, -3.0f, kFinishTyre, kFinishHub, kFinishCabin, kFinishWheel})
+    for (float role : {kFinishCabin, kFinishWheel, kFinishSleeve})
+        check(FinishInterior(role) && !FinishShell(role), "opaque cabin or driver");
+    for (float role : {0.0f, -1.0f, -2.0f, -3.0f, kFinishTyre, kFinishHub, kArchWheel, kFinishShell - 0.1f})
+        check(!FinishInterior(role), "keep glass, exterior paint and running gear separate");
+    for (float role : {0.0f, -1.0f, -2.0f, -3.0f, kFinishTyre, kFinishHub, kArchWheel})
         check(!FinishShell(role), "non-body role");
     return errors ? 1 : 0;
 }

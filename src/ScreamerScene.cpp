@@ -2322,6 +2322,7 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const DrawItem& body = draws_[carDrawStart_[k]];
         CockpitInput in;
         in.alternate = models_[k % models_.size()].alternate && manualInteriors_.count(model) != 0;
+        in.inTunnel = c.inTunnel;
         in.instruments = c.RunningLights(lampsOn_); // the dash lights come on with the headlights (lighting-weather)
         in.body = body.world;
         in.dt = dt;
@@ -2347,6 +2348,10 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const bool isNear = interior || dist < cockpitLodDistance_;
         DrawItem& glass = draws_[glassDraw_[k]];
         glass.world = body.world;
+        // The glass pass has its own Fresnel term. Reuse the paint slot
+        // only for the camera car with the fitted HD interior.
+        glass.reflect = interior && cm && carFinish::FinishShell(body.extra.x)
+                            ? carFinish::kFinishInnerGlass : body.reflect;
         // See-through glass when the cockpit is drawn behind it, and always from inside.
         glass.flags = kDrawCarGlass | ((cm && isNear) || interior ? kDrawGlassOverlay : 0u);
         const CockpitAnim& a = cockpitAnim_[k];

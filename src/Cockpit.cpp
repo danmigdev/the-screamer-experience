@@ -235,7 +235,16 @@ void AppendCockpitDraws(const CockpitModel& cm, const DrawItem& body, std::vecto
         d.extra = XMFLOAT4(0, 0, 0, -cm.cabinFill);
         if (carFinish::FinishShell(body.extra.x))
         {
-            if (p.kind == kCockpitStatic) d.extra.x = carFinish::kFinishCabin;
+            if (p.kind == kCockpitStatic)
+            {
+                // Reference seat depth and window opening in the rest frame.
+                d.extra.x = carFinish::kFinishCabin;
+                d.extra.y = cm.eye.z;
+                d.cabin = XMFLOAT4(body.cabin.x, body.cabin.y, body.cabin.w, 0.0f);
+            }
+            if (p.kind == kCockpitUpperL || p.kind == kCockpitUpperR ||
+                p.kind == kCockpitForeL || p.kind == kCockpitForeR)
+                d.extra.x = carFinish::kFinishSleeve;
             if (p.kind == kCockpitWheel)
             {
                 d.extra = XMFLOAT4(carFinish::kFinishWheel, cm.wheelAxis.y, cm.wheelAxis.z, -cm.cabinFill);
@@ -252,15 +261,23 @@ void AnimateCockpit(const CockpitModel& cm, CockpitAnim& a, const CockpitInput& 
     const float dt = in.dt;
     const XMMATRIX body = XMLoadFloat4x4(&in.body);
     const float y = XMVectorGetY(body.r[3]);
+    // The local lights switch immediately. Indirect light through the
+    // windows fades as the cabin passes the tunnel mouth.
+    const float cover = in.inTunnel ? 1.0f : 0.0f;
     if (!a.started)
     {
         a = CockpitAnim{};
         a.started = true;
+        a.cover = cover;
         a.prevY = y;
         a.speedKmh = in.kmh;
         if (in.rpm01 < 0.0f) GearAndRpm(in.kmh, a.gear, a.rpm);
         a.aux = Clamp(0.3f + in.aLong / 14.0f, 0.05f, 1.0f);
         a.wiperTime = wipers.mode > 0 ? std::fmod(in.phase, 2.0f * wipers.half + wipers.pause) : -1.0f;
+    }
+    else
+    {
+        a.cover = Smooth(a.cover, cover, dt, 0.12f);
     }
     // Needles: speed, revs from the gearbox, the single seater's boost pressure from the throttle.
     if (in.rpm01 >= 0.0f)
@@ -369,6 +386,9 @@ void PlaceCockpitDraws(const CockpitModel& cm, CockpitAnim& a, const CockpitInpu
     for (const CockpitPart& p : cm.parts)
     {
         DrawItem& d = *first++;
+        // These opaque parts have no clear coat. The shader uses that
+        // channel for daylight attenuation only, never on instrument art.
+        if (carFinish::FinishInterior(d.extra.x)) d.reflect = a.cover;
         XMMATRIX local = XMMatrixIdentity();
         bool show = visible;
         float emission = 0.0f; // DrawItem::tint.w - 1: emissive draw (Scene.hlsl)

@@ -1,4 +1,5 @@
 #include "Cockpit.h"
+#include "CarFinish.h"
 
 #include <cassert>
 #include <cmath>
@@ -52,8 +53,46 @@ static void CheckGearDisplay(int last)
     }
 }
 
+static void CheckCabinLight()
+{
+    CockpitModel panel;
+    CockpitPart trim;
+    trim.kind = kCockpitStatic;
+    panel.parts.push_back(trim);
+    CockpitPart lamp;
+    lamp.kind = kCockpitLamp;
+    panel.parts.push_back(lamp);
+    const auto wipers = WiperTiming::ForRain(0.0f);
+    CockpitInput input;
+    XMStoreFloat4x4(&input.body, XMMatrixIdentity());
+    input.instruments = 1.0f;
+    CockpitAnim anim;
+    AnimateCockpit(panel, anim, input, wipers);
+    assert(anim.cover == 0.0f);
+    input.inTunnel = true;
+    AnimateCockpit(panel, anim, input, wipers);
+    assert(anim.cover == 0.0f); // paused
+    CockpitAnim slow = anim;
+    input.dt = 1.0f / 30;
+    for (int i = 0; i < 6; ++i) AnimateCockpit(panel, slow, input, wipers);
+    input.dt = 1.0f / 60;
+    for (int i = 0; i < 12; ++i) AnimateCockpit(panel, anim, input, wipers);
+    assert(anim.cover > 0.5f && anim.cover < 1.0f && std::fabs(anim.cover - slow.cover) < 1e-5f);
+    DrawItem draws[2]{};
+    draws[0].extra.x = carFinish::kFinishCabin;
+    PlaceCockpitDraws(panel, anim, input, draws, true, true, true);
+    assert(draws[0].reflect == anim.cover && draws[1].reflect == 0.0f);
+    anim = CockpitAnim{};
+    AnimateCockpit(panel, anim, input, wipers);
+    assert(anim.cover == 1.0f); // seek into a tunnel
+    input.inTunnel = false;
+    AnimateCockpit(panel, anim, input, wipers);
+    assert(anim.cover > slow.cover && anim.cover < 1.0f);
+}
+
 int main()
 {
+    CheckCabinLight();
     const XMFLOAT4 cabin{0.7f, 1.8f, 0.75f, 0.8f};
     const XMMATRIX pose = XMMatrixRotationRollPitchYaw(0.12f, -0.8f, 0.2f) * XMMatrixTranslation(5, 6, 9);
     XMFLOAT4X4 body;
