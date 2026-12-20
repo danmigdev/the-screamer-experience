@@ -1,6 +1,7 @@
 #include "Renderer.h"
 #include "EnvDamage.h"
 #include "Flipbook.h"
+#include "RoadBounce.h"
 #include "WheelArch.h"
 
 #include <wincodec.h>
@@ -137,8 +138,11 @@ struct ObjectConstants
     XMFLOAT4 surface; // x = clear-coat reflection strength (DrawItem::reflect), yzw = DrawItem::cabin
                       // (beltline, roof, seat-back z + 10 * half width in cm)
     XMFLOAT4 extra;   // DrawItem::extra (car glass: model, wiper time, rain flow, speed)
+    XMFLOAT4 roadBounce = {}; // night road light RGB and ground height
 };
-static_assert(sizeof(ObjectConstants) == 44 * 4, "ObjectConstants must match ObjectCB in Scene.hlsl");
+static_assert(sizeof(ObjectConstants) == 48 * 4, "ObjectConstants must match ObjectCB in Scene.hlsl");
+// Two CBVs, four SRVs, a table and two deformation constants use 15 other words.
+static_assert(sizeof(ObjectConstants) / 4 + 15 <= 64, "Scene root signature exceeds the D3D12 limit");
 
 struct BlitConstants
 {
@@ -1584,6 +1588,8 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         oc.surface = XMFLOAT4(item.reflect, item.cabin.x, item.cabin.y,
                               item.cabin.z + 10.0f * std::round(item.cabin.w * 100.0f));
         oc.extra = item.extra;
+        if (opaque && hasEnv_ && fc.hdTextures > 0.5f && env_.darkness > 0.0f)
+            oc.roadBounce = roadBounce::Sample(item, lights_, env_);
         if (item.flags & kDrawGroundRelief) oc.extra.x = -2.0f;
         cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
         SetDeformConstants(scene, item); // b3: the draw's deformed vertices, if any
