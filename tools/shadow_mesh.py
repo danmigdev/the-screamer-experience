@@ -214,6 +214,52 @@ def wheel_clearance_radius(radius, half_width, front, centre_y, floor_y):
     return wheel_clearance_profile(radius, half_width, front, centre_y, floor_y)[0]
 
 
+def lift_front_wing(triangles, pivot, profile, radius):
+    """Keep the descending shoulder above the moving tyre before cutting the opening."""
+    x, y, z = pivot
+    side = np.sign(x)
+    lateral = np.array((side, 0., 0.))
+    length = np.array((0., 0., 1.))
+    inner = abs(x) - radius
+    # Keep the original bonnet plane over the tread for its UV reference.
+    # A second section half a radius forward carries the painted shoulder
+    # above the crown, with room for the panel thickness and a narrow lip.
+    sample = z - .05 * radius
+    shoulder = z - .5 * radius
+    crown = min(d / n[1] for n, d in profile if n[0] == 0 and n[1] > .005)
+    height = y + crown + .07 * radius
+    lower = y + .6 * radius
+    result = []
+    for tri in triangles:
+        p = tri['pos']
+        if (p[:, 2].max() < shoulder or p[:, 2].min() > shoulder
+                or np.max(p[:, 0] * side) <= inner or p[:, 1].max() < lower
+                or tri['pattern'][0] & 0x80ff != 5):
+            result.append(tri)
+            continue
+        middle, wing = split_polygon(list(tri), lateral, inner)
+        result.extend(triangulate(middle))
+        if len(wing) < 3:
+            continue
+        nose, rear = split_polygon(wing, length, sample)
+        result.extend(triangulate(rear))
+        if len(nose) < 3:
+            continue
+        # The side and bonnet share an edge but use different paint
+        # mappings. Move both copies while keeping their interpolated UVs.
+        for polygon in split_polygon(nose, length, shoulder):
+            for face in triangulate(polygon):
+                for v in face:
+                    px, py, pz = v['pos']
+                    if abs(pz - shoulder) < 1e-5 and py >= lower and side * px > inner + .0001:
+                        # Taper the lift down the flank. Keep some of the original
+                        # spacing even at the top so the outer lip cannot fold flat.
+                        weight = np.clip((py - lower) / (.48 * radius), 0., .9)
+                        v['pos'][1] += weight * max(0., height - py)
+                result.append(face)
+    return clean_triangles(result)
+
+
 def wheel_opening(triangles, pivot, radius, inner_x, color, profile=None):
     """Subtract a wheel's clearance volume from body panels and close its wheelhouse.
 

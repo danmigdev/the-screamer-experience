@@ -29,6 +29,7 @@ int main()
     };
     check(SupportedShell(0, -5.0f) && SupportedShell(0, -6.0f), "supported repairs");
     check(SupportedShell(0, -7.0f) && SupportedShell(0, -8.0f), "repaired arches with or without mirrors");
+    check(SupportedShell(0, -11.0f) && SupportedShell(0, -12.0f) && !SupportedShell(1, -12.0f), "raised front wings only on the matching body");
     check(!SupportedShell(1, -8.0f) && !SupportedShell(0, -9.0f), "unrelated owner or untested repair");
     check(!SupportedShell(1, -6.0f) && !SupportedShell(0, -2.0f), "unrelated slot or older shell");
     check(SupportedShell(1, -9.0f) && SupportedShell(5, -10.0f), "body-only repair and fitted mirrors");
