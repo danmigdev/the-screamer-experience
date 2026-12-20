@@ -328,6 +328,13 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     skyTop_.y = r.F32();
     skyTop_.z = r.F32();
 
+    // The local wheelhouse repair reserves kind 6 for the indexed positions
+    // of the previous collision shell. Revisions 7 and 8 share those contacts.
+    // A replacement body can keep the original suspension and footprint
+    // rules. Match its contact part separately from reconstructed bodies.
+    constexpr float kLegacyContactsRevision = -9.0f;
+    constexpr float kLegacyMirrorsRevision = -10.0f;
+    float expectedContacts[16] = {};
     for (uint32_t i = 0; i < partCount && r.ok; ++i)
     {
         char name[32];
@@ -348,13 +355,37 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             continue;
         }
         if (owner >= 16) continue;
+        if (kind == 6)
+        {
+            if (expectedContacts[owner] == 0.0f) return false;
+            const MeshRange body = models_[owner].body;
+            const bool legacyContacts = radius == kLegacyContactsRevision;
+            if (radius != expectedContacts[owner] || !range.indexCount ||
+                (legacyContacts && (offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f ||
+                                    uint64_t(range.indexStart) + range.indexCount > body.indexStart)) ||
+                range.indexCount % 3 || range.indexStart % 3 ||
+                range.indexStart > indexCount || range.indexCount > indexCount - range.indexStart ||
+                (range.indexStart < uint64_t(body.indexStart) + body.indexCount &&
+                 range.indexStart + range.indexCount > body.indexStart))
+            {
+                LogError("Invalid car contact shell for model %u", owner);
+                return false;
+            }
+            models_[owner].contactShell = range;
+            expectedContacts[owner] = 0.0f;
+            continue;
+        }
         if (models_.size() <= owner) models_.resize(owner + 1);
         if (kind == 1)
         {
+            if (expectedContacts[owner] != 0.0f || models_[owner].contactShell.indexCount) return false;
+            const bool legacyContacts = radius == kLegacyContactsRevision || radius == kLegacyMirrorsRevision;
+            if (legacyContacts) expectedContacts[owner] = kLegacyContactsRevision;
+            else if (radius == -7.0f || radius == -8.0f) expectedContacts[owner] = -7.0f;
             models_[owner].body = range;
             // Keep the seat with the original body through grid swaps and repeated rivals.
             if (owner == s1car::kSpecialModel) models_[owner].seat = CabinSeat::Centre;
-            models_[owner].reconstructed = radius <= -2.0f;
+            models_[owner].reconstructed = !legacyContacts && radius <= -2.0f;
         }
         else if (kind == 4 || kind == 5)
         {
@@ -371,6 +402,13 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             w.spins = kind == 3;
             models_[owner].wheels.push_back(w);
         }
+    }
+
+    for (float missing : expectedContacts)
+    {
+        if (missing == 0.0f) continue;
+        LogError("Missing car contact shell");
+        return false;
     }
 
     vertices_.resize(vertexCount);
@@ -878,6 +916,7 @@ size_t ScreamerScene::KeepCarsOnly()
         for (CarModel& m : models_)
         {
             shift(m.body);
+            shift(m.contactShell);
             shift(m.glass);
             shift(m.lamps);
             for (Wheel& w : m.wheels) shift(w.mesh);
@@ -1008,7 +1047,10 @@ ScreamerScene::PathFrame ScreamerScene::SamplePath(const Path& p, float distance
 // kind 5 part. Each side (x > 0, x < 0) gives one lamp: weighted centroid, spread, normal.
 void ScreamerScene::FindLamps(CarModel& m) const
 {
-    const MeshRange shell = m.Shell(); // body and glass, as before the glass got its own draw
+    // Body-only fits retain the original painted panels as their contact shell.
+    // Sample those panels before added liners and denser trim bias the nose.
+    // Reconstructed wheelhouses have their own lamp treatment on the visible shell.
+    const MeshRange shell = !m.reconstructed && m.contactShell.indexCount ? m.contactShell : m.Shell();
     // The car's extent along its axis: within 2.2 m of the axles. The night cars (MAP4) carry
     // painted light beams reaching far ahead in their body mesh; triangles leaving this window
     // are not part of the car.

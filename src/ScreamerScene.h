@@ -519,9 +519,9 @@ private:
         MeshRange glass; // glass faces of the body (a draw of their own: blended over the cockpit)
         MeshRange body;
         // The whole shell, body then glass (the glass range follows the body's in the index
-        // buffer, also after the damage tessellation): the car's shape for physics, lamps, the
-        // trace and the damage model; the draws use body and glass apart.
+        // buffer, also after damage tessellation). The draws use body and glass apart.
         MeshRange Shell() const { return MeshRange{body.indexStart, body.indexCount + glass.indexCount}; }
+        MeshRange contactShell; // Optional rigid shell. Never rendered or damaged.
         std::vector<LampSpot> heads; // headlights (left, right), painted on the nose
         std::vector<LampSpot> rears; // lit lamp part (brake lights / exhaust), left and right
         std::vector<Wheel> wheels;
