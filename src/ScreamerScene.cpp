@@ -2272,6 +2272,7 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const size_t model = OriginalModel(k);
         const DrawItem& body = draws_[carDrawStart_[k]];
         CockpitInput in;
+        in.alternate = models_[k % models_.size()].alternate && manualInteriors_.count(model) != 0;
         in.instruments = c.RunningLights(lampsOn_); // the dash lights come on with the headlights (lighting-weather)
         in.body = body.world;
         in.dt = dt;

@@ -6,6 +6,52 @@
 
 using namespace DirectX;
 
+static void CheckGearDisplay(int last)
+{
+    CockpitModel panel;
+    for (int i = 0; i <= last; ++i)
+    {
+        CockpitPart lamp;
+        lamp.kind = kCockpitLamp;
+        lamp.p[6] = float(kLampGear);
+        lamp.p[7] = float(i);
+        lamp.p[8] = 1.0f;
+        panel.parts.push_back(lamp);
+    }
+    CockpitPart alternate;
+    alternate.kind = kCockpitLamp;
+    alternate.p[6] = float(kLampManual);
+    panel.parts.push_back(alternate);
+    CockpitAnim anim;
+    CockpitInput input;
+    XMStoreFloat4x4(&input.body, XMMatrixIdentity());
+    std::vector<DrawItem> draws(panel.parts.size());
+    auto check = [&](int expected) {
+        PlaceCockpitDraws(panel, anim, input, draws.data(), true, false, true);
+        assert(anim.lampsLit == 1);
+        assert(bool(draws.back().flags & kDrawHidden) != input.alternate);
+        assert(draws.back().tint.w == 1.0f);
+        for (int i = 0; i <= last; ++i)
+            assert((draws[i].tint.w > 1.0f) == (expected == i));
+    };
+    anim.gear = last + 2;
+    check(0);
+    input.alternate = true;
+    input.kmh = 230.0f;
+    check(last);
+    assert(anim.gear == last + 2);
+    // Live neutral and coasting in an engaged gear come from the gearbox.
+    input.rpm01 = .35f;
+    anim.gear = 0;
+    check(0);
+    input.kmh = 0.0f;
+    for (int i = 1; i <= last; ++i)
+    {
+        anim.gear = i;
+        check(i);
+    }
+}
+
 int main()
 {
     const XMFLOAT4 cabin{0.7f, 1.8f, 0.75f, 0.8f};
@@ -122,5 +168,7 @@ int main()
     auto invalid = centre;
     assert(FrameMirror(invalid, body, {}) == 0.0f && same(invalid.fovY, centre.fovY));
     assert(FittedMirrors(model, {0, 0}, vertices, {}, &glass) == 0 && !glass.Find(C::LeftX));
-    std::puts("Cabin seat tests passed");
+    CheckGearDisplay(1);
+    CheckGearDisplay(3);
+    std::puts("Cabin seat and instrument tests passed");
 }

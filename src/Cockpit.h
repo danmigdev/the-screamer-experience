@@ -42,6 +42,7 @@ enum CockpitLampFunction : uint32_t
     kLampGear = 2,       // gear lamp: on in gear p[7] (0 = neutral, standing)
     kLampAlways = 3,     // displays: always lit (brighter at night through the emissive gain)
     kLampShift = 4,      // shift light: revs at the red line
+    kLampManual = 5,     // unlit artwork behind the symbols in an alternate cockpit
 };
 
 struct CockpitPart
@@ -119,6 +120,7 @@ struct CockpitInput
     float kmh = 0.0f;
     float rpm01 = -1.0f; // live engine fraction of redline, negative for the speed estimate
     int gear = 0;        // live engine, 0 in neutral
+    bool alternate = false; // this entry uses the second paint and panel
     float aLong = 0.0f; // m/s^2, + = accelerating
     float aLat = 0.0f;  // m/s^2, + = turning right
     float steer = 0.0f; // road-wheel angle, rad, + = right
