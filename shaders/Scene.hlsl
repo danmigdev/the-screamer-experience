@@ -79,6 +79,7 @@ cbuffer FrameCB : register(b0)
     float4 g_anim;
     // x: how far the scene is drawn (m along the view axis; 0 = everything). Screamer 1's DETAIL (S1-072 increment 3b).
     float4 g_view; // y is the scenery clock, z the normalized S1 phase (negative for stepped playback)
+    float4 g_mirrorCentre, g_mirrorSides;
 };
 
 cbuffer ObjectCB : register(b1)
@@ -2456,7 +2457,21 @@ PSOut PSMain(VSOut i)
         // ray tracing a dim sky.
         const float3 toEyeM = g_cameraPos - i.worldPos;
         const float distM = length(toEyeM);
-        const float3 rm = reflect(-toEyeM / max(distM, 1e-4), n);
+        float3 rm = reflect(-toEyeM / max(distM, 1e-4), n);
+        // Turn the outgoing ray in the camera car's frame. Its +X points
+        // left, +Y up, +Z aft. Leave the damaged surface and origin intact.
+        const float2 aim = i.cabin > 0 ? g_mirrorCentre.xy :
+                           (i.objPos.x > 0 ? g_mirrorSides.xy : g_mirrorSides.zw);
+        if (any(aim != 0))
+        {
+            const float3x3 axes = (float3x3)g_world;
+            float3 r = mul(axes, rm);
+            float2 s, c;
+            sincos(aim, s, c);
+            r.xz = r.xz * c.x + float2(-r.z, r.x) * s.x;
+            r.yz = r.yz * c.y + float2(r.z, -r.y) * s.y;
+            rm = normalize(mul(r, axes));
+        }
         lit = SkyColor(rm) * 0.35;
 #ifdef RT
         if (g_reflections > 0.5)

@@ -5,7 +5,10 @@
 // fall back to the defaults. Saving preserves damaged files and refuses newer versions.
 // Lap records and ghost laps live in the same folder (records.json, ghosts\).
 
+#include "CockpitAdjustment.h"
+
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -49,6 +52,7 @@ struct FrontendSettings
     std::string hud = "original"; // original (slight 3D) | flat | off
     std::string camera = "chase"; // chase | interior | trackside | orbit
     bool s1Damage = true; // visual damage to the cars and course in Screamer 1
+    std::map<int, CockpitAdjustment> cockpit; // original model slot, independent of grid order and paint
     // Weather and time defaults of new races.
     std::string timeOfDay = "track"; // track | dawn | morning | noon | afternoon | sunset | night
     std::string weather = "track";   // track | clear | cloudy | overcast | rain | fog | dynamic

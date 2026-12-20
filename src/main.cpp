@@ -3161,6 +3161,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     // Keep an explicit command-line camera until the player requests a race view.
     const bool s1Keys = race && !race->Networked() &&
                         (s1RaceStart || DrivingChoiceIsS1Track(DrivingChoiceTrackStem(opt.track)));
+    int fittedModel = -1, fittedMirrors = 0;
+    MirrorTargets mirrorTargets;
+    const MirrorTarget* preview = nullptr;
     S1RaceView raceView;
     bool usingRaceView = false;
     if (s1Keys && link)
@@ -3265,6 +3268,21 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (link && !s1Intro)
         {
             Frontend& fe = *link->fe;
+            // A live S1 cockpit only. ESC keeps its original PLAY AGAIN? path.
+            const bool canAdjust = s1Keys && screamer && menuView.Ready() && fe.InRace() &&
+                cameraMode == CameraMode::Interior && !screamer->dashboardFree_ && screamer->HasDashboard() &&
+                !s1ReplaySession && !s1Run.Active() && !s1Flow.end.Active() && !race->HudInfo().finished &&
+                !(s1Start.Active() && !s1Start.RaceRuns());
+            if (canAdjust)
+            {
+                const int model = int(screamer->OriginalModel(screamer->followCar_));
+                if (fittedModel != model)
+                {
+                    fittedModel = model;
+                    fittedMirrors = screamer->CockpitMirrors(&mirrorTargets);
+                }
+            }
+            fe.SetCockpit(canAdjust ? fittedModel : -1, fittedMirrors);
             LARGE_INTEGER nowC;
             QueryPerformanceCounter(&nowC);
             const double tScript = opt.frames > 0 ? frame / 60.0 : double(nowC.QuadPart) / double(freq.QuadPart) - runStart;
@@ -3347,13 +3365,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             // The pause menu stops a single-player race (a network race runs on); the car gets no
             // input while any menu is up.
             const bool pauseMenu = fe.InRace() && fe.Active() && fe.Screen() != ScreenId::Results && fe.Screen() != ScreenId::Loading;
+            // A key closing the pause menu belongs to that menu as well.
+            if (menuPaused || fe.Active()) g_window.keys.clear();
             if (pauseMenu != menuPaused)
             {
                 menuPaused = pauseMenu;
                 if (!(race && race->Networked())) paused = pauseMenu;
             }
             if (race) race->SetInputBlocked(fe.Active());
-            if (fe.Active()) g_window.keys.clear();
             // A kept S1 replay (increment 6): ESC leaves it (the picture stops, then the fade).
             if (s1ReplaySession && fe.TakeS1ReplayLeave()) s1Run.Leave();
         }
@@ -3652,8 +3671,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (cameraMode != next) renderer.ResetHistory();
             cameraMode = next;
         }
+        if (link && s1Keys && screamer)
+        {
+            const bool interior = cameraMode == CameraMode::Interior && !s1ShowReplay;
+            const auto view = interior ? link->fe->CockpitView() : CockpitAdjustment{};
+            const auto* focus = interior && paused ? mirrorTargets.Find(link->fe->CockpitFocus()) : nullptr;
+            if (view.steps != screamer->cockpitView_.steps || focus != preview) renderer.ResetHistory();
+            preview = focus;
+            screamer->cockpitView_ = renderer.cockpitView = view;
+        }
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
+        const float mirrorNear = preview && screamer ? screamer->PreviewMirror(*preview) : 0.0f;
         if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
@@ -4373,7 +4402,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
 
         device.BeginFrame();
-        renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime));
+        renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime), mirrorNear);
         if (link && endAfterFrame)
         {
             // Keep the original dark transitions, including PLAY AGAIN?.

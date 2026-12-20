@@ -261,6 +261,14 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         {
             fe.ShowLoading(fe.Launch().summary);
         }
+        else if (l.verb == "cockpit-race" && w.size() == 2)
+        {
+            // Stand in for a live scene with an invented model slot and fitted mirror mask.
+            LaunchRequest session;
+            session.s1Track = 1;
+            fe.EnterRace(session);
+            fe.SetCockpit(std::atoi(w[0].c_str()), std::atoi(w[1].c_str()));
+        }
         else if (l.verb == "race") // main.cpp started the launched session
         {
             fe.EnterRace(fe.Launch());

@@ -525,6 +525,7 @@ void Frontend::EnterRace(const LaunchRequest& launched)
     forcedRace_ = false;
     inRace_ = true;
     pauseCamera_.clear();
+    SetCockpit(-1, 0);
     stack_.clear();
     commands_.clear();
     s1Again_ = S1PlayAgain();
@@ -1508,6 +1509,7 @@ std::string Frontend::Title() const
              : page_ == "assists" ? "ASSISTS" : page_ == "controls" ? "CONTROLS" : page_ == "audio" ? "AUDIO" : "MENU BACKDROP";
     case ScreenId::Picker: return PickerKind() == "car" ? "CHOOSE A CAR" : "CHOOSE A TRACK";
     case ScreenId::Pause: return "PAUSED";
+    case ScreenId::CockpitSetup: return "SEAT AND MIRRORS";
     case ScreenId::Results: return results_.title.empty() ? "RESULTS" : results_.title;
     case ScreenId::Loading: return "LOADING";
     }
@@ -1671,6 +1673,7 @@ std::vector<MenuRow> Frontend::Rows() const
     case ScreenId::OptionsPage: return PageRows();
     case ScreenId::Picker: return PickerRows();
     case ScreenId::Pause: return PauseRows();
+    case ScreenId::CockpitSetup: return CockpitRows();
     case ScreenId::Results: return ResultsRows();
     case ScreenId::Loading: return {};
     }
@@ -2351,19 +2354,76 @@ std::vector<MenuRow> Frontend::PickerRows() const
     return rows;
 }
 
+CockpitAdjustment Frontend::CockpitView() const
+{
+    if (Screen() == ScreenId::CockpitSetup) return cockpitEdit_;
+    const auto it = settings_->cockpit.find(cockpitModel_);
+    return it == settings_->cockpit.end() ? CockpitAdjustment{} : it->second;
+}
+
+CockpitAdjustment::Axis Frontend::CockpitFocus() const
+{
+    if (cockpitModel_ < 0 || Screen() != ScreenId::CockpitSetup) return CockpitAdjustment::Count;
+    const auto rows = CockpitRows();
+    return size_t(Focus()) < rows.size() ? rows[Focus()].cockpitAxis : CockpitAdjustment::Count;
+}
+
+std::vector<MenuRow> Frontend::CockpitRows() const
+{
+    using C = CockpitAdjustment;
+    std::vector<MenuRow> rows;
+    auto axis = [&](C::Axis id, const char* label, const char* negative, const char* positive) {
+        MenuRow r;
+        r.kind = Kind::Choice;
+        r.key = "axis-" + std::to_string(id);
+        r.cockpitAxis = id;
+        r.label = label;
+        const int n = cockpitEdit_.steps[id];
+        r.value = n == 0 ? "DEFAULT" : std::string(n < 0 ? negative : positive) + " " + std::to_string(std::abs(n));
+        r.index = n + C::limit;
+        r.count = C::limit * 2 + 1;
+        rows.push_back(r);
+    };
+    axis(C::Height, "SEAT HEIGHT", "DOWN", "UP");
+    axis(C::Reach, "SEAT POSITION", "BACK", "FORWARD");
+    if (cockpitMirrors_ & C::Centre)
+    {
+        axis(C::CentreX, "INTERIOR MIRROR / PAN", "LEFT", "RIGHT");
+        axis(C::CentreY, "INTERIOR MIRROR / TILT", "DOWN", "UP");
+    }
+    if (cockpitMirrors_ & C::Left)
+    {
+        axis(C::LeftX, "LEFT MIRROR / PAN", "LEFT", "RIGHT");
+        axis(C::LeftY, "LEFT MIRROR / TILT", "DOWN", "UP");
+    }
+    if (cockpitMirrors_ & C::Right)
+    {
+        axis(C::RightX, "RIGHT MIRROR / PAN", "LEFT", "RIGHT");
+        axis(C::RightY, "RIGHT MIRROR / TILT", "DOWN", "UP");
+    }
+    rows.push_back(Button("apply", cockpitSaveError_ ? "SAVE FAILED / RETRY" : "APPLY", ""));
+    rows.push_back(Button("defaults", "RESTORE DEFAULTS", ""));
+    rows.push_back(Button("cancel", "CANCEL", ""));
+    return rows;
+}
+
 std::vector<MenuRow> Frontend::PauseRows() const
 {
+    const auto cockpit = Button("cockpit", "SEAT AND MIRRORS", "Adjust this car's cockpit view");
+    if (S1Race() && cockpitModel_ >= 0) return {Button("resume", "RESUME", "Back to the race"), cockpit};
     std::string cam = "chase";
     for (const std::wstring& a : launched_.args)
         if (a == L"interior" || a == L"orbit") cam = WideToUtf8(a);
         else if (a == L"static") cam = "trackside";
-    return {Button("resume", "RESUME", "Back to the race"),
+    std::vector<MenuRow> rows = {Button("resume", "RESUME", "Back to the race"),
             Button("restart", "RESTART", "The same race from the start"),
             Choice("camera", "CAMERA", kCameraNames, IndexOf(kCameras, pauseCamera_.empty() ? cam : pauseCamera_),
                    "Chase, interior (cockpit), trackside or orbit"),
             Button("options", "SETTINGS", "Settings (some apply to the next race)"),
             Button("menu", "QUIT TO MENU", "Leave the race"),
             Button("quit", "QUIT GAME", "Leave The Screamer Experience")};
+    if (cockpitModel_ >= 0) rows.insert(rows.begin() + 3, cockpit);
+    return rows;
 }
 
 std::vector<MenuRow> Frontend::ResultsRows() const
@@ -2376,6 +2436,11 @@ std::vector<MenuRow> Frontend::ResultsRows() const
 void Frontend::Change(const MenuRow& row, int d)
 {
     if (!row.enabled || row.kind != Kind::Choice || row.count <= 0) return;
+    if (Screen() == ScreenId::CockpitSetup)
+    {
+        if (row.cockpitAxis != CockpitAdjustment::Count) cockpitEdit_.Nudge(row.cockpitAxis, d);
+        return;
+    }
     const int n = row.count;
     const int k = ((row.index + d) % n + n) % n;
     FrontendSettings& s = *settings_;
@@ -2714,6 +2779,20 @@ void Frontend::Activate(const MenuRow& row)
             Pop();
         }
         return;
+    case ScreenId::CockpitSetup:
+        if (key == "apply" && cockpitModel_ >= 0)
+        {
+            FrontendSettings next = *settings_;
+            if (cockpitEdit_.steps == CockpitAdjustment{}.steps) next.cockpit.erase(cockpitModel_);
+            else next.cockpit[cockpitModel_] = cockpitEdit_;
+            cockpitSaveError_ = !settingsPath_.empty() && !next.Save(settingsPath_);
+            if (cockpitSaveError_) return;
+            *settings_ = std::move(next);
+            Pop();
+        }
+        else if (key == "cancel") Pop();
+        else if (key == "defaults") cockpitEdit_ = {};
+        return;
     case ScreenId::Pause:
         if (key == "resume")
         {
@@ -2721,6 +2800,12 @@ void Frontend::Activate(const MenuRow& row)
             Command(FrontendCommand::Kind::Resume);
         }
         else if (key == "restart") Command(FrontendCommand::Kind::Restart);
+        else if (key == "cockpit" && cockpitModel_ >= 0)
+        {
+            cockpitEdit_ = CockpitView();
+            cockpitSaveError_ = false;
+            Push(ScreenId::CockpitSetup);
+        }
         else if (key == "camera") Change(row, 1);
         else if (key == "options") Push(ScreenId::Options);
         else if (key == "menu") Command(FrontendCommand::Kind::QuitToMenu);
@@ -2764,6 +2849,12 @@ void Frontend::Handle(const MenuEvent& e)
         if (e.action == MenuAction::Pause || e.action == MenuAction::Back) s1ReplayLeave_ = true;
         return;
     }
+    if (e.action == MenuAction::CockpitPause)
+    {
+        if (inRace_ && stack_.empty() && cockpitModel_ >= 0) OpenPause();
+        else if (Screen() == ScreenId::Pause && cockpitModel_ >= 0) Handle(MenuEvent{MenuAction::Back});
+        return;
+    }
     if (e.action == MenuAction::Pause && inRace_ && stack_.empty())
     {
         // Esc / pad Start in a race: the pause menu; in Screamer 1's NORMAL GAME race the original's PLAY AGAIN? (it has no
@@ -2773,7 +2864,8 @@ void Frontend::Handle(const MenuEvent& e)
         return;
     }
     if (stack_.empty() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading) return;
-    if (Screen() == ScreenId::FirstRun && e.repeat && e.action == MenuAction::Accept) return;
+    if (e.repeat && e.action == MenuAction::Accept &&
+        (Screen() == ScreenId::FirstRun || Screen() == ScreenId::Pause || Screen() == ScreenId::CockpitSetup)) return;
     if (Screen() == ScreenId::FirstRun && setup_.Downloading())
     {
         if (e.action == MenuAction::Back) setup_.cancelDownload = true;
@@ -3065,6 +3157,7 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l)
     else if (v == "accept") a = MenuAction::Accept;
     else if (v == "back") a = MenuAction::Back;
     else if (v == "pause") a = MenuAction::Pause;
+    else if (v == "cockpit-pause") a = MenuAction::CockpitPause;
     else if (v == "prev") a = MenuAction::PagePrev;
     else if (v == "next") a = MenuAction::PageNext;
     else if (v == "erase") a = MenuAction::Erase;

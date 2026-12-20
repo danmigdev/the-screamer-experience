@@ -128,6 +128,9 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_controls(self):
         self.menu_test(REPO/'tests/menu/controls.txt', self.index)
 
+    def test_cockpit_setup(self):
+        self.menu_test(REPO/'tests/menu/cockpit_setup.txt', self.index)
+
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)
 

@@ -105,6 +105,23 @@ static bool Test(const fs::path& dir)
 {
     const auto settings = (dir / "settings.json").wstring();
     FrontendSettings options, readOptions;
+    const auto cockpitFile = (dir / "cockpit.json").wstring();
+    options.cockpit[17].steps = {1, -2, 3, -4, 5, -6, 7, -8};
+    options.cockpit[23].steps[CockpitAdjustment::Height] = -1;
+    CHECK(options.Save(cockpitFile) && readOptions.Load(cockpitFile) && readOptions == options);
+    CHECK(readOptions.cockpit.at(17).steps == options.cockpit.at(17).steps);
+    CHECK(readOptions.cockpit.at(23).steps[CockpitAdjustment::Height] == -1);
+    CHECK(readOptions.FromJson(R"({"game":{"cockpit":[
+        {"model":17,"steps":[0,1.5,-12,1,13,2,null,"3"]},
+        {"model":-1,"steps":[1,1,1,1,1,1,1,1]},
+        {"model":20,"steps":[2,1]}]}})"));
+    CHECK(readOptions.cockpit.size() == 1);
+    CockpitAdjustment repaired;
+    repaired.steps[CockpitAdjustment::CentreY] = 1;
+    repaired.steps[CockpitAdjustment::LeftY] = 2;
+    CHECK(readOptions.cockpit.at(17).steps == repaired.steps);
+    CHECK(readOptions.FromJson(R"({"game":{"hud":"flat"}})") && readOptions.cockpit.empty());
+    options = {};
     using B = DrivingBindings;
     const auto bindingsFile = (dir / "bindings.json").wstring();
     CHECK(options.bindings.Assign(B::Throttle, false, 'Q') == B::Result::Assigned);

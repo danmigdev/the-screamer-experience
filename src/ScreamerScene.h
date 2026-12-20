@@ -414,6 +414,9 @@ public:
     bool SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
+    int CockpitMirrors(MirrorTargets* targets = nullptr) const;
+    float PreviewMirror(const MirrorTarget& target);
+    CockpitAdjustment cockpitView_;
     bool SelectGridPaint(const std::wstring& track, size_t manualPlayer);
     bool SelectGhostPaint(const std::wstring& track, size_t model, bool manual);
     size_t ModelCount() const { return models_.size(); }

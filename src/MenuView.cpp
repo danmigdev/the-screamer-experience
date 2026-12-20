@@ -473,6 +473,46 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
     const float age = float(fe.Age());
     const float in = Ease(age / 0.35f);
 
+    if (sc == ScreenId::CockpitSetup)
+    {
+        // A low strip keeps the road and mirrors unobscured. Each fitted
+        // mirror occupies one column, with pan and tilt directly adjacent.
+        out.hud.clear();
+        const auto rows = fe.Rows();
+        const int axes = int(rows.size()) - 3;
+        const float cx = l.W * 0.5f, top = l.H - 230 * s;
+        const float cell = 380 * s, left = cx - cell * float(axes / 2) * 0.5f;
+        p.VGrad(0, top - 48 * s, l.W, top, A(kInk, 0), A(kInk, 0.90f));
+        p.Rect(0, top, l.W, l.H, A(kInk, 0.90f));
+        p.TextC(body_, "PAUSED     /     UP AND DOWN  SELECT      LEFT AND RIGHT  ADJUST      ENTER  CONFIRM      ESC  CANCEL",
+                cx, top + 20 * s, 23 * s, kDim, 0.5f, 0.05f);
+        for (int i = 0; i < int(rows.size()); ++i)
+        {
+            const auto& row = rows[size_t(i)];
+            const bool active = i == fe.Focus(), axis = i < axes;
+            const float x = axis ? left + cell * (0.5f + float(i / 2)) : cx + cell * float(i - axes - 1);
+            const float y = top + (axis ? 66 + 55 * (i % 2) : 187) * s;
+            const float w = cell * 0.48f, h = 24 * s;
+            p.Rect(x - w, y - h, x + w, y + h, active ? kAccent2 : A(kText, 0.085f));
+            const auto color = active ? kInk : kText;
+            if (axis)
+            {
+                const float a = x - w + 23 * s, b = x + w - 23 * s;
+                p.TextC(display_, "<", a, y, 34 * s, color, 0.5f);
+                p.TextC(display_, ">", b, y, 34 * s, color, 0.5f);
+                p.TextC(body_, row.label, x, y - 10 * s, 18 * s, color, 0.5f, 0.05f);
+                p.TextC(display_, row.value, x, y + 10 * s, 26 * s, color, 0.5f);
+                boxes_.push_back({x - w, y - h, x + w, y + h, i, a, b});
+            }
+            else
+            {
+                p.TextC(display_, row.label, x, y, 30 * s, color, 0.5f, 0.03f);
+                boxes_.push_back({x - w, y - h, x + w, y + h, i, 0, 0});
+            }
+        }
+        return;
+    }
+
     // Backgrounds: the static backdrop, or shades over the 3D scene for legibility.
     if (staticBackdrop && !fe.InRace())
     {

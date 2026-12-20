@@ -35,6 +35,7 @@ enum class MenuAction
     Accept,   // Enter, pad A, click
     Back,     // Esc / Backspace (when not typing), pad B, right click
     Pause,    // Esc in a race, pad Start
+    CockpitPause, // P or pad Back, only during a live single-player cockpit race
     PagePrev, // pad LB, Page Up
     PageNext, // pad RB, Page Down
     BindKey, BindPad, // new physical input while choosing a driving assignment
@@ -80,6 +81,7 @@ enum class ScreenId
     OptionsPage, // one options page (page_)
     Picker,      // list of tracks or cars for the setup row being picked
     Pause,
+    CockpitSetup,
     Results,
     Loading,
 };
@@ -103,6 +105,7 @@ struct MenuRow
     bool enabled = true;
     bool list = false;   // Accept opens a picker
     int index = 0, count = 0; // choice position (value index, number of values)
+    CockpitAdjustment::Axis cockpitAxis = CockpitAdjustment::Count;
     bool Selectable() const { return enabled && kind != Kind::Header && kind != Kind::Info; }
 };
 
@@ -182,6 +185,9 @@ public:
     // Race session started from the menu: no screen until Pause / results.
     void EnterRace(const LaunchRequest& launched);
     void OpenPause();
+    void SetCockpit(int model, int mirrors) { cockpitModel_ = model; cockpitMirrors_ = mirrors; }
+    CockpitAdjustment CockpitView() const;
+    CockpitAdjustment::Axis CockpitFocus() const;
     void ShowResults(const RaceResultsView& results);
     void UpdateResults(const RaceResultsView& results) { results_ = results; } // the screen stays as it is
     void ShowLoading(const std::string& what);
@@ -453,6 +459,7 @@ private:
     std::vector<MenuRow> PageRows() const;
     std::vector<MenuRow> PickerRows() const;
     std::vector<MenuRow> PauseRows() const;
+    std::vector<MenuRow> CockpitRows() const;
     std::vector<MenuRow> ResultsRows() const;
 
     const ContentIndex* index_ = nullptr;
@@ -475,6 +482,9 @@ private:
     RaceResultsView results_;
     std::string loading_;
     std::string pauseCamera_; // camera chosen in the pause menu (empty: the launch's)
+    int cockpitModel_ = -1, cockpitMirrors_ = 0;
+    CockpitAdjustment cockpitEdit_;
+    bool cockpitSaveError_ = false;
     bool inRace_ = false;
     double age_ = 0.0;
     bool fromS1Main_ = false; // the draft was started from the S1 main page (the race returns there)
