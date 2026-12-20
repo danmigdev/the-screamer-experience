@@ -16,7 +16,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dash3d import (ASPECT_Y, GAUGE_KINDS, GAUGE_RADII, HOOD_BEZEL, LAMP_ALWAYS, LAMP_GEAR,
                     LAMP_HIGHBEAM, LAMP_INSTRUMENT, LAMP_SHIFT, opponent, outline_region,
-                    stretched, to_picture)
+                    sample_regions, silhouette, stretched, to_picture)
 
 
 ROUND_RAYS = 48
@@ -1122,6 +1122,56 @@ def recover_edges(art, details):
                 details["bolts"].append((x, y))
 
 
+def wood_brow(wood, outline, gauges):
+    """Align the top of a twin-dial frame to the continuous wood edge.
+
+    A highlight on the padded dash can be stronger than the seam above
+    one dial. Fit the top of the measured veneer across breaks at bezels
+    and lamps. Keep the existing shoulders and the original texture box.
+    """
+    if len(gauges) != 2:
+        return outline
+    left, right = sorted(gauges, key=lambda g: g["centre"][0])
+    a, b = left["centre"][0], right["centre"][0]
+    radius = min(left["radius"], right["radius"])
+    lo, hi = a - radius, b + radius
+    x, y = np.asarray(outline, float).T
+    band = (x > lo) & (x < hi)
+    if radius <= 0 or band.sum() < 5 or np.any(np.diff(x[band]) <= 0):
+        return outline
+
+    # Only use wood close to the rim. A clear majority of the span,
+    # including both dials, must support a single shallow curve.
+    u = np.arange(wood.shape[1]) + .5
+    top = silhouette(wood) + .5
+    height = radius / ASPECT_Y
+    rim = np.interp(u, x[band], y[band])
+    near = (u > lo) & (u < hi) & wood.any(0) & (np.abs(top - rim) < .45 * height)
+    if near.sum() < .6 * (hi - lo):
+        return outline
+    edge = np.polynomial.Polynomial.fit(u[near], top[near], 2)
+    good = near & (np.abs(top - edge(u)) < .06 * height)
+    if good.sum() < .6 * (hi - lo) or not good[u < a].any() or not good[u > b].any():
+        return outline
+    edge = np.polynomial.Polynomial.fit(u[good], top[good], 2)
+    gap = edge(x[band]) - y[band]
+    if np.ptp(gap) < .18 * height or np.max(np.abs(edge.deriv()(np.array([lo, hi])))) > .45:
+        return outline
+
+    # Allow for the rolled rim above the veneer. Fade into the unchanged
+    # sides over the outer half of each dial.
+    t = np.clip(np.minimum(x - lo, hi - x) / radius, 0., 1.)
+    adjusted = y + t * t * (3 - 2 * t) * (edge(x) - .12 * height - y)
+    # A missing strip of veneer above a dial must not allow the fit
+    # to cut across its bezel. Check the interpolated rim too.
+    rim = np.interp(u, x[band], adjusted[band])
+    for gauge in gauges:
+        cx, cy = gauge["centre"]
+        if np.any(np.hypot(u - cx, np.maximum(cy - rim, 0.) * ASPECT_Y) < 1.2 * gauge["radius"]):
+            return outline
+    return list(zip(x, adjusted))
+
+
 def layout(art, spec):
     """Replace all hand positions while keeping the fitted gauges and materials."""
     rgb, mask, gauges = art.rgb, art.mask, art.measured_gauges
@@ -1132,4 +1182,7 @@ def layout(art, spec):
     details["blocks"] = []
     details["hoses"] = []
     recover_edges(art, details)
+    if spec.get("wood"):
+        wood = sample_regions(rgb, mask, gauges, spec)["wood"]
+        details["cluster"] = dict(cluster, outline=wood_brow(wood, cluster["outline"], gauges))
     return dict(spec, **details)

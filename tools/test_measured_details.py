@@ -396,5 +396,50 @@ class EdgeTests(unittest.TestCase):
         self.assertAlmostEqual(np.mean(path, axis=0)[0], 14.5, delta=1)
 
 
+class WoodBrowTests(unittest.TestCase):
+    def setUp(self):
+        self.gauges = [dict(centre=(x, 95), radius=34) for x in (69, 150)]
+        y, x = np.indices((128, 224))
+        self.wood = y >= self.edge(x)
+        # A shading step over the first gauge changes to the veneer edge.
+        self.outline = [(x, self.edge(x) - (10 if x < 123 else 1)) for x in range(24, 200, 4)]
+
+    @staticmethod
+    def edge(x):
+        return 52 - (x - 32) / 32
+
+    def test_follow_the_panel_across_an_indicator_gap(self):
+        self.wood[:, 92:112] = False
+        self.wood[45:47, 134:139] = True  # isolated high glint
+        fitted = md.wood_brow(self.wood, self.outline, list(reversed(self.gauges)))
+        self.assertEqual(len(fitted), len(self.outline))
+        self.assertEqual(fitted[:3], self.outline[:3])
+        self.assertEqual(fitted[-3:], self.outline[-3:])
+        x, y = np.asarray(fitted).T
+        middle = (x > 69) & (x < 150)
+        self.assertTrue(np.all(np.diff(y[middle]) < 0))
+        self.assertTrue(np.all((self.edge(x[middle]) - y[middle]) > 1))
+        self.assertTrue(np.all((self.edge(x[middle]) - y[middle]) < 5))
+
+    def test_keep_a_consistent_gap(self):
+        smooth = [(x, self.edge(x) - 6) for x, _ in self.outline]
+        self.assertIs(md.wood_brow(self.wood, smooth, self.gauges), smooth)
+
+    def test_require_both_shoulders_and_a_coherent_edge(self):
+        self.assertIs(md.wood_brow(self.wood, self.outline, self.gauges[:1]), self.outline)
+        for missing in (slice(0, 70), slice(149, None), slice(76, 146)):
+            partial = self.wood.copy()
+            partial[:, missing] = False
+            self.assertIs(md.wood_brow(partial, self.outline, self.gauges), self.outline)
+        broken = self.wood.copy()
+        broken[:48, ::2] = False
+        broken[40:, 1::2] = True
+        self.assertIs(md.wood_brow(broken, self.outline, self.gauges), self.outline)
+
+    def test_reject_a_fit_that_overlaps_a_bezel(self):
+        close = [dict(centre=(69, 77), radius=34), self.gauges[1]]
+        self.assertIs(md.wood_brow(self.wood, self.outline, close), self.outline)
+
+
 if __name__ == "__main__":
     unittest.main()
