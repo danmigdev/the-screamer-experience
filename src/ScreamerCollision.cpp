@@ -138,8 +138,11 @@ void ScreamerScene::BuildCollision()
         constexpr float kOverhang = 2.0f; // body parts reach at most this far beyond the wheels (m)
         const bool wheels = x1 > x0;
         const float ax0 = x0 - kOverhang, ax1 = x1 + kOverhang, az0 = z0 - kOverhang, az1 = z1 + kOverhang;
-        const uint32_t end = std::min<uint32_t>(m.Shell().indexStart + m.Shell().indexCount, uint32_t(indices_.size()));
-        for (uint32_t t = m.Shell().indexStart; t + 2 < end; t += 3)
+        // A visual wheelhouse repair must leave the footprint, mass, inertia
+        // and tilted contact bounds unchanged. Legacy models use the drawn shell.
+        const MeshRange shell = m.contactShell.indexCount ? m.contactShell : m.Shell();
+        const uint32_t end = std::min<uint32_t>(shell.indexStart + shell.indexCount, uint32_t(indices_.size()));
+        for (uint32_t t = shell.indexStart; t + 2 < end; t += 3)
         {
             // Exterior mirror accessories are not the rigid chassis: including them
             // here would also inflate the footprint-derived mass and yaw inertia.
