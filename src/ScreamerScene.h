@@ -512,6 +512,7 @@ private:
         DirectX::XMFLOAT3 pos;  // centre on the body surface
         DirectX::XMFLOAT3 axis; // direction the lamp shines (unit)
         float size = 0.1f;      // radius of the lit area (m)
+        LampLens lens = LampLens::Standard;
     };
     struct CarModel
     {

@@ -1,4 +1,5 @@
 #include "ScreamerScene.h"
+#include "FrontLampPanel.h"
 #include "MountainCoverage.h"
 #include "RearLampPanel.h"
 #include "S1Profile.h" // moving scenery view depths
@@ -1107,10 +1108,10 @@ void ScreamerScene::FindLamps(CarModel& m) const
         float w = 0.0f;
     };
     // facing: -1 = lamps shining towards -Z (nose), +1 = towards +Z (tail).
-    auto gather = [&](const MeshRange& r, float facing, auto&& weight, Side sides[2], uint32_t offBase = UINT32_MAX) {
-        // A lens can occupy only a few texels of a large panel triangle.
-        // Increase sampling only on these small overlays during loading.
-        const int grid = offBase == UINT32_MAX ? 8 : 32;
+    auto gather = [&](const MeshRange& r, float facing, auto&& weight, Side sides[2],
+                      uint32_t offBase = UINT32_MAX, int bodyGrid = 8) {
+        // Small lamp overlays and ambiguous front pairs need finer sampling.
+        const int grid = offBase == UINT32_MAX ? bodyGrid : 32;
         const float samples = float(grid * (grid + 1) / 2);
         for (uint32_t t = 0; t + 2 < r.indexCount; t += 3)
         {
@@ -1164,7 +1165,8 @@ void ScreamerScene::FindLamps(CarModel& m) const
         const XMVECTOR c = XMVectorScale(s.p, 1.0f / s.w);
         const XMVECTOR var = XMVectorMax(XMVectorScale(s.p2, 1.0f / s.w) - c * c, XMVectorZero());
         XMStoreFloat3(&l.pos, c);
-        l.size = std::clamp(std::sqrt(XMVectorGetX(var) + XMVectorGetY(var) + XMVectorGetZ(var)) * 1.3f, 0.06f, 0.3f);
+        l.size = std::clamp(std::sqrt(XMVectorGetX(var) + XMVectorGetY(var) + XMVectorGetZ(var)) * 1.3f,
+                            0.06f, frontLamp::kMaxRadius);
         // Mostly along the car's axis, slightly down, a little towards the lamp face.
         const XMVECTOR axis = XMVectorSet(0.0f, -0.05f, facing, 0.0f);
         XMStoreFloat3(&l.axis, XMVector3Normalize(XMVectorLerp(axis, XMVector3Normalize(s.n), 0.2f)));
@@ -1208,7 +1210,8 @@ void ScreamerScene::FindLamps(CarModel& m) const
         const float sat = std::max(c.x, std::max(c.y, c.z)) - std::min(c.x, std::min(c.y, c.z));
         return smooth(0.55f, 0.85f, lum) * (1.0f - smooth(0.15f, 0.4f, sat));
     }, heads);
-    if (heads[0].w <= 1e-6f || heads[1].w <= 1e-6f)
+    const bool painted = heads[0].w > 1e-6f && heads[1].w > 1e-6f;
+    if (!painted)
     {
         // No painted lamps found: the centre of each half of the nose tip.
         heads[0] = heads[1] = Side{};
@@ -1220,6 +1223,28 @@ void ScreamerScene::FindLamps(CarModel& m) const
         }, heads);
     }
     for (const Side& s : heads) finish(s, -1.0f, m.heads);
+    const float halfWidth = std::max(-XMVectorGetX(lo), XMVectorGetX(hi));
+    if (painted && m.finishCandidate && !m.reconstructed && m.contactShell.indexCount && halfWidth > 0.0f)
+    {
+        frontLamp::Refine(m.heads, [&](LampLens panel) {
+            Side outer[2];
+            gather(shell, -1.0f, [&](const XMFLOAT3& c, XMVECTOR p, XMVECTOR n) {
+                if (!inNose(p, n)) return 0.0f;
+                const float lateral = std::fabs(XMVectorGetX(p)) / halfWidth;
+                return frontLamp::Matches(panel, lateral, -XMVectorGetZ(n), std::min({c.x, c.y, c.z}),
+                                          std::max({c.x, c.y, c.z})) ? 1.0f : 0.0f;
+            }, outer, UINT32_MAX, 32);
+            std::vector<LampSpot> pair;
+            for (Side& side : outer)
+            {
+                // Keep the lateral cant and dipped aim. The slope of a
+                // painted cover would otherwise point the beam skyward.
+                side.n = XMVectorSetY(side.n, 0.0f);
+                finish(side, -1.0f, pair);
+            }
+            return pair;
+        });
+    }
 
     // Brake lights / exhaust glow: bright texels of the lit lamp part.
     if (m.lamps.indexCount > 0)
@@ -1281,6 +1306,7 @@ void ScreamerScene::UpdateLamps()
             XMStoreFloat3(&l.pos, XMVector3TransformCoord(XMLoadFloat3(&s.pos), world));
             XMStoreFloat3(&l.dir, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&s.axis), world)));
             l.size = s.size;
+            l.lens = s.lens;
             l.on = on;
             l.kind = kind;
             l.car = static_cast<uint32_t>(k);

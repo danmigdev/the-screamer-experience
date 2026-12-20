@@ -980,11 +980,15 @@ std::vector<uint32_t> BuildLocalLights(const std::vector<CarLamp>& lamps, const 
             if (intensity <= kMin) continue;
             // Warm white low beam. The origin sits a little in front of the lamp so its own
             // body does not shadow it.
-            const XMFLOAT3 origin(l.pos.x + l.dir.x * 0.15f, l.pos.y + l.dir.y * 0.15f, l.pos.z + l.dir.z * 0.15f);
+            const XMFLOAT3 origin(l.pos.x + l.dir.x * kBeamLead, l.pos.y + l.dir.y * kBeamLead,
+                                  l.pos.z + l.dir.z * kBeamLead);
+            const bool fitted = l.lens != LampLens::Standard;
+            const uint32_t flags = kLightShadowFlag | (fitted ? kLightLensFlag : 0) |
+                                   (l.lens == LampLens::Glass ? kLightGlassFlag : 0);
+            const float radius = fitted ? 1.6f * l.size : 0.2f + 1.5f * l.size;
             add(car, origin, l.dir, L.headRange, L.headOuter, L.headInner,
                 XMFLOAT3(1.0f * intensity, 0.92f * intensity, 0.78f * intensity),
-                XMFLOAT4(0.2f + 1.5f * l.size, L.headFace * on * std::max(env.glowGain, light) * fade, 0.0f,
-                         float(kLightShadowFlag)));
+                XMFLOAT4(radius, L.headFace * on * std::max(env.glowGain, light) * fade, 0.0f, float(flags)));
         }
         if (brakeI > kMin)
         {
