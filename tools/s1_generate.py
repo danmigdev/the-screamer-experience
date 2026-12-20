@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v46.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v47.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v84.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v85.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v46'
-PROFILES = {RECIPE_ID: ('46', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v47': ('47', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v84'
+PROFILES = {RECIPE_ID: ('84', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v85': ('85', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -118,6 +118,28 @@ PROFILES = {RECIPE_ID: ('46', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v47': ('47
 # v42 / CPU v43 add LOW scenery placements from the paired graphics layouts.
 # v44 / CPU v45 reconstruct a sky per forward course, shared with the reverse layout.
 # v46 / CPU v47 record which ordinary models have a rebuilt body and cockpit on every layout.
+# v48 / CPU v49 project the original central bonnet marking along the car's centre plane.
+# v50 / CPU v51 build the detailed Shadow cockpit and its matching second paint.
+# v52 / CPU v53 separate the contact surface from the visible Shadow wheel arches.
+# v54 / CPU v55 verify and inventory both HD paint groups independently of player eligibility.
+# v56 / CPU v57 append exterior mirrors after the HD material classification.
+# v58 / CPU v59 classify both paints from the rendered triangles alone.
+# v60 / CPU v61 preserve each original contact surface under the rebuilt, paintable bodies.
+# v62 / CPU v63 fit the full cockpit roster. Only ordinary cars enter the
+# always-available list. The last cockpit still needs the in-game unlock.
+# v64 / CPU v65 close the cowl, fit the window trim and aim the fitted mirrors.
+# v66 / CPU v67 close exposed wheel backs after fitting mirrors.
+# v68 / CPU v69 fit the wheel and grip to the instrument sight lines.
+# v70 / CPU v71 clear the indicator lamps and recover the original instrument faces.
+# v72 / CPU v73 place the original gear and single-speed status artwork on the instrument faces.
+# v74 / CPU v75 keep the last gear visible under the steering rim.
+# v76 / CPU v77 fit the Shadow outlet and use the original round gear symbols.
+# v78 / CPU v79 check fitted steering clearance across live gear marks.
+# v80 / CPU v81 fit the inner door returns and mark opaque upholstery materials.
+# v82 / CPU v83 keep the top of the centre stack behind the fitted vent.
+# v84 / CPU v85 clear the passenger-side controls at the door return.
+COCKPIT_MODELS = tuple(range(7))
+ORDINARY_MODELS = COCKPIT_MODELS[:-1]
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
                         'race_screen': s1_frontend.RACE_SCREEN_METHODS}
 TRACKS = hud_assets.TRACKS
@@ -178,7 +200,7 @@ SKY_OUTPUTS = {t+'_skyhd.png' for t in TRACKS}
 REQUIRED_OUTPUTS = output_names(REQUIRED_SUFFIXES) | SKY_OUTPUTS | {FRONTEND_DIR}
 ALLOWED_OUTPUTS = REQUIRED_OUTPUTS | output_names(OPTIONAL_SUFFIXES)
 REVERSE_STAGES = ('reverse', 'drive', 'cameras')
-TRACK_STAGES = ('export', 'sky', 'cockpit', 'hd', 'drive', 'scenery', 'cameras', 'hud', 'props')
+TRACK_STAGES = ('export', 'sky', 'cockpit', 'hd', 'mirrors', 'drive', 'scenery', 'cameras', 'hud', 'props')
 
 
 def digest(path):
@@ -242,10 +264,9 @@ def load_recipe(path=RECIPE_PATH):
             or recipe.get('detail_layout') is not True or recipe.get('sky_hd') is not True
             or recipe.get('manual_paint') is not True or recipe.get('rival_paint') is not True):
         raise ValueError('Unsupported local-generation recipe; historical source locks are not silently upgraded')
-    # Only the first ordinary model has both rebuilds in this pair of source locks.
     # Reject edited lists, including JSON booleans and floats that compare equal to integers.
     ready = recipe.get('ready_cars')
-    if ready != [0] or type(ready[0]) is not int:
+    if ready != list(ORDINARY_MODELS) or any(type(entry) is not int for entry in ready):
         raise ValueError('Unsupported ready cars for this generation recipe')
     if recipe['hd_mode'] == 'realesrgan-x4':
         s1_upscaler.validate_spec(recipe.get('upscaler'))
@@ -280,6 +301,8 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     graphics_track(track)
     if stage not in (REVERSE_STAGES if track in REVERSED else TRACK_STAGES + ('frontend',)):
         raise ValueError('Unsupported stage for layout')
+    if stage == 'mirrors':
+        return [str(content), track, str(extraction)]
     if stage == 'sky':
         return ['--track', str(content/(track+'.scrm')), '--out', str(content/(track+'_skyhd.png'))]
     if stage == 'reverse':
@@ -287,7 +310,7 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
     if stage == 'export':
         # SURF's legacy table lookup is outside the recipe's input closure.
         return [str(extraction), track, 'AUTO00', str(content/(track+'.scrm')), '--no-surfaces',
-                '--no-terrain-blend', '--no-waterfalls', '--scenery-poses', '--roadside-clearance', '--detail-layout']
+                '--no-terrain-blend', '--no-waterfalls', '--scenery-poses', '--roadside-clearance', '--detail-layout', '--rebuild-cars']
     if stage == 'hd':
         # --mlb: the track's material file, which names the materials that take the remaster's own class.
         args = [str(content/(track+'.scrm')), '--out', str(content), '--jobs', '1', '--detail', '0.6',
@@ -300,7 +323,7 @@ def stage_arguments(stage, extraction, content, empty_sources, recipe, upscaler_
         return args + ['--upscayl', str(upscaler_root), '--model', recipe['upscaler']['model']]
     if stage == 'cockpit':
         return [str(extraction), track, str(content/(track+'.scrm')), str(content/(track+'_cockpit.bin')),
-                '--cars', ','.join(map(str, recipe['ready_cars'])), '--manual-paint', '--rival-paint']
+                '--cars', ','.join(map(str, COCKPIT_MODELS)), '--manual-paint', '--rival-paint']
     if stage == 'drive':
         return ['--extract', str(extraction), '--track', track, '--out', str(content/(track+'_drive.json'))]
     if stage == 'frontend':
@@ -385,7 +408,19 @@ def valid_opponents(pace):
                for key in ('max_speed_mps', 'accel_mps2'))
 
 
-def driving_data_record(path, reports, track, ready_cars):
+def check_paint_jobs(cars, jobs, track):
+    """Every gearbox entry must have its corresponding HD paint, including rivals."""
+    expected = set()
+    for row in cars:
+        if (not isinstance(row, dict) or type(row.get('model')) is not int or row['model'] < 0
+                or type(row.get('automatic')) is not bool):
+            raise ValueError('Invalid car paint entry on '+track)
+        expected.add((row['model'], row['automatic']))
+    if len(expected) != len(cars) or expected != jobs:
+        raise ValueError('HD paint jobs do not match the driving entries on '+track)
+
+
+def driving_data_record(path, reports, track, ready_cars, paint_jobs):
     """Checks the generated classic driving data (format, version, track, racing line inside the
     drivable area) and that every source it names is a member extracted from the recipe's archives
     with the same SHA256. Returns its receipt record (identity and source identities)."""
@@ -401,6 +436,7 @@ def driving_data_record(path, reports, track, ready_cars):
                  and type(car.get('model')) is int and car.get('automatic') is True}
     if not automatic.issuperset(ready_cars):
         raise ValueError('Missing automatic driving data for a ready car on '+track)
+    check_paint_jobs(data['cars'], paint_jobs, track)
     if not all(isinstance(z, dict) and s1_drive_data.valid_marker_pace(z.get('pace')) for z in zones):
         raise ValueError('Classic driving data needs a pace for each marker')
     opponents = data.get('opponents')
@@ -510,10 +546,15 @@ def validate_outputs(content, recipe, upscaler_identity=None):
         archives.checked_path(path)
         if not path.is_file() or path.stat().st_size <= 0:
             raise ValueError('Non-file or empty generated output: '+path.relative_to(content).as_posix())
+    paint_jobs = None
     for track in recipe['tracks']:
-        validate_track(content, track, recipe, upscaler_identity)
-    return [{'path': path.relative_to(content).as_posix(), 'size': path.stat().st_size, 'sha256': digest(path)}
-            for path in paths]
+        jobs = validate_track(content, track, recipe, upscaler_identity)
+        if paint_jobs is not None and paint_jobs != jobs:
+            raise ValueError('Inconsistent HD paint jobs on '+track)
+        paint_jobs = jobs
+    files = [{'path': path.relative_to(content).as_posix(), 'size': path.stat().st_size, 'sha256': digest(path)}
+             for path in paths]
+    return files, paint_jobs
 
 
 def check_ready_cockpits(path, ready_cars):
@@ -536,9 +577,48 @@ def check_ready_cockpits(path, ready_cars):
             raise ValueError('Missing cockpit for a ready car in '+path.name)
 
 
+def validate_shadow_parts(stream, parts, indices):
+    """The visible car and its fixed contact surface have distinct index ranges."""
+    import car_contacts
+    import repair_shadow
+    pending = {}
+    seen = set()
+    body = contacts = None
+    for _ in range(parts):
+        part = stream.read(64)
+        if len(part) != 64:
+            raise ValueError('Truncated generated part table')
+        start, count, kind, owner = struct.unpack_from('<4I', part, 32)
+        revision = struct.unpack_from('<f', part, 60)[0]
+        if kind == 1 and part[:32].split(b'\0', 1)[0] == b'auto00':
+            if body is not None or owner >= 16 or revision != repair_shadow.MIRROR_REVISION:
+                raise ValueError('Expected one current Shadow body with exterior mirrors')
+            body = owner, start, start + count
+        elif kind == 1:
+            if (owner >= 16 or owner in seen or revision != car_contacts.LEGACY_MIRRORS_REVISION
+                    or not count or count % 3 or start % 3 or start + count > indices):
+                raise ValueError('Invalid generated car body')
+            pending[owner] = start
+            seen.add(owner)
+        elif kind == repair_shadow.CONTACT_KIND and owner in pending:
+            if (revision != car_contacts.LEGACY_CONTACTS_REVISION or not count or count % 3 or start % 3
+                    or start + count > pending.pop(owner) or any(struct.unpack_from('<3f', part, 48))):
+                raise ValueError('Invalid generated car contact shell')
+        elif kind == repair_shadow.CONTACT_KIND:
+            if (body is None or contacts is not None or owner != body[0] or revision != repair_shadow.REVISION
+                    or not count or count % 3 or start % 3 or start + count > indices
+                    or (start < body[2] and start + count > body[1])):
+                raise ValueError('Invalid generated Shadow contact shell')
+            contacts = owner
+    if contacts is None:
+        raise ValueError('Missing generated Shadow contact shell')
+    if pending or contacts in seen:
+        raise ValueError('Missing or ambiguous generated car contact shell')
+
+
 def validate_track(content, track, recipe, upscaler_identity):
     art = graphics_track(track)
-    check_ready_cockpits(content/(track+'_cockpit.bin'), recipe['ready_cars'])
+    check_ready_cockpits(content/(track+'_cockpit.bin'), COCKPIT_MODELS)
     for name, magic, versions in ((track+'.scrm', b'SCRM', {5}), (art+'_hd.bin', b'SCHD', {2})):
         with (content/name).open('rb') as stream:
             header = stream.read(8)
@@ -551,6 +631,9 @@ def validate_track(content, track, recipe, upscaler_identity):
         vertices, indices, parts, width, height, lines = struct.unpack_from('<6I', header, 8)
         if not all((vertices, indices, parts, width, height, lines)) or parts > 100000:
             raise ValueError('Generated track has no usable geometry/racing lines')
+        import repair_shadow
+        validate_shadow_parts(stream, parts, indices)
+        stream.seek(60)
         bodies = {}
         for _ in range(parts):
             part = stream.read(64)
@@ -560,9 +643,9 @@ def validate_track(content, track, recipe, upscaler_identity):
             if (kind == 1 and part[:32].split(b'\0', 1)[0] == f'auto{owner:02d}'.encode('ascii')
                     and count and count % 3 == 0 and start+count <= indices):
                 bodies[owner] = struct.unpack_from('<f', part, 60)[0]
-        if bodies.get(0) != -5.0:
-            raise ValueError('Generated Shadow is not the required pre-pod revision-5 body')
-        if not bodies.keys() >= set(recipe['ready_cars']):
+        if bodies.get(0) != repair_shadow.MIRROR_REVISION:
+            raise ValueError('Missing the ready Shadow body with exterior mirrors')
+        if bodies.keys() != set(COCKPIT_MODELS):
             raise ValueError('Missing body for a ready car on '+track)
     from PIL import Image
     if track == art:
@@ -596,8 +679,21 @@ def validate_track(content, track, recipe, upscaler_identity):
     # the reverse geometry too, without writing a second atlas or manifest.
     if track in REVERSED:
         metadata = dict(metadata, track=track, atlas=track+'_hd.png')
+    jobs = set()
     validate_animations(content/(track+'.scrm'), content/(art+'_hd.bin'), metadata, atlas_size,
-                        content/(art+'_hd_paint.bin'))
+                        content/(art+'_hd_paint.bin'), paint_jobs=jobs)
+    if {model for model, automatic in jobs if automatic} != bodies.keys():
+        raise ValueError('HD paint jobs do not cover the car bodies on '+track)
+    # The HD table covers the exteriors. Independently require a compatible
+    # interior colour table for every manual entry in the same scene.
+    import s1_paint
+    with (content/(art+'_hd_paint.bin')).open('rb') as stream:
+        _, version, _, mask, *_ = s1_paint.HEADER.unpack(stream.read(s1_paint.HEADER.size))
+    paired = {model for model, automatic in jobs if not automatic}
+    if (version != 2 or paired != set(ORDINARY_MODELS)
+            or mask != sum(1 << model for model in paired)):
+        raise ValueError('Missing paired cockpit colours on '+track)
+    return jobs
 
 
 def frontend_record(directory, reports, recipe, upscaler_identity=None):
@@ -790,12 +886,12 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
             if not upscaler_identity or any(not report.get('gpu_used') or report.get('upscaler') != upscaler_identity
                                             for report in stages):
                 raise ValueError('All Real-ESRGAN stages must report completed inference on the same backend')
-        generated = validate_outputs(content, recipe, upscaler_identity)
+        generated, paint_jobs = validate_outputs(content, recipe, upscaler_identity)
         frontend = frontend_record(content/FRONTEND_DIR, reports, recipe, upscaler_identity)
         inventory = {row['path']: row for row in generated}
         records = [dict(track=t, motion=inventory[t+'_motion.bin'], poses=inventory[t+'_poses.bin'],
                         props=inventory[t+'_props.bin'],
-                        driving_data=driving_data_record(content/(t+'_drive.json'), reports, t, recipe['ready_cars']),
+                        driving_data=driving_data_record(content/(t+'_drive.json'), reports, t, recipe['ready_cars'], paint_jobs),
                         cameras=cameras_record(content/(t+'_cameras.json'), reports, t),
                         hud=hud_record(content, reports, recipe, t, upscaler_identity)) for t in recipe['tracks']]
         if gpu_used:
@@ -806,12 +902,14 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         if digest(recipe_path) != recipe_identity:
             raise ValueError('Generation recipe changed while building')
         check_inputs(originals, inputs, ''.join(item['sha256'] for item in inputs))
+        paints = [{'model': model, 'automatic': automatic}
+                  for model, automatic in sorted(paint_jobs, key=lambda pair: (pair[0], not pair[1]))]
         provenance = {'format': 'tse-generation-evidence', 'schema': 1, 'recipe': recipe['id'],
                       'recipe_version': recipe['version'], 'recipe_sha256': recipe_identity,
                       'hd_mode': recipe['hd_mode'], 'toolchain': toolchain, 'tools': recipe['tools'],
                       'inputs': inputs, 'extraction': reports, 'stage_imports': imports,
                       'generated_files': generated, 'tracks': records, 'frontend': frontend,
-                      'ready_cars': recipe['ready_cars'],
+                      'ready_cars': recipe['ready_cars'], 'paint_jobs': paints,
                       'original_input_generation_executed': True,
                       'gpu_used': gpu_used, 'upscaler': upscaler_identity, 'visual_acceptance': 'pending'}
         if differing:
@@ -820,7 +918,7 @@ def generate(originals, output, *, recipe_path=RECIPE_PATH, upscaler_dir=None, s
         generated.append({'path': 'generation.json', 'size': (content/'generation.json').stat().st_size,
                           'sha256': digest(content/'generation.json')})
         receipt = {'format': 'tse-local-content', **content_layout(recipe.get('tracks'), generated),
-                   'frontend': FRONTEND_MANIFEST, 'ready_cars': recipe['ready_cars'],
+                   'frontend': FRONTEND_MANIFEST, 'ready_cars': recipe['ready_cars'], 'paint_jobs': paints,
                    'originals': inputs, 'files': sorted(generated, key=lambda row: row['path']),
                    'recipe': {'id': recipe['id'], 'version': recipe['version'], 'sha256': recipe_identity,
                               'hd_mode': recipe['hd_mode'], 'generation_executed': True,

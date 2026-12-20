@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v46`** builds all six
-circuits in both directions, the Shadow and the shared S1 front end.
+The default recipe **`s1-tracks-shadow-realesrgan-v84`** builds all six
+circuits in both directions, seven fitted cars and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v47`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v85`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 They also build one 4096 × 3072 sky per circuit from its own exported
 panorama. The `sky` stage uses the same CPU method with either recipe.
@@ -21,10 +21,26 @@ The recipe, `generation.json` and `content.json` share a top-level
 owners in the race file. Each declared model needs a rebuilt body, a
 cockpit with drawable parts and automatic driving data on every layout.
 A model can have both paint jobs and appear as a rival before it qualifies.
-The current recipes declare only the first model. A new rebuild needs a
-new recipe revision and corresponding generation checks before joining
-the list. The special championship award uses its existing profile gate.
-They add the owner's LOW scenery layout to each track in an optional SLOD
+The current recipes declare all six ordinary models. They also build
+the championship prize car and its centred cockpit, keeping the existing
+unlock in the player's profile. Older installations keep their declared
+roster until setup generates the new content.
+
+The cockpit stage fits each cabin, its controls and the driver to that
+car's body. It positions the interior mirror where there is a rear window.
+After HD classification, generation fits the exterior mirrors using the
+driver's eye and the window surrounds. Their housings can break away in a
+collision. Separate contact surfaces preserve the original driving shape
+as the visible panels change. The Tiger retains its original wheels.
+On five other cars the reverse side of the original rim picture now
+follows the same cut-out as the front. The six fitted cabins position the
+steering column and driver's hands using the measured dial locations.
+The reference car keeps the original faces and uses independent gear
+lamps. HD materials apply automatically to supported fitted bodies.
+For comparison, `--no-car-finish` switches off these surface details and
+`--no-hd` switches off the HD textures as well.
+
+Both recipes add the owner's LOW scenery layout to each track in an optional SLOD
 chunk. Run setup again with the original low and high graphics archives for
 this change. Existing tracks without the chunk keep the shorter view distance
 and hide moving scenery on LOW. MID and HI retain their existing layouts.
@@ -32,16 +48,40 @@ Each layout carries [rival pace data](#rival-pace) for the difficulty files
 and markers in that direction.
 Each pack includes the [second paint for all paired cars](#manual-paint).
 Both use the measured driving walls to keep trees clear of the road and put
-street lamps on reachable shoulders. The rear-view mirror mounts on the
-car's centreline and tilts down slightly to show following cars above
-the edge of the engine cover. In a narrow view
-the right edge of the mirror can fall outside the screen.
+street lamps on reachable shoulders. Each interior mirror aims through
+its own rear opening. The edges of the housing can fall outside narrow
+views. In the cockpit, pause to adjust the seat and mirrors for that car.
 Run setup again to regenerate these assets from an
 earlier installation. Updating the engine alone changes animation playback
 and viewing distance.
 
 ### Earlier revisions
 
+v70 and CPU v71 restored the original faces and illuminated gear lenses
+on the reference cockpit. The v72 and CPU v73 recipes add switched gear and
+engine status artwork to the measured panels of the remaining cars.
+The v74 and CPU v75 recipes keep low symbols clear of the steering column.
+The v76 and CPU v77 recipes fit the outlet beside the Shadow instruments from the
+original dashboard artwork. Round lamps use their active gear sprites over
+the unlit lens. The v78 and CPU v79 recipes fit the steering assembly to keep the
+live gear marks visible from the default driving position.
+The v80 and CPU v81 recipes join the five side-seat door panels to the dashboard
+and window seals. Flat door trim carries material tags for HD shading.
+The v82 and CPU v83 recipes keep the centre stack behind the lower lip of a
+dashboard vent where their measured outlines overlap.
+The current recipes leave room for the passenger-side controls at the
+front of each fitted door.
+v68 and CPU v69 fitted the wheel and grip around the original dial locations.
+v66 and CPU v67 covered the exposed back faces on five spinning hub images.
+v64 and CPU v65 revised the dashboard surrounds, window trim and mirror aim.
+v62 and CPU v63 introduced fitted cockpits for all seven models.
+v60 and CPU v61 preserved the original driving contacts under the rebuilt panels.
+v58 and CPU v59 classified the two paint groups from visible triangles.
+v56 and CPU v57 fitted exterior mirrors after the HD stage.
+v54 and CPU v55 recorded the paint inventory independently of the unlocked cars.
+v52 and CPU v53 updated the reference body, driver and interior.
+v46 and CPU v47 recorded which models were ready for installed play.
+v44 and CPU v45 added shared high-resolution skies.
 v42 and CPU v43 added the sparse LOW scenery layout.
 v41 and CPU v42 added individual rival pace and marker data.
 v40 and CPU v41 added the second paint for the paired rival bodies.
@@ -84,8 +124,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v46.json`](../tools/recipes/s1_tracks_realesrgan_v46.json) | `edad32b1f30e62871c11618a03928b883f3f06d6c33f32b6e34e4e17faa36bf3` |
-| [`s1_tracks_cpu_v47.json`](../tools/recipes/s1_tracks_cpu_v47.json) | `4fc7b8f8aa0a71bd8bef5aede276acff1d4b0b5e5d647d1365b5cc7aae532b46` |
+| [`s1_tracks_realesrgan_v84.json`](../tools/recipes/s1_tracks_realesrgan_v84.json) | `c86ba474590ab40a23efa834a4d565b91b92a8888ddf07439fc41ce55f2dac53` |
+| [`s1_tracks_cpu_v85.json`](../tools/recipes/s1_tracks_cpu_v85.json) | `6163be0dc663aa326f9a7e4cb9b549c8acbd1ecc1486b6346b7c571b04c4faa1` |
 
 Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 
@@ -237,7 +277,10 @@ steering wheel and driver. It checks that all other cockpit data stayed
 identical. The inventory includes one `MAPn_hd_paint.bin` per forward
 course. Earlier tables containing only the player's colours still work.
 Regenerate content to add the other [opponent paints](plans/20261217_203042_rival_paint_generation.md).
-The available player cars stay the same.
+The version 2 paint table identifies the cockpits with paired entries by a
+bit mask. Selecting a manual entry can change only the colours of that
+car's vertices. A single-entry car always uses the base paint. Generation
+checks the same set of entries in both directions on every circuit.
 
 The SPNT v1 header contains the four-byte magic, version, forward layout
 in eight zero-padded ASCII bytes, cockpit model ordinal, scene atlas width and

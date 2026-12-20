@@ -1499,6 +1499,12 @@ def main():
             with open(out_path, "rb") as f:
                 exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
 
+    if "--rebuild-cars" in sys.argv[5:]:
+        from s1_bodies import rebuild
+        rebuild(out_path, extract_dir, track)
+        with open(out_path, "rb") as f:
+            exported_vertices, exported_indices = struct.unpack_from("<2I", f.read(16), 8)
+
     if terrain_blend is not None and "--no-terrain-blend" not in sys.argv[5:]:
         # Last, on the file as written (it re-aligns VEG1 and any SURF chunk after its refinement):
         # the ground near a boundary between materials of different classes gets the blend data.

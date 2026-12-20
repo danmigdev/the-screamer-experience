@@ -29,8 +29,11 @@ from scrm_io import VERTEX_DTYPE
 
 HEADER = struct.Struct("<4s7I")
 PART = struct.Struct("<32s4I4f")
-REVISION = -5.0  # Continuous bonnet panels plus correctly classified, unobstructed Shadow glazing.
-CURRENT_REVISIONS = (REVISION, -6.0)  # -6 adds the explicitly selected exterior-mirror stage.
+LEGACY_REVISION = -5.0  # Last fixed-centre repair, including the bonnet and glazing.
+REVISION = -7.0  # Wheelhouses follow the wheel centres through body pitch and roll.
+MIRROR_REVISION = REVISION - 1.
+CURRENT_REVISIONS = (REVISION, MIRROR_REVISION)
+CONTACT_KIND = 6  # Indexed positions for the rigid footprint only. Never drawn.
 LINER_COLOR = 0xFF211F1D
 INNER_SKIN_COLOR = 0xFF1C1A1A
 
@@ -186,16 +189,18 @@ def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
     body = parts[target]
     owner = body[4]
     raw = indices[body[1]:body[1] + body[2]].reshape(-1, 3)
-    from shadow_bonnet import restore_bonnet_paint
     from shadow_glazing import restore_glazing
     treads = front_treads(parts, vertices, indices, owner)
     if body[8] in (-2.0, -4.0):
+        # Already cut panels cannot reproduce the original fender boundaries.
+        # Keep the older glass/paint upgrade, identifying its fixed-centre wells.
+        from shadow_bonnet import restore_bonnet_paint
         surface, _ = restore_glazing(vertices[raw].copy(), windows)
         if body[8] == -2.0:
             surface = restore_bonnet_paint(surface, atlas, treads)
         painted = surface.ravel()
         body[1:3] = [len(indices), len(painted)]
-        body[8] = REVISION
+        body[8] = LEGACY_REVISION
         return [painted], [np.arange(len(painted), dtype='<u4') + len(vertices)]
     # The night track stores projected headlight cones in the nose block.
     # The engine renders headlights separately. Keep the physical body here.
@@ -205,8 +210,7 @@ def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
     faces = faces.reshape(-1, 3)
     shell = vertices[used].copy()
     shell["pos"] = weld_positions(shell["pos"])
-    from shadow_mesh import (MATTE_TAG, alpha_to_geometry, clean_triangles, conform_seams,
-                             round_hub, solidify, wheel_clearance_profile, wheel_opening)
+    from shadow_mesh import alpha_to_geometry, clean_triangles, round_hub
     wheel_parts = shadow_hubs(parts, owner)
     triangles = shell[faces]
     # Revision 1 added flat backing panels. Reconstruct from the retained exterior instead.
@@ -239,31 +243,11 @@ def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
             key = part[5] > 0, part[7] > 0
             widths[key] = float(np.ptp(x) * .5) + .01
             centres[key] = float((x.min() + x.max()) * .5)
-    liners = []
-    floor_y = float(triangles['pos'][:, :, 1].min()) - .004
-    for part in wheel_parts:
-        key = part[5] > 0, part[7] > 0
-        half_width = widths.get(key, .28)
-        pivot = np.array(part[5:8])
-        pivot[0] += centres.get(key, 0.)
-        opening, profile = wheel_clearance_profile(part[8], half_width, part[7] < 0, part[6], floor_y)
-        triangles, liner = wheel_opening(triangles, pivot, opening, .68, LINER_COLOR, profile)
-        liners.append(solidify(conform_seams(liner), .004, LINER_COLOR))
-    points = triangles['pos']
-    n = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
-    underside = (points[:, :, 1].mean(axis=1) < .7) & (n[:, 1] < -.5 * np.linalg.norm(n, axis=1))
-    triangles['pattern'][underside] |= MATTE_TAG
-    textured_underside = underside & ((triangles['pattern'][:, 0] & 255) == 5)
-    triangles['pattern'][textured_underside] |= 0x4000
-    triangles['color'][textured_underside] = 0xFFFFFFFF
-    glass = (triangles['pattern'][:, 0] & 0x8000) != 0
-    # The runtime glass pass is two-sided; an opaque/doubled backing blocks the cabin.
-    glazing = triangles[glass].copy()
-    body_panels = solidify(conform_seams(triangles[~glass]), .004, INNER_SKIN_COLOR,
-                          smooth=False, inside_color=INNER_SKIN_COLOR)
-    reconstructed = conform_seams(np.concatenate((body_panels, glazing, *liners)))
-    reconstructed = normalise_reconstructed_normals(reconstructed)
-    reconstructed = restore_bonnet_paint(reconstructed, atlas, treads).ravel()
+    # Keep every rigid contact position used by BuildCollision and PhysicsTrace.
+    # Both cuts start from the same uncut panels and the original tread centres.
+    inputs = triangles, wheel_parts, widths, centres, atlas, treads
+    contacts = cut_wheelhouses(*inputs, moving=False)
+    reconstructed = cut_wheelhouses(*inputs, moving=True)
     nv, ni = len(vertices), len(indices)
     new_vertices, new_indices = [], []
 
@@ -277,6 +261,15 @@ def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
 
     append(body, reconstructed, np.arange(len(reconstructed), dtype=np.uint32))
     body[8] = REVISION
+
+    # Share positions across triangles. No paint, texture references or mirror
+    # surfaces belong to the collision-only component.
+    positions, local = np.unique(contacts['pos'], axis=0, return_inverse=True)
+    points = np.zeros(len(positions), dtype=VERTEX_DTYPE)
+    points['pos'] = positions
+    points['normal'] = (0., 1., 0.)
+    parts.append(contact_part(owner))
+    append(parts[-1], points, local)
 
     axle_centres = {}
     for part in parts:
@@ -301,11 +294,47 @@ def close_shadow(parts, target, vertices, indices, atlas=None, *, windows):
     return new_vertices, new_indices
 
 
+def contact_part(owner):
+    return [b'body_contacts', 0, 0, CONTACT_KIND, owner, 0., 0., 0., REVISION]
+
+
+def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, moving):
+    from shadow_bonnet import restore_bonnet_paint
+    from shadow_mesh import MATTE_TAG, conform_seams, solidify, wheel_clearance_profile, wheel_opening
+    liners = []
+    floor_y = float(triangles['pos'][:, :, 1].min()) - .004
+    for part in wheel_parts:
+        key = part[5] > 0, part[7] > 0
+        half_width = widths.get(key, .28)
+        pivot = np.array(part[5:8])
+        pivot[0] += centres.get(key, 0.)
+        opening, profile = wheel_clearance_profile(part[8], half_width, part[7] < 0, part[6], floor_y,
+                                                   axle=(pivot[0], pivot[2]) if moving else None)
+        triangles, liner = wheel_opening(triangles, pivot, opening, .68, LINER_COLOR, profile)
+        liners.append(solidify(conform_seams(liner), .004, LINER_COLOR))
+    points = triangles['pos']
+    n = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    underside = (points[:, :, 1].mean(axis=1) < .7) & (n[:, 1] < -.5 * np.linalg.norm(n, axis=1))
+    triangles['pattern'][underside] |= MATTE_TAG
+    textured_underside = underside & ((triangles['pattern'][:, 0] & 255) == 5)
+    triangles['pattern'][textured_underside] |= 0x4000
+    triangles['color'][textured_underside] = 0xFFFFFFFF
+    glass = (triangles['pattern'][:, 0] & 0x8000) != 0
+    # The runtime glass pass is two-sided; an opaque/doubled backing blocks the cabin.
+    glazing = triangles[glass].copy()
+    body_panels = solidify(conform_seams(triangles[~glass]), .004, INNER_SKIN_COLOR,
+                          smooth=False, inside_color=INNER_SKIN_COLOR)
+    reconstructed = conform_seams(np.concatenate((body_panels, glazing, *liners)))
+    reconstructed = normalise_reconstructed_normals(reconstructed)
+    return restore_bonnet_paint(reconstructed, atlas, treads).ravel()
+
+
 def cached_reconstruction(parts, target, vertices, indices, atlas, cache, *, windows):
     """Reuse identical car inputs within one batch; never key geometry by object id()."""
     owner = parts[target][4]
     selected = [target]
-    if parts[target][8] not in (-2.0, -4.0):
+    fresh_cut = parts[target][8] not in (-2.0, -4.0)
+    if fresh_cut:
         selected += [i for i, p in enumerate(parts) if p[4] == owner and p[3] in (2, 3) and p[2]]
     key = hashlib.sha256(struct.pack('<fI', REVISION, len(selected)))
     key.update(atlas)
@@ -322,8 +351,12 @@ def cached_reconstruction(parts, target, vertices, indices, atlas, cache, *, win
         key.update(local.astype('<u4').tobytes())
     key = key.digest()
     nv, ni = len(vertices), len(indices)
+    if fresh_cut:
+        selected.append(len(parts))  # Contact shell appended by close_shadow.
     if key in cache:
         more_v, relative_i, updates = cache[key]
+        if fresh_cut:
+            parts.append(contact_part(owner))
         for i, (start, count, offset) in zip(selected, updates):
             parts[i][1:3] = [ni + start, count]
             parts[i][5:9] = offset
@@ -378,8 +411,8 @@ def install_files(staged):
 
 def repair(path, output=None, *, pivots, windows, cache=None):
     """Upgrade the Shadow's geometry in an SCRM, staged before it replaces the destination. The texture atlas is written
-    as read and HD sidecars are not touched: the repair changes no artwork. A car already at a current revision is left
-    unchanged. PIVOTS identify the Shadow: the wheel pivots of its model in the user's files (source_pivots); any other
+    as read and HD sidecars are not touched. Already cut bodies retain their wheelhouses. Re-export from the original
+    model to change their clearance. PIVOTS identify the Shadow using the user's own model (source_pivots); any other
     car is left unchanged. WINDOWS are the windows of the same model (source_windows)."""
     path = Path(path)
     destination = path if output is None else Path(output)
@@ -392,15 +425,14 @@ def repair(path, output=None, *, pivots, windows, cache=None):
         target = next((i for i, p in enumerate(parts) if p[0].split(b"\0", 1)[0] == b"auto00" and p[3] == 1), None)
         if target is None or not is_shadow(parts, parts[target], pivots):
             return False
-        current = parts[target][8] in CURRENT_REVISIONS
-        if current and destination.resolve() != path.resolve():
-            return False
-        if parts[target][8] not in (0.0, -1.0, -2.0, -4.0, *CURRENT_REVISIONS):
-            raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')
         if parts[target][2] < 3:
             raise ValueError(f'{path}: the Shadow has no body triangles')
-        if current:
+        if parts[target][8] in (LEGACY_REVISION, LEGACY_REVISION - 1., *CURRENT_REVISIONS):
             return False
+        if parts[target][8] not in (0.0, -1.0, -2.0, -4.0):
+            raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')
+        if any(p[3] == CONTACT_KIND and p[4] == parts[target][4] for p in parts):
+            raise ValueError(f'{path}: duplicate collision shell')
         vertices = np.fromfile(src, dtype=VERTEX_DTYPE, count=nv)
         indices = np.fromfile(src, dtype="<u4", count=ni)
         atlas = np.fromfile(src, dtype=np.uint8, count=atlas_w * atlas_h * 4).reshape(-1, 4)
@@ -412,7 +444,7 @@ def repair(path, output=None, *, pivots, windows, cache=None):
             more_v, more_i = cached_reconstruction(parts, target, vertices, indices, atlas, cache, windows=windows)
         if not more_v:
             raise ValueError(f"{path}: the Shadow's fender panels could not be identified")
-        struct.pack_into("<2I", header, 8, nv + sum(map(len, more_v)), ni + sum(map(len, more_i)))
+        struct.pack_into("<3I", header, 8, nv + sum(map(len, more_v)), ni + sum(map(len, more_i)), len(parts))
         with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=destination.name + ".",
                                          suffix='.scrm', delete=False) as dst:
             scratch = Path(dst.name)

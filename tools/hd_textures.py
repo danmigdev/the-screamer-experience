@@ -127,7 +127,7 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
                    ("pattern", "<u4"), ("base", "<u4"), ("size", "<u4")])
 
 
-def load_scrm(path, paint=None):
+def load_scrm(path, paint=None, *, paint_jobs=None):
     """-> mats {(texBase, texSize): alpha tested anywhere}, atlas, usage {key: stats}, frame sequences.
     usage: area (m^2) and the fractions of it on floors (normal up), ceilings, walls, car
     bodies, wheels; texels per m^2 (original resolution); alpha / mixed use."""
@@ -154,14 +154,18 @@ def load_scrm(path, paint=None):
     mats = {(int(k) >> 32, int(k) & 0xFFFFFFFF): int(k) in alpha_keys for k in np.unique(key[textured]).tolist()}
 
     # Per-triangle usage, keyed by the first vertex (a polygon shares one material).
-    kind = np.zeros(len(tri), np.int32)
+    # A repair appends replacement faces and redirects the draw range.
+    # Superseded triangles have no part. Counting them as track (kind 0)
+    # turns car paint into scenery as the replacement surface changes.
+    kind = np.full(len(tri), -1, np.int32)
     if paint is not None:
         import s1_paint
         paint_sources = s1_paint.material_owners(parts, tri.ravel(), vtx['base'], vtx['size'], textured)
     for start, count, k, _ in parts:
         kind[start // 3:(start + count) // 3] = k
     v0 = tri[:, 0]
-    sel = textured[v0]
+    # Kinds 0 through 5 are rendered. Kind 6 carries collision positions only.
+    sel = textured[v0] & (kind >= 0) & (kind <= 5)
     tri, kind, v0 = tri[sel], kind[sel], v0[sel]
     p = vtx["pos"]
     cr = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
@@ -213,12 +217,17 @@ def load_scrm(path, paint=None):
         layout = os.path.basename(stem).upper()
         # A different paint is a static choice. Keep its HD material independent of the scenery frame tables.
         animated = {key for sequence in frames.values() for key in sequence}
+        if paint_jobs is not None:
+            paint_jobs.update((model, True) for model in paint_sources.values() if model is not None)
         for original, alternate in s1_paint.read(paint, layout, aw, ah, stem + '_cockpit.bin'):
             if (paint_sources.get(original) is None or original not in usage
                     or original in animated or alternate in animated):
                 raise ValueError('Second paint does not match the scene car')
             mats.setdefault(alternate, mats[original])
             usage.setdefault(alternate, usage[original])
+            if paint_jobs is not None:
+                # Count the owning model even when two mappings share the same destination.
+                paint_jobs.add((paint_sources[original], False))
     return mats, atlas, usage, frames
 
 
@@ -301,15 +310,17 @@ def _frame_only(frames):
     return {fk for seq in frames.values() for fk in seq[1:]} - frames.keys()
 
 
-def validate_animations(scrm_path, table_path, metadata, atlas_size, paint=None):
+def validate_animations(scrm_path, table_path, metadata, atlas_size, paint=None, *, paint_jobs=None):
     """Check a generated S1 SCHD v2 against the scene, decoded sidecar and PNG size.
 
     The shader adds the current frame to the first record for each animated key.
     Every frame needs its own record, including repeats that reuse a rectangle.
-    Return the number of animated materials (zero for a static scene).
+    Return the number of animated materials (zero for a static scene). When
+    requested, report (model, automatic) pairs after validating the HD keys.
     """
     try:
-        mats, _, _, frames = load_scrm(os.fspath(scrm_path), paint)
+        coverage = set() if paint_jobs is not None else None
+        mats, _, _, frames = load_scrm(os.fspath(scrm_path), paint, paint_jobs=coverage)
         with open(table_path, "rb") as stream:
             data = stream.read(24 + MAX_MATERIALS * 28 + 1)
     except (OSError, SystemExit, struct.error, IndexError, OverflowError) as error:
@@ -360,6 +371,8 @@ def validate_animations(scrm_path, table_path, metadata, atlas_size, paint=None)
                                 or (material.get("base"), material.get("size")) != key):
                 raise ValueError("HD metadata does not identify its first frame")
             index += 1
+    if paint_jobs is not None:
+        paint_jobs.update(coverage)
     return len(frames)
 
 

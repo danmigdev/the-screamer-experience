@@ -20,14 +20,16 @@ own original files.
 
 ## Status
 
-Screamer (1995) comes first. This branch supports the Shadow on all six circuits in both
+Screamer (1995) comes first. This branch supports all seven cars on all six circuits in both
 directions. It includes the game selector, the intro and attract race, the original menus
 with their sounds and options, and name, track and car selection. NORMAL GAME includes
 the original start lights, HUD, end screen and PLAY AGAIN? prompt. You can also watch
 replays, browse VIEW RECORDS and race in TIME ATTACK.
 
-The installed Shadow has automatic and manual entries. Other standard cars are pending. Race sounds, commentary, the CD player screen and the original
-FM music when no CD image is present are also pending. The
+Freshly generated content gives each of the six standard cars an automatic and a manual
+entry with different paint. Win the final championship league to unlock the Bullet.
+Race sounds, commentary, the CD player screen and the original FM music when no CD image
+is present are still pending. The
 [Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
 original with its status here.
 
@@ -96,21 +98,21 @@ the engine in HD and widescreen:
 - **OPTIONS.** DETAIL controls draw distance and moving scenery. The other options are
   DIFFICULTY, LAP NUMBER, SPEECH (there is no commentary yet), MUSIC and VIEW RECORDS.
   The records list covers the forward circuits. Enter on a total marked R plays its replay.
-- **CHAMPIONSHIP** opens its NEW / RESUME page; the championship itself is still to come.
+- **CHAMPIONSHIP** lets you start a career or resume a saved league.
   **NETWORK GAME** blinks NETWORK NOT FOUND, as the original does without a network: network play is
   frozen.
 
 Setup generates **12 layouts**. A new profile offers the first three forward circuits.
 The first three league awards open one more forward circuit each, and the final award
-opens all six reverse layouts. Championship play is still pending, so these awards can
-currently be exercised through the [developer checks](docs/DEVELOPING_WITH_YOUR_COPY.md#3-index-the-content-and-run-a-race).
+opens all six reverse layouts and adds the prize car to the selection screen.
 Each direction keeps separate records, replays and TIME ATTACK ghosts. The intro cycles
 through the forward circuits.
-With freshly generated content, choose the second Shadow in **CAR SELECTION** for the
-manual gearbox and its alternate paint. It starts in neutral. Hold Accelerate and **Left Alt**
+
+In **CAR SELECTION**, choose the second entry of a standard car for the manual
+gearbox and its alternate paint. It starts in neutral. Hold Accelerate and **Left Alt**
 or **RB** through green to engage first. Release and press again for each upshift. Use **Left Ctrl**
 or **LB** to shift down. Going below first selects neutral. You can change these inputs under
-**SETTINGS > CONTROLS**. Older installations keep their automatic entry until content is regenerated.
+**SETTINGS > CONTROLS**. Older installations keep their existing roster until you regenerate content.
 
 Screamer 1's profile (the name, the options, the records, the
 kept replays and the TIME ATTACK ghosts) is the remaster's own; the original's save file is never

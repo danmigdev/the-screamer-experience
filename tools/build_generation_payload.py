@@ -12,8 +12,11 @@ TOOLS = Path(__file__).resolve().parent
 # The recipe verifies sources for reproducibility. Packaging separately limits which
 # modules may ship, so a new recipe cannot silently add developer utilities.
 SETUP_SOURCES = frozenset(name + '.py' for name in (
-    'cockpit3d crowd3d dash3d export_track flipbook ground_fill hd_materials hd_textures '
+    'add_shadow_mirrors cockpit3d crowd3d dash3d export_track flipbook ground_fill hd_materials hd_textures '
     'hud_assets lzw mirror_optics props3d repair_shadow '
+    'add_fitted_mirrors fitted_cabin fitted_mirrors measured_details wheel_backs '
+    'body_panels car_body car_contacts repair_tiger repair_hammer repair_rising_sun '
+    'repair_panther repair_yankee repair_bullet s1_bodies '
     's1_cameras s1_detail s1_drive_data s1_frontend s1_generate s1_generation_worker s1_gpu s1_paint s1_poses s1_props s1_reverse s1_scenery s1_sky s1_upscaler '
     'safe_scrdat scr3d scrm_io scrmap scrspl scrspr scrtrack shadow_bonnet '
     'shadow_glazing shadow_interior shadow_mesh shadow_mirrors street_lamps surfaces '

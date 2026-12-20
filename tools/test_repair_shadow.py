@@ -85,7 +85,7 @@ def car_parts(centres, revision=0., owner=0):
     return parts
 
 
-def fixture(path, version=5, shadow=True):
+def fixture(path, version=5, shadow=True, *, centred=False):
     """A cut-out fender, four hub centres at the invented PIVOTS and one hollow tyre."""
     vertices = np.zeros(12, dtype=VERTEX_DTYPE)
     vertices['pos'][:6] = [(1.4, .3, -2), (1.4, 1, -2), (1.4, 1, -1),
@@ -93,7 +93,7 @@ def fixture(path, version=5, shadow=True):
     vertices['pattern'][:6] = 6
     vertices['pos'][6:9] = [(.4, 0, 0), (.4, .3, 0), (.4, 0, .3)]
     vertices['pattern'][6:9] = 6
-    vertices['pos'][9:] = [(-.2, .3, 0), (.4, .3, 0), (.4, 0, .3)]
+    vertices['pos'][9:] = [(-.4 if centred else -.2, .3, 0), (.4, .3, 0), (.4, 0, .3)]
     vertices['normal'] = (1, 0, 0)
     vertices['color'] = 0xFFFFFFFF
     indices = np.arange(12, dtype='<u4')
@@ -270,6 +270,53 @@ class ShadowRepairTests(unittest.TestCase):
                     self.assertEqual(sorted(p.name for p in root.iterdir()),
                                      ['current.scrm', 'current_hd.bin', 'current_hd.png'])
 
+    def test_contact_shell_retains_the_fixed_centre_cut_without_its_paint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'body.scrm'
+            fixture(path)
+            cuts = {}
+
+            def measure(*args, moving):
+                result = original(*args, moving=moving)
+                cuts[moving] = result.copy()
+                return result
+
+            original = repair.cut_wheelhouses
+            with mock.patch.object(repair, 'cut_wheelhouses', measure):
+                repair.repair(path, pivots=PIVOTS, windows=NO_WINDOWS)
+            parts, vertices, indices, _ = read_mesh(path)
+            body = parts[0]
+            contact, = [p for p in parts if p[3] == repair.CONTACT_KIND]
+            self.assertEqual(contact[4], body[4])
+            self.assertEqual(contact[8], repair.REVISION)
+            self.assertGreaterEqual(contact[1], body[1] + body[2])
+            visible = vertices[indices[body[1]:body[1] + body[2]]]
+            rigid = vertices[indices[contact[1]:contact[1] + contact[2]]]
+            np.testing.assert_array_equal(visible, cuts[True])
+            np.testing.assert_array_equal(rigid['pos'], cuts[False]['pos'])
+            self.assertFalse(np.any(rigid['pattern']))
+            self.assertFalse(np.any(rigid['tex_base']))
+            self.assertNotEqual(visible['pos'].tobytes(), rigid['pos'].tobytes())
+
+    def test_old_wheelhouses_cannot_be_relabelled_as_a_new_cut(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'old.scrm'
+            cache = {}
+            for revision in (-2., -4., -5., -6.):
+                fixture(path)
+                old = bytearray(path.read_bytes())
+                struct.pack_into('<f', old, 60 + 60, revision)
+                path.write_bytes(old)
+                for name in ('first.scrm', 'cached.scrm'):
+                    output = Path(directory) / name
+                    changed = repair.repair(path, output, pivots=PIVOTS, windows=NO_WINDOWS, cache=cache)
+                    self.assertEqual(changed, revision in (-2., -4.))
+                    if changed:
+                        parts, _, _, _ = read_mesh(output)
+                        self.assertEqual(parts[0][8], repair.LEGACY_REVISION)
+                        self.assertFalse(any(p[3] == repair.CONTACT_KIND for p in parts))
+                self.assertEqual(path.read_bytes(), old)
+
     def test_repair_to_another_file_writes_only_that_file(self):
         # An HD pair next to the source belongs to it: the repaired copy is written alone, the pair is not copied.
         with tempfile.TemporaryDirectory() as directory:
@@ -413,6 +460,35 @@ class ShadowRepairTests(unittest.TestCase):
                 for normal, distance in planes:
                     self.assertLess(float((moved[valid] @ normal).max()), distance)
 
+    def test_wheelhouse_contains_tread_on_the_tilted_spring_plane(self):
+        # Build the sprung frame from slopes, independently of the cutter's angle sweep.
+        radius, half_width, height, floor = .36, .19, .39, .16
+        angles = np.arange(256) * np.pi / 128
+        tread = np.array([(x, radius * np.cos(a), radius * np.sin(a))
+                          for a in angles for x in (-half_width, half_width)])
+        for x, z in ((1.15, -1.6), (-1.24, -1.8), (1.21, 1.67), (-1.16, 1.81)):
+            opening, planes = shadow_mesh.wheel_clearance_profile(
+                radius, half_width, z < 0, height, floor, axle=(x, z))
+            normals = np.array([n for n, _ in planes])
+            distances = np.array([d for _, d in planes])
+            for roll in (-.12, .12):
+                for pitch in (-.12, .12):
+                    up = np.array([-roll, 1., -pitch])
+                    up /= np.linalg.norm(up)
+                    forward = np.array([0., pitch, 1.])
+                    forward /= np.linalg.norm(forward)
+                    basis = np.column_stack((np.cross(up, forward), up, forward))
+                    for steer in ((-.55, .28, .55) if z < 0 else (0.,)):
+                        c, s = np.cos(steer), np.sin(steer)
+                        turned = tread @ np.array(((c, 0, -s), (0, 1, 0), (s, 0, c)))
+                        for travel in (-.12, .08):
+                            mount = height - .55 + roll*x + pitch*z
+                            local = (turned + (x, mount + travel, z)) @ basis - (x, height - .55, z)
+                            visible = local[local[:, 1] + height >= floor].copy()
+                            visible[:, 0] *= np.sign(x)
+                            self.assertLess(np.linalg.norm(visible[:, 1:], axis=1).max(), opening)
+                            self.assertLess((visible @ normals.T - distances).max(), 0.)
+
     def test_opaque_wheel_art_does_not_fit_a_circle_to_square_corners(self):
         texture = np.ones((51, 51, 4), dtype=np.uint8) * 255
         centre, radius = shadow_mesh.texture_circle(texture)
@@ -509,7 +585,7 @@ class ShadowRepairTests(unittest.TestCase):
         inboard = [(x - (20 if x > 0 else -20), y, z) for x, y, z in exact]
         parts = car_parts(exact)
         self.assertTrue(repair.is_shadow(parts, parts[0], PIVOTS))
-        for revision in (0., -1., -2., -4., -5., -6.):
+        for revision in (0., -1., -2., -4., -5., -6., *repair.CURRENT_REVISIONS):
             with self.subTest(revision=revision):
                 parts = car_parts(exact, revision)
                 self.assertTrue(repair.is_shadow(parts, parts[0], PIVOTS))
