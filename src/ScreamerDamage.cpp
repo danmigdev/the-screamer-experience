@@ -247,6 +247,8 @@ void ScreamerScene::UpdateDamage(double t)
     }
     if (damageTest_) damage_.TestEvents(damageTime_, t, followCar_, damagePoses_, damageEvents_);
     damage_.Apply(damageEvents_, damagePoses_, t);
+    if (!mirrorContacts_.empty())
+        damage_.Apply(mirrorContacts_, damagePoses_, t, CarDamage::ContactScope::MirrorsOnly);
     damage_.Update(t, damagePoses_);
     UpdateScorch(t); // jet scorch: the Bullet's exhaust on the cars behind it (ScreamerScorch.cpp)
 

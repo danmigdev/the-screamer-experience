@@ -134,6 +134,12 @@ void Kick(CarBody& b, V2 impulse, V2 r)
 V2 PointVelocity(const CarBody& b, V2 r) { return V2{b.vel.x, b.vel.y} + Spin(b.yawRate, r); }
 } // namespace
 
+XMFLOAT3 FootprintContact(const CollisionWorld::Box& a, const CollisionWorld::Box& b)
+{
+    const V2 point = OverlapCentre(Footprint(a), Footprint(b));
+    return {point.x, (a.base.y + b.base.y) * 0.5f, point.z};
+}
+
 float FootprintGap(const CollisionWorld::Box& a, const CollisionWorld::Box& b)
 {
     const Quad qa = Footprint(a), qb = Footprint(b);

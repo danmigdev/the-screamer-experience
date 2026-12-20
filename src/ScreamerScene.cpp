@@ -1401,6 +1401,7 @@ void ScreamerScene::RestartRace()
     damageCheckpoint_ = scorchCheckpoint_ = envDumpCheckpoint_ = 0;
     damagePrevPos_.clear();
     damageEvents_.clear();
+    mirrorContacts_.clear();
     damageSmokers_ = 0;
     scorchPlumes_.clear();
     emitters_.clear();
@@ -1883,6 +1884,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
 
     // Fixed-step simulation up to t (re-simulated from the start if time goes back).
     contacts_.clear(); // Contacts() reports this update's
+    mirrorContacts_.clear();
     if (replay_) ApplyReplay(t); // Screamer 1's replay (S1-072 increment 6): the recording instead of the simulation
     else
     {

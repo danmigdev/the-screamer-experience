@@ -47,6 +47,8 @@ struct ContactParams
 float FootprintGap(const CollisionWorld::Box& a, const CollisionWorld::Box& b);
 // The same with that axis (unit, x / z), pointing from b towards a.
 float FootprintGap(const CollisionWorld::Box& a, const CollisionWorld::Box& b, DirectX::XMFLOAT2& axis);
+// Contact point for already overlapping footprints, as used by the impulse solver.
+DirectX::XMFLOAT3 FootprintContact(const CollisionWorld::Box& a, const CollisionWorld::Box& b);
 
 // Resolves all contacts of one simulation (sub)step. Appends one ContactEvent per car per
 // contact (car-car contacts produce one event for each car, normal towards that car).

@@ -93,7 +93,10 @@ public:
     void RepairAll();
 
     // Turns this update's contacts (world space) into damage. poses: every car, this update.
-    void Apply(const std::vector<ContactEvent>& events, const std::vector<DamageCarPose>& poses, double time);
+    // Classic driving handles its own collisions. Its extra events affect mirrors alone.
+    enum class ContactScope { All, MirrorsOnly };
+    void Apply(const std::vector<ContactEvent>& events, const std::vector<DamageCarPose>& poses, double time,
+               ContactScope scope = ContactScope::All);
     // Synthetic contacts of --damage-test that happen in (from, to]: front, side, rear and a heavy
     // impact on the followed car, single hits on the others, a scrape.
     void TestEvents(double from, double to, size_t followCar, const std::vector<DamageCarPose>& poses,
@@ -180,7 +183,7 @@ private:
         DirectX::XMFLOAT3 centroid = {}, outward = {};
         DirectX::XMFLOAT3 lo = {}, hi = {}; // bounds (model space)
         float area = 0.0f;
-        bool glass = false;
+        bool glass = false, accessory = false;
     };
     struct Model
     {
@@ -212,6 +215,14 @@ private:
             bool hub = false;
         };
         std::vector<Wheel> wheels;
+        // A complete exterior assembly per side, independently of triangle order.
+        struct Mirror
+        {
+            MeshRange mesh;
+            DirectX::XMFLOAT3 lo = {}, hi = {};
+            std::vector<uint32_t> vertices; // local deformation records
+        };
+        std::array<Mirror, 2> mirrors;
         DamageModelStats stats;
     };
     struct Dent
@@ -229,6 +240,7 @@ private:
         std::vector<uint8_t> lampBroken, torn; // per lamp unit / per polygon
         std::array<float, 8> camber = {}, wobble = {};
         std::array<bool, 8> hubGone = {};
+        std::array<bool, 2> mirrorGone = {};
         float level = 0.0f;
         uint32_t impacts = 0, scrapes = 0;
         float maxSeverity = 0.0f;
@@ -253,8 +265,11 @@ private:
         DirectX::XMFLOAT4X4 world = {}, prevWorld = {};
     };
 
+    static void PrepareMirrors(Model& m, const std::vector<Vertex>& vertices, std::vector<uint32_t>& indices);
     void Impact(size_t car, DirectX::XMFLOAT3 p, DirectX::XMFLOAT3 dir, float severity, uint32_t type,
                 const DamageCarPose& pose, double time);
+    void MirrorImpact(size_t car, DirectX::XMFLOAT3 point, DirectX::XMFLOAT3 dir, float closing,
+                      const DamageCarPose& pose);
     void Scrape(size_t car, DirectX::XMFLOAT3 p, DirectX::XMFLOAT3 dir, float amount);
     DirectX::XMFLOAT3 SurfacePoint(const Model& m, DirectX::XMFLOAT3 p, DirectX::XMFLOAT3 dir) const;
     void MarkDamaged(size_t car);

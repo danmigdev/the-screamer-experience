@@ -34,6 +34,8 @@ constexpr float kMaxSlope = 0.4f;       // dent depth / radius at most (steeper 
 constexpr float kGroundCell = 6.0f;     // debris ground lookup grid (m)
 constexpr float kGravity = 9.81f;
 
+bool IsExteriorAccessory(const Vertex& v) { return (v.pattern >> kSurfaceTagShift) == 6u; }
+
 // ---- Small vector helpers -----------------------------------------------------------------
 XMFLOAT3 Add(XMFLOAT3 a, XMFLOAT3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 XMFLOAT3 Sub(XMFLOAT3 a, XMFLOAT3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -385,6 +387,52 @@ uint32_t TriangleColor(const Vertex& a, const Vertex& b, const Vertex& c, const 
 // Load time
 // =============================================================================================
 
+void CarDamage::PrepareMirrors(Model& m, const std::vector<Vertex>& vertices, std::vector<uint32_t>& indices)
+{
+    // Body tag 6 includes the whole assembly on each side. Require a real reflector.
+    // Preserve the exact tessellated faces even if paint, bezel and plate are interleaved.
+    std::array<std::vector<uint32_t>, 2> faces;
+    std::array<bool, 2> reflector = {}, mixed = {};
+    auto sideOf = [](const Vertex& v) {
+        return IsExteriorAccessory(v) ? int(v.pos.x > 0.0f) : -1;
+    };
+    for (uint32_t i = m.body.indexStart; i < m.body.indexStart + m.body.indexCount; i += 3)
+    {
+        const Vertex& a = vertices[indices[i]];
+        const int side = sideOf(a);
+        const int b = sideOf(vertices[indices[i + 1]]), c = sideOf(vertices[indices[i + 2]]);
+        if (b != side || c != side)
+        {
+            // Moving a shared corner could tear a hole in the body. Leave that side intact.
+            for (int s : {side, b, c})
+                if (s >= 0) mixed[s] = true;
+            continue;
+        }
+        if (side < 0) continue;
+        if ((a.pattern & 255u) == kPatternMirror) reflector[side] = true;
+        faces[side].insert(faces[side].end(), indices.begin() + i, indices.begin() + i + 3);
+    }
+    for (size_t side = 0; side < m.mirrors.size(); ++side)
+    {
+        if (!reflector[side] || mixed[side]) continue;
+        auto& mirror = m.mirrors[side];
+        auto& ids = faces[side];
+        mirror.mesh = {uint32_t(indices.size()), uint32_t(ids.size())};
+        indices.insert(indices.end(), ids.begin(), ids.end());
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        mirror.lo = mirror.hi = vertices[ids.front()].pos;
+        for (uint32_t& v : ids)
+        {
+            const XMFLOAT3 p = vertices[v].pos;
+            mirror.lo = {std::min(mirror.lo.x, p.x), std::min(mirror.lo.y, p.y), std::min(mirror.lo.z, p.z)};
+            mirror.hi = {std::max(mirror.hi.x, p.x), std::max(mirror.hi.y, p.y), std::max(mirror.hi.z, p.z)};
+            v -= m.firstVertex;
+        }
+        mirror.vertices = std::move(ids);
+    }
+}
+
 void CarDamage::Prepare(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
                         std::vector<DamageModelDesc>& models, const std::vector<uint8_t>& atlas, uint32_t atlasW,
                         uint32_t atlasH)
@@ -489,7 +537,11 @@ void CarDamage::Prepare(std::vector<Vertex>& vertices, std::vector<uint32_t>& in
             {
                 const uint32_t* i = &indices[shell.indexStart + t * 3];
                 const XMFLOAT3 a = vertices[i[0]].pos, b = vertices[i[1]].pos, c = vertices[i[2]].pos;
-                m.rayTris.insert(m.rayTris.end(), {a, b, c});
+                // Tag 6 is an exterior accessory. Do not locate later dents on a missing mirror.
+                if (IsExteriorAccessory(vertices[i[0]]))
+                    poly.accessory = true;
+                else
+                    m.rayTris.insert(m.rayTris.end(), {a, b, c});
                 const XMFLOAT3 n = Cross(Sub(b, a), Sub(c, a));
                 const float ta = 0.5f * Length(n);
                 area += ta;
@@ -548,6 +600,8 @@ void CarDamage::Prepare(std::vector<Vertex>& vertices, std::vector<uint32_t>& in
         indices.insert(indices.end(), tess.out.begin() + m.body.indexCount, tess.out.end());
         m.tris.resize(tess.out.size());
         for (size_t k = 0; k < tess.out.size(); ++k) m.tris[k] = tess.out[k] - m.firstVertex;
+        if (std::any_of(m.polygons.begin(), m.polygons.end(), [](const Polygon& p) { return p.accessory; }))
+            PrepareMirrors(m, vertices, indices);
         totalTris += tess.out.size() / 3;
         m.triColor.resize(tess.out.size() / 3);
         for (size_t k = 0; k + 2 < tess.out.size(); k += 3)
@@ -793,6 +847,8 @@ float CarDamage::GroundHeight(const XMFLOAT3& p, float fallback) const
 
 void CarDamage::SetCars(size_t count)
 {
+    for (Debris& d : debris_) d.active = false;
+    time_ = -1.0;
     cars_.assign(count, Car{});
     set_.instances.clear();
     set_.vertices.clear();
@@ -899,7 +955,8 @@ XMFLOAT3 CarDamage::SurfacePoint(const Model& m, XMFLOAT3 p, XMFLOAT3 dir) const
     return XMFLOAT3(Clamp(p.x, m.lo.x, m.hi.x), p.y, Clamp(p.z, m.lo.z, m.hi.z));
 }
 
-void CarDamage::Apply(const std::vector<ContactEvent>& events, const std::vector<DamageCarPose>& poses, double time)
+void CarDamage::Apply(const std::vector<ContactEvent>& events, const std::vector<DamageCarPose>& poses, double time,
+                      ContactScope scope)
 {
     if (!Ready()) return;
     auto applyOne = [&](size_t car, const XMFLOAT3& worldPos, const XMFLOAT3& worldNormal, const ContactEvent& e) {
@@ -915,6 +972,8 @@ void CarDamage::Apply(const std::vector<ContactEvent>& events, const std::vector
             ++counters_.ignored;
             return;
         }
+        if (e.type == 0 || e.type == 1) MirrorImpact(car, p, dir, e.relSpeed, poses[car]);
+        if (scope == ContactScope::MirrorsOnly) return;
         const float severity = std::max(e.relSpeed, std::fabs(e.impulse));
         if (e.type == 2 || severity < kMinSeverity) Scrape(car, p, dir, kScrapePerEvent);
         else Impact(car, p, dir, severity, e.type, poses[car], time);
@@ -931,6 +990,32 @@ void CarDamage::Apply(const std::vector<ContactEvent>& events, const std::vector
             if (!mirrored) applyOne(e.carB, e.position, XMFLOAT3(-e.normal.x, -e.normal.y, -e.normal.z), e);
         }
     }
+}
+
+void CarDamage::MirrorImpact(size_t car, XMFLOAT3 p, XMFLOAT3 dir, float closing, const DamageCarPose& pose)
+{
+    const size_t side = p.x > 0.0f;
+    const auto& mirror = ModelOf(car).mirrors[side];
+    Car& c = cars_[car];
+    if (!mirror.mesh.indexCount || c.mirrorGone[side]) return;
+
+    // Contacts are planar and the solver uses the chassis, which excludes mirrors.
+    // Allow a small footprint margin for that offset and motion between substeps.
+    constexpr float margin = 0.30f;
+    const float outward = side ? 1.0f : -1.0f;
+    const float lateral = -outward * dir.x;
+    if (lateral < 0.71f || lateral * closing < kLampSeverity ||
+        p.x < mirror.lo.x - margin || p.x > mirror.hi.x + margin ||
+        p.z < mirror.lo.z - margin || p.z > mirror.hi.z + margin) return;
+
+    MarkDamaged(car);
+    c.mirrorGone[side] = true;
+    c.dirty = true;
+    const XMMATRIX body = XMLoadFloat4x4(&pose.body);
+    XMFLOAT3 kick;
+    XMStoreFloat3(&kick, XMVector3TransformNormal(XMVectorSet(outward * 2.0f, 1.5f, 1.0f, 0), body));
+    SpawnDebris(mirror.mesh, Mul(Add(mirror.lo, mirror.hi), 0.5f), mirror.lo, mirror.hi,
+                body, pose.velocity, kick, spawnCounter_++);
 }
 
 void CarDamage::Scrape(size_t car, XMFLOAT3 p, XMFLOAT3 dir, float amount)
@@ -1072,7 +1157,8 @@ void CarDamage::Impact(size_t car, XMFLOAT3 p, XMFLOAT3 dir, float severity, uin
         {
             const Polygon& poly = m.polygons[pi];
             const float dist = Length(Sub(poly.centroid, s));
-            if (poly.glass || c.torn[pi] || poly.area < 0.12f || poly.area > 2.2f || dist > radius * 0.9f) continue;
+            if (poly.glass || poly.accessory || c.torn[pi] || poly.area < 0.12f || poly.area > 2.2f ||
+                dist > radius * 0.9f) continue;
             if (Dot(poly.outward, dir) > -0.2f) continue; // must face the impact
             candidates.push_back({dist, pi});
         }
@@ -1364,6 +1450,15 @@ void CarDamage::Rebuild(size_t car, double time)
         r.normal = normal;
         r.damage = Pack(c.scuff[v], crack, dark, flags);
     }
+    // The visibility bit removes the attached part in raster and shadow passes. The ray
+    // tracer reads positions directly, so collapse every triangle, including the reflector.
+    for (size_t side = 0; side < m.mirrors.size(); ++side)
+        if (c.mirrorGone[side])
+            for (uint32_t v : m.mirrors[side].vertices)
+            {
+                rec[v].damage |= kFlagHidden << 24;
+                rec[v].prevPos = rec[v].pos = m.mirrors[side].lo;
+            }
     ++inst.version;
 }
 
@@ -1589,6 +1684,8 @@ std::string CarDamage::Describe(size_t car) const
         out += line;
     }
     if (!c.damaged) return out;
+    if (c.mirrorGone[0]) out += "  right exterior mirror off\n";
+    if (c.mirrorGone[1]) out += "  left exterior mirror off\n";
     int lamps = 0, torn = 0, hubs = 0;
     for (uint8_t b : c.lampBroken) lamps += b;
     for (uint8_t b : c.torn) torn += b;
@@ -1621,7 +1718,7 @@ bool CarDamage::DumpCar(size_t car, const std::wstring& path, const std::string&
     f << "ply\nformat ascii 1.0\n";
     f << "comment OpenScreamer RTX car damage dump: car " << car << " model " << car % models_.size() << " " << comment
       << "\n";
-    f << "comment flags: bit 0 glass, 1 panel torn off, 2 hidden (broken lit lamp), 3..7 jet scorch dose 0..31; lamp: "
+    f << "comment flags: bit 0 glass, 1 panel torn off, 2 hidden (lamp or mirror), 3..7 jet scorch dose 0..31; lamp: "
          "unit or -1; lit: lamp overlay vertex; heat: jet scorch surface heat; scorch: dose (char on paint, soot on "
          "glass)\n";
     f << "element vertex " << m.vertexCount << "\n";
