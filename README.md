@@ -446,6 +446,14 @@ Races launched from the menus save the view and radar zoom in the Screamer 1 pro
 Hold OEM 3 (the grave accent key on a US keyboard) with F1 through F4 or M to use
 the renderer shortcuts or mute music in these races.
 
+In a single-player Screamer 1 cockpit race started from the menus, press **P** or
+**Back on the gamepad** and choose **Seat and mirrors**. Move up or down to
+choose a setting and left or right to adjust it. Selecting a mirror shows
+a close-up from your seat. Move to a seat setting or a button to return
+to the driving view. **Apply** saves this car's view. **Cancel** or Esc discards the
+preview. To reset this car, select **Restore defaults**, then **Apply**.
+Choose **Resume** to drive again. Esc during the race still opens the PLAY AGAIN? prompt.
+
 The general controls are C for camera, H for HUD, P for pause, F1 to cycle DLSS modes,
 F2 vsync, F3 debug views, F6 original nearest texels vs bilinear, F7 ray-traced shadows,
 F8 original / HD textures, F9 ray-traced reflections (car paint, glass, reflective HD texels),

@@ -1,0 +1,130 @@
+# A live cockpit with all three mirrors.
+cockpit-race 17 7
+cockpit-pause
+expect screen PAUSED
+down
+expect key cockpit
+accept
+expect screen SEAT AND MIRRORS
+expect row SEAT HEIGHT = DEFAULT
+right 14
+expect row SEAT HEIGHT = UP 10
+down
+left 2
+expect row SEAT POSITION = BACK 2
+down
+left 3
+down
+right 4
+down
+right 5
+down
+left 6
+down
+left 7
+down
+right 8
+expect row INTERIOR MIRROR / PAN = LEFT 3
+expect row INTERIOR MIRROR / TILT = UP 4
+expect row LEFT MIRROR / PAN = RIGHT 5
+expect row LEFT MIRROR / TILT = DOWN 6
+expect row RIGHT MIRROR / PAN = LEFT 7
+expect row RIGHT MIRROR / TILT = UP 8
+down
+expect key apply
+accept
+expect screen PAUSED
+expect key cockpit
+accept
+select defaults
+accept
+expect row SEAT HEIGHT = DEFAULT
+expect row LEFT MIRROR / PAN = DEFAULT
+back
+expect screen PAUSED
+accept
+expect row SEAT HEIGHT = UP 10
+expect row LEFT MIRROR / PAN = RIGHT 5
+select cancel
+accept
+expect screen PAUSED
+cockpit-pause
+expect command resume
+reload-settings
+
+# A different model has only the interior mirror.
+cockpit-race 23 1
+cockpit-pause
+down
+accept
+expect row SEAT HEIGHT = DEFAULT
+left
+down 4
+expect key apply
+accept
+expect screen PAUSED
+back
+expect command resume
+reload-settings
+
+cockpit-race 17 7
+cockpit-pause
+down
+accept
+expect row SEAT POSITION = BACK 2
+expect row INTERIOR MIRROR / PAN = LEFT 3
+expect row RIGHT MIRROR / TILT = UP 8
+select defaults
+accept
+select apply
+accept
+expect screen PAUSED
+reload-settings
+accept
+expect row SEAT POSITION = DEFAULT
+expect row INTERIOR MIRROR / PAN = DEFAULT
+expect row RIGHT MIRROR / TILT = DEFAULT
+pause
+expect screen PAUSED
+back
+expect command resume
+cockpit-race 23 1
+cockpit-pause
+down
+accept
+expect row SEAT HEIGHT = DOWN 1
+back
+back
+expect command resume
+# Esc on the running race still opens the original prompt.
+pause
+expect screen S1 PLAY AGAIN
+
+# A centre-seat cockpit with both side mirrors and no interior reflector.
+cockpit-race 29 6
+cockpit-pause
+down
+accept
+expect key axis-0
+down
+left 14
+expect row SEAT POSITION = BACK 10
+down
+expect key axis-4
+left
+down
+right
+down
+right
+down
+left
+expect row LEFT MIRROR / PAN = LEFT 1
+expect row LEFT MIRROR / TILT = UP 1
+expect row RIGHT MIRROR / PAN = RIGHT 1
+expect row RIGHT MIRROR / TILT = DOWN 1
+down
+expect key apply
+accept
+expect screen PAUSED
+back
+expect command resume

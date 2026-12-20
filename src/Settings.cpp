@@ -215,6 +215,19 @@ std::string FrontendSettings::ToJson() const
     game.Set("hud", hud);
     game.Set("camera", camera);
     game.Set("s1_damage", s1Damage);
+    if (!cockpit.empty())
+    {
+        Json views = Json::MakeArray();
+        for (const auto& [model, view] : cockpit)
+        {
+            Json item = Json::MakeObject(), offsets = Json::MakeArray();
+            item.Set("model", model);
+            for (int step : view.steps) offsets.Push(step);
+            item.Set("steps", offsets);
+            views.Push(item);
+        }
+        game.Set("cockpit", views);
+    }
     j.Set("game", game);
     Json env = Json::MakeObject();
     env.Set("time_of_day", timeOfDay);
@@ -289,6 +302,21 @@ void FrontendSettings::Apply(const Json& j)
     Pick(hud, game["hud"], {"original", "flat", "off"});
     Pick(camera, game["camera"], {"chase", "interior", "trackside", "orbit"});
     PickBool(s1Damage, game["s1_damage"]);
+    cockpit.clear();
+    for (const auto& item : game["cockpit"].Items())
+    {
+        const double model = item["model"].Number(-1);
+        const Json& offsets = item["steps"];
+        if (!(model >= 0 && model <= 65535 && int(model) == model) ||
+            !offsets.IsArray() || offsets.Size() != CockpitAdjustment::Count) continue;
+        CockpitAdjustment view;
+        for (int i = 0; i < CockpitAdjustment::Count; ++i)
+        {
+            const double n = offsets[i].Number();
+            if (n >= -view.limit && n <= view.limit && int(n) == n) view.steps[i] = int(n);
+        }
+        cockpit[int(model)] = view;
+    }
     const Json& env = j["weather_time"];
     Pick(timeOfDay, env["time_of_day"], {"track", "dawn", "morning", "noon", "afternoon", "sunset", "night"});
     Pick(weather, env["weather"], {"track", "clear", "cloudy", "overcast", "rain", "fog", "dynamic"});

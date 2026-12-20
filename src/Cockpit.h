@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene.h"
+#include "CockpitAdjustment.h"
 
 // 3D cockpits, drivers and wipers of the car models, built by tools/cockpit3d.py (cockpit.bin):
 // the dashboard modelled in 3D after the original in-car picture of each car (tools/dash3d.py;
@@ -173,7 +174,22 @@ CockpitLight CockpitDashLight(const CockpitModel& cm, const DirectX::XMFLOAT4X4&
 struct LocalLightConstants;
 void AppendCockpitLight(const CockpitLight& light, uint32_t car, float lampLight, LocalLightConstants& out);
 // Interior camera at the driver's eye, with the head motion.
-CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const DirectX::XMFLOAT4X4& body, float fovY);
+CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const DirectX::XMFLOAT4X4& body, float fovY,
+                           const CockpitAdjustment& view = {}, const DirectX::XMFLOAT4& cabin = {});
+struct MirrorTarget
+{
+    DirectX::XMFLOAT3 centre = {};
+    float radius = 0.0f;
+};
+struct MirrorTargets
+{
+    std::array<MirrorTarget, 3> glass = {};
+    const MirrorTarget* Find(CockpitAdjustment::Axis axis) const;
+};
+int FittedMirrors(const CockpitModel& cm, MeshRange body, const std::vector<Vertex>& vertices,
+                  const std::vector<uint32_t>& indices, MirrorTargets* targets = nullptr);
+// Pause only. Return the preview near plane, or zero to keep the driving projection.
+float FrameMirror(CameraState& camera, const DirectX::XMFLOAT4X4& body, const MirrorTarget& mirror);
 // Only used when there is no dedicated interior with its own eye.
 enum class CabinSeat { Side, Centre };
 CameraState InteriorCameraFromCabin(const DirectX::XMFLOAT4& cabin, const DirectX::XMFLOAT4X4& body,

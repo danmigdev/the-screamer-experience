@@ -5,6 +5,7 @@
 #include "Environment.h"
 #include "PostFx.h"
 #include "Scene.h"
+#include "CockpitAdjustment.h"
 #include "StageGpu.h"
 #include "StreamlineDlss.h"
 #include "Vegetation.h"
@@ -63,7 +64,7 @@ public:
     void OnDisplayResized();
 
     // Records the whole frame into the device command list (between BeginFrame/EndFrame).
-    void Render(const IScene& scene, float time);
+    void Render(const IScene& scene, float time, float mirrorNear = 0.0f);
 
     // Captures the back buffer of the next rendered frame; read it after the GPU is idle.
     void RequestScreenshot() { screenshotRequested_ = true; }
@@ -110,6 +111,7 @@ public:
     bool animateTextures = true;  // the original's animated textures run their frames (tools/flipbook.py)
     bool interpolateTextures = false; // S1 renders intermediate frames at the display rate
     double sceneryTime = -1.0;   // includes the starting grid, or negative to follow scene time
+    CockpitAdjustment cockpitView; // camera car only, zero away from the driver's eye
     bool HdAvailable() const { return hdAvailable_; }
 
     // Realistic vegetation (src/RendererVegetation.cpp): instanced procedural trees and GPU grass
@@ -240,7 +242,7 @@ private:
 
     ComPtr<ID3D12Resource> frameCb_;
     uint8_t* frameCbMapped_ = nullptr;
-    static constexpr UINT kFrameCbStride = 2048; // FrameConstants (1920 bytes), 256-byte aligned
+    static constexpr UINT kFrameCbStride = 2048; // FrameConstants, 256-byte aligned
 
     // Lighting / weather: environment of the frame, local lights (cbuffer LightCB, b2).
     EnvironmentParams env_;

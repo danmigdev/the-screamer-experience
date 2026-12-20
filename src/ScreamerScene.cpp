@@ -710,6 +710,24 @@ size_t ScreamerScene::OriginalModel(size_t car) const
     return m < modelOrder_.size() ? modelOrder_[m] : m;
 }
 
+int ScreamerScene::CockpitMirrors(MirrorTargets* targets) const
+{
+    if (targets) *targets = {};
+    if (!HasDashboard()) return 0;
+    const size_t follow = std::min(followCar_, carDrawStart_.size() - 1);
+    return FittedMirrors(*cockpits_.Model(OriginalModel(follow)), models_[follow % models_.size()].body,
+                         vertices_, indices_, targets);
+}
+
+float ScreamerScene::PreviewMirror(const MirrorTarget& target)
+{
+    if (!HasDashboard() || followCar_ >= carDrawStart_.size()) return 0.0f;
+    const auto& body = draws_[carDrawStart_[followCar_]];
+    const float nearZ = FrameMirror(camera_, body.world, target);
+    if (nearZ > 0.0f) RefreshSceneryVisibility();
+    return nearZ;
+}
+
 bool ScreamerScene::HasDashboard() const
 {
     return !models_.empty() && !carDrawStart_.empty() &&
@@ -2121,7 +2139,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         // Driver's eye, with the head moved by the g-forces; the camera rolls with the car.
         const DrawItem& body = draws_[carDrawStart_[follow]];
         if (const CockpitModel* cm = cockpits_.Model(OriginalModel(follow)))
-            camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_);
+            camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_, cockpitView_, body.cabin);
         else
         {
             const CarModel& model = models_[follow % models_.size()];

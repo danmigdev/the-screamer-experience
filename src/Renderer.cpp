@@ -121,8 +121,9 @@ struct FrameConstants
     XMFLOAT4 anim;
     // x: how far the scene is drawn (m along the view axis, 0 = everything; Renderer::SetViewDistance).
     XMFLOAT4 view;
+    XMFLOAT4 mirrorCentre, mirrorSides; // pan and tilt, radians per mirror
 };
-static_assert(sizeof(FrameConstants) == 1120 + 16 + RainInfo::kMaxModels * 64 + 16 + 2 * 8 * 16 + 64,
+static_assert(sizeof(FrameConstants) == 1120 + 16 + RainInfo::kMaxModels * 64 + 16 + 2 * 8 * 16 + 64 + 32,
               "FrameConstants must match FrameCB in Scene.hlsl");
 
 struct ObjectConstants
@@ -1278,7 +1279,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
     cmd->ResourceBarrier(1, &end);
 }
 
-void Renderer::Render(const IScene& scene, float time)
+void Renderer::Render(const IScene& scene, float time, float mirrorNear)
 {
     ID3D12GraphicsCommandList* cmd = dev_->Cmd();
     const UINT slot = dev_->FrameSlot();
@@ -1292,7 +1293,8 @@ void Renderer::Render(const IScene& scene, float time)
     const XMMATRIX view = XMMatrixLookAtLH(eye, target, XMLoadFloat3(&cam.up));
     // The scene's pixel aspect widens the view of a picture composed for tall pixels (the original S1 menu); 1 elsewhere.
     const float aspect = float(W) / float(H) * (cam.pixelAspect > 0.0f ? cam.pixelAspect : 1.0f);
-    const XMMATRIX proj = XMMatrixPerspectiveFovLH(cam.fovY, aspect, kFarZ, kNearZ); // reversed-Z
+    const float viewNearZ = std::max(kNearZ, mirrorNear);
+    const XMMATRIX proj = XMMatrixPerspectiveFovLH(cam.fovY, aspect, kFarZ, viewNearZ); // reversed-Z
     const XMMATRIX viewProj = view * proj;
     const XMMATRIX prevViewProj = hasPrevCamera_ ? XMLoadFloat4x4(&prevViewProj_) : viewProj;
     const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
@@ -1435,12 +1437,21 @@ void Renderer::Render(const IScene& scene, float time)
             return (d.flags & kDrawFirst) != 0;
         });
     constexpr UINT cabinOffset = Device::kFramesInFlight * kFrameCbStride;
-    if (reflectCabin)
+    using C = CockpitAdjustment;
+    const auto& aim = cockpitView.steps;
+    const bool ownView = reflectCabin || std::any_of(aim.begin() + C::CentreX, aim.end(), [](int n) { return n != 0; });
+    if (ownView)
     {
-        const XMMATRIX reflect = XMMatrixScaling(-1.0f, 1.0f, 1.0f);
         FrameConstants cabin = fc;
-        XMStoreFloat4x4(&cabin.viewProj, viewProj * reflect);
-        XMStoreFloat4x4(&cabin.prevViewProj, prevViewProj * reflect);
+        if (reflectCabin)
+        {
+            const XMMATRIX reflect = XMMatrixScaling(-1.0f, 1.0f, 1.0f);
+            XMStoreFloat4x4(&cabin.viewProj, viewProj * reflect);
+            XMStoreFloat4x4(&cabin.prevViewProj, prevViewProj * reflect);
+        }
+        constexpr float step = XM_PI / 180.0f;
+        cabin.mirrorCentre = XMFLOAT4(step * aim[C::CentreX], step * aim[C::CentreY], 0, 0);
+        cabin.mirrorSides = XMFLOAT4(step * aim[C::LeftX], step * aim[C::LeftY], step * aim[C::RightX], step * aim[C::RightY]);
         std::memcpy(frameCbMapped_ + cabinOffset + slot * kFrameCbStride, &cabin, sizeof(cabin));
     }
     {
@@ -1470,7 +1481,7 @@ void Renderer::Render(const IScene& scene, float time)
         fx.lightBlend = fc.lightBlend;
         fx.envSunColor = fc.sunColor;
         fx.envAmbient = fc.ambient;
-        fx.nearZ = kNearZ;
+        fx.nearZ = viewNearZ;
         fx.farZ = kFarZ;
         fx.renderW = renderW_;
         fx.renderH = renderH_;
@@ -1553,11 +1564,11 @@ void Renderer::Render(const IScene& scene, float time)
         if (cabin == cabinBound) return;
         cabinBound = cabin;
         cmd->SetGraphicsRootConstantBufferView(0, cabin ? cbAddr + cabinOffset : cbAddr);
-        if (opaque) cmd->SetPipelineState(cabin ? cabinPso : worldPso);
+        if (opaque && reflectCabin) cmd->SetPipelineState(cabin ? cabinPso : worldPso);
     };
     auto drawItem = [&](const DrawItem& item, bool opaque = false) {
         if (hideCameraCar && (item.flags & kDrawCameraCar)) return;
-        if (reflectCabin) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
+        if (ownView) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.world;
         oc.prevWorld = item.prevWorld;
@@ -1674,7 +1685,7 @@ void Renderer::Render(const IScene& scene, float time)
         XMStoreFloat3(&in.cameraUp, invView.r[1]);
         XMStoreFloat3(&in.cameraFwd, invView.r[2]);
         XMStoreFloat3(&in.cameraPos, invView.r[3]);
-        in.nearZ = kNearZ;
+        in.nearZ = viewNearZ;
         in.farZ = kFarZ;
         in.fovY = cam.fovY;
         in.aspect = aspect;
@@ -1746,7 +1757,7 @@ void Renderer::Render(const IScene& scene, float time)
         bc.colorSource = colorSource;
         bc.view = static_cast<uint32_t>(debugView);
         bc.motionScale = kMotionDebugScale;
-        bc.nearZ = kNearZ;
+        bc.nearZ = viewNearZ;
         bc.farZ = kFarZ;
         // Dither against banding at dusk, night, under clouds and in fog (never by clear day); the
         // post composite (PostFx.hlsl) dithers its own output.
@@ -1826,7 +1837,7 @@ void Renderer::Render(const IScene& scene, float time)
         static_assert(sizeof(OverlayConstants) == 28 * 4, "matches OverlayCB in Overlay.hlsl");
         XMStoreFloat4x4(&oc.viewProj, viewProj);
         oc.displaySize = XMFLOAT2(float(W), float(H));
-        oc.nearZ = kNearZ;
+        oc.nearZ = viewNearZ;
         oc.farZ = kFarZ;
         oc.fogColor = fc.fogColor;
         oc.fogDensity = fc.fogDensity;

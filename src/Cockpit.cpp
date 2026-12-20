@@ -454,10 +454,86 @@ void AppendCockpitLight(const CockpitLight& light, uint32_t car, float lampLight
     out.car[i] = car;
 }
 
-CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const XMFLOAT4X4& bodyF, float fovY)
+const MirrorTarget* MirrorTargets::Find(CockpitAdjustment::Axis axis) const
+{
+    using C = CockpitAdjustment;
+    if (axis < C::CentreX || axis >= C::Count) return nullptr;
+    const auto& target = glass[(axis - C::CentreX) / 2];
+    return target.radius > 0.0f ? &target : nullptr;
+}
+
+int FittedMirrors(const CockpitModel& cm, MeshRange body, const std::vector<Vertex>& vertices,
+                  const std::vector<uint32_t>& indices, MirrorTargets* targets)
+{
+    std::array<XMFLOAT3, 3> lo = {}, hi = {};
+    int mask = 0;
+    auto inspect = [&](MeshRange mesh, bool interior) {
+        if (mesh.indexStart > indices.size() || mesh.indexCount > indices.size() - mesh.indexStart) return;
+        for (uint32_t j = 0; j < mesh.indexCount; ++j)
+        {
+            const auto index = indices[mesh.indexStart + j];
+            if (index >= vertices.size()) continue;
+            const Vertex& v = vertices[index];
+            if ((v.pattern & 255u) != kPatternMirror) continue;
+            const int slot = interior ? 0 : v.pos.x > 0 ? 1 : 2;
+            if (!(mask & (1 << slot))) lo[slot] = hi[slot] = v.pos;
+            XMStoreFloat3(&lo[slot], XMVectorMin(Load3(lo[slot]), Load3(v.pos)));
+            XMStoreFloat3(&hi[slot], XMVectorMax(Load3(hi[slot]), Load3(v.pos)));
+            mask |= 1 << slot;
+        }
+    };
+    inspect(body, false);
+    for (const CockpitPart& p : cm.parts)
+        if (p.kind == kCockpitStatic) inspect(p.mesh, true);
+    if (targets)
+    {
+        for (size_t i = 0; i < targets->glass.size(); ++i)
+        {
+            auto& target = targets->glass[i];
+            XMStoreFloat3(&target.centre, (Load3(lo[i]) + Load3(hi[i])) * 0.5f);
+            target.radius = XMVectorGetX(XMVector3Length(Load3(hi[i]) - Load3(lo[i]))) * 0.5f;
+        }
+    }
+    return mask;
+}
+
+float FrameMirror(CameraState& camera, const XMFLOAT4X4& body, const MirrorTarget& mirror)
+{
+    // Keep the eye fixed so the reflection is the one the driver will see.
+    // Clip the intervening pillar, leaving room for the complete glass.
+    const XMMATRIX pose = XMLoadFloat4x4(&body);
+    const XMVECTOR glass = XMVector3TransformCoord(Load3(mirror.centre), pose);
+    const XMVECTOR ray = glass - Load3(camera.eye);
+    const float distance = XMVectorGetX(XMVector3Length(ray));
+    const float nearZ = distance - 1.25f * mirror.radius;
+    if (!(mirror.radius > 0.0f && nearZ > 0.1f && std::isfinite(distance)) ||
+        std::fabs(XMVectorGetX(XMVector3Dot(pose.r[1], ray))) >= 0.95f * distance)
+        return 0.0f;
+    XMStoreFloat3(&camera.target, glass);
+    XMStoreFloat3(&camera.up, pose.r[1]);
+    camera.fovY = 2.0f * std::atan2(2.2f * mirror.radius, nearZ);
+    return nearZ;
+}
+
+CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const XMFLOAT4X4& bodyF, float fovY,
+                           const CockpitAdjustment& view, const XMFLOAT4& cabin)
 {
     const XMMATRIX body = XMLoadFloat4x4(&bodyF);
-    const XMVECTOR eye = Load3(cm.eye) + XMLoadFloat3(&a.head);
+    XMVECTOR eye = Load3(cm.eye) + XMLoadFloat3(&a.head);
+    using C = CockpitAdjustment;
+    if (view.steps[C::Height] || view.steps[C::Reach])
+    {
+        // Keep some of the original clearance for head movement under braking
+        // and over bumps. The wheel is ahead (-Z), the seat back behind (+Z).
+        const float down = std::min(0.055f, (cm.eye.y - std::max(cm.wheelCentre.y, cabin.x)) * 0.22f);
+        const float up = std::min(0.055f, (cabin.y - cm.eye.y) * 0.32f);
+        const float forward = std::min(0.085f, (cm.eye.z - cm.wheelCentre.z) * 0.20f);
+        // A sloping canopy can peak ahead of the driver. The nearer fitted
+        // shoulder gives a second rearward reference even in a centre seat.
+        const float shoulders = std::min(cm.shoulderL.z, cm.shoulderR.z) - cm.eye.z;
+        const float back = std::min(0.065f, std::max((cabin.z - cm.eye.z) * 0.32f, shoulders * 0.5f));
+        eye += XMVectorSet(0, view.Travel(C::Height, down, up), -view.Travel(C::Reach, back, forward), 0);
+    }
     const float sp = std::sin(cm.pitch), cp = std::cos(cm.pitch);
     const XMVECTOR fwd = XMVectorSet(0.0f, -sp, -cp, 0.0f); // the nose is -Z
     const XMVECTOR up = XMVectorSet(0.0f, cp, -sp, 0.0f);
