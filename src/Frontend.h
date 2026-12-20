@@ -137,6 +137,7 @@ struct LaunchRequest
     // Screamer 1's race started from CAR SELECTION: layout 1..12 (0 = another race), the player's name.
     int s1Track = 0;
     std::string playerName;
+    bool randomDestructionTime = false;
     bool IsS1Special() const { return kind == "s1attack" || kind == "s1carnage" || kind == "s1slalom"; }
     std::string CommandLine() const; // args joined, quoted where needed (logs, the plan)
 };
@@ -367,6 +368,12 @@ public:
     const ContentRoute* DraftRoute() const;
     std::string DraftGame() const { return draft_.section; }
     std::string DraftMode() const { return draft_.mode; }
+    int DraftDrivers() const { return draft_.opponents + 1; }
+    std::string VenueName() const;
+    int VenueIndex() const { return draft_.venue; }
+    bool PlayoffDraft() const { return draft_.playoff; }
+    bool QualifyDraft() const { return draft_.qualify; }
+    bool RerollDestructionTime(LaunchRequest& req);
     std::string RecordText() const; // best lap stored for the draft's track and car
     const RaceResultsView& Results() const { return results_; }
     std::string PickerKind() const { return stack_.empty() ? std::string() : stack_.back().picker; }
@@ -386,7 +393,9 @@ private:
     struct Draft
     {
         std::string section = "s1"; // s1 | s2 | rally | world
-        std::string mode = "quick"; // quick | timetrial | host | join
+        std::string mode = "quick"; // quick | timetrial | host | join | destruction
+        int venue = 0;
+        bool playoff = false, qualify = false;
         int track = -1;             // ContentIndex::tracks
         std::string car;
         int laps = 3, opponents = 7;
@@ -416,7 +425,7 @@ private:
     std::vector<int> DraftTracks() const;          // tracks of the draft's section
     std::vector<std::string> DraftCars() const;    // cars of the draft's track
     int MaxOpponents() const;
-    LaunchRequest BuildLaunch() const;
+    LaunchRequest BuildLaunch();
     LaunchRequest BuildWorldTour() const;
     LaunchRequest BuildS1Intro(const ContentTrack& t) const;
     // Screamer 1's intro over the attract race of the rotation's next track; the rotation moves on and is saved.
@@ -477,6 +486,7 @@ private:
     std::vector<Frame> stack_;
     std::vector<FrontendCommand> commands_;
     Draft draft_;
+    int lastDestructionTime_ = 0; // previous match's lighting, kept out of the saved settings
     std::string page_;
     LaunchRequest launch_, launched_;
     RaceResultsView results_;

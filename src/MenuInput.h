@@ -39,7 +39,7 @@ public:
     // inRace: Esc / pad Start open the pause menu when no menu is shown; lobby: pad Start is the
     // host's countdown key there (no pause).
     std::vector<MenuEvent> Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                bool lobby, double dt, int sceneRow = -1, bool binding = false);
+                                bool lobby, double dt, int sceneRow = -1, bool binding = false, bool match = false);
 
 private:
     int pad_ = -1;

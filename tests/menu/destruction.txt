@@ -1,0 +1,113 @@
+# A separate opt-in mode using the local cars. No classic race switches.
+expect screen THE SCREAMER EXPERIENCE
+select destruction
+accept
+expect screen DESTRUCTION
+expect key car
+expect row VENUE = OPEN STADIUM
+expect no-key track
+expect no-key laps
+select opponents
+right
+expect row OPPONENTS = 1
+select time
+expect row TIME OF DAY = NOON
+right 3
+expect row TIME OF DAY = NIGHT
+right
+expect row TIME OF DAY = RANDOM
+right
+expect row TIME OF DAY = TRACK DEFAULT
+left 2
+expect row TIME OF DAY = NIGHT
+select start
+accept
+expect command launch
+expect kind destruction
+expect arg --destruction stadium
+expect arg --time-of-day 23
+expect arg --opponents 1
+expect no-arg --s1-race-start
+expect no-arg --time-trial
+expect no-arg --laps
+expect no-arg --ghost
+race
+pause
+expect screen PAUSED
+select restart
+accept
+expect command restart
+race
+pause
+select menu
+accept
+expect command menu
+menu
+expect screen DESTRUCTION
+expect key start
+select time
+right
+expect row TIME OF DAY = RANDOM
+select venue
+right
+expect row VENUE = DOCKYARD
+right
+expect row VENUE = QUARRY BOWL
+right
+expect row VENUE = THE CROSSING
+expect row LAPS = 2
+expect no-key format
+select rule
+right
+select start
+accept
+expect command launch
+expect arg --destruction cross
+launch
+expect no-arg random
+expect no-arg track
+expect arg --circuit-rule qualify
+expect arg --laps 2
+race
+pause
+select menu
+accept
+expect command menu
+menu
+expect row TIME OF DAY = RANDOM
+select start
+accept
+expect command launch
+launch
+expect no-arg random
+expect no-arg track
+race
+pause
+select menu
+accept
+expect command menu
+menu
+select time
+left 4
+expect row TIME OF DAY = NOON
+select venue
+right
+expect row VENUE = SPLIT RUN
+right
+select format
+right
+select start
+accept
+expect command launch
+expect arg --playoffs
+expect arg --time-of-day 12
+expect no-arg --sky-run
+expect no-arg --laps
+race
+pause
+select menu
+accept
+expect command menu
+menu
+back
+expect screen THE SCREAMER EXPERIENCE

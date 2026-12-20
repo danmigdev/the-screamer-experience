@@ -921,7 +921,7 @@ void ScreamerScene::Collide(float dt)
         // throws it, the driver keeps the turned car inside the walls then).
         b.obstacle = c.ownContacts;
         b.walls = CarInWorld(k) && !(c.ownContacts && c.thrown);
-        b.active = true;
+        b.active = !c.finished;
         b.mass = m.mass;
         b.inertia = m.inertia;
         if (c.external)
@@ -1020,7 +1020,7 @@ void ScreamerScene::Advance(float dt)
     LARGE_INTEGER t0, t1;
     for (int i = 0; i < sub; ++i)
     {
-        Step(h);
+        if (!onMatchContacts) Step(h);
         simTime_ += h;
         QueryPerformanceCounter(&t0);
         for (size_t k = 0; k < cars_.size(); ++k)
@@ -1083,6 +1083,8 @@ void ScreamerScene::Advance(float dt)
             same->normal = e.normal;
         }
     }
+
+    if (onMatchContacts) onMatchContacts(dt, first);
 
     // Statistics (car-car contacts once per pair) and the log: impacts, and scrapes when they
     // start.

@@ -22,6 +22,7 @@
 #include "HoleCheck.h"
 #include "Overlay.h"
 #include "Race.h"
+#include "DestructionMatch.h"
 #include "DrivingChoice.h"
 #include "VideoWriter.h"
 #include "EnvironmentTools.h"
@@ -159,6 +160,8 @@ struct Options
     std::vector<std::wstring> carPacks;
     bool packCarsOnly = false;
     std::wstring checkPack; // validate a pack headless (no window, no GPU) and exit
+    std::wstring destruction, circuitRule;
+    bool playoffs = false;
     RaceOptions race;   // player car, multiplayer (src/Race.h)
     bool effects = true;      // tyre smoke, skid marks, sparks (F12)
     bool effectsTest = false; // synthetic contact events (sparks) on the followed car
@@ -262,7 +265,8 @@ struct SessionLink
     bool backdrop = false;       // the menu session
     bool staticBackdrop = false; // ... over the static backdrop (no 3D)
     LaunchRequest launched;      // the race session's request
-    enum class End { None, Launch, Restart, Menu, Quit, IntroDone } end = End::None;
+    destruction::Playoffs bracket;
+    enum class End { None, Launch, Restart, PlayAgain, Menu, Quit, IntroDone } end = End::None;
     bool loaded = false;         // the session got as far as its window loop
     std::vector<MenuScriptLine> script; // --menu-script, timed over every session
     size_t scriptPos = 0;
@@ -464,6 +468,9 @@ void PrintUsage()
         "  --menu-preview DIR       headless: CPU previews of every menu screen at --width x --height\n"
         "  --menu-preview-backdrop FILE  the image behind the previews (e.g. a GPU screenshot)\n"
         "  --results-preview FILE   with --sim-only and a player race: the results screen as a CPU preview\n"
+        "  --destruction stadium|docks|bowl    last car standing with the installed cars from --track\n"
+        "  --destruction cross|merge          combat circuit, with --circuit-rule penalty|qualify\n"
+        "  --playoffs              head-to-head arena bracket (menu or --sim-only)\n"
         "  --opponents N            AI cars on the grid (default: one per racing line, up to 9)\n"
         "  --player-car N           the player's car: model N of the track (the car slots 0 and N swap models)\n"
         "  --orbit-speed W          orbit camera speed in rad/s (default 0.45)\n"
@@ -487,6 +494,9 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             o.finishMode = a == L"--car-finish" ? carFinish::Request::Preview : carFinish::Request::Disabled;
             continue;
         }
+        if (a == L"--destruction" && next(v)) { o.destruction = v; continue; }
+        if (a == L"--playoffs") { o.playoffs = true; continue; }
+        if (a == L"--circuit-rule" && next(v)) { o.circuitRule = v; continue; }
         // The S1 front end's options (S1-072), outside the chain below (the compiler's nesting limit).
         if (a == L"--s1-intro")
         {
@@ -805,6 +815,23 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             PrintUsage();
             return false;
         }
+    }
+    const bool circuit = o.destruction == L"cross" || o.destruction == L"merge";
+    if (circuit ? (o.circuitRule != L"penalty" && o.circuitRule != L"qualify") || o.playoffs
+                : !o.circuitRule.empty() || (o.playoffs && o.destruction.empty()))
+    {
+        LogError("Combat circuits require --circuit-rule penalty|qualify. Playoffs require an arena.");
+        return false;
+    }
+    if (!o.destruction.empty() &&
+        ((!circuit && o.destruction != L"stadium" && o.destruction != L"docks" && o.destruction != L"bowl") ||
+         o.track.empty() || o.opponents == 0 || !o.race.host.empty() || !o.race.join.empty() ||
+         o.race.timeTrial || !o.race.testDriver.empty() ||
+         o.s1Intro || o.s1RaceStart || !o.s1Replay.empty() || !o.course.empty() || !o.routeSet.empty() ||
+         o.crashTest || o.noDamage || o.damageTest || o.repairAt >= 0 || o.envDamageTest || !o.headlessDump.empty()))
+    {
+        LogError("--destruction needs a venue, --track, damage and at least one opponent, without a standard race");
+        return false;
     }
     if (o.race.timeTrial && o.opponents < 0) o.opponents = 0; // a time trial is run alone
     if (o.crashSlot >= 0 && (!o.crashTest || !(o.simOnly > 0) || o.track.empty() || o.race.Enabled() ||
@@ -2173,8 +2200,20 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
 
 bool ParseArgList(const std::vector<std::wstring>& args, Options& o);
 
-int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
+int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, destruction::Playoffs* testDraw = nullptr)
 {
+    auto* bracket = opt.playoffs ? (link ? &link->bracket : testDraw) : nullptr;
+    if (opt.playoffs)
+    {
+        if (!bracket)
+        {
+            LogError("For playoffs, select the event in the menu or use --sim-only");
+            return 1;
+        }
+        const size_t field = opt.opponents < 0 ? 10 : size_t(opt.opponents) + 1;
+        if (!bracket->Active() && !bracket->Start(field)) return 1;
+        opt.opponents = 1;
+    }
     // COM first (WIC decodes the optional HD texture pack while the scene loads).
     CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     if (!opt.music.soundTestWav.empty()) // the S1 menu sounds over the menu song: no window, no GPU
@@ -2234,6 +2273,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     if (link && !link->backdrop && (opt.s1RaceStart > 0 || !opt.s1Replay.empty()))
         opt.race.effects = link->fe->RaceEffects();
     uint32_t propLayout = 0;
+    std::unique_ptr<DestructionMatch> match;
     std::unique_ptr<IScene> scene;
     ScreamerScene* screamer = nullptr; // original content: drives HUD and smoke
     CourseScene* course = nullptr;     // coast-to-coast course: legs, forks, clock
@@ -2364,6 +2404,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         // after another choice is saved. The unfilmed last slot stands in for it.
         const bool attract = opt.s1Intro && !opt.race.player && opt.s1Replay.empty() && s->CarCount() > 1;
         const bool roster = loading.Prepare([&] {
+            if (bracket) return false;
             return attract ? s->TryS1RivalGrid(s->CarCount() - 1, 0, 'A')
                            : s->TryS1RivalGrid(size_t(std::max(0, opt.race.playerSlot)), size_t(opt.playerCar),
                                                rivalDifficulty, opt.race.manual);
@@ -2425,6 +2466,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         s->carFinish_ = opt.noHd ? carFinish::Request::Disabled : opt.finishMode;
         screamer = s.get();
         scene = std::move(s);
+        if (!opt.destruction.empty())
+        {
+            match = std::make_unique<DestructionMatch>();
+            if (bracket && !match->SetDuel(*screamer, *bracket)) return 1;
+            match->TraceImpacts(opt.simOnly > 0 || !opt.physicsTrace.empty());
+            match->SetCircuitRules(opt.race.laps > 0 ? unsigned(opt.race.laps) : 2, opt.circuitRule == L"qualify");
+            if (!loading.Prepare([&] { return match->Init(*screamer, opt.destruction, opt.race.autopilot, opt.seed, opt.race.inputScript); }))
+            {
+                LogError("Cannot create the Destruction field with these installed cars");
+                return 1;
+            }
+        }
         // Cockpits, drivers and wipers (tools/cockpit3d.py); rain on the glass; interior camera.
         loading.Prepare([&] { screamer->LoadCockpits(opt.cockpit, opt.track); });
         const size_t manualPlayer = opt.race.manual ? size_t(std::max(0, opt.race.playerSlot)) : SIZE_MAX;
@@ -2511,7 +2564,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     }
     std::unique_ptr<RaceSession> race; // player car / multiplayer
     // A kept S1 replay (--s1-replay, increment 6) draws its recording: no race, whatever else the arguments ask.
-    if (opt.race.Enabled() && !opt.coursePlayer && opt.s1Replay.empty())
+    if (!match && opt.race.Enabled() && !opt.coursePlayer && opt.s1Replay.empty())
     {
         if (!screamer)
         {
@@ -2657,6 +2710,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (screamer) screamer->FinishDamage(); // damage cost, --damage-dump: final meshes and statistics
         if (screamer) screamer->FinishEnvDamage(); // environment damage statistics, test checks, dumps
         if (screamer && exitCode == 0) exitCode = screamer->EnvDamageExitCode();
+        if (bracket)
+        {
+            if (bracket->InProgress()) exitCode = 1;
+            CoUninitialize();
+        }
         return exitCode;
     }
 
@@ -2675,7 +2733,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     const bool s1RaceStart = opt.s1RaceStart > 0 && screamer != nullptr && (opt.race.Enabled() || s1ReplaySession);
     loading.Completed(LoadStep::Grid);
     const std::string s1LoadingPicture = "LOAD" + std::to_string(S1ForwardTrack(std::max(1, opt.s1RaceStart))) + "H.PCX";
-    if (s1Intro || s1PageSession || s1MenuScene || s1RaceStart)
+    if (s1Intro || s1PageSession || s1MenuScene || s1RaceStart || match)
     {
         std::wstring manifest = opt.s1Front;
         if (manifest.empty() && link && link->index) manifest = link->index->frontEnd;
@@ -2783,11 +2841,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     StreamlineDlss& dlss = platform->dlss;
     Device& device = platform->device;
     auto configureDriving = [&](const FrontendSettings& settings) {
+        if (match) match->SetWindow(hwnd, settings);
         if (race) race->SetWindow(hwnd, settings);
         if (course) course->SetWindow(hwnd, settings);
     };
     if (link) configureDriving(link->fe->Settings());
-    else if (race || course)
+    else if (race || course || match)
     {
         FrontendSettings settings;
         if (!opt.settingsFile.empty()) settings.Load(opt.settingsFile);
@@ -2880,6 +2939,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         hud.course = true; // no laps: no lap counter, lap times or track map
     }
     bool showHud = !opt.noHud;
+    MenuInput matchPad;
     hud.SetFlat(opt.hudFlat);
     MenuView menuView; // the front end's screens over this session (menus, pause, results)
     SetupJob setupJob;
@@ -2966,7 +3026,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
     bool s1Sounds = false;
     MusicOptions musicOptions = opt.music;
     const bool propSounds = s1RaceStart && screamer && screamer->PropLayout();
-    const bool engineSound = s1RaceStart && race && race->S1ClocksOn();
+    const bool engineSound = match || (s1RaceStart && race && race->S1ClocksOn());
     bool engineReady = false;
     musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
@@ -3285,9 +3345,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         {
             Frontend& fe = *link->fe;
             // Make the fitted cockpit available from the starting grid, in any driving view.
-            const bool canAdjust = s1Keys && screamer && menuView.Ready() && fe.InRace() &&
+            const bool canAdjust = (s1Keys || (match && !match->Damage().Get(0).disabled)) &&
+                screamer && menuView.Ready() && fe.InRace() &&
                 !screamer->dashboardFree_ && screamer->HasDashboard() &&
-                !s1ReplaySession && !s1Run.Active() && !s1Flow.end.Active() && !race->HudInfo().finished &&
+                !s1ReplaySession && !s1Run.Active() && !s1Flow.end.Active() && (!race || !race->HudInfo().finished) &&
                 !(s1Start.Active() && !s1Start.RaceRuns());
             if (canAdjust)
             {
@@ -3317,10 +3378,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 sceneRow = s1MenuModel.HitTest(g_menuRaw.mouseX, g_menuRaw.mouseY, float(device.Width()), float(device.Height()));
             // Screamer 1's race under its LOADING picture (or PLAY AGAIN?'s black start): ESC waits until the race runs.
             const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
-            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow, fe.BindingControl()))
+            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow, fe.BindingControl(), match != nullptr))
             {
+                if (match && !fe.Active())
+                {
+                    if (e.action == MenuAction::PageNext) g_window.keys.push_back(VK_TAB);
+                    if (e.action == MenuAction::PagePrev) g_window.keys.push_back('C');
+                    if (match->Round().Over() && e.action == MenuAction::Accept) g_window.keys.push_back(VK_RETURN);
+                    if (match->CanExit() && e.action == MenuAction::Back) g_window.keys.push_back('Q');
+                }
                 if (sceneRow >= 0 && (e.action == MenuAction::Point || e.action == MenuAction::Click) &&
                     (fe.Screen() != ScreenId::S1Main || s1MenuEntries != fe.S1PageEntries())) continue;
+                if (match && match->Round().Over() && e.action == MenuAction::Pause) continue;
                 if (!(s1Waiting && e.action == MenuAction::Pause)) fe.Handle(e);
             }
             // Handle Esc before a completed automatic download can advance to generation.
@@ -3393,10 +3462,55 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (s1ReplaySession && fe.TakeS1ReplayLeave()) s1Run.Leave();
         }
 
+        if (match && !link)
+        {
+            // Direct venue previews use the same pad edges as the installed menu.
+            // Keyboard shortcuts are already queued by the window procedure.
+            MenuRawInput empty;
+            for (const MenuEvent& e : matchPad.Poll(empty, hwnd, nullptr, false, true, false, menuDt, -1, false, true))
+            {
+                if (e.action == MenuAction::Pause && !match->Round().Over()) g_window.keys.push_back(VK_ESCAPE);
+                if (e.action == MenuAction::PageNext) g_window.keys.push_back(VK_TAB);
+                if (e.action == MenuAction::PagePrev) g_window.keys.push_back('C');
+                if (e.action == MenuAction::Accept && (paused || match->Round().Over())) g_window.keys.push_back(paused ? 'R' : VK_RETURN);
+                if (e.action == MenuAction::Back && (paused || match->CanExit())) g_window.keys.push_back('Q');
+            }
+        }
+
         // OEM 3 (grave on US keyboards) is outside the assignable driving controls.
         const bool s1Shortcuts = s1Keys && !(GetKeyState(VK_OEM_3) & 0x8000);
         for (UINT key : g_window.keys)
         {
+            if (match)
+            {
+                if (key == VK_ESCAPE) { if (!link && !match->Round().Over()) paused = !paused; continue; }
+                if (key == VK_TAB) { match->Spectate(); continue; }
+                if ((paused || match->CanExit()) && key == 'Q')
+                {
+                    if (link) link->end = SessionLink::End::Menu;
+                    running = false;
+                    continue;
+                }
+                if ((paused && key == 'R') || (match->Round().Over() && key == VK_RETURN))
+                {
+                    // Rebuild the scene only for a new lighting draw or a playoff duel.
+                    // A retry and subsequent rounds in the same bracket keep their sky.
+                    const bool redraw = link && link->launched.randomDestructionTime &&
+                                        match->Round().Over() && (!bracket || !bracket->Active());
+                    if (redraw || (bracket && link))
+                    {
+                        link->end = redraw ? SessionLink::End::PlayAgain : SessionLink::End::Restart;
+                        running = false;
+                        continue;
+                    }
+                    match->Restart();
+                    effects.Reset();
+                    simTime = 0;
+                    paused = false;
+                    renderer.ResetHistory();
+                    continue;
+                }
+            }
             // C is the only camera shortcut. Keep renderer hotkeys behind the modifier.
             if (s1Shortcuts && key >= VK_F1 && key <= VK_F4) continue;
             if (s1Shortcuts && key == 'M')
@@ -3504,10 +3618,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 renderer.ResetHistory();
                 break;
             case VK_BACK: // cars repaired; with Shift the environment too (walls, grass, marks)
+                if (match) break;
                 if (screamer) screamer->RepairDamage();
                 if (screamer && (GetKeyState(VK_SHIFT) & 0x8000)) screamer->ResetEnvironment();
                 break;
-            case 'P': if (!link || !s1Keys) paused = !paused; break;
+            case 'P': if (!match && (!link || !s1Keys)) paused = !paused; break;
             case VK_LEFT: // course: the arm to take at the next fork
             case VK_RIGHT:
                 if (course) course->SetPlayerIntent(key == VK_LEFT ? 0 : 1);
@@ -3684,9 +3799,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
         // An exterior view can open the same editor. Render from the seat
         // for its duration without replacing the player's chosen camera.
-        const bool editingSeat = link && s1Keys && link->fe->Screen() == ScreenId::CockpitSetup;
+        const bool editingSeat = link && (match || s1Keys) && link->fe->Screen() == ScreenId::CockpitSetup;
         const CameraMode drawCamera = editingSeat ? CameraMode::Interior : cameraMode;
-        if (link && s1Keys && screamer)
+        if (link && (match || s1Keys) && screamer)
         {
             const bool interior = drawCamera == CameraMode::Interior && !s1ShowReplay;
             const auto view = interior ? link->fe->CockpitView() : CockpitAdjustment{};
@@ -3697,7 +3812,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : drawCamera);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(drawCamera, dt);
-        if (engineReady)
+        if (engineReady && match)
+            music.SetEngine(screamer->Telemetry().rpm01, !paused && !match->Round().Over() && !match->Damage().Get(0).disabled);
+        else if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
         if (propSounds && s1Sounds)
@@ -3850,7 +3967,17 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             hud.instruments = !(s1RaceStart && race && s1Flow.cameraReady && s1Flow.camera.Arrived());
             // The replay (increment 6, measured): no instruments, clocks, laps, position or radar.
             const bool s1ReplayShown = s1Run.Shows() || s1ReplaySession;
-            if (showHud && !s1Asked && !s1ReplayShown)
+            if (match && (showHud || match->Round().Over() || match->ShowingBracket()))
+            {
+                hud.interior = drawCamera == CameraMode::Interior && screamer->HasDashboard();
+                const bool signal = s1ViewOk && s1View.HasRaceArt();
+                hud.lights = !signal;
+                match->BuildHud(hud, overlay, font, device.Width(), device.Height(), paused && !link);
+                if (signal && !paused && !match->ShowingBracket() && !match->Round().Over() && match->Round().Clock() < 1.0)
+                    s1View.BuildRaceLights(overlay, font, std::clamp(int(3 + match->Round().Clock()), 0, 3),
+                                           device.Width(), device.Height());
+            }
+            else if (showHud && !s1Asked && !s1ReplayShown)
             {
                 hud.interior = drawCamera == CameraMode::Interior && !opt.race.effects.vertical && screamer->HasDashboard();
                 CarTelemetry tel = screamer->Telemetry();
@@ -4531,6 +4658,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             running = false;
             if (link) link->end = SessionLink::End::Quit; // --frames: the whole front end's run
         }
+        // A recorded bracket uses the same scene transitions as confirming
+        // each result. Leave the final board up for the rest of the film.
+        if (running && bracket && link && opt.race.autopilot && match->Round().Over() &&
+            bracket->Active() && !paused && simTime > match->Round().Clock() + 8.5)
+        {
+            link->end = SessionLink::End::Restart;
+            running = false;
+        }
         if (endAfterFrame) running = false; // the loading screen is up: the next session takes over
     }
 
@@ -4643,6 +4778,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 kept = true;
                 break;
             }
+        if (!kept && std::wstring(argv[i]) == L"--seed" && i + 1 < argc) { ++i; continue; }
         if (!kept && std::wstring(argv[i]).rfind(L"--", 0) == 0 && argv[i] != std::wstring(L"--menu") &&
             argv[i] != std::wstring(L"--menu-script") && argv[i] != std::wstring(L"--settings") &&
             argv[i] != std::wstring(L"--content-index"))
@@ -4696,6 +4832,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
     bool inMenu = true;
     bool staticFallback = false; // the backdrop track did not load: the static backdrop
     LaunchRequest current;
+    unsigned matchOffset = 0;
     int rc = 0;
     for (int sessions = 0;; ++sessions)
     {
@@ -4719,10 +4856,13 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
         }
         link.backdrop = inMenu;
         link.staticBackdrop = inMenu && o.testScene;
+        // Keep ordinary races on their own seed. A scripted Destruction session
+        // can replay a complete bracket or precise spawn rotation.
+        if (!o.destruction.empty()) o.seed = cli.seed + matchOffset;
         link.launched = req;
         link.end = SessionLink::End::None;
         link.loaded = false;
-        if (inMenu) fe.EnterMenu();
+        if (inMenu) { link.bracket.Leave(); fe.EnterMenu(); }
         else
         {
             fe.EnterRace(req);
@@ -4754,6 +4894,13 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
         if (link.end == SessionLink::End::Launch)
         {
             current = fe.Launch();
+            matchOffset = 0;
+            inMenu = false;
+        }
+        else if (link.end == SessionLink::End::PlayAgain)
+        {
+            fe.RerollDestructionTime(current);
+            ++matchOffset; // Preserve the usual slot rotation when reloading the scene.
             inMenu = false;
         }
         else if (link.end == SessionLink::End::Restart) inMenu = false;
@@ -4843,6 +4990,17 @@ int wmain(int argc, wchar_t** argv)
                               !opt.headlessDump.empty() || !opt.env.envDump.empty() || opt.env.lookList ||
                               opt.music.HeadlessTest() || opt.race.Enabled() || !opt.holeCheck.empty() || opt.checkVeg;
         if (opt.menu || (!content && !scripted)) return RunFrontend(argc, argv, opt);
+        if (opt.playoffs && opt.simOnly > 0)
+        {
+            destruction::Playoffs bracket;
+            for (int attempt = 0; attempt < 64; ++attempt)
+            {
+                const int code = Run(opt, nullptr, nullptr, &bracket);
+                if (code || bracket.Champion() >= 0) return code;
+            }
+            LogError("Playoff simulation reached the rematch limit");
+            return 1;
+        }
         return Run(opt);
     }
     catch (const std::exception& e)

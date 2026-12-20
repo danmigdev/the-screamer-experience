@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <random>
 #include <sstream>
 
 namespace
@@ -84,6 +85,8 @@ std::string Upper(std::string s)
     return s;
 }
 
+const std::vector<std::string> kVenues = {"stadium", "docks", "bowl", "cross", "merge"};
+const std::vector<std::string> kVenueNames = {"OPEN STADIUM", "DOCKYARD", "QUARRY BOWL", "THE CROSSING", "SPLIT RUN"};
 const std::vector<std::string> kTimes = {"track", "dawn", "morning", "noon", "afternoon", "sunset", "night"};
 const std::vector<std::string> kTimeNames = {"TRACK DEFAULT", "DAWN", "MORNING", "NOON", "AFTERNOON", "SUNSET", "NIGHT"};
 const std::vector<std::string> kWeathers = {"track", "clear", "cloudy", "overcast", "rain", "fog", "dynamic"};
@@ -506,7 +509,7 @@ void Frontend::EnterMenu(bool firstRun)
         }
         else if (sec == "world") Push(ScreenId::World);
         else if (sec == "s1" && fromS1Main_) Push(ScreenId::S1Main);
-        else Push(ScreenId::Game);
+        else if (draft_.mode != "destruction") Push(ScreenId::Game);
         if (launched_.kind == "worldtour") Push(ScreenId::WorldTour);
         else Push(ScreenId::RaceSetup);
         sounds_.clear(); // the S1 page under the setup screen does not open: no sound
@@ -817,6 +820,8 @@ const ContentRoute* Frontend::DraftRoute() const
     return draft_.route >= 0 && size_t(draft_.route) < index_->routes.size() ? &index_->routes[size_t(draft_.route)] : nullptr;
 }
 
+std::string Frontend::VenueName() const { return kVenueNames[size_t(draft_.venue)]; }
+
 int Frontend::MaxOpponents() const
 {
     const ContentTrack* t = DraftTrack();
@@ -887,7 +892,27 @@ void Frontend::SaveSettings()
 
 // ---- Launch requests --------------------------------------------------------------------------
 
-LaunchRequest Frontend::BuildLaunch() const
+bool Frontend::RerollDestructionTime(LaunchRequest& req)
+{
+    if (req.kind != "destruction" || !req.randomDestructionTime) return false;
+    // Skip TRACK DEFAULT and the last lighting used, without touching the driving seed.
+    std::random_device rng;
+    const int count = int(kTimes.size()) - 1;
+    int pick = std::uniform_int_distribution<int>(1, count - (lastDestructionTime_ != 0))(rng);
+    if (lastDestructionTime_ && pick >= lastDestructionTime_) ++pick;
+    lastDestructionTime_ = pick;
+    // Dawn and sunset use a sky profile instead of a clock hour.
+    auto& a = req.args;
+    const auto old = std::find_if(a.begin(), a.end(), [](const auto& key) {
+        return key == L"--time-of-day" || key == L"--sky-run";
+    });
+    if (old != a.end() && old + 1 != a.end()) a.erase(old, old + 2);
+    const auto tod = TimeOfDayArgs(kTimes[size_t(pick)], false);
+    a.insert(a.end(), tod.begin(), tod.end());
+    return true;
+}
+
+LaunchRequest Frontend::BuildLaunch()
 {
     LaunchRequest r;
     const ContentTrack* t = DraftTrack();
@@ -902,6 +927,26 @@ LaunchRequest Frontend::BuildLaunch() const
     std::vector<std::wstring>& a = r.args;
     a = {L"--track", t->sets[set].file};
     if (model != 0) a.insert(a.end(), {L"--player-car", W(model)});
+    if (draft_.mode == "destruction")
+    {
+        if (draft_.opponents < 1 || draft_.opponents > MaxOpponents()) return {};
+        a.insert(a.end(), {L"--destruction", W(kVenues[size_t(draft_.venue)]), L"--opponents", W(draft_.opponents)});
+        if (draft_.venue >= 3)
+            a.insert(a.end(), {L"--circuit-rule", draft_.qualify ? L"qualify" : L"penalty", L"--laps", W(draft_.laps)});
+        else if (draft_.playoff) a.push_back(L"--playoffs");
+        CommonArgs(a);
+        r.kind = draft_.mode;
+        r.randomDestructionTime = draft_.timeOfDay == "random";
+        if (!RerollDestructionTime(r))
+        {
+            lastDestructionTime_ = IndexOf(kTimes, draft_.timeOfDay);
+            const auto tod = TimeOfDayArgs(draft_.timeOfDay, false);
+            a.insert(a.end(), tod.begin(), tod.end());
+        }
+        r.carId = draft_.car;
+        r.summary = "DESTRUCTION   /   " + VenueName() + "   /   " + std::to_string(draft_.opponents + 1) + " DRIVERS";
+        return r;
+    }
     if (draft_.mode == "quick") a.push_back(L"--player");
     else if (draft_.mode == "timetrial") a.insert(a.end(), {L"--time-trial", L"--ghost", draft_.ghost ? L"on" : L"off"});
     else if (draft_.mode == "host") a.insert(a.end(), {L"--host", W(draft_.port)});
@@ -1500,6 +1545,7 @@ std::string Frontend::Title() const
     case ScreenId::S1Records: return "S1 RECORDS";
     case ScreenId::World: return "SCREAMER WORLD";
     case ScreenId::RaceSetup:
+        if (draft_.mode == "destruction") return "DESTRUCTION";
         return draft_.mode == "timetrial" ? "TIME TRIAL" : draft_.mode == "host" ? "HOST A RACE" : draft_.mode == "join" ? "JOIN A RACE" : "QUICK RACE";
     case ScreenId::WorldTour: return "WORLD TOUR";
     case ScreenId::Multiplayer: return "MULTIPLAYER";
@@ -1536,6 +1582,8 @@ std::string Frontend::Subtitle() const
     case ScreenId::Game:
     case ScreenId::RaceSetup:
     case ScreenId::Picker:
+        if (draft_.mode == "destruction")
+            return draft_.venue >= 3 ? "COMBAT CIRCUIT" : draft_.playoff ? "KNOCKOUT PLAYOFFS" : "LAST CAR STANDING";
         return draft_.mode == "host" || draft_.mode == "join" ? "MULTIPLAYER" : GameTitle(draft_.section);
     case ScreenId::WorldTour: return "SCREAMER WORLD";
     case ScreenId::Pause: return launched_.summary;
@@ -1558,7 +1606,9 @@ std::string Frontend::Breadcrumb() const
         case ScreenId::World: t = "SCREAMER WORLD"; break;
         case ScreenId::Multiplayer: t = "MULTIPLAYER"; break;
         case ScreenId::Options: t = "SETTINGS"; break;
-        case ScreenId::RaceSetup: t = draft_.mode == "timetrial" ? "TIME TRIAL" : "QUICK RACE"; break;
+        case ScreenId::RaceSetup:
+            t = draft_.mode == "destruction" ? "DESTRUCTION" : draft_.mode == "timetrial" ? "TIME TRIAL" : "QUICK RACE";
+            break;
         default: break;
         }
         if (t.empty()) continue;
@@ -1694,6 +1744,11 @@ std::vector<MenuRow> Frontend::TitleRows() const
         if (!NeedsSetup()) rows.push_back(Button("s1", "SCREAMER", hint, true, "1995"));
         else rows.push_back(Button("setup", "FIRST-RUN SETUP", "Find and check your copy of Screamer (1995)"));
     }
+    const bool field = std::any_of(index_->tracks.begin(), index_->tracks.end(), [](const ContentTrack& track) {
+        return track.game == "s1" && track.grid >= 2 && !track.AllCars().empty();
+    });
+    if (!NeedsSetup() && field)
+        rows.push_back(Button("destruction", "DESTRUCTION", "A single-player contest. Keep your car running to win.", true, "NEW"));
     for (const char* id : {"s2", "rally"})
     {
         const ContentGame* g = index_->Game(id);
@@ -2138,6 +2193,8 @@ std::vector<MenuRow> Frontend::SetupRows() const
         names.push_back(draft_.section == "world" ? GameShort(c.game) + "  " + c.title : c.title);
         if (tracks[k] == draft_.track) ti = int(k);
     }
+    const bool destruction = draft_.mode == "destruction";
+    if (!destruction)
     {
         MenuRow tr = Choice("track", "TRACK", names, ti, "Left / Right: next track; Enter: the list of tracks");
         tr.list = true;
@@ -2155,6 +2212,31 @@ std::vector<MenuRow> Frontend::SetupRows() const
                                                   : "Left / Right: next car; Enter: the list of cars");
     cr.list = true;
     rows.push_back(cr);
+    if (destruction)
+    {
+        rows.push_back(Choice("venue", "VENUE", kVenueNames, draft_.venue, "Three arenas and two combat circuits"));
+        if (draft_.venue < 3)
+            rows.push_back(Choice("format", "EVENT", {"FREE FOR ALL", "PLAYOFFS"}, draft_.playoff ? 1 : 0,
+                                  "Fight the whole field or advance through head-to-head duels"));
+        else
+        {
+            rows.push_back(Choice("rule", "VICTORY RULE", {"+10 SEC WITH NO KO", "1 KO TO WIN"}, draft_.qualify ? 1 : 0,
+                                  "A knockout only counts when you put another car out of the race"));
+            rows.push_back(Choice("laps", "LAPS", {"1", "2", "3"}, draft_.laps - 1, "Follow the gates in order"));
+        }
+        std::vector<std::string> opponents;
+        for (int n = 1; n <= MaxOpponents(); ++n) opponents.push_back(std::to_string(n));
+        rows.push_back(Choice("opponents", "OPPONENTS", opponents, draft_.opponents - 1,
+                              "Choose one opponent for a duel or a full field for a pileup"));
+        auto times = kTimeNames;
+        times.push_back("RANDOM");
+        const int time = draft_.timeOfDay == "random" ? int(kTimes.size()) : IndexOf(kTimes, draft_.timeOfDay);
+        rows.push_back(Choice("time", "TIME OF DAY", times, time, "Random picks fresh lighting for each new match"));
+        rows.push_back(Button("start", "START MATCH", draft_.venue >= 3 ? "Race for the line and score knockouts" :
+                              "Keep your car running until every rival is out", t && !cars.empty()));
+        rows.push_back(Button("back", "BACK", "Return to the game selector"));
+        return rows;
+    }
     std::vector<std::string> laps;
     for (int k = 1; k <= 20; ++k) laps.push_back(std::to_string(k));
     if (FromS1Pages() && draft_.mode == "quick") // NORMAL GAME's stand-in: Screamer 1's LAP NUMBER (OPTIONS page)
@@ -2463,10 +2545,17 @@ void Frontend::Change(const MenuRow& row, int d)
             const std::vector<std::string> cars = DraftCars();
             if (!cars.empty()) draft_.car = cars[size_t(k)];
         }
+        else if (key == "venue")
+        {
+            draft_.venue = k;
+            if (k >= 3) draft_.playoff = false;
+        }
+        else if (key == "format") draft_.playoff = k == 1;
+        else if (key == "rule") draft_.qualify = k == 1;
         else if (key == "laps") draft_.laps = k + 1;
-        else if (key == "opponents") draft_.opponents = k;
+        else if (key == "opponents") draft_.opponents = k + (draft_.mode == "destruction" ? 1 : 0);
         else if (key == "ghost") draft_.ghost = k == 1;
-        else if (key == "time") draft_.timeOfDay = kTimes[size_t(k)];
+        else if (key == "time") draft_.timeOfDay = k == int(kTimes.size()) ? "random" : kTimes[size_t(k)];
         else if (key == "weather") draft_.weather = kWeathers[size_t(k)];
     }
     else if (Screen() == ScreenId::WorldTour)
@@ -2524,6 +2613,27 @@ void Frontend::Activate(const MenuRow& row)
     case ScreenId::Title:
         fromS1Main_ = false;
         if (key == "setup") Push(ScreenId::FirstRun);
+        else if (key == "destruction")
+        {
+            StartDraft("s1", key);
+            // The installed pack supplies the roster only. Do not select or
+            // remember a championship track, lap count, record or ghost.
+            for (int i : DraftTracks())
+            {
+                const auto& t = index_->tracks[size_t(i)];
+                if (t.grid < 2 || t.AllCars().empty()) continue;
+                draft_.track = i;
+                const auto cars = DraftCars();
+                if (std::find(cars.begin(), cars.end(), draft_.car) == cars.end()) draft_.car = cars.front();
+                draft_.opponents = MaxOpponents();
+                draft_.laps = 2;
+                draft_.venue = 0;
+                draft_.qualify = draft_.playoff = false;
+                draft_.timeOfDay = "noon";
+                Push(ScreenId::RaceSetup);
+                break;
+            }
+        }
         else if (key == "s1" && S1Original())
         {
             // Screamer 1 boots like the original: its intro over the rotation's attract race, then its main page.
@@ -2703,7 +2813,7 @@ void Frontend::Activate(const MenuRow& row)
         {
             launch_ = BuildLaunch();
             if (launch_.args.empty()) return;
-            SaveDraft();
+            if (draft_.mode != "destruction") SaveDraft();
             Command(FrontendCommand::Kind::Launch);
         }
         else if (key == "back") Pop();

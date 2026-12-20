@@ -96,6 +96,7 @@ inline float SuspensionTravelBlend(const float (&current)[4], const float (&fitt
 class ScreamerScene : public IScene
 {
     friend class CourseScene; // staged course cars, driver poses and traffic geometry
+    friend class DestructionMatch;
     friend class RaceSession; // player and network cars (src/Race.cpp)
 
 public:
@@ -456,6 +457,10 @@ public:
     // in m/s, yaw-rate change in rad/s); without it the response of such a car is dropped.
     std::function<void(float dt)> onStep;
     std::function<void()> onReset;
+    // A free-driving match uses the same chassis and collision passes, with
+    // neither racing-line input nor classic progress and lap decisions.
+    std::function<void(float dt, size_t first)> onMatchContacts;
+    std::function<void(CameraMode)> onMatchCamera;
     std::function<void(size_t car, const DirectX::XMFLOAT3& push, const DirectX::XMFLOAT3& dVel, float dYawRate)>
         onExternalContact;
     // The followed car's gauges from its driver's own model (the classic S1 model: its speed readout,
@@ -579,6 +584,7 @@ private:
         // and the velocity and yaw rate the contact pass uses (it moves once per fixed step, not
         // per substep); s = progress x path length. Contact responses go to onExternalContact.
         bool external = false;
+        bool finished = false; // a classified Destruction circuit car leaves the field
         // Its driver resolves its contacts itself (the classic S1 model, src/Race.cpp): in the
         // contact pass it is an obstacle (CarBody::obstacle: the other cars give way to it, the
         // walls only push its drawn box back, no impulses), and its suspension rests the wheels on
