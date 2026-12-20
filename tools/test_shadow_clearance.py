@@ -12,6 +12,68 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_shadow_clearance as clearance
 import scrm_io
+import shadow_mesh as mesh
+
+
+class FrontArchTests(unittest.TestCase):
+    def test_round_lip_retains_swept_volume_and_panel_mapping(self):
+        radius, half = .4, .21
+        # A vertical wing with a T-junction on the diagonal between
+        # two materials. The glass occupies the same space on purpose.
+        points = np.array([[.18, -.25, -.95], [.18, .8, -.95], [.18, .8, .95],
+                           [.18, -.25, .95], [.18, .275, 0.]])
+        for side in (-1, 1):
+            pivot = np.array((side * 1.08, .42, -1.5))
+            wall = np.zeros((4, 3), dtype=scrm_io.VERTEX_DTYPE)
+            wall['pos'] = points[[[0, 1, 2], [0, 4, 3], [4, 2, 3], [0, 1, 2]]] * (side, 1, 1) + pivot
+            wall['uv'] = wall['pos'][:, :, 1:]
+            wall['pattern'][:3] = 5
+            wall['tex_base'][1:3] = 7
+            wall['pattern'][3] = 0x8005
+            size, swept = mesh.wheel_clearance_profile(radius, half, True, pivot[1], .2,
+                                                        axle=(pivot[0], pivot[2]))
+            pressed, profile = mesh.form_front_arch(wall, pivot, swept, radius, half)
+            for (normal, bound), (old, lower) in zip(profile, swept, strict=True):
+                np.testing.assert_array_equal(normal, old)
+                self.assertGreaterEqual(bound, lower)
+                if normal[0] == 0:
+                    self.assertEqual(bound, lower)
+            glass = pressed['pattern'][:, 0] == 0x8005
+            np.testing.assert_array_equal(pressed[glass], wall[3:])
+            skin = pressed[~glass]
+            np.testing.assert_allclose(skin['pos'][:, :, 1:], skin['uv'], atol=3e-6)
+            p = skin['pos'].astype(float)
+            area = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 0]
+            self.assertTrue(np.all(area > 0))
+            self.assertAlmostEqual(area.sum() / 2, 1.05 * 1.9, places=5)
+
+            # Compare the long edge with both short edges after pressing.
+            joins = []
+            for base in (0, 7):
+                q = p[skin['tex_base'][:, 0] == base].reshape(-1, 3) - pivot
+                y, z = q[:, 1], q[:, 2]
+                seam = q[abs((y - .275) * 1.9 - z * 1.05) < 3e-6]
+                seam = seam[seam[:, 2].argsort()]
+                joins.append(np.interp(np.linspace(-.95, .95, 31), seam[:, 2], seam[:, 0]))
+            np.testing.assert_allclose(*joins, atol=4e-6)
+
+            cut, _ = mesh.wheel_opening(skin, pivot, size, .6, 0, profile)
+            pos = (cut['pos'].reshape(-1, 3) - pivot) * (side, 1, 1)
+            signed = np.maximum.reduce([pos @ n - d for n, d in profile])
+            edge = pos[(abs(signed) < 3e-6) & (pos[:, 1] > 0)]
+            self.assertGreater(len(edge), 20)
+            self.assertLess(edge[:, 2].min(), -radius)
+            self.assertGreater(edge[:, 2].max(), radius)
+            gap = np.linalg.norm(edge[:, 1:], axis=1) - radius
+            self.assertGreater(gap.min(), 0.)
+            self.assertLess(gap.max(), .25 * radius)
+            self.assertLess(np.ptp(gap), .1 * radius)
+
+    def test_liner_clears_full_droop_below_floor(self):
+        radius, half = .4, .18
+        _, profile = mesh.wheel_clearance_profile(radius, half, True, .42, .2, axle=(1., -1.4))
+        low_point = np.array((half, -radius - .12, 0.))
+        self.assertTrue(all(low_point @ normal < d for normal, d in profile))
 
 
 class ShadowInputTests(unittest.TestCase):

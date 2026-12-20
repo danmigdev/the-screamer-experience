@@ -148,6 +148,48 @@ class YankeeRepairTests(unittest.TestCase):
         self.check_repair(PIVOTS, self.windows)
         self.assertEqual(previous, self.output.read_bytes())
 
+    @staticmethod
+    def pointed_panel():
+        left, right = (-1., .9, -2.), (1., .9, -2.)
+        top = quad((-.78, 1., -.4), (.83, 1., -.4), right, left, 17)
+        nose = top[:1].copy()
+        nose['pos'][0] = [left, right, (0., .7, -2.7)]
+        nose['uv'][0] = [(26., 180.), (226., 180.), (126., 250.)]
+        for i, point in enumerate((left, right)):
+            top['uv'][np.all(top['pos'] == np.asarray(point, dtype=np.float32), axis=2)] = nose['uv'][0, i]
+        return np.concatenate((top, nose))
+
+    def test_bonnet_uses_one_scale_behind_the_lamps(self):
+        panel = self.pointed_panel()
+        rear = panel.copy()
+        rear['pos'][:, :, 2] += 4.
+        glass = panel.copy()
+        glass['pattern'] |= GLASS
+        shell = np.concatenate((panel, rear, glass))
+        before = shell.copy()
+        repair.align_bonnet(shell, -1.2)
+        np.testing.assert_array_equal(shell[2:], before[2:])
+        np.testing.assert_allclose(shell[:2]['uv'][:, :, 0], 126. + 100. * shell[:2]['pos'][:, :, 0])
+        before['uv'][:, :, 0] = shell['uv'][:, :, 0]
+        self.assertEqual(shell.tobytes(), before.tobytes())
+        repair.align_bonnet(shell, -1.2)
+        self.assertEqual(shell.tobytes(), before.tobytes())
+
+    def test_unreliable_bonnet_reference_keeps_original_mapping(self):
+        panel = self.pointed_panel()
+        other = panel.copy()
+        other['tex_base'] += 2
+        sloped = panel.copy()
+        sloped['pos'][-1, 0, 2] += .2
+        offset = panel.copy()
+        offset['pos'][-1, 2, 0] += .2
+        too_wide = panel.copy()
+        too_wide['pos'][0, 1, 0] += 1.
+        for shell in (panel[:2], np.concatenate((panel, other)), sloped, offset, too_wide):
+            original = shell.tobytes()
+            repair.align_bonnet(shell, -1.2)
+            self.assertEqual(shell.tobytes(), original)
+
     def test_side_reprojection_tracks_vertical_motion_only(self):
         side = quad((1., 0., 1.), (1., 0., -1.), (1., 1., -1.), (1., 1., 1.), 4, 6)
         original = side.copy()

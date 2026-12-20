@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v86`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v88`** builds all six
 circuits in both directions, seven fitted cars and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v87`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v89`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 They also build one 4096 × 3072 sky per circuit from its own exported
 panorama. The `sky` stage uses the same CPU method with either recipe.
@@ -31,7 +31,7 @@ car's body. It positions the interior mirror where there is a rear window.
 After HD classification, generation fits the exterior mirrors using the
 driver's eye and the window surrounds. Their housings can break away in a
 collision. Separate contact surfaces preserve the original driving shape
-as the visible panels change. The Tiger retains its original wheels.
+as the visible panels change. The Tiger retains its original rims and artwork.
 On five other cars the reverse side of the original rim picture now
 follows the same cut-out as the front. The six fitted cabins position the
 steering column and driver's hands using the measured dial locations.
@@ -71,8 +71,10 @@ The v82 and CPU v83 recipes keep the centre stack behind the lower lip of a
 dashboard vent where their measured outlines overlap.
 The v84 and CPU v85 recipes leave room for the passenger-side controls at
 the front of each fitted door.
-The current recipes keep the Shadow front fenders closed above the
-moving tyres while preserving the original wheel pivots and collision surfaces.
+The v86 and CPU v87 recipes close the Shadow front fenders above the moving tyres.
+The current recipes round the tyre shoulders on all seven cars, shape the
+Shadow front arches around the steering sweep and straighten the Yankee
+bonnet artwork. The original hubs, support widths and contact surfaces remain.
 v68 and CPU v69 fitted the wheel and grip around the original dial locations.
 v66 and CPU v67 covered the exposed back faces on five spinning hub images.
 v64 and CPU v65 revised the dashboard surrounds, window trim and mirror aim.
@@ -126,8 +128,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v86.json`](../tools/recipes/s1_tracks_realesrgan_v86.json) | `31afc9e7dd378e122e1477b0d5d12a6e83619b608a5fb98077eff0980c83bffd` |
-| [`s1_tracks_cpu_v87.json`](../tools/recipes/s1_tracks_cpu_v87.json) | `e097ced5a6fbf6ca5396c13be95f1c0f1258fd82c920f61e4364438566eb0312` |
+| [`s1_tracks_realesrgan_v88.json`](../tools/recipes/s1_tracks_realesrgan_v88.json) | `c09f05ff5a987d078e2a111bf0057d5c2608176c66132cc370ab07c2d31ffe9e` |
+| [`s1_tracks_cpu_v89.json`](../tools/recipes/s1_tracks_cpu_v89.json) | `b8bf8b5466ebe594fa7e7ffb57d2b6261dcb4521663f9f65b97cc08fef343d85` |
 
 Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 

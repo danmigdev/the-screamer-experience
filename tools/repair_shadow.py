@@ -31,7 +31,8 @@ HEADER = struct.Struct("<4s7I")
 PART = struct.Struct("<32s4I4f")
 LEGACY_REVISION = -5.0  # Last fixed-centre repair, including the bonnet and glazing.
 SWEEP_REVISION = -7.0  # Moving wheelhouses before the raised front wings.
-REVISION = -11.0  # The painted front wings clear the swept wheelhouses.
+WING_REVISION = -11.0  # The raised wings before the rounded tyres and arch lip.
+REVISION = -13.0  # Rounded rubber shoulders inside the revised front openings.
 MIRROR_REVISION = REVISION - 1.
 CURRENT_REVISIONS = (REVISION, MIRROR_REVISION)
 CONTACT_KIND = 6  # Indexed positions for the rigid footprint only. Never drawn.
@@ -74,9 +75,13 @@ def flat_faces(faces, color):
     return v.ravel()
 
 
-def closed_tyre(xmin, xmax, radius, rim_hole=0.0):
-    """Build closed rubber volume; a rim opening produces a torus, not a solid cylinder."""
-    angle = np.arange(64) * (2.0 * np.pi / 64)
+def closed_tyre(xmin, xmax, radius, rim_hole=0.0, *, disc_inset=None, segments=64):
+    """Round the shoulders around an open rim or behind a spinning hub picture."""
+    if not (xmax > xmin and radius > 0 and 0 <= rim_hole < 1 and segments >= 3):
+        raise ValueError('Invalid tyre dimensions')
+    if disc_inset is not None and (rim_hole or not 0 < disc_inset < .5 * (xmax - xmin)):
+        raise ValueError('Invalid wheel picture inset')
+    angle = np.arange(segments) * (2.0 * np.pi / segments)
     yz = radius * np.column_stack((np.cos(angle), np.sin(angle)))
 
     def ring(x, scale=1.0):
@@ -95,16 +100,47 @@ def closed_tyre(xmin, xmax, radius, rim_hole=0.0):
         centre = np.repeat([[points[0, 0], 0.0, 0.0]], len(points), axis=0)
         return np.stack((centre, points, next_point(points)), axis=1)
 
-    shoulder = min(0.016, (xmax - xmin) * 0.2)
-    left, right = ring(xmin + shoulder), ring(xmax - shoulder)
-    cap_left, cap_right = ring(xmin + 0.002, 0.96), ring(xmax - 0.002, 0.96)
-    sidewalls = np.concatenate((cap(cap_left)[:, ::-1], strip(cap_left, left),
-                                strip(right, cap_right), cap(cap_right)))
+    # Keep the axial limits used by MeasureTreads. A quarter-round
+    # joins each flat sidewall to the rolling band.
+    inset = min(.002, .05 * (xmax - xmin)) if disc_inset is None else 0.
+    lo, hi = xmin + inset, xmax - inset
+    bend = min(.12 * (hi - lo), .11 * radius, .5 * radius * (1. - rim_hole))
+
+    def shoulder(x, direction):
+        return [ring(x + direction * bend * (1. - np.cos(a)),
+                     1. - bend / radius * (1. - np.sin(a)))
+                for a in np.linspace(0., np.pi / 2., 7)]
+
+    left = shoulder(lo, 1.)
+    right = shoulder(hi, -1.)
+    profile = left + right[::-1]
+    faces = [strip(a, b) for a, b in zip(profile, profile[1:])]
+    outer = flat_faces(np.concatenate(faces), 0xFF282626)
+
+    # Analytic normals keep the tangent and rubber tone continuous at
+    # the seams even when two strips do not share vertex indices.
+    p = outer['pos'].astype(np.float64)
+    x = p[:, 0]
+    radial = np.linalg.norm(p[:, 1:], axis=1)
+    n = outer['normal']
+    n[:, 0] = (x - np.clip(x, lo + bend, hi - bend)) / bend
+    n[:, 1:] = p[:, 1:] * ((radial - radius + bend) / (bend * radial))[:, None]
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    gain = np.rint(18 * (1. - np.abs(n[:, 0]))).astype(np.uint32)
+    outer['color'] = np.uint32(0xFF161414) + gain * np.uint32(0x010101)
+
+    # The original spinning picture sits in front of a recessed rubber
+    # disc. Roll the rubber back in below the shoulder so its flat face
+    # never fights the artwork for depth. Keep the full axial span.
+    if disc_inset is not None:
+        seat = 1. - 2. * bend / radius
+        inner, outer_disc = ring(lo + disc_inset, seat), ring(hi - disc_inset, seat)
+        sides = [cap(inner)[:, ::-1], strip(inner, left[0]), strip(right[0], outer_disc), cap(outer_disc)]
+    else:
+        sides = [cap(left[0])[:, ::-1], cap(right[0])]
     if rim_hole > 0:
-        sidewalls = np.concatenate((sidewalls, strip(ring(cap_right[0, 0], rim_hole),
-                                                     ring(cap_left[0, 0], rim_hole))))
-    return np.concatenate((flat_faces(strip(left, right), 0xFF282626),
-                           flat_faces(sidewalls, 0xFF161414)))
+        sides.append(strip(ring(hi, rim_hole), ring(lo, rim_hole)))
+    return np.concatenate((outer, flat_faces(np.concatenate(sides), 0xFF161414)))
 
 
 def shadow_hubs(parts, owner):
@@ -301,7 +337,8 @@ def contact_part(owner):
 
 def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, moving):
     from shadow_bonnet import restore_bonnet_paint
-    from shadow_mesh import MATTE_TAG, conform_seams, lift_front_wing, solidify, wheel_clearance_profile, wheel_opening
+    from shadow_mesh import (MATTE_TAG, conform_seams, form_front_arch, lift_front_wing, solidify,
+                             wheel_clearance_profile, wheel_opening)
     liners = []
     floor_y = float(triangles['pos'][:, :, 1].min()) - .004
     wells = []
@@ -314,6 +351,7 @@ def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, m
                                                    axle=(pivot[0], pivot[2]) if moving else None)
         if moving and part[7] < 0:
             triangles = lift_front_wing(triangles, pivot, profile, part[8])
+            triangles, profile = form_front_arch(triangles, pivot, profile, part[8], half_width)
         wells.append((pivot, opening, profile))
     for pivot, opening, profile in wells:
         triangles, liner = wheel_opening(triangles, pivot, opening, .68, LINER_COLOR, profile)
@@ -434,7 +472,8 @@ def repair(path, output=None, *, pivots, windows, cache=None):
         if parts[target][2] < 3:
             raise ValueError(f'{path}: the Shadow has no body triangles')
         if parts[target][8] in (LEGACY_REVISION, LEGACY_REVISION - 1., SWEEP_REVISION,
-                                 SWEEP_REVISION - 1., *CURRENT_REVISIONS):
+                                 SWEEP_REVISION - 1., WING_REVISION, WING_REVISION - 1.,
+                                 *CURRENT_REVISIONS):
             return False
         if parts[target][8] not in (0.0, -1.0, -2.0, -4.0):
             raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')
