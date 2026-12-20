@@ -344,7 +344,17 @@ void PlaceCockpitDraws(const CockpitModel& cm, CockpitAnim& a, const CockpitInpu
     // Instrument lights (the lamp switch): the glow overlay and the needles' emission follow the
     // level; lamps switch by function.
     const float level = Clamp(in.instruments, 0.0f, 1.0f);
-    const int gearLamp = in.rpm01 < 0.0f && in.kmh < 2.0f ? 0 : a.gear;
+    int gearLamp = a.gear;
+    if (in.rpm01 < 0.0f)
+    {
+        // The speed estimate assumes six ratios. A display can have fewer
+        // positions, including a single running state above neutral.
+        int last = 0;
+        for (const CockpitPart& p : cm.parts)
+            if (p.kind == kCockpitLamp && static_cast<int>(p.p[6] + 0.5f) == kLampGear)
+                last = std::max(last, static_cast<int>(p.p[7] + 0.5f));
+        gearLamp = in.kmh < 2.0f ? 0 : std::min(last, a.gear);
+    }
     a.lampsLit = 0;
     for (const CockpitPart& p : cm.parts)
     {
@@ -388,13 +398,14 @@ void PlaceCockpitDraws(const CockpitModel& cm, CockpitAnim& a, const CockpitInpu
             case kLampInstrument: on = level; break;
             case kLampHeadlights: on = level > 0.5f ? 1.0f : 0.0f; break;
             case kLampGear: on = static_cast<int>(p.p[7] + 0.5f) == gearLamp ? 1.0f : 0.0f; break;
+            case kLampManual: on = in.alternate ? 1.0f : 0.0f; break;
             case kLampAlways: on = 1.0f; break;
             case kLampShift: on = a.rpm >= cm.redline * 0.97f ? 1.0f : 0.0f; break;
             default: break;
             }
             show = visible && on > 0.01f;
             emission = p.p[8] * on;
-            if (show) ++a.lampsLit;
+            if (show && fn != kLampManual) ++a.lampsLit;
             break;
         }
         case kCockpitCover: cover = true; break;
