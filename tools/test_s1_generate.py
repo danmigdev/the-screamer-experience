@@ -636,7 +636,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '92'), (generation.CPU_RECIPE_PATH, '93')):
+        for path, version in ((generation.RECIPE_PATH, '94'), (generation.CPU_RECIPE_PATH, '95')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1247,6 +1247,7 @@ class GenerationTests(unittest.TestCase):
             # Each later fit must leave the input archives, available cars and
             # renderer choices intact. Keep the scope of each pin explicit.
             for number, additions, updates in (
+                    (92, (), ('shadow_interior.py', 'cockpit3d.py')),
                     (90, (), ('repair_shadow.py', 'shadow_mesh.py', 'shadow_bonnet.py')),
                     (88, (), ('shadow_mirrors.py', 'fitted_mirrors.py')),
                     (86, (), ('repair_shadow.py', 'shadow_mesh.py', 'repair_yankee.py', 'export_track.py')),

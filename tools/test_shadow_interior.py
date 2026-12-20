@@ -340,26 +340,57 @@ class InteriorTests(unittest.TestCase):
                 t,_ = c3.ray_tris(np.tile(kit.E,(len(targets),1)), targets-kit.E, triangles)
                 self.assertTrue((t > 1.).all())
 
+    def test_fixed_column_bearing_is_closed_and_reaches_the_lower_pod(self):
+        kit=ShadowInterior(cockpit())
+        kit.column_housing()
+        mesh=kit.mesh
+        faces=np.asarray(mesh.T)
+        edges=np.sort(np.stack([faces,np.roll(faces,1,axis=1)],axis=-1),axis=-1)
+        _,multiplicity=np.unique(edges.reshape(-1,2),axis=0,return_counts=True)
+        self.assertTrue((multiplicity==2).all())
+        np.testing.assert_allclose(np.linalg.norm(mesh.N,axis=1),1.,atol=1.e-6)
+        profile=np.asarray(mesh.P)-self.kit.cluster_centre
+        self.assertLess(float((profile@self.kit.normal).min()),0.)
+        self.assertGreater(float((profile@self.kit.normal).max()),.04)
+        # The rotating shaft enters the fixed collar without clipping its bore.
+        offset=np.asarray(mesh.P)-self.kit.wheel_centre
+        radius=np.linalg.norm(np.cross(offset,self.kit.axis),axis=1)
+        self.assertGreater(radius.min(),.13*self.kit.wheel_radius)
+
     def test_hands_reach_the_wheel_through_full_steering_and_body_lean(self):
         ck=cockpit();ck.spec=dict(c3.CARS[0],gauges=GAUGES);ck.parts=[]
         ck.paint=np.array((180.,25.,25.));ck.accent=np.array((180.,100.,40.))
         ck.kit=ShadowInterior(ck).build()
         ck.build_wheel_and_driver()
-        self.assertLessEqual(ck.info['wheel_reach']['max_distance'],.634)
+        arm_length=ck.arms['L1']+ck.arms['L2']
+        self.assertLessEqual(ck.info['wheel_reach']['max_distance'],arm_length-.006)
         for lean in np.linspace(-.08,.08,9):
             shoulders=(np.array([ck.arms['shoulder_l'],ck.arms['shoulder_r']])-ck.arms['H']) @ c3.rot_axis((0,0,1),lean)+ck.arms['H']
             for steer in np.linspace(-2.4,2.4,65):
                 wrists=np.array([ck.arms['wrist_l'],ck.arms['wrist_r']]) @ c3.rot_axis(ck.wheel['axis'],steer)+ck.wheel['C']
-                self.assertLessEqual(float(np.linalg.norm(wrists-shoulders,axis=1).max()),.635)
+                self.assertLessEqual(float(np.linalg.norm(wrists-shoulders,axis=1).max()),arm_length-.005)
         self.assertTrue({c3.KIND_WHEEL,c3.KIND_DRIVER,c3.KIND_UPPER_L,c3.KIND_UPPER_R,
                          c3.KIND_FORE_L,c3.KIND_FORE_R}.issubset({kind for _,kind,_,_ in ck.parts}))
         # The real reference has the wheel in front of the cluster. Natural dial
         # overlap is intentional; lowering the wheel to expose every tick is not.
-        self.assertGreater(ck.wheel['C'][1],ck.kit.cluster_centre[1]-.02)
+        # The steering axis meets the lower pod. The hub, wheel and cluster
+        # stay centred in front of the same eye.
+        self.assertAlmostEqual(ck.wheel['C'][0],ck.E[0])
+        self.assertAlmostEqual(ck.kit.cluster_centre[0],ck.E[0])
+        self.assertGreater(ck.arms['shoulder_l'][0]-ck.arms['shoulder_r'][0],.40)
+        self.assertGreater(ck.arms['shoulder_l'][1]-ck.arms['H'][1],.51)
         self.assertGreater(ck.wheel['C'][2],ck.kit.cluster_centre[2])
-        self.assertGreaterEqual(ck.E[2]-ck.wheel['C'][2],.30)
+        self.assertGreaterEqual(ck.E[2]-ck.wheel['C'][2],.49)
         self.assertGreaterEqual(ck.info['driver_headroom'],.02)
-        self.assertLess(ck.info['steering_column_end'][2],ck.kit.cluster_centre[2])
+        # The shaft goes into a fixed bearing, with a short exposed bellows.
+        axis=ck.wheel['axis']
+        hub_back=ck.wheel['C']-axis*(.04+.12*ck.kit.wheel_radius)
+        nose=np.array(ck.kit.info['column_housing']['nose'])
+        gap=(hub_back-nose)@axis
+        self.assertGreaterEqual(gap,.030)
+        self.assertLessEqual(gap,.050)
+        np.testing.assert_allclose(hub_back-nose,axis*gap,atol=1.e-8)
+        np.testing.assert_allclose(nose-ck.info['steering_column_end'],axis*.016,atol=1.e-8)
         wheel=next(mesh for _,kind,mesh,_ in ck.parts if kind==c3.KIND_WHEEL)
         # The sculpted wheel and both gloves remain one rigid steering part.
         np.testing.assert_allclose(np.linalg.norm(wheel.N, axis=1), 1., atol=1e-6)
@@ -373,8 +404,16 @@ class InteriorTests(unittest.TestCase):
         top=np.max(points[in_front,1]/-points[in_front,2])
         dial=ck.kit.dials['speed']['centre']-ck.E
         self.assertGreater(top,dial[1]/-dial[2])
-        np.testing.assert_allclose(ck.wheel['C'],(.55,.885,-.26),atol=1e-6)
+        np.testing.assert_allclose(ck.wheel['C'],ck.kit.wheel_centre,atol=1e-6)
         triangles=np.array(wheel.P)[np.array(wheel.T)]
+        # For a full revolution, every point traces a circle perpendicular
+        # to the column. Bound its nearest distance to the instrument face.
+        offsets=np.asarray(wheel.P)-ck.wheel['C']
+        radii=np.linalg.norm(np.cross(offsets,axis),axis=1)
+        projection=(ck.wheel['C']-ck.kit.cluster_centre)@ck.kit.normal
+        axial=(offsets@axis)*(axis@ck.kit.normal)
+        sweep=radii*np.linalg.norm(np.cross(axis,ck.kit.normal))
+        self.assertGreater(float(np.min(projection+axial-sweep)),.030)
         # The inboard outlet sits above the driver's neutral grip. Check
         # the whole lip against both the actual wheel and the instrument pod.
         mount = ck.kit.info['dash_mounts'][-1]
@@ -399,7 +438,11 @@ class InteriorTests(unittest.TestCase):
 
     def test_dashboard_is_recessed_with_supported_components_and_joined_console(self):
         np.testing.assert_allclose(self.kit.dash_origin,self.kit.layout+(0.,0.,-.22))
-        self.assertAlmostEqual(self.kit.cluster_centre[2],self.kit.layout[2]-.87-.22)
+        mount=self.kit.dash_origin+(0.,-.27,-.87)
+        view=self.kit.cluster_centre-self.ck.E
+        np.testing.assert_allclose(view,(mount-self.ck.E)*self.kit.cluster_scale)
+        self.assertLess(self.kit.cluster_scale,1.)
+        self.assertGreater(self.kit.cluster_scale,.7)
         top,_,_=self.kit.console_surface(0.,-.57)
         rear,_,_=self.kit.console_surface(0.,.35)
         self.assertAlmostEqual(top[2],self.kit.layout[2]-.57-.22)
