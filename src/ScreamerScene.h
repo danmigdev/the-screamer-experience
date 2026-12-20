@@ -846,6 +846,7 @@ private:
     // content packs), then contacts -> dents, per-car draws, debris draws at the end of draws_.
     void PrepareDamage();
     void UpdateDamage(double t);
+    void FillDamageHubs(size_t car, DamageCarPose& pose, DirectX::XMFLOAT2 wheelRates) const;
     void DumpDamage(const std::wstring& name, size_t car, const std::string& label);
     CarDamage damage_;
     bool damageEnabled_ = true, damageTest_ = false, damagePrepared_ = false;

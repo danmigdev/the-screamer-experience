@@ -28,7 +28,7 @@ static const uint kDamageHidden = 4u;
 
 struct DamageVertex
 {
-    float4 amount; // x scuff, y crack, z darkening, w 1 + jet scorch dose on a deformed draw (0 = static)
+    float4 amount; // x scuff, y crack, z darkening (negative for fractured panes), w 1 + jet scorch dose
     uint flags;
 };
 
@@ -47,6 +47,25 @@ DamageVertex DeformVertexInput(uint vertexId, inout float3 pos, out float3 prevP
     d.amount = float4(float(r.damage & 255u), float((r.damage >> 8) & 255u), float((r.damage >> 16) & 255u), 255.0) / 255.0;
     d.amount.w = 1.0 + float((r.damage >> 27) & 31u) / 31.0; // jet scorch dose, interpolated over the face
     d.flags = r.damage >> 24;
+    // Decode Destruction markers before interpolation. A classic broken
+    // lamp interpolates through these values between intact and dark vertices.
+    const uint dark = (r.damage >> 16) & 255u;
+    if (dark >= 1u && dark <= 124u && (d.flags & kDamageGlass) != 0u)
+    {
+        // The entire connected pane has one impact site. Pass its bytes
+        // through the flat flag varying without borrowing another vertex slot.
+        d.flags |= (dark << 8) | ((r.damage & 255u) << 16);
+        d.amount.x = 0.0;
+        d.amount.z = -1.0;
+    }
+    if (dark == 128u && (d.flags & kDamageGlass) != 0u) d.amount.z = -1.0;
+    if (dark == 191u)
+    {
+        // A blue lamp face can match the fallback window colour test. Its
+        // opaque housing must still survive when the lens breaks.
+        d.flags &= ~kDamageGlass;
+        d.amount.z = -1.0;
+    }
     return d;
 }
 
@@ -78,9 +97,10 @@ float DamageNoise(float3 p)
 }
 
 // Distance from p to the border between its two nearest Voronoi cells (crack lines).
-float DamageCrackDistance(float3 p)
+float DamageCrackDistance(float3 p, out float3 nearest)
 {
     const float3 cell = floor(p);
+    nearest = cell;
     float d1 = 1e9, d2 = 1e9;
     [unroll] for (int z = -1; z <= 1; ++z)
     [unroll] for (int y = -1; y <= 1; ++y)
@@ -89,10 +109,152 @@ float DamageCrackDistance(float3 p)
         const float3 c = cell + float3(x, y, z);
         const float3 site = c + float3(DamageHash(c), DamageHash(c + 17.1), DamageHash(c + 31.7));
         const float d = dot(p - site, p - site);
-        if (d < d1) { d2 = d1; d1 = d; }
+        if (d < d1) { d2 = d1; d1 = d; nearest = c; }
         else if (d < d2) d2 = d;
     }
     return sqrt(d2) - sqrt(d1);
+}
+
+float DamageCrackDistance(float3 p)
+{
+    float3 cell;
+    return DamageCrackDistance(p, cell);
+}
+
+// Destruction windows and broken lenses. Work in metres on the undeformed
+// panel so that the cut faces stay attached as the body folds underneath.
+struct Fracture
+{
+    float3 tilt;       // distortion of this fragment's reflection, world space
+    float edge;        // split face catching the environment
+    float shadow;      // underside of the cut, or exposed lamp backing
+    float powder;      // crushed glass retained by the windscreen interlayer
+    float flash;       // specular return from this facet
+};
+
+// Distance to a split in toughened glass. Adjacent grains share a break
+// but reflect in different directions. Keep their IDs stable for breakaway.
+float GlassGrain(float2 p, out float2 grain, out float2 slope)
+{
+    float a = 1e6, b = 1e6;
+    grain = slope = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    [unroll] for (int x = -1; x <= 1; ++x)
+    {
+        const float2 cell = floor(p) + float2(x, y);
+        const float2 jitter = float2(DamageHash(float3(cell, 2.8)), DamageHash(float3(cell, 8.3)));
+        const float2 delta = cell + jitter - p;
+        const float dist = dot(delta, delta);
+        if (dist < a) { b = a; a = dist; grain = cell; slope = jitter - 0.5; }
+        else b = min(b, dist);
+    }
+    return 0.5 * (sqrt(b) - sqrt(a));
+}
+
+// Pre-filter subpixel cracks instead of making them wider at distance.
+float GlassLine(float distance, float width, float footprint)
+{
+    const float h = max(footprint * 0.32, 0.00015);
+    return (1.0 - smoothstep(max(0.0, width - h), width + h, abs(distance))) * min(1.0, width / h);
+}
+
+Fracture DamageFracture(float3 p, float3 restNormal, float3 view, float crack, float fp,
+                        uint flags, bool window)
+{
+    Fracture f = (Fracture)0;
+    const uint tag = (flags >> 8) & 255u;
+    const bool anchored = tag != 0u;
+    const uint face = (max(1u, tag) - 1u) / 31u;
+    const uint coord = flags >> 16;
+    // Inverse of CarDamage::Model::Pane::Fracture. Retain the same centre
+    // even when a later hit spreads the damage to the far edge of the pane.
+    const float2 centre = float2((float(coord & 127u) - 64.0) * 0.05,
+        (float(2u * ((max(1u, tag) - 1u) % 31u) + (coord >> 7)) - 24.0) / 16.0);
+    const float2 projected = face < 2u ? p.zy : float2(p.x, (p.y + (face == 2u ? p.z : -p.z)) * 0.70710678);
+    const float2 q = anchored ? projected - centre : float2(p.x + 0.48 * p.z, p.y - 0.35 * p.z);
+    const float r = length(q);
+    const float strength = smoothstep(0.035, 0.70, crack);
+    const float detail = 1.0 - smoothstep(0.006, 0.026, fp);
+    const float warp = DamageNoise(p * 18.0 + 1.3) - 0.5;
+    const float grit = (DamageNoise(p * 94.0) - 0.5) * detail;
+    const bool screen = window && anchored && face == 2u;
+    // Long splinters in moulded lenses, small grains in toughened glass.
+    const float scale = screen ? 80.0 : (window ? 43.0 : 54.0);
+    const float2 uv = window ? q : float2(0.52 * q.x - 0.21 * q.y, 0.40 * q.x + 1.17 * q.y);
+    float2 grain, slope;
+    const float seam = GlassGrain((uv + float2(warp, -warp) * 0.018) * scale, grain, slope) / scale;
+    const float chip = DamageHash(float3(grain, 3.2));
+    float exposure = strength;
+    if (screen)
+    {
+        // Laminated glass stays in place. Long primary splits fork past the
+        // bruised core. Stagger the angles, lengths and secondary arcs.
+        const float theta = atan2(q.y, q.x + 1e-6) * (17.0 / 6.2831853) + 8.5;
+        const float sector = floor(theta);
+        const float seed = DamageHash(float3(sector, centre + 1.4));
+        const float reach = (0.17 + 0.41 * seed) * (0.79 + 0.60 * strength);
+        const float fade = 1.0 - smoothstep(reach * 0.54, reach, r);
+        const float bend = (warp * 0.014 + grit * 0.003) * saturate(32.0 * r);
+        const float ray = (frac(theta) - 0.18 - 0.64 * seed) * r * 0.3696 + bend;
+        const float fork = ray + (r - 0.036 - 0.08 * seed) * (seed < 0.5 ? -0.19 : 0.19);
+        const float arc = (frac(r * 26.0 + warp * 1.2 + grit * 0.28 + 0.5 * seed) - 0.5) / 26.0;
+        const float core = 1.0 - smoothstep(0.010, 0.092, r + warp * 0.035 + grit * 0.012);
+        const float spine = GlassLine(ray, 0.0026, fp);
+        const float branches = GlassLine(fork, 0.0015, fp) * smoothstep(0.055, 0.11, r);
+        const float arcs = GlassLine(arc, 0.0016, fp) * saturate(1.3 - r * 6.0 + warp);
+        const float shards = GlassLine(seam, 0.0012, fp) * core;
+        exposure = max(strength, 0.76);
+        f.edge = max(shards, max(spine, max(arcs, branches)) * fade) * exposure;
+        f.shadow = GlassLine(ray - 0.002, 0.0022, fp) * fade * exposure * 0.68;
+        f.powder = core * (0.54 + grit * 0.62 + 0.24 * chip) * exposure;
+        exposure *= core * 0.65 + f.edge * 0.35;
+    }
+    else if (window)
+    {
+        // Tempered fragments fall away in contiguous patches.
+        const float cluster = DamageNoise(float3(grain * 0.145, 3.8));
+        const float broken = smoothstep(0.52, 0.98, crack);
+        const float gap = 0.69 * cluster + 0.31 * chip - 0.64 * broken;
+        if (gap < 0.0) discard;
+        const float rim = (1.0 - smoothstep(0.0, 0.14, gap)) * broken;
+        f.shadow = exposure * (0.07 + 0.44 * GlassLine(seam - 0.0018, 0.0012, fp));
+        f.edge = GlassLine(seam, 0.0015, fp) * exposure * (0.38 + 0.62 * chip + rim * 0.65);
+        f.powder = exposure * (0.035 + 0.15 * chip + 0.23 * rim);
+    }
+    else
+    {
+        // Broken lenses expose the unlit reflector. Only the raised lips
+        // and a few splinters catch light. Leave the housing opaque.
+        const float torn = warp + 0.32 * (chip - 0.5) + 0.22 * grit;
+        const float hole = smoothstep(-0.09, 0.025, torn) * strength;
+        const float lip = GlassLine(torn * 0.06, 0.0015, fp);
+        const float sliver = smoothstep(0.38, 0.94, chip) * saturate(0.65 + grit);
+        exposure *= 1.0 - hole;
+        f.shadow = 0.91 * hole + exposure * (0.54 - 0.44 * chip);
+        f.edge = strength * lip * (0.22 + 0.45 * chip)
+               + exposure * sliver * GlassLine(seam, 0.0013, fp);
+        f.powder = exposure * (0.023 + 0.37 * sliver * sliver);
+    }
+    // A tilted facet shifts the existing reflection. Its cut face gives a
+    // narrow glint that follows the eye, even on an opaque lamp housing.
+    const float3 n = normalize(restNormal);
+    const float3 axis = normalize(mul(float4(slope.x, slope.y, chip - 0.5, 0.0), g_world).xyz + 1e-6);
+    const float3 tangent = axis - n * dot(axis, n);
+    f.tilt = tangent * (0.17 * detail * exposure);
+    const float3 facet = normalize(n + tangent * 0.75);
+    f.flash = pow(saturate(dot(reflect(-view, facet), g_sunDir)), 48.0) * exposure * detail;
+    return f;
+}
+
+float4 FractureLayer(Fracture f, float3 reflection, bool inside)
+{
+    const float3 sky = lerp(float3(0.62, 0.74, 0.82), g_ambient + 0.32 * g_sunColor + 0.20 * g_fogColor, g_lightBlend);
+    const float3 sun = lerp(float3(1.0, 0.96, 0.84), g_sunColor, g_lightBlend);
+    const float3 scatter = 0.055 + 0.86 * sky + 0.43 * min(reflection, 1.6);
+    const float silver = f.edge + f.powder;
+    const float coverage = saturate(silver + f.shadow + f.flash);
+    const float3 colour = (silver * scatter + f.flash * sun + 0.015 * f.shadow * sky) / max(coverage, 0.001);
+    return float4(colour, coverage * (inside ? 0.40 : 1.0));
 }
 
 // ---- Jet scorch (src/DamageHeat.cpp; CPU copy of the look: tools/scorch_preview.py) -----------
@@ -191,6 +353,9 @@ float3 DamageSurface(float3 base, float4 dmg, uint flags, float3 objPos)
         const float n = DamageNoise(objPos * 9.0);
         return lerp(float3(0.13, 0.13, 0.14), float3(0.33, 0.33, 0.31), n * n);
     }
+    // Destruction's fracture layer is applied after reflections. Leave a dark
+    // unlit reflector under the fragments of an opaque lens.
+    if (dark < 0.0) return (flags & kDamageGlass) != 0u ? base : base * 0.39 + 0.009;
     if ((flags & kDamageGlass) != 0u)
     {
         if (crack > 0.02)

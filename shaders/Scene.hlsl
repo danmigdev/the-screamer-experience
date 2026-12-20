@@ -2405,6 +2405,7 @@ PSOut PSMain(VSOut i)
     const float2 blendP = i.objPos.xz;
     const float4 blendDp = float4(ddx(blendP), ddy(blendP));
     const float blendFw = fwidth(i.blendShare);
+    const float fractureFp = length(fwidth(i.objPos));
     ViewCut(i.worldPos);
     if (g_extra.x == kArchWheel) clip(WheelClearance(i.objPos, g_surface.yzw, g_extra));
     // Waterfalls: the procedural water (Water.hlsli); with it off the falls are the original's
@@ -2628,6 +2629,14 @@ PSOut PSMain(VSOut i)
 
     PSOut o;
     lit = DamageRelief(lit, n, i.restNormal, i.damage.w, g_sunDir); // dents (Damage.hlsli)
+    if (i.damage.z < 0.0 && (i.damageFlags & kDamageTorn) == 0u)
+    {
+        const bool window = (i.damageFlags & kDamageGlass) != 0u;
+        const float3 view = normalize(g_cameraPos - i.worldPos);
+        const Fracture cuts = DamageFracture(i.objPos, i.restNormal, view, i.damage.y, fractureFp, i.damageFlags, window);
+        const float4 layer = FractureLayer(cuts, lit, false);
+        lit = lerp(lit, layer.rgb, layer.a);
+    }
     o.color = float4(ApplyFog(lit, i.worldPos), 1.0);
     o.color.rgb += LampBeams(i.worldPos, i.svPos.xy); // lamp light in fog / rain
     o.motion = MotionVector(i.curClip, i.prevClip);
@@ -2726,7 +2735,15 @@ GlassOut PSGlass(VSOut i)
     ng = dot(ng, ng) > 1e-20 ? normalize(ng) : nOut;
     if (dot(ng, nOut) < 0.0) ng = -ng; // outward
     const bool inside = dot(ng, v) < 0.0; // seen from inside the car
-    const float3 nv = inside ? -nOut : nOut;
+    float3 nv = inside ? -nOut : nOut;
+    const bool broken = !dialGlass && i.damage.z < 0.0 && (i.damageFlags & kDamageGlass) != 0u;
+    const float fractureFp = length(fwidth(i.objPos));
+    Fracture cuts = (Fracture)0;
+    if (broken)
+    {
+        cuts = DamageFracture(i.objPos, i.restNormal, v, i.damage.y, fractureFp, i.damageFlags, true);
+        nv = normalize(nv + (inside ? -cuts.tilt : cuts.tilt));
+    }
     const float3 gv = inside ? -ng : ng;
     // Model space (the rain frame and the wipers live there).
     const float3x3 R = (float3x3)g_world;
@@ -2829,6 +2846,13 @@ GlassOut PSGlass(VSOut i)
     {
         c = c * (1.0 - soot) + SootRadiance(v, nOut, inside) * soot;
         a = 1.0 - (1.0 - 0.9 * soot) * (1.0 - a);
+    }
+    if (broken)
+    {
+        const float4 layer = FractureLayer(cuts, hit.rgb, inside);
+        c = lerp(c, layer.rgb, layer.a);
+        a = lerp(a, 1.0, layer.a);
+        dropMask = max(dropMask, step(0.20, layer.a));
     }
     // Fog over the glass's own contribution (what lies behind it is fogged already).
     const float fog = saturate(1.0 - exp(-dist * g_fogDensity));

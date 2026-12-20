@@ -3,6 +3,7 @@
 // bent wheels, lost hub discs), the debris draws and engine smoke; headless dumps and statistics.
 
 #include "ScreamerScene.h"
+#include "WheelArch.h"
 
 #include <cmath>
 #include <cwchar>
@@ -97,6 +98,101 @@ void ScreamerScene::RepairDamage()
     LogInfo("Car damage: all cars repaired");
 }
 
+// CollisionWorld stays at the scene boundary. The standalone damage
+// tests can supply a moving surface without loading a track or renderer.
+void CarDamage::UseDebrisCourse(const CollisionWorld& course)
+{
+    DebrisWorld query;
+    query.context = &course;
+    query.road = [](const void* ctx, XMFLOAT3 p, float y, DebrisSurface& result) {
+        const auto& world = *static_cast<const CollisionWorld*>(ctx);
+        result.point = p;
+        return world.SurfaceHeight(p.x, p.z, y, result.point.y, &result.normal);
+    };
+    query.wall = [](const void* ctx, XMFLOAT3 from, XMFLOAT3 to, float radius, DebrisSurface& result) {
+        const auto& world = *static_cast<const CollisionWorld*>(ctx);
+        const XMVECTOR a = XMLoadFloat3(&from), b = XMLoadFloat3(&to);
+        const XMVECTOR path = b - a;
+        const float distance = XMVectorGetX(XMVector3Length(path));
+        if (distance < 1e-5f) return false;
+        // Intersect the motion segment before testing the end position.
+        // Querying only the end could miss a thin barrier.
+        XMFLOAT3 direction;
+        XMStoreFloat3(&direction, path / distance);
+        const float hit = world.RayWall(from, direction, distance + radius);
+        if (hit >= distance + radius) return false;
+        const XMVECTOR point = a + XMLoadFloat3(&direction) * hit;
+        XMStoreFloat3(&result.point, point);
+        XMStoreFloat3(&result.normal, -XMLoadFloat3(&direction));
+        // Recover the barrier normal at the strike for a glancing rebound.
+        CollisionWorld::Box probe{};
+        probe.right = {1, 0, 0};
+        probe.up = {0, 1, 0};
+        probe.fwd = {0, 0, 1};
+        probe.halfW = probe.halfL = 0.04f;
+        probe.clearance = 0;
+        probe.height = 0.08f;
+        XMStoreFloat3(&probe.base, point - XMLoadFloat3(&direction) * 0.01f - XMVectorSet(0, 0.04f, 0, 0));
+        std::vector<uint32_t> candidates;
+        world.GatherWalls(probe, 0, candidates);
+        CollisionWorld::WallContact wall;
+        if (world.DeepestWallContact(probe, candidates, wall) &&
+            XMVectorGetX(XMVector3Dot(XMLoadFloat3(&wall.dir), path)) < 0)
+            result.normal = wall.dir;
+        return true;
+    };
+    SetDebrisWorld(query);
+}
+
+void ScreamerScene::FillDamageHubs(size_t car, DamageCarPose& pose, XMFLOAT2 wheelRates) const
+{
+    pose.hubs = {};
+    if (car >= cars_.size() || models_.empty()) return;
+    const auto& model = models_[car % models_.size()];
+    if (model.wheels.size() > pose.hubs.size()) return;
+    const auto& state = cars_[car];
+    const XMMATRIX face = carFacing_ < 0 ? XMMatrixRotationY(XM_PI) : XMMatrixIdentity();
+    const XMMATRIX chassis = XMMatrixInverse(nullptr, BodyLocal(car)) * XMLoadFloat4x4(&pose.body);
+    // Reconstruct the wheel presentation at this fixed simulation step.
+    // The last rendered draws could be several physics steps behind.
+    std::array<DrawItem, 9> items{};
+    items[0].world = pose.body;
+    for (size_t w = 0; w < model.wheels.size(); ++w)
+    {
+        const auto& wheel = model.wheels[w];
+        const float spin = wheel.spins ? (wheel.front ? state.spinFront : state.spinRear) : 0;
+        const XMMATRIX local = XMMatrixRotationX(spin) * XMMatrixRotationY(wheel.front ? state.steer : 0) *
+                               XMMatrixTranslation(wheel.offset.x, WheelHeight(car, w), wheel.offset.z);
+        XMStoreFloat4x4(&items[w + 1].world, local * face * chassis);
+    }
+    wheelArch::Present(items.data(), model, true, world_);
+    const auto* suspension = suspModels_.empty() ? nullptr : &suspModels_[car % suspModels_.size()];
+    for (size_t w = 0; w < model.wheels.size(); ++w)
+    {
+        const auto& wheel = model.wheels[w];
+        if (!wheel.spins || wheel.smoke || damage_.HubDetached(car, w)) continue;
+        const auto& item = items[w + 1];
+        const float spin = wheel.front ? state.spinFront : state.spinRear;
+        const int corner = suspension && w < suspension->wheelCorner.size() ? suspension->wheelCorner[w] : -1;
+        float lift = 0;
+        if (corner >= 0)
+        {
+            const auto& cq = suspension->corner[corner];
+            if (cq.tyre >= 0)
+            {
+                const XMMATRIX tilt = damage_.WheelTilt(car, size_t(cq.tyre), 0);
+                if (!XMMatrixIsIdentity(tilt)) lift = TiltLift(tilt, cq.radius, cq.x0, cq.x1);
+            }
+        }
+        auto& hub = pose.hubs[w];
+        const XMMATRIX matrix = XMMatrixRotationX(spin) * damage_.WheelTilt(car, w, spin) *
+                                XMMatrixTranslation(0, lift, 0) * XMMatrixRotationX(-spin) * XMLoadFloat4x4(&item.world);
+        XMStoreFloat4x4(&hub.world, matrix * XMMatrixTranslationFromVector(XMLoadFloat3(&item.wheelShift)));
+        hub.rate = wheel.front ? wheelRates.x : wheelRates.y;
+        hub.valid = true;
+    }
+}
+
 void ScreamerScene::PrepareDamage()
 {
     damagePrepared_ = true;
@@ -109,6 +205,12 @@ void ScreamerScene::PrepareDamage()
         descs[k].body = models_[k].body;
         descs[k].glass = models_[k].glass; // right after the body: one shell for the damage model
         descs[k].lamps = models_[k].lamps;
+        if (damage_.Destruction())
+        {
+            for (const auto& lens : models_[k].heads) descs[k].lenses.push_back({lens.pos, lens.size, false});
+            if (models_[k].lampKind != 5)
+                for (const auto& lens : models_[k].rears) descs[k].lenses.push_back({lens.pos, lens.size, true});
+        }
         for (const Wheel& w : models_[k].wheels) descs[k].wheels.push_back({w.mesh, w.offset, w.spins});
     }
     damage_.Prepare(vertices_, indices_, descs, atlas_, atlasW_, atlasH_);
@@ -124,6 +226,7 @@ void ScreamerScene::PrepareDamage()
     damage_.SetGround(lines);
     const double grounded = NowMs();
     damage_.SetCars(cars_.size());
+    if (damage_.Destruction() && !world_.Empty()) damage_.UseDebrisCourse(world_);
     LogInfo("Car damage: meshes %.1f ms, ground grid %.1f ms, records %.1f ms", prepared - start, grounded - prepared,
             NowMs() - grounded);
 
@@ -149,11 +252,11 @@ void ScreamerScene::PrepareDamage()
     hidden.prevWorld = hidden.world;
     hidden.tint = XMFLOAT4(1, 1, 1, 1);
     hidden.deform = CarDamage::kNone;
-    draws_.resize(draws_.size() + CarDamage::kDebrisSlots, hidden);
+    draws_.resize(draws_.size() + damage_.DebrisSlots(), hidden);
     damagePrevPos_ = carPositions_;
     LogInfo("Car damage ready: %zu cars, %zu deform records (%.1f MB), %zu debris slots, prepared in %.1f ms",
             cars_.size(), damage_.Deformations().vertices.size(),
-            damage_.Deformations().vertices.size() * sizeof(DeformVertex) / 1048576.0, CarDamage::kDebrisSlots,
+            damage_.Deformations().vertices.size() * sizeof(DeformVertex) / 1048576.0, damage_.DebrisSlots(),
             NowMs() - start);
 
     if (!damageDump_.empty())
@@ -229,27 +332,30 @@ void ScreamerScene::UpdateDamage(double t)
     }
     damagePrevPos_ = carPositions_;
 
-    damageEvents_.clear();
-    if (const std::vector<ContactEvent>* contacts = DamageContactsOf(*this))
+    if (!damage_.Destruction())
     {
-        // Contacts happened during this update's simulation steps; the cars moved on since:
-        // move the points by half a frame of motion so they land where they were on the car.
-        damageEvents_ = *contacts;
-        for (ContactEvent& e : damageEvents_)
-            if (e.carA < cars)
-            {
-                const XMFLOAT3& v = damagePoses_[e.carA].velocity;
-                e.position.x += float(v.x * dt * 0.5);
-                e.position.y += float(v.y * dt * 0.5);
-                e.position.z += float(v.z * dt * 0.5);
-            }
-        damageContacts_ += damageEvents_.size();
+        damageEvents_.clear();
+        if (const std::vector<ContactEvent>* contacts = DamageContactsOf(*this))
+        {
+            // Contacts happened during this update's simulation steps; the cars moved on since:
+            // move the points by half a frame of motion so they land where they were on the car.
+            damageEvents_ = *contacts;
+            for (ContactEvent& e : damageEvents_)
+                if (e.carA < cars)
+                {
+                    const XMFLOAT3& v = damagePoses_[e.carA].velocity;
+                    e.position.x += float(v.x * dt * 0.5);
+                    e.position.y += float(v.y * dt * 0.5);
+                    e.position.z += float(v.z * dt * 0.5);
+                }
+            damageContacts_ += damageEvents_.size();
+        }
+        if (damageTest_) damage_.TestEvents(damageTime_, t, followCar_, damagePoses_, damageEvents_);
+        damage_.Apply(damageEvents_, damagePoses_, t);
+        if (!mirrorContacts_.empty())
+            damage_.Apply(mirrorContacts_, damagePoses_, t, CarDamage::ContactScope::MirrorsOnly);
+        damage_.Update(t, damagePoses_);
     }
-    if (damageTest_) damage_.TestEvents(damageTime_, t, followCar_, damagePoses_, damageEvents_);
-    damage_.Apply(damageEvents_, damagePoses_, t);
-    if (!mirrorContacts_.empty())
-        damage_.Apply(mirrorContacts_, damagePoses_, t, CarDamage::ContactScope::MirrorsOnly);
-    damage_.Update(t, damagePoses_);
     UpdateScorch(t); // jet scorch: the Bullet's exhaust on the cars behind it (ScreamerScorch.cpp)
 
     // Draws: deformed body and lamps, bent wheels (camber, wobble), hub discs gone, debris.
