@@ -206,6 +206,8 @@ enum class LampKind : uint32_t
                  // car = an id shared by the fixtures of one group (e.g. 1000 + gantry index)
 };
 
+enum class LampLens : uint8_t { Standard, Core, Glass };
+
 struct CarLamp
 {
     DirectX::XMFLOAT3 pos; // centre of the lit lamp area, on the body surface (world)
@@ -222,6 +224,7 @@ struct CarLamp
     float speed = 0.0f;    // car speed (m/s), for light trails
     float reach = 0.0f;    // fixtures: distance to the surface they light (m, SCFX "throw"); 0 = unknown
     bool inTunnel = false; // car lamps light the road even at clear noon
+    LampLens lens = LampLens::Standard;
 };
 
 // Fixture lamps beyond the light list (street lamps, floodlights, tunnel lights farther away):

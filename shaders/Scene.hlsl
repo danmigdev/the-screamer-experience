@@ -115,7 +115,7 @@ cbuffer LightCB : register(b2)
     float4 g_lightDirCos[MAX_LOCAL_LIGHTS];     // axis, cos of the outer cone angle
     float4 g_lightColorCos[MAX_LOCAL_LIGHTS];   // colour * intensity, cos of the inner cone angle
     float4 g_lightParams[MAX_LOCAL_LIGHTS];     // x lens glow radius, y lens glow gain, z kind (0 head,
-                                                // 1 brake / tail, 2 exhaust), w 1 = shadow ray
+                                                // 1 brake / tail, 2 exhaust), w shadow and lens flags
     float4 g_lightMedium[MAX_LOCAL_LIGHTS / 4]; // fog density between the camera and each light
     float4 g_bankCenter[MAX_FOG_BANKS];         // xyz centre, w density there (1/m)
     float4 g_bankAxis[MAX_FOG_BANKS];           // xy long axis (x, z), z 1 / along, w 1 / across (m)
@@ -246,6 +246,7 @@ struct PSOut
 };
 
 #include "Damage.hlsli"
+#include "FrontLamp.hlsli"
 #include "RearLamp.hlsli"
 
 // ---- Animated crowd (pattern 9, tools/crowd3d.py) -----------------------------------------------
@@ -1079,7 +1080,22 @@ LampLight LocalLights(float3 p, float3 n, float3 planeNormal, float3 v, float3 b
                                (1.0 + dist * dist / (g_streakLook.w * g_streakLook.w));
             r.specular += colorCos.rgb * (cone * wet * g_streakLook.x * fall * exp(-dot(lobe, lobe)));
         }
-        if (prm.x > 0.0 && dist < prm.x)
+        const uint flags = uint(prm.w);
+        if ((flags & kLightLensFlag) != 0u)
+        {
+            if (dist < prm.x + kBeamLead)
+            {
+                const bool glass = (flags & kLightGlassFlag) != 0u;
+                const float3 q = d - dirCos.xyz * kBeamLead;
+                // The low bumper lens is a horizontal slot in car space.
+                const float3 local = mul((float3x3)g_world, q);
+                const float radial = glass ? length(local * float3(1.0, 2.5, 2.5)) : length(q);
+                const float mask = FrontLampMask(prm.x, radial, min(base.r, min(base.g, base.b)),
+                                                 max(base.r, max(base.g, base.b)), glass);
+                r.emissive += base * (mask * prm.y);
+            }
+        }
+        else if (prm.x > 0.0 && dist < prm.x)
         {
             // Headlight lens: the bright texels right at the lamp glow.
             const float e = 1.0 - smoothstep(0.55 * prm.x, prm.x, dist);
@@ -1109,7 +1125,7 @@ LampLight LocalLights(float3 p, float3 n, float3 planeNormal, float3 v, float3 b
         const float strength = Lum3(c);
         if (strength < 0.002) continue;
 #ifdef RT
-        if (g_lightShadows > 0.5 && prm.w > 0.5 && (high || strength > g_envLook.w))
+        if (g_lightShadows > 0.5 && (flags & 1u) != 0u && (high || strength > g_envLook.w))
             c *= RayVisibility(p + planeNormal * 0.03, l, max(dist - 0.05, 0.03));
 #endif
         // n.l^0.3 by default: lamps sit low and the road receives them at grazing angles; the

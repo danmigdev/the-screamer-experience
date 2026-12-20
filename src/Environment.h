@@ -221,6 +221,7 @@ struct EnvironmentParams
 };
 
 // Local lights (car lamps) for Scene.hlsl, cbuffer LightCB (b2). Must match it exactly.
+#include "../shaders/FrontLamp.hlsli"
 constexpr uint32_t kMaxLocalLights = 16;
 constexpr uint32_t kLightShadowFlag = 1; // params.w bit: ray-traced shadow
 constexpr uint32_t kGpuFogBanks = 8;     // fog banks nearest to the camera in LightCB
@@ -234,7 +235,7 @@ struct LocalLightConstants
     DirectX::XMFLOAT4 posRange[kMaxLocalLights] = {}; // light origin (world), range (m)
     DirectX::XMFLOAT4 dirCos[kMaxLocalLights] = {};   // axis (unit), cos of the outer cone angle
     DirectX::XMFLOAT4 colorCos[kMaxLocalLights] = {}; // colour * intensity, cos of the inner cone angle
-    DirectX::XMFLOAT4 params[kMaxLocalLights] = {};   // x emissive radius, y emissive gain, z kind, w shadow ray
+    DirectX::XMFLOAT4 params[kMaxLocalLights] = {};   // x emissive radius, y gain, z kind, w shadow and lens flags
     // Fog density of the air between the camera and each light (the weather's fog plus the mean
     // of the banks on that segment): its beams' scattering and extinction (LampScatter). Equal to
     // the weather's fog density without banks.
