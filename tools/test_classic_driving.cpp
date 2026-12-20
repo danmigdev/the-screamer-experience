@@ -1716,6 +1716,12 @@ void TestCameraBlend()
 
 void TestS1Views()
 {
+    S1RaceView selected;
+    Check(selected.Camera() == ClassicView::Near, "start at the near chase view");
+    for (auto view : {ClassicView::Cockpit, ClassicView::Bumper, ClassicView::Far})
+        Check(selected.NextDrivingView() && selected.Camera() == view, "C cycles the driving cameras");
+    Check(!selected.NextDrivingView() && selected.Camera() == ClassicView::Far,
+          "the spectator cameras preserve the last driving view");
     const ClassicCarView car = FlatCar(6.0f, 20.0f, 0.0f);
     ClassicChaseCamera cam;
     cam.Snap(car);

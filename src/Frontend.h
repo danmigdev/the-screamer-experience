@@ -35,7 +35,7 @@ enum class MenuAction
     Accept,   // Enter, pad A, click
     Back,     // Esc / Backspace (when not typing), pad B, right click
     Pause,    // Esc in a race, pad Start
-    CockpitPause, // P or pad Back, only during a live single-player cockpit race
+    CockpitPause, // pad Back, only in a live race with a fitted cockpit
     PagePrev, // pad LB, Page Up
     PageNext, // pad RB, Page Down
     BindKey, BindPad, // new physical input while choosing a driving assignment

@@ -382,7 +382,7 @@ void PrintUsage()
         "Keys: F1 mode, F2 vsync, F3 debug view, F4 flip DLSS jitter sign, F5 jitter on/off,\n"
         "      F6 nearest/bilinear texels, F7 ray-traced shadows, F9 ray-traced reflections,\n"
         "      G glass look, C camera (chase, trackside, orbit, interior), P pause, Esc quit\n"
-        "      Local S1 races use F1 bumper, F2 cockpit, F3 near, F4 far, M radar, C extra views.\n"
+        "      Local S1 races use C to cycle views and M for radar. Esc pauses a live menu race.\n"
         "      Hold OEM 3 (grave on US keyboards) for the renderer shortcuts F1-F4 and music mute M.\n"
         "  --no-rt                  start with ray-traced shadows off\n"
         "  --no-reflections         start with ray-traced reflections off (F9 toggles)\n"
@@ -3284,9 +3284,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         if (link && !s1Intro)
         {
             Frontend& fe = *link->fe;
-            // A live S1 cockpit only. ESC keeps its original PLAY AGAIN? path.
+            // Make the fitted cockpit available from the starting grid, in any driving view.
             const bool canAdjust = s1Keys && screamer && menuView.Ready() && fe.InRace() &&
-                cameraMode == CameraMode::Interior && !screamer->dashboardFree_ && screamer->HasDashboard() &&
+                !screamer->dashboardFree_ && screamer->HasDashboard() &&
                 !s1ReplaySession && !s1Run.Active() && !s1Flow.end.Active() && !race->HudInfo().finished &&
                 !(s1Start.Active() && !s1Start.RaceRuns());
             if (canAdjust)
@@ -3397,27 +3397,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         const bool s1Shortcuts = s1Keys && !(GetKeyState(VK_OEM_3) & 0x8000);
         for (UINT key : g_window.keys)
         {
-            if (s1Shortcuts && ((key >= VK_F1 && key <= VK_F4) || key == 'M'))
+            // C is the only camera shortcut. Keep renderer hotkeys behind the modifier.
+            if (s1Shortcuts && key >= VK_F1 && key <= VK_F4) continue;
+            if (s1Shortcuts && key == 'M')
             {
                 if (paused || (s1Start.Active() && !s1Start.RaceRuns()) || s1Flow.end.Active() || s1Run.Active()) continue;
-                if (key == 'M')
-                {
-                    raceView.NextRadar();
-                    hud.radarZoom = raceView.radar;
-                    LogInfo("[s1-race] radar zoom %d", hud.radarZoom);
-                }
-                else
-                {
-                    S1RaceView requested = raceView;
-                    requested.key = int(key - VK_F1) + 1;
-                    const bool cut = !usingRaceView && cameraMode != CameraMode::Chase;
-                    if (race->SelectS1Camera(requested.Camera(), cut))
-                    {
-                        raceView = requested;
-                        usingRaceView = true;
-                        renderer.ResetHistory();
-                    }
-                }
+                raceView.NextRadar();
+                hud.radarZoom = raceView.radar;
+                LogInfo("[s1-race] radar zoom %d", hud.radarZoom);
                 continue;
             }
             switch (key)
@@ -3494,12 +3481,20 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 {
                     if (paused || (s1Start.Active() && !s1Start.RaceRuns()) || s1Flow.end.Active() ||
                         s1Run.Active() || race->S1CameraBusy()) break;
-                    if (cameraMode == CameraMode::Orbit)
-                        usingRaceView = race->SelectS1Camera(raceView.Camera(), true);
+                    S1RaceView next = raceView;
+                    if (!usingRaceView && cameraMode == CameraMode::Static)
+                        cameraMode = CameraMode::Orbit;
+                    else if (usingRaceView && !next.NextDrivingView())
+                    {
+                        cameraMode = CameraMode::Static;
+                        usingRaceView = false;
+                    }
                     else
                     {
-                        cameraMode = cameraMode == CameraMode::Static ? CameraMode::Orbit : CameraMode::Static;
-                        usingRaceView = false;
+                        if (!usingRaceView) next.key = S1RaceView{}.key;
+                        if (!race->SelectS1Camera(next.Camera(), !usingRaceView || race->Clock() < 0.0)) break;
+                        raceView = next;
+                        usingRaceView = true;
                     }
                     renderer.ResetHistory();
                     break;
@@ -3512,7 +3507,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
                 if (screamer) screamer->RepairDamage();
                 if (screamer && (GetKeyState(VK_SHIFT) & 0x8000)) screamer->ResetEnvironment();
                 break;
-            case 'P': paused = !paused; break;
+            case 'P': if (!link || !s1Keys) paused = !paused; break;
             case VK_LEFT: // course: the arm to take at the next fork
             case VK_RIGHT:
                 if (course) course->SetPlayerIntent(key == VK_LEFT ? 0 : 1);
@@ -3687,18 +3682,21 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             if (cameraMode != next) renderer.ResetHistory();
             cameraMode = next;
         }
+        // An exterior view can open the same editor. Render from the seat
+        // for its duration without replacing the player's chosen camera.
+        const bool editingSeat = link && s1Keys && link->fe->Screen() == ScreenId::CockpitSetup;
+        const CameraMode drawCamera = editingSeat ? CameraMode::Interior : cameraMode;
         if (link && s1Keys && screamer)
         {
-            const bool interior = cameraMode == CameraMode::Interior && !s1ShowReplay;
+            const bool interior = drawCamera == CameraMode::Interior && !s1ShowReplay;
             const auto view = interior ? link->fe->CockpitView() : CockpitAdjustment{};
             const auto* focus = interior && paused ? mirrorTargets.Find(link->fe->CockpitFocus()) : nullptr;
             if (view.steps != screamer->cockpitView_.steps || focus != preview) renderer.ResetHistory();
             preview = focus;
             screamer->cockpitView_ = renderer.cockpitView = view;
         }
-        scene->Update(simTime, s1ShowReplay ? CameraMode::Static : cameraMode);
-        if (race && !s1ShowReplay) race->AfterSceneUpdate(cameraMode, dt);
-        const float mirrorNear = preview && screamer ? screamer->PreviewMirror(*preview) : 0.0f;
+        scene->Update(simTime, s1ShowReplay ? CameraMode::Static : drawCamera);
+        if (race && !s1ShowReplay) race->AfterSceneUpdate(drawCamera, dt);
         if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
@@ -3798,7 +3796,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
         if (s1Keys)
         {
-            const bool hideCar = usingRaceView && !s1ShowReplay && cameraMode == CameraMode::Chase &&
+            const bool hideCar = usingRaceView && !s1ShowReplay && drawCamera == CameraMode::Chase &&
                                  (!endCamera || !s1Flow.camera.Arrived()) && race->HideS1CameraCar(endCamera);
             if (renderer.hideCameraCar != hideCar || cameraResets != race->CameraResets()) renderer.ResetHistory();
             renderer.hideCameraCar = hideCar;
@@ -3854,7 +3852,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
             const bool s1ReplayShown = s1Run.Shows() || s1ReplaySession;
             if (showHud && !s1Asked && !s1ReplayShown)
             {
-                hud.interior = cameraMode == CameraMode::Interior && !opt.race.effects.vertical && screamer->HasDashboard();
+                hud.interior = drawCamera == CameraMode::Interior && !opt.race.effects.vertical && screamer->HasDashboard();
                 CarTelemetry tel = screamer->Telemetry();
                 if (s1Attack.on && race) tel.position = s1Attack.Position(race->Clock(), race->Progress()); // 7a: 2 while the ghost leads
                 if (s1RaceStart && race) race->S1Hud(tel);
@@ -4418,7 +4416,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr)
         }
 
         device.BeginFrame();
-        renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime), mirrorNear);
+        const auto inset = preview && screamer ?
+            screamer->PreviewMirror(*preview, float(device.Width()) / float(device.Height())) : MirrorInset{};
+        renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime),
+                        inset.mask ? &inset : nullptr);
         if (link && endAfterFrame)
         {
             // Keep the original dark transitions, including PLAY AGAIN?.

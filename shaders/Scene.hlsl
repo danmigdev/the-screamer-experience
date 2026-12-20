@@ -467,6 +467,14 @@ VSOut VSMain(VSIn i, uint vertexId : SV_VertexID)
     o.restNormal = mul(float4(restNormal, 0.0), g_world).xyz;
     o.damageFlags = dv.flags;
     o.pattern = i.pattern & 0xFFu;
+    // Only the optional pause inset has a mirror mask. Use the same
+    // undeformed side and cockpit classification as the reflection ray.
+    if (g_mirrorCentre.z > 0.0)
+    {
+        const float mirror = o.cabin > 0 ? 1.0 : (restPos.x > 0 ? 2.0 : 4.0);
+        if (o.pattern != kPatternMirror || mirror != g_mirrorCentre.z)
+            o.svPos = DamageCulledPosition();
+    }
     o.material = (i.pattern >> 16) & 0x1FFFu;
     // Exact surface tag 4: car tags 6/7 also set bit 31 but are not terrain.
     const bool blend = (i.pattern >> 29) == 4u && o.pattern == 5u;

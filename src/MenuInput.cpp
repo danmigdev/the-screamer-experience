@@ -42,7 +42,6 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         if (!menuActive)
         {
             if (k == VK_ESCAPE && inRace && !repeat) push(MenuAction::Pause);
-            if (k == 'P' && inRace && !repeat) push(MenuAction::CockpitPause);
             continue;
         }
         switch (k)
@@ -53,7 +52,6 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         case VK_RIGHT: push(MenuAction::Right, repeat); break;
         case VK_RETURN: push(MenuAction::Accept, repeat); break;
         case VK_ESCAPE: if (!inRace || !repeat) push(inRace ? MenuAction::Pause : MenuAction::Back); break;
-        case 'P': if (inRace && !repeat) push(MenuAction::CockpitPause); break;
         case VK_BACK: if (!inRace || !repeat) push(MenuAction::Erase); break;
         case VK_PRIOR: push(MenuAction::PagePrev); break;
         case VK_NEXT: push(MenuAction::PageNext); break;

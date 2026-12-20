@@ -2410,7 +2410,9 @@ std::vector<MenuRow> Frontend::CockpitRows() const
 std::vector<MenuRow> Frontend::PauseRows() const
 {
     const auto cockpit = Button("cockpit", "SEAT AND MIRRORS", "Adjust this car's cockpit view");
-    if (S1Race() && cockpitModel_ >= 0) return {Button("resume", "RESUME", "Back to the race"), cockpit};
+    if (S1Race() && cockpitModel_ >= 0)
+        return {Button("resume", "RESUME", "Back to the race"), cockpit,
+                Button("again", "RESTART OR EXIT", "Open the race retry prompt")};
     std::string cam = "chase";
     for (const std::wstring& a : launched_.args)
         if (a == L"interior" || a == L"orbit") cam = WideToUtf8(a);
@@ -2799,6 +2801,7 @@ void Frontend::Activate(const MenuRow& row)
             stack_.clear();
             Command(FrontendCommand::Kind::Resume);
         }
+        else if (key == "again" && S1Race()) OpenS1PlayAgain();
         else if (key == "restart") Command(FrontendCommand::Kind::Restart);
         else if (key == "cockpit" && cockpitModel_ >= 0)
         {
@@ -2857,9 +2860,9 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (e.action == MenuAction::Pause && inRace_ && stack_.empty())
     {
-        // Esc / pad Start in a race: the pause menu; in Screamer 1's NORMAL GAME race the original's PLAY AGAIN? (it has no
-        // pause menu, measured).
-        if (S1Race()) OpenS1PlayAgain();
+        // A live fitted cockpit offers resume and adjustments before the
+        // original question. Race ends and replay exits keep their own flow.
+        if (S1Race() && cockpitModel_ < 0) OpenS1PlayAgain();
         else OpenPause();
         return;
     }

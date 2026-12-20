@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 using namespace DirectX;
 
@@ -149,8 +150,15 @@ int main()
             C view;
             view.steps[C::Height] = height;
             view.steps[C::Reach] = reach;
-            view.steps[C::LeftX] = 4;
             const auto cam = InteriorCamera(cm, anim, body, 1.14f, view, cabin);
+            for (auto axis : {C::CentreX, C::CentreY, C::LeftX, C::LeftY, C::RightX, C::RightY})
+            for (int n : {-C::limit, 0, C::limit})
+            {
+                C aimed = view;
+                aimed.steps[axis] = n;
+                const auto adjusted = InteriorCamera(cm, anim, body, 1.14f, aimed, cabin);
+                assert(std::memcmp(&cam, &adjusted, sizeof(cam)) == 0);
+            }
             const auto point = local(cam.eye);
             const auto delta = XMVectorSubtract(point, atRest);
             assert(same(XMVectorGetX(point), lateral) && same(cam.fovY, initial.fovY));
@@ -191,21 +199,30 @@ int main()
     for (auto axis : {C::Count, C::Height, C::Reach, C::CentreX, C::CentreY}) assert(!glass.Find(axis));
     assert(glass.Find(C::LeftX) && glass.Find(C::LeftX) == glass.Find(C::LeftY));
     assert(glass.Find(C::RightX) && glass.Find(C::RightX) == glass.Find(C::RightY));
-    for (auto axis : {C::LeftX, C::RightX})
+    for (auto axis : {C::LeftX, C::LeftY, C::RightX, C::RightY})
     {
         const auto& mirror = *glass.Find(axis);
-        auto look = centre;
-        const float nearZ = FrameMirror(look, body, mirror);
-        const auto ray = XMVectorSubtract(local(look.target), local(look.eye));
-        const float depth = XMVectorGetX(XMVector3Length(ray));
-        assert(nearZ > 0.0f && nearZ < depth - mirror.radius);
-        assert(std::tan(look.fovY * 0.5f) * nearZ > mirror.radius);
-        assert(same(XMVectorGetX(local(look.eye)), 0.0f));
-        assert(same(XMVectorGetX(local(look.target)), axis == C::LeftX ? 1.2f : -1.2f));
-        assert(same(XMVectorGetX(local(centre.target)), 0.0f));
+        const bool left = axis == C::LeftX || axis == C::LeftY;
+        const auto before = centre;
+        const auto inset = MakeMirrorInset(centre, body, mirror, 16.f / 9.f);
+        assert(inset.mask == (left ? C::Left : C::Right));
+        const auto map = pose * XMLoadFloat4x4(&inset.viewProj);
+        for (int index : {left ? 1 : 2, left ? 4 : 5})
+        {
+            const auto corner = XMVector3TransformCoord(XMLoadFloat3(&vertices[index].pos), map);
+            const float x = XMVectorGetX(corner), y = XMVectorGetY(corner);
+            assert((left ? x < 0 : x > 0) && std::fabs(x) < 1.0f);
+            assert(y < 0 && y > -0.5f);
+            assert(XMVectorGetZ(corner) > 0.97f && XMVectorGetZ(corner) < 1.f);
+        }
+        assert(std::memcmp(&centre, &before, sizeof(before)) == 0);
     }
-    auto invalid = centre;
-    assert(FrameMirror(invalid, body, {}) == 0.0f && same(invalid.fovY, centre.fovY));
+    MirrorTarget visible{{0.f, XMVectorGetY(eye), XMVectorGetZ(eye) - 1.f}, {0.12f, 0.04f, 0.f}, C::Centre};
+    assert(!MakeMirrorInset(centre, body, visible, 4.f / 3.f).mask);
+    visible.centre.x = 0.9f;
+    assert(MakeMirrorInset(centre, body, visible, 4.f / 3.f).mask == C::Centre);
+    assert(!MakeMirrorInset(centre, body, visible, 21.f / 9.f).mask);
+    assert(!MakeMirrorInset(centre, body, {}, 1.f).mask);
     assert(FittedMirrors(model, {0, 0}, vertices, {}, &glass) == 0 && !glass.Find(C::LeftX));
     CheckGearDisplay(1);
     CheckGearDisplay(3);
