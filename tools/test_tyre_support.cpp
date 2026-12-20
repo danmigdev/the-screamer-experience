@@ -1,6 +1,7 @@
 #include "CollisionWorld.h"
 #include "ScreamerScene.h"
 #include "TyreSupport.h"
+#include "WheelArch.h"
 
 #include <cmath>
 #include <cstdio>
@@ -48,6 +49,68 @@ void Expect(bool condition, const char* message)
     {
         std::fprintf(stderr, "FAIL: %s\n", message);
         std::exit(1);
+    }
+}
+
+void CheckWheelArch()
+{
+    struct Model
+    {
+        bool finishCandidate = true, reconstructed = false;
+        MeshRange contactShell = {1, 3};
+    } model;
+    struct Wheel
+    {
+        XMFLOAT3 offset = {0.6f, 0.3f, -1.2f};
+        float radius = 0.3f;
+        bool smoke = false;
+    } wheel;
+    DrawItem draw{};
+    const XMMATRIX road = XMMatrixRotationY(1.9f) * XMMatrixTranslation(17, 2, -11);
+    XMFLOAT4X4 shell;
+    XMStoreFloat4x4(&shell, XMMatrixRotationZ(0.09f) * road);
+    const XMMATRIX inv = XMMatrixInverse(nullptr, XMLoadFloat4x4(&shell));
+    for (float spin : {0.0f, 0.7f, XM_PI, 4.8f})
+    {
+        const XMMATRIX world = XMMatrixRotationX(spin) * XMMatrixRotationY(.35f) *
+                               XMMatrixTranslation(.6f, .38f, -1.2f) * road;
+        XMStoreFloat4x4(&draw.world, world);
+        wheelArch::Apply(draw, shell, model, wheel);
+        Expect(draw.extra.x == carFinish::kArchWheel && draw.extra.w == wheel.radius && draw.cabin.w == 0,
+               "only wheel data and the unmodified radius reach the arch shader");
+        const XMVECTOR p = XMLoadFloat4(&draw.cabin);
+        const float d = XMVectorGetX(XMVector3Dot(p, p));
+        const XMVECTOR q = XMVectorSetW(p * (2 / (1 + d)), (1 - d) / (1 + d));
+        const XMVECTOR sample = XMVectorSet(.1f, .27f, -.11f, 0);
+        const XMVECTOR local = XMVector3Rotate(sample, q) + XMVectorSet(0, draw.extra.y, draw.extra.z, 0);
+        const XMVECTOR expected = XMVector3TransformCoord(sample, world * inv) - XMLoadFloat3(&wheel.offset);
+        Expect(std::fabs(XMVectorGetY(local - expected)) < 1e-5f &&
+               std::fabs(XMVectorGetZ(local - expected)) < 1e-5f, "an independently sprung, steered and spinning wheel");
+    }
+    Expect(carFinish::ArchClearance(.38f, 0, .3f) > 0 && carFinish::ArchClearance(.43f, 0, .3f) < 0 &&
+           carFinish::ArchClearance(.38f, .24f, .3f) < 0 && carFinish::ArchClearance(.2f, .6f, .3f) > 0,
+           "preserve bump travel and the lower tyre while protecting the curved crown");
+    wheelArch::Table poses{};
+    unsigned used = 0;
+    Expect(poses.Capture(DrawItem{}, used) == 0 && used == 0, "ordinary rays retain their instance role");
+    for (unsigned i = 0; i < carFinish::kArchSlots; ++i)
+    {
+        draw.extra.y = float(i) * .001f;
+        const unsigned role = poses.Capture(draw, used);
+        Expect(role == i + 2 && poses.wheel[role - 2].arch.y == draw.extra.y &&
+               poses.wheel[i].rotation.z == draw.cabin.z, "repeated cars get distinct wheel poses after glass");
+    }
+    Expect(poses.Capture(draw, used) == 0 && used == carFinish::kArchSlots && poses.wheel[0].arch.y == 0,
+           "an oversize grid cannot overwrite an existing wheel pose");
+    draw.extra = {};
+    for (int i = 0; i < 4; ++i)
+    {
+        model.finishCandidate = i != 0;
+        model.reconstructed = i == 1;
+        model.contactShell.indexCount = i == 2 ? 0u : 3u;
+        wheel.smoke = i == 3;
+        wheelArch::Apply(draw, shell, model, wheel);
+        Expect(draw.extra.x == 0, "other generations and whole-wheel packs keep their draw constants");
     }
 }
 
@@ -262,6 +325,7 @@ void CheckSlidingVerge()
 
 int main()
 {
+    CheckWheelArch();
     Fixture flat;
     flat.Quad(-2, 2, -2, 2, 0);
     Expect(std::fabs(Support(flat) - .4f) < 1e-5f, "flat road: tyre radius");

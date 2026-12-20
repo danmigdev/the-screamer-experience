@@ -16,6 +16,8 @@
 //   s2 anisotropic sampler, wrapping; s3 anisotropic sampler, clamped (impostors)
 // Matrices: row-vector convention, as Scene.hlsl.
 
+#include "FinishRoles.hlsli"
+
 cbuffer FrameCB : register(b0)
 {
     row_major float4x4 g_viewProj;
@@ -61,7 +63,10 @@ cbuffer FrameCB : register(b0)
     float  g_miscSkyGrey;
     float  g_scatterMin;                // beams skipped below this scattering coefficient
     float  g_miscW;
+    float4 g_wheelRows[kArchSlots * 2];
 };
+
+#include "WheelArch.hlsli"
 
 // Car lamps and lit fixtures (Scene.hlsl's LightCB, root CBV b2, pixel shader): headlight pools on
 // the grass and trees and the beams in the air in front of them, as Scene.hlsl's LocalLights and
@@ -475,6 +480,12 @@ float SunVisibilityFrom(float3 origin, float tmin)
     {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
+            const uint role = q.CandidateInstanceContributionToHitGroupIndex();
+            [branch] if (role >= 2u)
+            {
+                if (!WheelHit(role, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(),
+                              q.CandidateTriangleRayT())) continue;
+            }
             uint tri = q.CandidateInstanceID() + q.CandidatePrimitiveIndex();
             if (CandidateCoverage(tri, q.CandidateTriangleBarycentrics()) > 0.5) q.CommitNonOpaqueTriangleHit();
         }

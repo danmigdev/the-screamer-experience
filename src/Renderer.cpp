@@ -1,6 +1,7 @@
 #include "Renderer.h"
 #include "EnvDamage.h"
 #include "Flipbook.h"
+#include "WheelArch.h"
 
 #include <wincodec.h>
 
@@ -93,6 +94,7 @@ struct FrameConstants
     XMFLOAT4 streakLook; // wet-road lamp reflections: gain, lobe along, lobe across, distance
     XMFLOAT4 envLook;   // sky-visibility ray on, its length, beam scatter gain, shadow-ray threshold
     XMFLOAT4 miscLook;  // lit-face saturation, sky desaturation (clouds), spare
+    wheelArch::Table arches; // indexed by ray instance, shared with the vegetation pass
     XMFLOAT3 sunTrue;   // towards the sun, also below the horizon
     float skyModel;     // weight of the analytic sky (0 = the original day look)
     XMFLOAT3 sunDisc;   // sun disc colour * brightness
@@ -123,7 +125,8 @@ struct FrameConstants
     XMFLOAT4 view;
     XMFLOAT4 mirrorCentre, mirrorSides; // pan and tilt, radians per mirror
 };
-static_assert(sizeof(FrameConstants) == 1120 + 16 + RainInfo::kMaxModels * 64 + 16 + 2 * 8 * 16 + 64 + 32,
+static_assert(offsetof(FrameConstants, arches) == 480, "Shared FrameCB prefix must match Vegetation.hlsl");
+static_assert(sizeof(FrameConstants) == 1120 + 16 + RainInfo::kMaxModels * 64 + 16 + 2 * 8 * 16 + 64 + 32 + sizeof(wheelArch::Table),
               "FrameConstants must match FrameCB in Scene.hlsl");
 
 struct ObjectConstants
@@ -680,9 +683,10 @@ void Renderer::CreateRaytracing(const IScene& scene)
             maxInstances_);
 }
 
-void Renderer::BuildTlas(const IScene& scene, UINT slot)
+void Renderer::BuildTlas(const IScene& scene, UINT slot, wheelArch::Table& arches)
 {
     D3D12_RAYTRACING_INSTANCE_DESC* inst = instancesMapped_[slot];
+    unsigned wheelCount = 0;
     UINT n = 0;
     for (const DrawItem& item : scene.Draws())
     {
@@ -706,7 +710,7 @@ void Renderer::BuildTlas(const IScene& scene, UINT slot)
         // flagged to the shader by the hit-group contribution, unused by inline ray queries).
         const bool overlay = (item.flags & kDrawGlassOverlay) != 0;
         d.InstanceMask = (item.flags & kDrawCarGlass) ? (overlay ? 0x04 : 0x02) : 0x01;
-        d.InstanceContributionToHitGroupIndex = overlay ? 1u : 0u;
+        d.InstanceContributionToHitGroupIndex = overlay ? 1u : arches.Capture(item, wheelCount);
         d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
         d.AccelerationStructure = blas;
         inst[n++] = d;
@@ -1270,6 +1274,10 @@ void Renderer::DrawBeamShadows(const IScene& scene)
         {
             if (!item.mesh.indexCount || (item.flags & (kDrawHidden | kDrawGhost))) continue;
             oc.world = item.world;
+            // The depth-only beam pass has no motion history. Keep lamp
+            // parameters in extra and use two spare rows for the arch.
+            oc.surface = item.cabin;
+            std::memcpy(&oc.prevWorld, &item.extra, sizeof(item.extra));
             cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
             SetDeformConstants(scene, item);
             cmd->DrawIndexedInstanced(item.mesh.indexCount, 1, item.mesh.indexStart, 0, 0);
@@ -1428,6 +1436,11 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
     const double animationTime = sceneryTime >= 0.0 ? sceneryTime : time;
     fc.view = XMFLOAT4(viewDistance_, float(animationTime),
                       interpolateTextures ? FlipbookPhaseAt(animationTime) : -1.0f, 0.0f);
+    // Apply edits before tracing. Capture this frame's wheel poses before
+    // copying the constants to the regular and cockpit views.
+    ApplyEnvEdits(scene);
+    if (rtActive) BuildTlas(scene, slot, fc.arches);
+    static_assert(sizeof(fc) <= kFrameCbStride, "FrameConstants upload stride too small");
     std::memcpy(frameCbMapped_ + slot * kFrameCbStride, &fc, sizeof(fc));
     const D3D12_GPU_VIRTUAL_ADDRESS cbAddr = frameCb_->GetGPUVirtualAddress() + slot * kFrameCbStride;
     // The original keeps the dashboard readable. Undo the horizontal post flip for the driver's
@@ -1492,12 +1505,6 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         fx.rendererHeap = srvHeap_.Get();
         fx.lightCb = lightAddr;
     }
-
-    // ---- Environment damage: wall patch pool and hidden originals into the static buffers ----
-    ApplyEnvEdits(scene); // RendererEnvDamage.cpp
-
-    // ---- Ray tracing: rebuild the TLAS from this frame's draws ------------------------------
-    if (rtActive) BuildTlas(scene, slot);
 
     // ---- Scene pass ----------------------------------------------------------------------
     {

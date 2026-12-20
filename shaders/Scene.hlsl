@@ -1,6 +1,8 @@
 // Scene pass: writes color (SV_Target0), motion vectors (SV_Target1) and reversed-Z depth.
 // Matrices use the row-vector convention (mul(v, M)), same as DirectXMath and Streamline.
 
+#include "FinishRoles.hlsli"
+
 cbuffer FrameCB : register(b0)
 {
     row_major float4x4 g_viewProj;      // current frame, no jitter
@@ -44,6 +46,7 @@ cbuffer FrameCB : register(b0)
     float4 g_streakLook;                // wet-road lamp reflections: x gain, y lobe along, z lobe across (rad), w distance (m)
     float4 g_envLook;                   // x sky-visibility ray on, y its length (m), z beam scatter gain, w shadow-ray threshold
     float4 g_miscLook;                  // x lit-face saturation, y sky desaturation (clouds), zw spare
+    float4 g_wheelRows[kArchSlots * 2];
     float3 g_sunTrue;                   // towards the sun, also below the horizon (sky, moon phase)
     float  g_skyModel;                  // weight of the analytic sky over the painted one (0 = original day)
     float3 g_sunDisc;                   // sun disc colour * brightness (0 = not drawn)
@@ -81,6 +84,8 @@ cbuffer FrameCB : register(b0)
     float4 g_view; // y is the scenery clock, z the normalized S1 phase (negative for stepped playback)
     float4 g_mirrorCentre, g_mirrorSides;
 };
+
+#include "WheelArch.hlsli"
 
 cbuffer ObjectCB : register(b1)
 {
@@ -999,13 +1004,15 @@ struct BeamVertex
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
     nointerpolation uint3 material : TEXCOORD1;
+    float3 objPos : TEXCOORD2;
 };
 
 BeamVertex VSBeam(VSIn i, uint vertexId : SV_VertexID)
 {
+    BeamVertex o;
+    o.objPos = i.pos;
     float3 prev;
     const DamageVertex dv = DeformVertexInput(vertexId, i.pos, prev, i.normal);
-    BeamVertex o;
     o.pos = BeamClip(g_tint.xyz, mul(float4(i.pos, 1), g_world).xyz - g_extra.xyz);
     if ((dv.flags & kDamageHidden) != 0u) o.pos = DamageCulledPosition();
     o.uv = i.uv;
@@ -1015,6 +1022,8 @@ BeamVertex VSBeam(VSIn i, uint vertexId : SV_VertexID)
 
 void PSBeam(BeamVertex i)
 {
+    const float4 arch = g_prevWorld[0];
+    if (arch.x == kArchWheel) clip(WheelClearance(i.objPos, g_surface.xyz, arch));
     if (i.material.x == 6u) clip(SampleAtlas(i.uv, i.material.y, i.material.z, true).a - 0.5);
 }
 
@@ -1512,6 +1521,12 @@ float RayVisibility(float3 origin, float3 dir, float tMax)
     {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
+            const uint role = q.CandidateInstanceContributionToHitGroupIndex();
+            [branch] if (role >= 2u)
+            {
+                if (!WheelHit(role, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(),
+                              q.CandidateTriangleRayT())) continue;
+            }
             uint tri = q.CandidateInstanceID() + q.CandidatePrimitiveIndex();
             if (CandidateCoverage(tri, q.CandidateTriangleBarycentrics(), true) > 0.5) q.CommitNonOpaqueTriangleHit();
         }
@@ -1535,6 +1550,12 @@ float SunVisibility(float3 worldPos, float3 n)
     {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
+            const uint role = q.CandidateInstanceContributionToHitGroupIndex();
+            [branch] if (role >= 2u)
+            {
+                if (!WheelHit(role, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(),
+                              q.CandidateTriangleRayT())) continue;
+            }
             uint tri = q.CandidateInstanceID() + q.CandidatePrimitiveIndex();
             if (CandidateCoverage(tri, q.CandidateTriangleBarycentrics(), true) > 0.5) q.CommitNonOpaqueTriangleHit();
         }
@@ -1698,8 +1719,15 @@ float4 TraceReflection(float3 origin, float3 dir, float coneStart, float coneSpr
         tri = q.CommittedInstanceID() + q.CommittedPrimitiveIndex();
         bary = q.CommittedTriangleBarycentrics();
         objDir = q.CommittedObjectRayDirection();
+        const uint role = q.CommittedInstanceContributionToHitGroupIndex();
+        [branch] if (role >= 2u)
+        {
+            // The body surface may be immediately behind the tread. Resume
+            // with the exact query at the same minimum distance in that case.
+            if (!WheelHit(role, q.CommittedObjectRayOrigin(), objDir, t)) break;
+        }
         ray.TMin = t + 0.002;
-        if (q.CommittedInstanceContributionToHitGroupIndex() == 1u)
+        if (role == 1u)
         {
             through *= float3(0.62, 0.68, 0.66);
             continue;
@@ -1714,7 +1742,13 @@ float4 TraceReflection(float3 origin, float3 dir, float coneStart, float coneSpr
         {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
             {
-                if (q.CandidateInstanceContributionToHitGroupIndex() == 1u) continue; // see-through car glass
+                const uint role = q.CandidateInstanceContributionToHitGroupIndex();
+                if (role == 1u) continue; // see-through car glass
+                [branch] if (role >= 2u)
+                {
+                    if (!WheelHit(role, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(),
+                                  q.CandidateTriangleRayT())) continue;
+                }
                 const uint ct = q.CandidateInstanceID() + q.CandidatePrimitiveIndex();
                 if (CandidateCoverage(ct, q.CandidateTriangleBarycentrics(), false) > 0.5) q.CommitNonOpaqueTriangleHit();
             }
@@ -2324,7 +2358,6 @@ void ViewCut(float3 worldPos)
     if (g_view.x > 0.0 && mul(float4(worldPos, 1.0), g_viewProj).w > g_view.x) discard;
 }
 
-#include "FinishRoles.hlsli"
 #include "BodyFinish.hlsli"
 #include "CabinFinish.hlsli"
 #include "WheelFinish.hlsli"
@@ -2337,6 +2370,7 @@ PSOut PSMain(VSOut i)
     const float4 blendDp = float4(ddx(blendP), ddy(blendP));
     const float blendFw = fwidth(i.blendShare);
     ViewCut(i.worldPos);
+    if (g_extra.x == kArchWheel) clip(WheelClearance(i.objPos, g_surface.yzw, g_extra));
     // Waterfalls: the procedural water (Water.hlsli); with it off the falls are the original's
     // frame 0 (alpha tested, below) and the pool is not drawn.
     if (i.pattern == kPatternWaterfall || i.pattern == kPatternPool)

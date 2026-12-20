@@ -5,6 +5,7 @@
 #include "S1RaceGrid.h"
 #include "S1RivalLine.h"
 #include "S1Paint.h"
+#include "WheelArch.h"
 
 #include <algorithm>
 #include <cctype>
@@ -877,6 +878,12 @@ void ScreamerScene::PlaceGhost(const std::vector<XMFLOAT4X4>* worlds, bool cut)
             continue;
         }
         d.world = (*worlds)[i];
+        if (i && ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
+        {
+            const CarModel& m = models_[size_t(ghostModel_)];
+            if (i <= m.wheels.size())
+                wheelArch::Apply(d, draws_[ghostDrawStart_].world, m, m.wheels[i - 1]);
+        }
         if (cut || wasHidden) d.prevWorld = d.world;
         d.flags &= ~uint32_t(kDrawHidden);
     }
@@ -2056,6 +2063,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                                 XMMatrixTranslation(w.offset.x, WheelHeight(k, size_t(&w - m.wheels.data())), w.offset.z) *
                                 face * chassis; // centre height on the road (ScreamerSuspension.cpp)
             XMStoreFloat4x4(&draws_[d++].world, wm);
+            wheelArch::Apply(draws_[d - 1], draws_[carDrawStart_[k]].world, m, w);
 
             // Contact patch of each tyre (the hub discs share it): sliding velocity of the tread
             // from the drift angle, wheelspin and hard braking (effects: smoke, skid marks).
