@@ -120,8 +120,16 @@ public:
     bool lights = true;
 
 private:
+    friend class DestructionMatch;
+    friend struct DestructionBracketPainter;
+    struct Arena
+    {
+        const std::vector<DirectX::XMFLOAT4>& walls;
+        uint32_t finished;
+        float scale;
+    };
     void BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const ScreamerScene& scene, UINT width,
-                       UINT height) const;
+                       UINT height, const Arena* arena = nullptr) const;
     const HudArt* art_ = nullptr;
     const RaceHudInfo* race_ = nullptr;
     bool flat_ = false;

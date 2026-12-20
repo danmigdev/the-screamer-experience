@@ -688,7 +688,7 @@ bool ClipSegment(float& x0, float& y0, float& x1, float& y1, float rx0, float ry
 } // namespace
 
 void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const ScreamerScene& scene, UINT width,
-                        UINT height) const
+                        UINT height, const Arena* arena) const
 {
     const HudArt& art = *art_;
     const XMFLOAT4 white(1.0f, 1.0f, 1.0f, 1.0f);
@@ -743,15 +743,19 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
     else if (t.totalTime < 2.0f)
         if (const HudArt::Element* e = art.Find("spr_3")) p.Image(*e, 240.0f + e->ox, 108.0f + e->oy, white, kBevelSprite);
 
-    // Labels (IMPLET_H, drawn every frame). Coast-to-coast course (Hud::course): no laps, so
-    // only TOTAL (the route map draws the course clock).
-    p.SetAnchor(Anchor::Left);
-    for (const char* name : {"lbl_lap", "lbl_total", "lbl_laptime", "lbl_bestlap"})
-        if (const HudArt::Element* e = art.Find(name); e && (!course || std::strcmp(name, "lbl_total") == 0))
-            p.Image(*e, e->ox, e->oy, white, kBevelText);
-    p.SetAnchor(Anchor::Right);
-    if (const HudArt::Element* e = art.Find("lbl_position")) p.Image(*e, e->ox, e->oy, white, kBevelText);
+    if (!arena)
+    {
+        // Labels (IMPLET_H, drawn every frame). Coast-to-coast course (Hud::course): no laps, so
+        // only TOTAL (the route map draws the course clock).
+        p.SetAnchor(Anchor::Left);
+        for (const char* name : {"lbl_lap", "lbl_total", "lbl_laptime", "lbl_bestlap"})
+            if (const HudArt::Element* e = art.Find(name); e && (!course || std::strcmp(name, "lbl_total") == 0))
+                p.Image(*e, e->ox, e->oy, white, kBevelText);
+        p.SetAnchor(Anchor::Right);
+        if (const HudArt::Element* e = art.Find("lbl_position")) p.Image(*e, e->ox, e->oy, white, kBevelText);
+    }
 
+    p.SetAnchor(Anchor::Right);
     // Outside-view instruments (IMPRES_H): rev counter, km/h and gear windows, rev needle. The
     // original draws them only outside the car: in the interior view (feat/cockpit) the dashboard
     // has the gauges.
@@ -778,48 +782,52 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         p.Line(542.0f, 336.0f, 542.0f + std::sin(angle) * 60.0f, 336.0f - std::cos(angle) * 60.0f, 3.0f, 1.0f,
                XMFLOAT4(0.0f, 0.0f, 158.0f / 255.0f, 1.0f), true);
 
-    // Position (font 1, colour 5) under POSITION.
-    snprintf(buf, sizeof(buf), "%d", std::clamp(t.position, 0, 99));
-    p.Text(1, 5, buf, 552.0f, 22.0f, kBevelBig);
-
-    // Countdown, centred at the top (font 6, colour 2): the lap checkpoints' clock; a course
-    // has its own clock (RouteMap).
-    if (!course)
+    if (!arena)
     {
-        p.SetAnchor(Anchor::Centre);
-        const int segment = (std::max(1, t.lap) - 1) * 3 + std::clamp(int(t.progress * 3.0f), 0, 2);
-        if (segment_ < 0)
-            countdown_ = kCountdownStart;
-        else if (segment > segment_)
-            countdown_ = std::min(99.0f, countdown_ + kCheckpointBonus * float(segment - segment_));
-        segment_ = segment;
-        countdown_ = std::max(0.0f, countdown_ - dt);
-        if (t.checkpointClock >= 0.0f) countdown_ = t.checkpointClock; // the race's own clock (classic model)
-        // Centred as the game centres it, in 320x200 units: x = 2 * ((320 - width / 2) / 2), y = 2 * 16.
-        snprintf(buf, sizeof(buf), "%d", int(countdown_));
-        const float halfWidth = std::floor(p.TextWidth(6, 2, buf) * 0.5f);
-        p.Text(6, 2, buf, 2.0f * std::floor((320.0f - halfWidth) * 0.5f), 32.0f, kBevelBig);
+        // Position (font 1, colour 5) under POSITION.
+        snprintf(buf, sizeof(buf), "%d", std::clamp(t.position, 0, 99));
+        p.Text(1, 5, buf, 552.0f, 22.0f, kBevelBig);
+
+        // Countdown, centred at the top (font 6, colour 2): the lap checkpoints' clock; a course
+        // has its own clock (RouteMap).
+        if (!course)
+        {
+            p.SetAnchor(Anchor::Centre);
+            const int segment = (std::max(1, t.lap) - 1) * 3 + std::clamp(int(t.progress * 3.0f), 0, 2);
+            if (segment_ < 0)
+                countdown_ = kCountdownStart;
+            else if (segment > segment_)
+                countdown_ = std::min(99.0f, countdown_ + kCheckpointBonus * float(segment - segment_));
+            segment_ = segment;
+            countdown_ = std::max(0.0f, countdown_ - dt);
+            if (t.checkpointClock >= 0.0f) countdown_ = t.checkpointClock; // the race's own clock (classic model)
+            // Centred as the game centres it, in 320x200 units: x = 2 * ((320 - width / 2) / 2), y = 2 * 16.
+            snprintf(buf, sizeof(buf), "%d", int(countdown_));
+            const float halfWidth = std::floor(p.TextWidth(6, 2, buf) * 0.5f);
+            p.Text(6, 2, buf, 2.0f * std::floor((320.0f - halfWidth) * 0.5f), 32.0f, kBevelBig);
+        }
+
+        // Lap "n/" (font 1's ':' is a slash) and the lap count after it (font 4), colour 5.
+        p.SetAnchor(Anchor::Left);
+        if (!course)
+        {
+            snprintf(buf, sizeof(buf), "%d:", std::clamp(t.lap, 0, 99));
+            p.Text(1, 5, buf, 16.0f, 22.0f, kBevelBig);
+            const float lapW = p.TextWidth(1, 5, buf);
+            snprintf(buf, sizeof(buf), "%d", std::clamp(t.laps, 0, 99));
+            p.Text(4, 5, buf, lapW + 10.0f, 40.0f, kBevelBig);
+        }
+
+        // Total, lap and best lap times (font 3, colour 2) under their labels (course: total only).
+        const float clocks[3] = {t.totalTime, t.lapTime, t.bestLap};
+        for (int i = 0; i < (course ? 1 : 3); ++i)
+        {
+            FormatClock(buf, sizeof(buf), clocks[i]);
+            p.Text(3, 2, buf, 16.0f, 112.0f + 32.0f * float(i), kBevelText);
+        }
     }
 
-    // Lap "n/" (font 1's ':' is a slash) and the lap count after it (font 4), colour 5.
     p.SetAnchor(Anchor::Left);
-    if (!course)
-    {
-        snprintf(buf, sizeof(buf), "%d:", std::clamp(t.lap, 0, 99));
-        p.Text(1, 5, buf, 16.0f, 22.0f, kBevelBig);
-        const float lapW = p.TextWidth(1, 5, buf);
-        snprintf(buf, sizeof(buf), "%d", std::clamp(t.laps, 0, 99));
-        p.Text(4, 5, buf, lapW + 10.0f, 40.0f, kBevelBig);
-    }
-
-    // Total, lap and best lap times (font 3, colour 2) under their labels (course: total only).
-    const float clocks[3] = {t.totalTime, t.lapTime, t.bestLap};
-    for (int i = 0; i < (course ? 1 : 3); ++i)
-    {
-        FormatClock(buf, sizeof(buf), clocks[i]);
-        p.Text(3, 2, buf, 16.0f, 112.0f + 32.0f * float(i), kBevelText);
-    }
-
     // Radar: window 144x144 at (8, 248) darkened to 75 %, nose up around
     // (80, 320). At zoom 1 a pixel spans 2.67 m. The track's walls (the walls MAPn.MMP
     // lists for the radar) in white; without them two walls either side of the racing line.
@@ -829,7 +837,7 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
     // positions only, so the heading follows the car's motion (the camera's until it moves).
     const auto& line = scene.MapLine();
     const auto& cars = scene.CarPositions();
-    const auto& trackWalls = art.RadarWalls();
+    const auto& trackWalls = arena ? arena->walls : art.RadarWalls();
     const size_t follow = std::min(scene.followCar_, cars.empty() ? size_t(0) : cars.size() - 1);
     if (!cars.empty())
     {
@@ -845,10 +853,10 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         radarPos_ = me;
         radarCar_ = follow;
     }
-    if (radarZoom && !cars.empty() && (!trackWalls.empty() || line.size() > 8))
+    if (radarZoom && !cars.empty() && (!trackWalls.empty() || (!arena && line.size() > 8)))
     {
         constexpr float rx0 = 8.0f, ry0 = 248.0f, rx1 = 152.0f, ry1 = 392.0f, cx = 80.0f, cy = 320.0f;
-        const float k = float(radarZoom) * (96.0f * 256.0f / 65536.0f); // original pixels per metre
+        const float k = arena ? arena->scale : float(radarZoom) * (96.0f * 256.0f / 65536.0f); // original pixels per metre
         constexpr float halfRoad = 5.5f;               // metres either side of the racing line
         p.Fill(rx0, ry0, rx1, ry1, XMFLOAT4(0.0f, 0.0f, 0.0f, 0.25f));
         float fx = radarDir_.x, fz = radarDir_.y;
@@ -897,7 +905,7 @@ void Hud::BuildOriginal(OverlayFrame& out, const CarTelemetry& t, const Screamer
         }
         for (size_t i = 0; i < cars.size(); ++i)
         {
-            if (i == follow) continue;
+            if (i == follow || (arena && i < 32 && (arena->finished & (1u << i)))) continue;
             const XMFLOAT2 q = toRadar(cars[i].x, cars[i].z);
             p.SpriteClipped("spr_5", q.x - 2.0f, q.y - 2.0f, kBevelSprite, rx0, ry0, rx1, ry1);
         }

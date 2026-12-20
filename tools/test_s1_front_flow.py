@@ -14,6 +14,7 @@ tse.exe.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -130,6 +131,22 @@ class S1FrontFlowTests(unittest.TestCase):
 
     def test_cockpit_setup(self):
         self.menu_test(REPO/'tests/menu/cockpit_setup.txt', self.index)
+
+    def test_destruction_menu(self):
+        for index in (self.index, self.bare):
+            run = self.menu_test(REPO/'tests/menu/destruction.txt', index)
+            # The script requests two consecutive random matches, each with a concrete sky.
+            launches = [line for line in (run.stdout + run.stderr).splitlines()
+                        if 'Menu test: launch destruction:' in line]
+            self.assertEqual(len(launches), 2)
+            picks = []
+            for line in launches:
+                args = re.findall(r'--(?:time-of-day|sky-run) \S+', line)
+                self.assertEqual(len(args), 1, line)
+                self.assertIn(args[0], ('--sky-run sunrise', '--sky-run sunset', '--time-of-day 9',
+                                        '--time-of-day 12', '--time-of-day 16', '--time-of-day 23'))
+                picks.append(args[0])
+            self.assertNotEqual(*picks)
 
     def test_selector(self):
         self.menu_test(REPO/'tests/menu/selector.txt', self.index)

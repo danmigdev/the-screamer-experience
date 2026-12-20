@@ -17,6 +17,8 @@ expect enabled settings yes
 expect no-key multi
 expect no-key options
 down
+expect key destruction
+down
 expect key settings             # Screamer 2, Rally and Screamer World are skipped
 accept
 expect screen SETTINGS

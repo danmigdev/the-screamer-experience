@@ -1305,7 +1305,9 @@ void ScreamerScene::UpdateLamps()
         const CarModel& m = models_[k % models_.size()];
         const CarState& c = cars_[k];
         const XMMATRIX world = XMLoadFloat4x4(&draws_[carDrawStart_[k]].world);
+        size_t lens = 0;
         auto add = [&](const LampSpot& s, LampKind kind, float on) {
+            if (kind != LampKind::Exhaust && damage_.LensBroken(k, lens++)) return;
             CarLamp l;
             XMStoreFloat3(&l.pos, XMVector3TransformCoord(XMLoadFloat3(&s.pos), world));
             XMStoreFloat3(&l.dir, XMVector3Normalize(XMVector3TransformNormal(XMLoadFloat3(&s.axis), world)));
@@ -1857,6 +1859,9 @@ void ScreamerScene::RefreshSceneryVisibility()
 
 void ScreamerScene::Update(double t, CameraMode cameraMode)
 {
+    // Never split an impact tick at a presentation boundary. Match inputs,
+    // attribution and debris are advanced on the same 120 Hz clock.
+    if (onMatchContacts) t = std::floor(t * 120.0 + 1e-6) / 120.0;
     const size_t cars = cars_.size();
     if (draws_.empty())
     {
@@ -2025,10 +2030,11 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
     else
     {
         if (simTime_ < 0.0 || t < simTime_ - 1e-6) ResetSimulation();
-        while (simTime_ < t - 1e-9)
+        while (simTime_ < t - (onMatchContacts ? 0.5 * kStep : 1e-9))
         {
-            const float dt = static_cast<float>(std::min<double>(kStep, t - simTime_));
+            const float dt = onMatchContacts ? kStep : static_cast<float>(std::min<double>(kStep, t - simTime_));
             Advance(dt); // player / network cars (onStep), AI step and contacts in substeps (ScreamerCollision.cpp)
+            if (onMatchContacts) simTime_ = std::round(simTime_ * 120.0) / 120.0;
         }
     }
     ++physicsFrames_;
@@ -2127,8 +2133,9 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                 XMStoreFloat3(&tc.heading, heading);
                 XMStoreFloat3(&tc.velocity, carVel);
                 // Rear: the drift angle itself; front: what the counter-steer leaves of it.
-                const float alpha = w.front ? c.slip + c.steer - std::atan(m.wheelbase * Curvature(paths_[c.path], c.s))
-                                            : c.slip;
+                // Arena steering is already relative to the body, with no course to follow.
+                const float alpha = w.front ? c.slip + c.steer -
+                    (onMatchContacts ? 0.f : std::atan(m.wheelbase * Curvature(paths_[c.path], c.s))) : c.slip;
                 const XMVECTOR side = XMVector3Normalize(XMVector3Cross(axUp, heading));
                 XMVECTOR slide = XMVectorScale(side, -c.v * std::sin(Clamp(alpha, -0.6f, 0.6f)));
                 if (!w.front) slide -= XMVectorScale(heading, c.wheelspin * w.radius); // tread spins backwards
@@ -2309,6 +2316,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         camera_.up = XMFLOAT3(0.0f, 1.0f, 0.0f);
         camera_.fovY = 62.0f * 3.14159265f / 180.0f;
     }
+    if (onMatchCamera) onMatchCamera(cameraMode);
     if (cameraPitch_ != 0.0f && cameraMode != CameraMode::Interior)
     {
         // --camera-pitch: the view direction raised about the eye (same heading and distance).

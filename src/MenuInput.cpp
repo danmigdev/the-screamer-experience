@@ -6,7 +6,7 @@
 #include <Xinput.h>
 
 std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                       bool lobby, double dt, int sceneRow, bool binding)
+                                       bool lobby, double dt, int sceneRow, bool binding, bool match)
 {
     std::vector<MenuEvent> out;
     auto push = [&](MenuAction a, bool repeat = false) { out.push_back(MenuEvent{a, 0, -1, 0, repeat}); };
@@ -128,6 +128,13 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     }
     if (!menuActive)
     {
+        if (match)
+        {
+            if (pressed & XINPUT_GAMEPAD_A) push(MenuAction::Accept);
+            if (pressed & XINPUT_GAMEPAD_B) push(MenuAction::Back);
+            if (pressed & XINPUT_GAMEPAD_RIGHT_SHOULDER) push(MenuAction::PageNext);
+            if (pressed & XINPUT_GAMEPAD_LEFT_SHOULDER) push(MenuAction::PagePrev);
+        }
         if ((pressed & XINPUT_GAMEPAD_START) && inRace && !lobby) push(MenuAction::Pause);
         if ((pressed & XINPUT_GAMEPAD_BACK) && inRace && !lobby) push(MenuAction::CockpitPause);
         heldDir_ = 0;

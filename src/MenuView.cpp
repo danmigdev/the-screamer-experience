@@ -850,7 +850,118 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         break;
     }
     case ScreenId::RaceSetup:
-        if (const ContentTrack* t = fe.DraftTrack()) trackCard(*t, true);
+        if (fe.DraftMode() == "destruction")
+        {
+            const float x0 = l.panelX0, x1 = l.panelX1, pad = 30 * s;
+            const float y1 = std::min(l.footerTop - pad, py0 + 640 * s);
+            const int venue = fe.VenueIndex();
+            const bool circuit = venue >= 3, playoff = !circuit && fe.PlayoffDraft();
+            card(x0, py0, x1, y1);
+            p.TextC(body_, circuit ? "COMBAT CIRCUIT" : playoff ? "PLAYOFFS" : "FREE FOR ALL",
+                    x0 + pad, py0 + 34*s, 20*s, A(kAccent2, in), 0, 0.14f);
+            for (const auto& row : rows)
+                if (row.key == "time")
+                    p.TextC(body_, row.value, x1 - pad, py0 + 34*s, 20*s, A(kDim, in), 1, 0.08f);
+            p.TextC(display_, fe.VenueName(), x0 + pad, py0 + 78*s, 48*s, A(kText, in), 0, 0.02f);
+            const float cx = (x0 + x1) * 0.5f, cy = py0 + 273*s;
+            const auto road = A(kText, in), hot = A(kAccent, in), guide = A(kFaint, in);
+            if (!circuit)
+            {
+                const auto polar = [&](float angle, float r) {
+                    return XMFLOAT2{cx + r*s*std::sin(angle), cy + r*s*std::cos(angle)};
+                };
+                // Stands, container stacks and slope contours distinguish the three radial starts.
+                for (int i = 0; i < 96; ++i)
+                {
+                    const float a = XM_2PI*i/96, b = XM_2PI*(i+1)/96;
+                    p.Line(polar(a, 138), polar(b, 138), 4*s, road);
+                    if (venue == 0 && i % 12 < 10)
+                        p.Line(polar(a, 150), polar(b, 150), 7*s, guide);
+                    if (venue == 2)
+                        for (float r : {57.f, 81.f, 93.f, 105.f, 124.f})
+                            p.Line(polar(a, r), polar(b, r), 2*s, A(kFaint, in*0.52f));
+                }
+                if (venue == 1)
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const float a = i*XM_PIDIV2;
+                        for (float r : {108.f, 116.f})
+                            p.Line(polar(a - 0.14f, r), polar(a + 0.14f, r), 6*s, A(kAccent2, in));
+                    }
+                p.Disc({cx, cy}, 6*s, hot);
+                const int count = playoff ? 2 : fe.DraftDrivers();
+                for (int i = 0; i < count; ++i)
+                {
+                    const float a = XM_2PI*i/count, r = venue == 1 ? 84.f : 116.f;
+                    const auto tint = i ? road : hot;
+                    p.Disc(polar(a, r), 8*s, tint);
+                    for (int side : {-1, 1})
+                        p.Line(polar(a, r-37), polar(a + side*0.13f, r-25), 4*s, tint);
+                }
+            }
+            else if (venue == 3)
+            {
+                // Rotate both three-quarter turns so the crossing reads horizontally.
+                for (int side : {-1, 1})
+                {
+                    const auto arc = [&](int i) {
+                        const float a = XM_PI*(0.75f - i/32.f);
+                        return XMFLOAT2{cx + side*(136 + 96*std::cos(a))*s, cy + 96*std::sin(a)*s};
+                    };
+                    for (int i = 0; i < 48; ++i) p.Line(arc(i), arc(i+1), 9*s, road);
+                    p.Line(arc(0), {cx, cy}, 9*s, road);
+                    p.Line(arc(48), {cx, cy}, 9*s, road);
+                    for (int d : {-1, 1})
+                        p.Line({cx + side*232*s, cy - 8*s}, {cx + (side*232 + d*13)*s, cy + 6*s},
+                               5*s, A(kAccent2, in));
+                }
+                p.Disc({cx, cy}, 11*s, hot);
+            }
+            else
+            {
+                // The long sweeping line and the two tight bends rejoin before the hairpin.
+                const auto map = [&](float x, float y) { return XMFLOAT2{cx + x*s, cy + y*s}; };
+                for (int side : {-1, 1})
+                {
+                    const auto turn = [&](int i) {
+                        const float a = XM_PI*i/32;
+                        return map(side*(166 + 68*std::sin(a)), 20 - 68*std::cos(a));
+                    };
+                    for (int i = 0; i < 32; ++i) p.Line(turn(i), turn(i+1), 9*s, road);
+                    p.Line(turn(0), map(side*118.f, -48), 9*s, road);
+                }
+                p.Line(map(-166, 88), map(166, 88), 9*s, road);
+                for (int d : {-1, 1}) p.Line(map(-12, 88), map(3, 88+d*13.f), 5*s, A(kAccent2, in));
+                for (int side : {-1, 1})
+                {
+                    const auto path = [&](int i) {
+                        const float t = i/48.f, bend = std::sin((side < 0 ? XM_PI : XM_2PI)*t);
+                        return map(154*t-77, -48 + side*(15 + (side < 0 ? 34 : 19)*bend*bend));
+                    };
+                    const auto tint = side < 0 ? road : A(kAccent2, in);
+                    p.Line(map(-118, -48), path(0), 9*s, tint);
+                    for (int i = 0; i < 48; ++i) p.Line(path(i), path(i+1), 9*s, tint);
+                    p.Line(path(48), map(118, -48), 9*s, tint);
+                }
+                p.Disc(map(118, -48), 11*s, hot);
+            }
+            const char* rule = circuit ? (fe.QualifyDraft() ? "1 KO REQUIRED TO WIN" : "+10 SEC WITH NO KO") :
+                               playoff ? "WIN EACH DUEL TO ADVANCE" : "LAST CAR RUNNING WINS";
+            const char* hint = venue == 0 ? "Charge the centre or dodge the first hit." :
+                               venue == 1 ? "Use the container stacks for cover." :
+                               venue == 2 ? "Dive down the bank to gain speed." :
+                               venue == 3 ? "Watch for traffic at the crossing." : "Choose a line and watch the merge.";
+            float ruleSize = 32*s, hintSize = 23*s;
+            const auto ruleText = p.Fit(display_, rule, ruleSize, x1 - x0 - 2*pad, 0.02f);
+            const auto hintText = p.Fit(body_, hint, hintSize, x1 - x0 - 2*pad);
+            p.TextC(display_, ruleText, cx, py0 + 461*s, ruleSize, A(kAccent2, in), 0.5f, 0.02f);
+            p.TextC(body_, hintText, cx, py0 + 500*s, hintSize, A(kText, in), 0.5f);
+            p.Rect(x0 + pad, y1 - 110*s, x1 - pad, y1 - 108*s, A(kFaint, 0.45f*in));
+            const auto* car = fe.DraftCar();
+            stat(x0 + pad, y1 - 84 * s, "YOUR CAR", car ? car->title : "-", x1 - x0 - 220 * s);
+            stat(x1 - 166 * s, y1 - 84 * s, "DRIVERS", std::to_string(fe.DraftDrivers()), 130 * s);
+        }
+        else if (const ContentTrack* t = fe.DraftTrack()) trackCard(*t, true);
         break;
     case ScreenId::Picker:
     {
@@ -870,7 +981,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
             p.Text(body_, "CAR", x0 + pad, py0 + 24 * s, 20 * s, A(kAccent2, in), 0.0f, 0.14f);
             p.Text(display_, car->title, x0 + pad, py0 + 52 * s, 60 * s, A(kText, in), 0.0f, 0.01f, 0.5f, 0.12f);
             p.Text(body_, "MODEL " + Upper(car->part), x0 + pad, py0 + 128 * s, 21 * s, A(kDim, in), 0.0f, 0.08f);
-            if (const ContentTrack* t = fe.DraftTrack())
+            if (const ContentTrack* t = fe.DraftTrack(); t && fe.DraftMode() != "destruction")
                 p.Text(body_, "ON " + t->title, x0 + pad, py0 + 166 * s, 21 * s, A(kDim, in), 0.0f, 0.08f);
             p.Text(body_, "3D CAR PREVIEW: THE GPU TURN", x0 + pad, py0 + 240 * s, 18 * s, A(kFaint, in), 0.0f, 0.08f);
         }

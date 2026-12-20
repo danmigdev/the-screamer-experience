@@ -43,10 +43,52 @@ The roadmap and the work in progress are on the
 
 ## What runs today
 
+### Destruction
+
+Choose **DESTRUCTION** in the game selector after installing the car roster. This optional
+single-player mode uses the cars from your local installation and five original venues.
+It has its own results. Classic championships, unlocks, lap records, ghosts and replays
+stay separate.
+
+- **Free for all** starts every driver facing the centre. Try Open Stadium for a clear
+  view, Dockyard for cover or Quarry Bowl for a downhill run. Keep your car running
+  until everyone else is out. A simultaneous final knockout is a draw.
+- **Playoffs** pairs drivers for elimination duels. Byes show in the draw. Each duel
+  starts with fresh cars. Knock out your rival to advance immediately. If both cars
+  are running after five minutes, the lower damage percentage on the HUD wins.
+  Equal percentages or a double knockout mean a rematch. You can follow the draw
+  after elimination.
+- **Combat circuits** run on The Crossing and Split Run. Follow both loops in
+  order on The Crossing. Either branch at the fork counts on Split Run. The
+  default rule adds ten seconds to your time if you finish without a knockout.
+  Choose **1 KO TO WIN** for a stricter race where nobody wins if no finisher
+  scores a knockout.
+  A lone survivor must still finish. The remaining drivers have 30 seconds from
+  the first finish, within an overall limit of two minutes per lap.
+
+Choose **RANDOM** under **TIME OF DAY** to vary the lighting between matches.
+Restarting from pause keeps the same light. Hold Accelerate at the red lights to
+rev in neutral. The cars stay on the grid until green.
+
+Use the configured acceleration, brake and steering controls. Hold the brake through
+a stop to reverse. **C** or the left shoulder button changes view. **Esc** or
+**Start** opens the pause menu. After elimination, **Tab** or the right shoulder
+button switches to another surviving driver. At the result, press **Enter** or
+**A** to continue, **Q** or **B** for the menu.
+
+A hard hit can end a match in one blow. Side impacts cost more than a glancing blow
+to the nose. Steering and drive weaken as the car takes damage. Stopping, spinning
+or getting blocked does not eliminate a driver. A push can earn a knockout if the
+victim crashes into a wall or another car within 1.5 seconds.
+
+Detached rims, mirrors and panels bounce off the scenery, the cars and each
+other. A heavy piece can knock a car off line. Small trim deflects without
+steering the car. A strike by loose debris cannot earn a second knockout.
+
 ### The game selector
 
 `tse.exe` opens the game selector over a slow orbit of a car racing on a track (or a static
-backdrop): SCREAMER (1995), SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER WORLD (2027),
+backdrop) with SCREAMER (1995), DESTRUCTION, SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER WORLD (2027),
 SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: they are shown greyed
 and cannot be selected. SETTINGS covers graphics (quality preset, upscaling with DLSS, vsync,
 display), HUD and camera, time of day and weather, assists, controls, audio and the menu backdrop.
