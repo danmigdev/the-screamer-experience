@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v88`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v90`** builds all six
 circuits in both directions, seven fitted cars and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v89`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v91`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 They also build one 4096 × 3072 sky per circuit from its own exported
 panorama. The `sky` stage uses the same CPU method with either recipe.
@@ -72,9 +72,13 @@ dashboard vent where their measured outlines overlap.
 The v84 and CPU v85 recipes leave room for the passenger-side controls at
 the front of each fitted door.
 The v86 and CPU v87 recipes close the Shadow front fenders above the moving tyres.
-The current recipes round the tyre shoulders on all seven cars, shape the
-Shadow front arches around the steering sweep and straighten the Yankee
-bonnet artwork. The original hubs, support widths and contact surfaces remain.
+The v88 and CPU v89 recipes round the tyre shoulders on all seven cars,
+shape the Shadow front arches around the steering sweep and straighten
+the Yankee bonnet artwork. The original hubs, support widths and contact
+surfaces remain.
+The current recipes position the revised exterior mirror feet
+so the opaque body panel supports the entire edge of each gasket.
+The mirror glass and its aim stay unchanged.
 v68 and CPU v69 fitted the wheel and grip around the original dial locations.
 v66 and CPU v67 covered the exposed back faces on five spinning hub images.
 v64 and CPU v65 revised the dashboard surrounds, window trim and mirror aim.
@@ -128,8 +132,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v88.json`](../tools/recipes/s1_tracks_realesrgan_v88.json) | `c09f05ff5a987d078e2a111bf0057d5c2608176c66132cc370ab07c2d31ffe9e` |
-| [`s1_tracks_cpu_v89.json`](../tools/recipes/s1_tracks_cpu_v89.json) | `b8bf8b5466ebe594fa7e7ffb57d2b6261dcb4521663f9f65b97cc08fef343d85` |
+| [`s1_tracks_realesrgan_v90.json`](../tools/recipes/s1_tracks_realesrgan_v90.json) | `91ef811a77bcb71ca7f3139c94b2f8e859f7e67e0cdaa4a5c02e0b3cf14b7220` |
+| [`s1_tracks_cpu_v91.json`](../tools/recipes/s1_tracks_cpu_v91.json) | `41e0b82fec06c584ad06254575efcd1dc70819df0d0fa4787578078a1230e8fe` |
 
 Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 

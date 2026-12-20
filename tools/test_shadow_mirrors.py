@@ -77,6 +77,19 @@ class MirrorTests(unittest.TestCase):
             T=np.ones((3,3,3)),texel_colour=lambda i:np.array([(230,18,18),(20,20,20),(240,240,240)][i]))
         np.testing.assert_array_equal(mirrors.exterior_paint(car),(230,18,18))
 
+    def test_mount_needs_an_opaque_seat_under_the_whole_gasket(self):
+        # A thin raised ridge projects in front of an otherwise flat panel.
+        wall = door_faces()
+        ridge = wall.copy()
+        ridge['pos'][:, :, 0] *= 1.1
+        ridge['pos'][:, :, 1] = np.where(ridge['pos'][:, :, 1] > .8, .97, .95)
+        for side in (-1, 1):
+            with self.assertRaises(ValueError):
+                mirrors.body_mount(c3, ridge, side, -1.32)
+            point, normal = mirrors.body_mount(c3, np.concatenate((wall, ridge)), side, -1.32)
+            self.assertAlmostEqual(side*point[0], 1.2, places=6)
+            self.assertGreater(side*normal[0], .99)
+
     def test_both_mirrors_have_real_reflectors_and_attached_mounts(self):
         ck=cockpit();mesh,report=mirrors.build_exterior_mirrors(c3,ck.car,door_faces(),ck.E,paint=(230,18,18))
         self.assertEqual(len(report['exterior']),2)

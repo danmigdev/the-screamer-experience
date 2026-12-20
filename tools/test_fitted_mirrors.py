@@ -78,6 +78,16 @@ class MirrorTests(unittest.TestCase):
         options = dict(member='AUTO01.3DX', pivots=PIVOTS, windows=self.windows, sidecars=False)
         return add.add_mirrors(self.src, self.out, self.eye, **(options | args))
 
+    def test_gasket_below_the_door_edge(self):
+        car = c3.Car(c3.read_scrm(self.src), 1, PIVOTS)
+        # The first centre fits, but its gasket would overlap the glass.
+        for side in (-1, 1):
+            sill = np.array((side, .992, -.98))
+            mount, normal = fit.body_mount(c3, car, side, sill, .1)
+            self.assertAlmostEqual(mount[0], side)
+            self.assertGreater(side * normal[0], .99)
+            self.assertAlmostEqual(mount[1], .937)
+
     def test_append_only_and_repeat(self):
         inputs = self.src.read_bytes()
         p, v, i, tail = read_mesh(self.src)

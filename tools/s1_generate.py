@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v88.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v89.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v90.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v91.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v88'
-PROFILES = {RECIPE_ID: ('88', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v89': ('89', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v90'
+PROFILES = {RECIPE_ID: ('90', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v91': ('91', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -140,6 +140,7 @@ PROFILES = {RECIPE_ID: ('88', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v89': ('89
 # v84 / CPU v85 clear the passenger-side controls at the door return.
 # v86 / CPU v87 keep the Shadow front fenders closed above the moving tyres.
 # v88 / CPU v89 round the tyre shoulders and front arches, and align the Yankee bonnet.
+# v90 / CPU v91 seat the exterior mirror gaskets on opaque panels without changing aim.
 COCKPIT_MODELS = tuple(range(7))
 ORDINARY_MODELS = COCKPIT_MODELS[:-1]
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,

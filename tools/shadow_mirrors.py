@@ -56,6 +56,28 @@ def mirror_assembly(c3, centre, normal, half_size, colour, *, body_material=Fals
                      right=right.tolist(),up=up.tolist(),corners=[p.tolist() for p in corners])
 
 
+_GASKET_HALF = (.057, .035)
+_GASKET_SEAT = .008
+_GASKET_OUTLINE = (24, .73)
+
+
+def supports_gasket(c3, points, centre, normal, half, outline, inset, reach):
+    """Require backing beneath the whole rim, between the embedded base and the stalk."""
+    a, b = _outline(*outline)
+    right, up = c3.frame_from(-normal, (0., 1., 0.))[:2]
+    ring = centre + half[0]*right*a + half[1]*up*b
+    start = 2*max(inset, reach)
+    origins = ring + start*normal
+    ends = ring - inset*normal
+    lo = np.minimum(origins, ends).min(0)
+    hi = np.maximum(origins, ends).max(0)
+    near = points[(points.min(1) <= hi).all(1) & (points.max(1) >= lo).all(1)]
+    if not len(near):
+        return False
+    distance, _ = c3.ray_tris(origins, -normal, near)
+    return bool(np.all((distance >= start - reach) & (distance <= start + inset)))
+
+
 def body_mount(c3, triangles, side, mirror_z):
     """Find an opaque outward door/sail-panel anchor; never attach to glass."""
     triangles=np.asarray(triangles)
@@ -70,7 +92,9 @@ def body_mount(c3, triangles, side, mirror_z):
             point=origin+direction*distance[0]
             triangle=points[face[0]]
             normal=c3.nrm(np.cross(triangle[1]-triangle[0],triangle[2]-triangle[0]))
-            if 1.10<side*point[0]<1.5 and side*normal[0]>.45:
+            if (1.10 < side*point[0] < 1.5 and side*normal[0] > .45
+                    and supports_gasket(c3, points, point, normal, _GASKET_HALF, _GASKET_OUTLINE,
+                                        _GASKET_SEAT, _GASKET_SEAT)):
                 return point,normal
     raise ValueError('No verified opaque side-mirror attachment surface')
 
@@ -234,14 +258,14 @@ def _exterior_pod(c3, mesh, side, centre, normal, mount, axis, paint, sample, pl
 
     # Embed the mounting gasket in the opaque door panel. The painted
     # support starts inside the gasket and ends inside the housing.
-    a,b = _outline(24,.73)
+    a,b = _outline(*_GASKET_OUTLINE)
     def ellipse(origin,direction,w,h):
         u,v = c3.frame_from(-direction,(0.,1.,0.))[:2]
         return origin+w*u*a+h*v*b
-    gasket = [ellipse(mount+axis*d,axis,.057*scale,.035*scale)
-              for d,scale in ((-.008,.94),(.003,1.),(.009,.98),(.014,.90))]
+    gasket = [ellipse(mount+axis*d,axis,_GASKET_HALF[0]*scale,_GASKET_HALF[1]*scale)
+              for d,scale in ((-_GASKET_SEAT,.94),(.003,1.),(.009,.98),(.014,.90))]
     _loft(c3,mesh,gasket,[(1,rubber,0),(len(gasket)+1,rubber,0)])
-    start = mount+axis*.008
+    start = mount+axis*_GASKET_SEAT
     end = centre-.075*out-.105*normal-.036*up
     direction = c3.nrm(end-start)
     support = []
