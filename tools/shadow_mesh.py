@@ -170,6 +170,7 @@ def wheel_clearance_profile(radius, half_width, front, centre_y, floor_y, *, axl
                                               radius * np.sin(angle))) for x in (-half_width, half_width)])
     # Work in model space, relative to kBodyPivot. wheel_opening mirrors
     # the positive-X profile for the opposite flank.
+    moving_front = front and axle is not None
     if axle is not None:
         rest = np.array((abs(axle[0]), centre_y - .55, axle[1]))
     maximum, cloud = radius, []
@@ -197,13 +198,17 @@ def wheel_clearance_profile(radius, half_width, front, centre_y, floor_y, *, axl
                     else:
                         centre = rest + (0., rise + travel, 0.)
                         posed = (turned + centre) @ to_body - rest
-                    above_floor = posed[:, 1] + centre_y >= floor_y
-                    if above_floor.any():
-                        cloud.append(posed[above_floor])
-                        maximum = max(maximum, float(np.linalg.norm(posed[above_floor, 1:], axis=1).max()))
+                    # The pressed front lip flares out beyond the side wall.
+                    # Following its lower edges inboard can take the liner
+                    # below the floor, where it must still clear full droop.
+                    if not moving_front:
+                        posed = posed[posed[:, 1] + centre_y >= floor_y]
+                    if len(posed):
+                        cloud.append(posed)
+                        maximum = max(maximum, float(np.linalg.norm(posed[:, 1:], axis=1).max()))
     cloud = np.concatenate(cloud)
     planes = []
-    for slope in (0., .6):
+    for slope in (0., .75 if moving_front else .6):
         for angle in (np.arange(SEGMENTS) + .5) * (2 * math.pi / SEGMENTS):
             normal = np.array((slope, math.cos(angle), math.sin(angle)))
             planes.append((normal, float((cloud @ normal).max()) + .012 * np.linalg.norm(normal)))
@@ -258,6 +263,56 @@ def lift_front_wing(triangles, pivot, profile, radius):
                         v['pos'][1] += weight * max(0., height - py)
                 result.append(face)
     return clean_triangles(result)
+
+
+def form_front_arch(triangles, pivot, profile, radius, half_width):
+    """Press a round outer lip while retaining the swept clearance behind it."""
+    side = np.sign(pivot[0])
+    # Centre the circle slightly above the axle. Its radius must cover
+    # every upper support plane where the liner meets the new lip.
+    offset = half_width + .23 * radius
+    rise = .06 * radius
+    opening = max(d - offset * n[0] - rise * n[1] for n, d in profile if n[0] > 0 and n[1] > 0)
+    profile = [(n, max(d, opening + offset * n[0] + rise * n[1])) if n[0] > 0 else (n, d)
+               for n, d in profile]
+
+    # Limit travel at the face, the inboard shoulder, the nose and door
+    # returns, and the diagonal below the corner of the glass.
+    cuts = [(np.array(axis) * rate, (float(pivot @ axis) + limit) * rate)
+            for axis, limit, rate in (
+                ((side, 0., 0.), offset, 1.),
+                ((-side, 0., 0.), -.11 * radius, 2.5),
+                ((0., 0., -1.), 2.20 * radius, .65),
+                ((0., 0., 1.), 2.15 * radius, .72),
+                ((0., 1., 1.), 2.24 * radius, 1.10))]
+    result = []
+    for tri in triangles:
+        if tri['pattern'][0] & 0x8000 or any(np.min(tri['pos'] @ n) > d for n, d in cuts):
+            result.append(tri)
+            continue
+        polygon = list(tri)
+        for n, d in cuts:
+            if len(polygon) < 3:
+                break
+            polygon, fixed = split_polygon(polygon, n, d)
+            result.extend(triangulate(fixed))
+        if len(polygon) < 3:
+            continue
+        # The smallest remaining distance gives the allowed displacement.
+        # Split where that choice changes so long triangles and their
+        # shorter neighbours follow the same line at the join.
+        for i, (n, d) in enumerate(cuts):
+            region = polygon
+            for j, (other, h) in enumerate(cuts):
+                if i != j:
+                    region, _ = split_polygon(region, other - n, h - d)
+                    if len(region) < 3:
+                        break
+            for face in triangulate(region):
+                # Keep some original lateral spacing even at the lip.
+                face['pos'][:, 0] += side * .975 * np.maximum(0., d - face['pos'] @ n)
+                result.append(face)
+    return clean_triangles(result), profile
 
 
 def wheel_opening(triangles, pivot, radius, inner_x, color, profile=None):

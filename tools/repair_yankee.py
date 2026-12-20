@@ -91,6 +91,40 @@ def shoulders(shell, wheels):
     return shell
 
 
+def align_bonnet(body, axle):
+    """Continue the paint scale of the front edge over the widened shoulders.
+
+    The pointed nose has a transverse seam immediately behind the lamps.
+    Preserve the whole nose and every longitudinal coordinate. Above the
+    wheels a single cross-car scale keeps both liveries straight, regardless
+    of how often the panel is split to fit a wheelhouse.
+    """
+    x, _, z = body['pos'].astype(float).transpose(2, 0, 1)
+    top = ((body['pattern'][:, 0] == 5) & (z.max(1) < 0)
+           & (car_body.normals(body)[:, 1] > .8))
+    centre = (x.min(1) < 0) & (x.max(1) > 0)
+    cross = top & centre & (z.min(1) <= axle) & (z.max(1) >= axle)
+    base, size = body['tex_base'][:, 0], body['tex_size'][:, 0]
+    keys = np.unique(np.column_stack((base[cross], size[cross])), axis=0)
+    if len(keys) != 1:
+        return
+    panel = top & (base == keys[0, 0]) & (size == keys[0, 1])
+    nose = np.flatnonzero(panel & centre & (z.min(1) == z[panel].min()))
+    if len(nose) != 1:
+        return
+    i = nose[0]
+    left, right = x[i].argmin(), x[i].argmax()
+    seam = z[i, left]
+    if seam != z[i, right] or seam >= axle or abs(x[i, z[i].argmin()]) > 1e-5:
+        return
+    u = body['uv'][:, :, 0]
+    scale = (u[i, right] - u[i, left]) / (x[i, right] - x[i, left])
+    behind = panel[:, None] & (z > seam)
+    mapped = u[i, left] + (x[behind] - x[i, left]) * scale
+    if scale > 0 and np.all((mapped >= u[panel].min()) & (mapped <= u[panel].max())):
+        u[behind] = mapped
+
+
 def rebuild(source, wheels, atlas):
     span = np.ptp([p[2] for p, _ in wheels])
     beams = source['pos'][:, :, 2].min(axis=1) < -2 * span
@@ -115,6 +149,7 @@ def rebuild(source, wheels, atlas):
     shell['pattern'][floor] |= mesh.MATTE_TAG | np.uint32(0x4000)
     shell['color'][floor] = 0xFFFFFFFF
     body = body_panels.wheelhouses(shell, wheels, lift_front=False)
+    align_bonnet(body, np.mean([p[2] for p, _ in wheels if p[2] < 0]))
     return np.concatenate((body, seals))
 
 

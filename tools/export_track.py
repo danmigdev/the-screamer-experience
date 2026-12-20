@@ -872,7 +872,7 @@ def inner_skin(records, out_v, out_i):
                      (PATTERN_FLAT, INNER_SKIN_RGBA, 0, 0))
 
 
-def round_tyre(blocks, centre, colour_rgba, xform, out_v, out_i, segments=28):
+def round_tyre(blocks, centre, colour_rgba, xform, out_v, out_i, segments=28, *, shoulders=False):
     """Experimental full tyre replacing the original partial one (the original models only the
     part below the wheel arch): tread plus both sidewalls, same width and radius."""
     pts = []
@@ -886,6 +886,18 @@ def round_tyre(blocks, centre, colour_rgba, xform, out_v, out_i, segments=28):
     # touches the road there, and the hub disc picture has the same radius. The farthest corner
     # made the round tyre a few centimetres too big: it sank into the road.
     r = centre[1] if centre[1] > 0 else max(math.sqrt(p[1] * p[1] + p[2] * p[2]) for p in pts)
+    if shoulders:
+        # Keep the exported span and sidewall recess behind each original
+        # spinning disc. This path is only for fitted S1 cars in metres.
+        from repair_shadow import closed_tyre
+        tyre = closed_tyre(x0 / UNITS_PER_METRE, x1 / UNITS_PER_METRE, r / UNITS_PER_METRE,
+                           disc_inset=4.0 / UNITS_PER_METRE, segments=segments)
+        start = len(out_v)
+        out_v.extend((tuple(p), tuple(n), tuple(uv), colour, pattern, base, size)
+                     for p, n, uv, colour, pattern, base, size in tyre.tolist())
+        out_i.extend(range(start, start + len(tyre)))
+        return
+
     tread = (PATTERN_FLAT, colour_rgba(38, 38, 40), 0, 0)
     side = (PATTERN_FLAT, colour_rgba(20, 20, 22), 0, 0)
 
@@ -1415,8 +1427,9 @@ def main():
             # it must not spin; the hub disc (kind 3) carries the rotation, as in the game.
             start = len(indices)
             if not original_tyres:
+                # AUTO00 gets its own open-rim tyres in repair_shadow.
                 round_tyre(tyres, centre, lambda r, g, b: r | (g << 8) | (b << 16) | (255 << 24), to_m,
-                           vertices, indices)
+                           vertices, indices, shoulders=k != 0 and "--rebuild-cars" in sys.argv[5:])
             else:
                 for part in tyres:
                     d = [part.position[c] - centre[c] for c in range(3)]

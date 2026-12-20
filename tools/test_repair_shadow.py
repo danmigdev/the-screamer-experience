@@ -202,6 +202,64 @@ class ShadowRepairTests(unittest.TestCase):
         np.testing.assert_array_equal(vertices[0], (0, 0, 0))
         self.assertEqual(welded.shape, vertices.shape)
 
+    def test_round_tyre_shoulders_join_the_sidewalls_and_tread(self):
+        for span, radius, opening in ((.3, .37, .74), (.47, .46, .8), (.2, .3, 0.)):
+            with self.subTest(span=span):
+                tyre = repair.closed_tyre(.07, .07 + span, radius, rim_hole=opening)
+                p = tyre['pos'].astype(float)
+                self.assertAlmostEqual(float(p[:, 0].min()), .072, places=6)
+                self.assertAlmostEqual(float(p[:, 0].max()), .068 + span, places=6)
+                self.assertAlmostEqual(float(np.linalg.norm(p[:, 1:], axis=1).max()), radius, places=6)
+                np.testing.assert_allclose(np.linalg.norm(tyre['normal'], axis=1), 1., atol=1e-5)
+                for side in (-1, 1):
+                    # Inspect a meridian from the sidewall in to the rolling band.
+                    at = (p[:, 0] - .07 - .5 * span) * side
+                    mask = (at > 0.) & (p[:, 1] > radius * .85) & (p[:, 2] == 0.)
+                    strip = tyre[mask][np.argsort(-at[mask])]
+                    _, first = np.unique(strip['pos'][:, 0], return_index=True)
+                    arc = strip[np.sort(first)]
+                    self.assertGreaterEqual(len(arc), 5)
+                    self.assertTrue(np.all(np.diff(arc['pos'][:, 1]) > 0))
+                    n = arc['normal']
+                    np.testing.assert_allclose(n[0], (side, 0., 0.), atol=1e-5)
+                    np.testing.assert_allclose(n[-1], (0., 1., 0.), atol=1e-5)
+                    self.assertTrue(np.all(np.diff(n[:, 1]) > 0))
+                    self.assertGreater(float(np.min(np.sum(n[1:] * n[:-1], axis=1))), .92)
+                    self.assertGreater(int(arc['color'][-1]), int(arc['color'][0]))
+
+    def test_round_tread_preserves_the_original_disc_recess_and_contact_span(self):
+        import export_track
+        from types import SimpleNamespace
+        centre = (60., 84., 120.)
+        block = SimpleNamespace(position=centre, vertices=[(-20., 0., 0.), (90., -40., 20.)])
+
+        def emit(curve):
+            vertices, indices = [], []
+            export_track.round_tyre([block], centre, lambda r, g, b: r | g << 8 | b << 16 | 255 << 24,
+                                    lambda p: tuple(x / export_track.UNITS_PER_METRE for x in p),
+                                    vertices, indices, shoulders=curve)
+            return np.array(vertices, dtype=VERTEX_DTYPE)[indices]
+
+        old, new = emit(False), emit(True)
+
+        def bounds(data):
+            p = data['pos']
+            return (p[:, 0].min(), p[:, 0].max(), np.linalg.norm(p[:, 1:], axis=1).max())
+
+        np.testing.assert_array_equal(bounds(old), bounds(new))
+        self.assertGreater(len(np.unique(new['pos'][:, 0])), len(np.unique(old['pos'][:, 0])))
+        for wheel in (old, new):
+            centreline = wheel['pos'][np.all(wheel['pos'][:, 1:] == 0., axis=1)]
+            np.testing.assert_allclose(np.unique(centreline[:, 0]), np.array([-16., 86.]) / export_track.UNITS_PER_METRE)
+        for side in (-1, 1):
+            wall = new['normal'][:, 0] * side > .99
+            self.assertEqual(len(np.unique(new['color'][wall])), 1)
+        edges = Counter()
+        for a, b, c in new['pos'].reshape(-1, 3, 3):
+            for start, end in [(a, b), (b, c), (c, a)]:
+                edges[tuple(start), tuple(end)] += 1
+        self.assertTrue(all(n == 1 and edges[b, a] == 1 for (a, b), n in edges.items()))
+
     def test_tyre_is_closed_nondegenerate_and_outward(self):
         tyre = repair.closed_tyre(-.2, .4, .37)
         triangles = tyre['pos'].reshape(-1, 3, 3)
