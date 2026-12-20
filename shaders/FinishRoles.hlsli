@@ -6,6 +6,15 @@ static const float kFinishHub = -6.0f;
 static const float kFinishCabin = -7.0f;
 static const float kFinishWheel = -8.0f;
 static const float kArchWheel = -9.0f;
+static const float kFinishSleeve = -10.0f;
+// PSGlass only, in g_surface.x. Wiper information stays in g_extra.
+static const float kFinishInnerGlass = -1.0f;
+
+inline bool FinishInterior(float role)
+{
+    return role == kFinishCabin || role == kFinishWheel || role == kFinishSleeve;
+}
+
 static const int kArchSlots = 10 * 8; // ten cars, each with four tyres and four spinning hubs
 
 // Draw-only return behind the top of the wheelhouse. Keep the tread below

@@ -474,7 +474,8 @@ VSOut VSMain(VSIn i, uint vertexId : SV_VertexID)
     o.texSize = i.texSize;
     // Reconstructed car liners and the underbody are not clear-coated paint.
     const bool carMatte = (i.pattern >> 29) == 7u || o.pattern == kPatternMirror;
-    o.refl = float2(carMatte ? 0.0 : g_surface.x, float((i.pattern >> 15) & 1u));
+    // Shaded cockpit trim carries tunnel cover in the clear-coat slot.
+    o.refl = float2(carMatte || FinishInterior(g_extra.x) ? 0.0 : g_surface.x, float((i.pattern >> 15) & 1u));
     // Flipbook mark (tools/flipbook.py): colour alpha 253 on an atlas face without baked shading.
     const uint4 c8 = uint4(round(i.color * 255.0));
     o.flipbook = ((o.pattern == 5u || o.pattern == 6u) && o.shade == 0u && c8.a == 253u)
@@ -2514,8 +2515,8 @@ PSOut PSMain(VSOut i)
             BodyFinish(i, planeNormal, base, sunVis, lit, reflectionNormal, lacquer);
         else if (g_extra.x == kFinishTyre || g_extra.x == kFinishHub)
             lit = WheelFinish(i, n, base, lit, sunVis);
-        else if (g_extra.x == kFinishCabin || g_extra.x == kFinishWheel)
-            lit = CabinFinish(i, lit, n);
+        else if (FinishInterior(g_extra.x))
+            lit = CabinFinish(i, lit, n, sunVis, base);
     }
     if (i.pattern == kPatternMirror)
     {
@@ -2717,8 +2718,16 @@ GlassOut PSGlass(VSOut i)
     if (inside && !RaysTraced()) hit = float4(0.05 * g_fogColor, 0.0);
     // Windscreens are clear, side and rear windows tinted (the glass look's tint).
     const bool screen = nm.z < -0.2 && an.x < 0.6;
-    const float T = dialGlass ? 0.95 : (g_glass > 0.5 ? (screen ? 0.84 : 0.60) : 0.88);
-    const float k = g_glass > 0.5 ? F : 0.5 * F;
+    // From the seat a hard boundary between pane classifications can
+    // draw a dark triangle across the mirror. Blend by the smooth pane
+    // normal. Keep the geometric test for the wiper and rain coverage.
+    const bool coated = inside && !dialGlass && g_surface.x == kFinishInnerGlass &&
+                        g_hdTextures > 0.5 && g_glass > 0.5;
+    const float3 pane = mul(R, nOut);
+    const float front = smoothstep(0.08, 0.35, -pane.z) * (1.0 - smoothstep(0.46, 0.76, abs(pane.x)));
+    const float transmission = coated ? lerp(0.75, 0.88, front) : (screen ? 0.84 : 0.60);
+    const float T = dialGlass ? 0.95 : (g_glass > 0.5 ? transmission : 0.88);
+    const float k = coated ? F * (0.54 + 0.22 * front) : (g_glass > 0.5 ? F : 0.5 * F);
     float3 c = k * hit.rgb * float3(0.94, 0.98, 0.97);
     c += float3(1.0, 0.95, 0.85) * hit.a * pow(saturate(dot(r, g_sunDir)), 3000.0) * saturate(k * 12.0);
     float a = 1.0 - (1.0 - k) * T;

@@ -86,6 +86,7 @@ struct CockpitAnim
     float wiperTime = -1.0f;                          // time in the wiper cycle (s), < 0 = parked
     float flow = 0.0f;                                // rain drops running along the glass (m)
     DirectX::XMFLOAT3 head = {}, headVel = {};        // head offset from g-forces (model space)
+    float cover = 0.0f;                               // indirect daylight lost under cover, 0..1
     float lean = 0.0f;                                // driver lean (rad)
     float prevY = 0.0f, prevVy = 0.0f;                // vertical motion of the car (bumps)
     bool started = false;
@@ -121,6 +122,7 @@ struct CockpitInput
     float rpm01 = -1.0f; // live engine fraction of redline, negative for the speed estimate
     int gear = 0;        // live engine, 0 in neutral
     bool alternate = false; // this entry uses the second paint and panel
+    bool inTunnel = false;  // independent of evening and the instrument switch
     float aLong = 0.0f; // m/s^2, + = accelerating
     float aLat = 0.0f;  // m/s^2, + = turning right
     float steer = 0.0f; // road-wheel angle, rad, + = right
