@@ -1753,7 +1753,7 @@ float TerrainLike(float3 c)
 // bodies), coat: clear coat of the draw, glass: 1 on glass faces, env: reflectivity of the
 // texel (HD alpha), wet: water film of the surface (0 when dry). Call in uniform control flow
 // (screen-space derivatives).
-float3 ApplyReflection(float3 lit, float3 worldPos, float3 n, float coat, float glass, float env, float wet)
+float3 ApplyReflection(float3 lit, float3 worldPos, float3 n, float coat, float glass, float env, float wet, float2 lacquer)
 {
     const float3 toEye = g_cameraPos - worldPos;
     const float dist = length(toEye);
@@ -1774,7 +1774,7 @@ float3 ApplyReflection(float3 lit, float3 worldPos, float3 n, float coat, float 
     // Paint and wet ground are glossy (wider cone: blurrier with distance, broader sun glint),
     // glass sharp.
     const bool glossy = max(kCoat, kWet) > kGlass;
-    const float spread = glossy ? 0.02 : 0.0;
+    const float spread = glossy ? lerp(0.02, lacquer.y, lacquer.x) : 0.0;
     const float sharp = glossy ? 600.0 : 3000.0;
     float3 r = reflect(-v, n);
     const float below = dot(r, ng);
@@ -1783,6 +1783,13 @@ float3 ApplyReflection(float3 lit, float3 worldPos, float3 n, float coat, float 
     const float pixelAngle = 1.2 / g_renderSize.y;
     const float4 hit = TraceReflection(worldPos + ng * 0.02, r, dist * pixelAngle, pixelAngle + spread);
     float3 c = lerp(lit, hit.rgb, k);
+    if (lacquer.x > 0.0)
+    {
+        // The scene stores display-space colour. Mix the clear coat in approximate linear
+        // light so a bright reflection remains visible over a dark pigment.
+        const float strength = max(k, coat * lerp(0.052, 0.76, fresnel));
+        c = lerp(c, sqrt(max(lerp(lit * lit, hit.rgb * hit.rgb, strength), 0.0)), lacquer.x * 0.34);
+    }
     // The sun mirrored where the ray escapes (the ray is its own shadow test).
     const float glint = hit.a * pow(saturate(dot(r, g_sunDir)), sharp);
     c += float3(1.0, 0.95, 0.85) * GlintLight() * glint * saturate(k * 12.0);
@@ -2317,6 +2324,11 @@ void ViewCut(float3 worldPos)
     if (g_view.x > 0.0 && mul(float4(worldPos, 1.0), g_viewProj).w > g_view.x) discard;
 }
 
+#include "FinishRoles.hlsli"
+#include "BodyFinish.hlsli"
+#include "CabinFinish.hlsli"
+#include "WheelFinish.hlsli"
+
 PSOut PSMain(VSOut i)
 {
     // Terrain blend inputs, taken in uniform control flow: object-space ground position (the
@@ -2414,6 +2426,7 @@ PSOut PSMain(VSOut i)
     if (i.blendLayer != 0u) base = TerrainBlend(i, base, blendP, blendDp, blendFw, blendDust);
     base = DamageSurface(base, i.damage, i.damageFlags, i.objPos); // car damage (Damage.hlsli)
     float3 lit;
+    float sunVis = 1.0;
     const float rainWet = RainWetness(i.worldPos, planeNormal, i.shade);
     // Wet dust and bare earth turn to mud; preserve the relief-normal visibility contract.
     if (blendDust > 0.0) base = lerp(base, base * float3(0.52, 0.45, 0.38), saturate(rainWet * 1.5) * blendDust);
@@ -2421,7 +2434,6 @@ PSOut PSMain(VSOut i)
     {
         // The original writes texels unshaded: their painted lighting is the look.
         lit = base;
-        float sunVis = 1.0; // RT visibility of the sun / moon, for the lit model
 #ifdef RT
         if (g_rtShadows > 0.5)
         {
@@ -2450,6 +2462,17 @@ PSOut PSMain(VSOut i)
         float ndl = saturate(dot(n, g_sunDir));
         float sky = 0.5 + 0.5 * n.y;
         lit = base * (ndl * float3(1.0, 0.96, 0.88) * 0.85 + lerp(float3(0.18, 0.17, 0.16), float3(0.30, 0.36, 0.45), sky));
+    }
+    float3 reflectionNormal = planeNormal;
+    float2 lacquer = 0.0;
+    if (g_hdTextures > 0.5 && g_extra.x < kFinishShell && i.pattern != kPatternMirror && i.refl.y == 0.0)
+    {
+        if (FinishShell(g_extra.x) && i.refl.x > 0.0)
+            BodyFinish(i, planeNormal, base, sunVis, lit, reflectionNormal, lacquer);
+        else if (g_extra.x == kFinishTyre || g_extra.x == kFinishHub)
+            lit = WheelFinish(i, n, base, lit, sunVis);
+        else if (g_extra.x == kFinishCabin || g_extra.x == kFinishWheel)
+            lit = CabinFinish(i, lit, n);
     }
     if (i.pattern == kPatternMirror)
     {
@@ -2507,8 +2530,8 @@ PSOut PSMain(VSOut i)
         // Dusty or muddy road holds less of a film (terrain blend).
         const float wet = rainWet * (1.0 - TerrainLike(base)) * (1.0 - 0.85 * blendDust);
         // Scorched paint loses its clear coat (jet scorch, Damage.hlsli).
-        lit = ApplyReflection(lit, i.worldPos, planeNormal, i.refl.x * (1.0 - carGlass) * DamageGloss(i.damage, i.damageFlags),
-                              i.refl.y * (1.0 - carGlass), envReflect * (1.0 - ground) * (1.0 - paneGlass), wet);
+        lit = ApplyReflection(lit, i.worldPos, reflectionNormal, i.refl.x * (1.0 - carGlass) * DamageGloss(i.damage, i.damageFlags),
+                              i.refl.y * (1.0 - carGlass), envReflect * (1.0 - ground) * (1.0 - paneGlass), wet, lacquer);
     }
 #endif
     if (carGlass + paneGlass > 0.0)

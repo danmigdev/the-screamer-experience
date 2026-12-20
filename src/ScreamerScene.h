@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CarCollision.h"
+#include "CarFinish.h"
 #include "FogBanks.h"
 #include "Scene.h"
 #include "Flipbook.h"
@@ -127,6 +128,7 @@ public:
     }
     bool LoadCockpits(const std::wstring& file, const std::wstring& trackPath); // after Load
     float rain_ = 0.0f;          // 0..1 rain on the glass, wiper speed: the weather's, at least rainMin_
+    carFinish::Request carFinish_ = carFinish::Request::Disabled; // selected for local S1 sessions
     float rainMin_ = 0.0f;       // --rain: the glass's rain at least this (not the road's: --wetness)
     float interiorFov_ = 58.0f * 3.14159265f / 180.0f; // interior camera, vertical (74 deg horizontal at 4:3)
     float cockpitLodDistance_ = 45.0f; // cockpit and driver drawn within this distance of the camera
@@ -528,6 +530,7 @@ private:
         MeshRange lamps;     // lit lamp faces (drawn over the body while they are on)
         uint32_t lampKind = 0; // 4 = brake lights, 5 = exhaust glow (on when accelerating hard)
         float wheelbase = 2.8f;
+        bool finishCandidate = false; // original model slot and supported shell revision
         bool reconstructed = false; // Physical wheelhouses; acceleration lean belongs to the suspension.
         std::vector<DirectX::XMFLOAT3> collisionPoints; // Unique shell positions for the actual sprung-body bounds.
         // Collision footprint in model coordinates (body and wheels): box centre (x, z), half

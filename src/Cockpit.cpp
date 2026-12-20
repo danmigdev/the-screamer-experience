@@ -1,4 +1,5 @@
 #include "Cockpit.h"
+#include "CarFinish.h"
 
 #include "Environment.h" // LocalLightConstants (AppendCockpitLight)
 
@@ -232,6 +233,15 @@ void AppendCockpitDraws(const CockpitModel& cm, const DrawItem& body, std::vecto
         d.flags = kDrawHidden;
         // w < 0: cabin part; -w = share of the flat instrument fill at dusk / night (Scene.hlsl).
         d.extra = XMFLOAT4(0, 0, 0, -cm.cabinFill);
+        if (carFinish::FinishShell(body.extra.x))
+        {
+            if (p.kind == kCockpitStatic) d.extra.x = carFinish::kFinishCabin;
+            if (p.kind == kCockpitWheel)
+            {
+                d.extra = XMFLOAT4(carFinish::kFinishWheel, cm.wheelAxis.y, cm.wheelAxis.z, -cm.cabinFill);
+                d.cabin = XMFLOAT4(cm.wheelCentre.x, cm.wheelCentre.y, cm.wheelCentre.z, 0.0f);
+            }
+        }
         d.tint = XMFLOAT4(1, 1, 1, 1);
         draws.push_back(d);
     }

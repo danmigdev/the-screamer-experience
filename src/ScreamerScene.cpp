@@ -386,6 +386,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             // Keep the seat with the original body through grid swaps and repeated rivals.
             if (owner == s1car::kSpecialModel) models_[owner].seat = CabinSeat::Centre;
             models_[owner].reconstructed = !legacyContacts && radius <= -2.0f;
+            models_[owner].finishCandidate = carFinish::SupportedShell(owner, radius);
         }
         else if (kind == 4 || kind == 5)
         {
@@ -1836,13 +1837,40 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             body.mesh = m.body;
             body.reflect = 1.0f; // clear-coated paint (ray-traced reflections)
             body.cabin = m.cabin;
+            // Check the actual paint after roster changes. An HD scenery pack
+            // alone is insufficient for a car whose body tiles are absent.
+            const auto hd = [&](uint32_t id) {
+                const uint32_t pattern = vertices_[id].pattern;
+                const uint32_t material = (pattern >> 16) & kHdMaterialMask;
+                return (pattern & 255u) == kPatternAtlas && material && material <= hd_.materials;
+            };
+            const size_t start = m.body.indexStart, end = start + m.body.indexCount;
+            const bool hdBody = !hd_.rgba.empty() && end <= indices_.size() &&
+                                std::any_of(indices_.begin() + start, indices_.begin() + end, hd);
             const size_t owner = OriginalModel(k);
             const CockpitModel* cabin = cockpits_.Model(owner);
+            const bool fitted = cabin && cockpits_.Count() == s1car::kModels;
+            const char* skip = carFinish::SkipReason(carFinish_, m, hdBody, fitted);
+            const bool finish = !skip;
+            if (finish)
+            {
+                // Both lenses share one folded model-space coordinate system. The w component
+                // stays positive because negative w is the cockpit's instrument lighting.
+                const LampSpot& a = m.heads.front();
+                const LampSpot& b = m.heads.back();
+                body.extra = XMFLOAT4(carFinish::kFinishShell - std::max(a.size, b.size),
+                                      (std::abs(a.pos.x) + std::abs(b.pos.x)) * 0.5f,
+                                      (a.pos.z + b.pos.z) * 0.5f, (a.pos.y + b.pos.y) * 0.5f);
+            }
             draws_.push_back(body);
             for (const Wheel& w : m.wheels)
             {
                 DrawItem wheel = track;
                 wheel.mesh = w.mesh;
+                // Original wheel artwork stays untouched on body-only repairs.
+                if (carFinish::FinishWheels(finish, m) && !w.smoke)
+                    wheel.extra = XMFLOAT4(w.spins ? carFinish::kFinishHub : carFinish::kFinishTyre,
+                                           w.radius, w.treadCentre, w.treadWidth);
                 draws_.push_back(wheel);
             }
             if (m.lamps.indexCount > 0)
@@ -1865,6 +1893,17 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             if (m.alternate && manual != manualInteriors_.end())
                 AppendCockpitDraws(manual->second, body, draws_);
             else if (cabin) AppendCockpitDraws(*cabin, body, draws_);
+            if (logLamps_)
+            {
+                const auto roles = [&](float role) {
+                    return size_t(std::count_if(draws_.begin() + carDrawStart_[k], draws_.end(),
+                                               [role](const DrawItem& d) { return d.extra.x == role; }));
+                };
+                LogInfo("Car finish: model=%zu slot=%zu paint=%s status=%s cabin=%zu steering=%zu tyres=%zu hubs=%zu",
+                        owner, k, m.alternate ? "alternate" : "base", skip ? skip : "active",
+                        roles(carFinish::kFinishCabin), roles(carFinish::kFinishWheel),
+                        roles(carFinish::kFinishTyre), roles(carFinish::kFinishHub));
+            }
         }
         carDrawsEnd_ = draws_.size();
         if (ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
