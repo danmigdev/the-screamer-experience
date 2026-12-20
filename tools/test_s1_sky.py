@@ -1,6 +1,10 @@
 """Sky generation checks with invented skies and a minimal atlas."""
+import os
 from pathlib import Path
+import re
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 
@@ -67,6 +71,22 @@ class SkyTests(unittest.TestCase):
         self.assertGreater(float(core[80:90, 180:200, 0].mean()), 140)
         self.assertLess(float(core[80:90, 380:400, 0].mean()), 90)
         np.testing.assert_array_equal(core[224:226, 10:-10], source[224:226, 10:-10])
+
+    def test_daylight_shader_with_uniform_dome(self):
+        compiler = shutil.which("dxc")
+        if not compiler and os.environ.get("ProgramFiles(x86)"):
+            sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin"
+            compiler = max(sdk.glob("*/x64/dxc.exe"), default=None)
+        if not compiler:
+            self.skipTest("DXC is unavailable")
+        probe = Path(__file__).resolve().parents[1] / "tests/daylight_sky.hlsl"
+        result = subprocess.run([compiler, "-nologo", "-O3", "-T", "ps_6_0", "-E", "main", probe],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Uniform inputs fold into one scalar return code, without a GPU.
+        code = re.search(r"call void @dx\.op\.storeOutput\.f32\([^\n]*float ([^)]*)\)", result.stdout)
+        self.assertIsNotNone(code, "Expected constant output from the daylight probe")
+        self.assertEqual(float(code.group(1)), 0., "See return codes in tests/daylight_sky.hlsl")
 
 
 if __name__ == "__main__":

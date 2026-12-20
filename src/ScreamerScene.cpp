@@ -1,4 +1,5 @@
 #include "ScreamerScene.h"
+#include "MountainCoverage.h"
 #include "RearLampPanel.h"
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
@@ -183,6 +184,7 @@ bool ScreamerScene::LoadSkyHd(const std::wstring& path)
         LogWarn("HD sky %s: %ux%u, expected a 2:1 panorama or 4:3 extended sky", WideToUtf8(path).c_str(), w, h);
         return false;
     }
+    mountain::SetCoverage(rgba, int(w), int(h));
     skyHd_ = std::move(rgba);
     skyHdW_ = w;
     skyHdH_ = h;

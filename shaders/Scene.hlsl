@@ -1370,6 +1370,9 @@ float SkyTextureV(float row, bool extended, uint height)
     return clamp(v, edge, 1.0 - edge);
 }
 
+#include "DaylightSky.hlsli"
+#include "MountainDetail.hlsli"
+
 // Sky seen along a direction: the original panorama when the track has one, else a gradient
 // with a sun. Shared by the sky pass and reflection rays that escape the scene.
 float3 SkyPanorama(float3 dir)
@@ -1388,13 +1391,19 @@ float3 SkyPanorama(float3 dir)
         {
             const bool extended = 3u * hdW == 4u * hdH;
             const float2 uv = float2(x / 512.0, SkyTextureV(y, extended, hdH));
-            c = g_skyHd.SampleLevel(g_wrap, uv, 0).rgb;
+            const float4 panorama = g_skyHd.SampleLevel(g_wrap, uv, 0);
+            c = panorama.rgb;
             // The original repeats twice around the horizon. At the pole the
             // reconstructed disk needs one revolution to avoid radial streaks.
             if (extended && y < 0.0)
             {
                 const float3 cap = g_skyHd.SampleLevel(g_wrap, float2(p.z, uv.y), 0).rgb;
                 c = lerp(c, cap, smoothstep(0.0, 110.0, -y));
+            }
+            if (extended && g_anim.y < 0.5)
+            {
+                c = DaylightSky(c, dir, uv, y);
+                c = MountainDetail(c, panorama, dir, uv, y);
             }
             if (!extended) c = lerp(g_skyTop, c, legacy);
             if (g_skyDetail < 1.0)
