@@ -876,14 +876,73 @@ fs::path Executable()
     return fs::path(exe);
 }
 
-void Init(const fs::path& root, const fs::path& exe)
+void CopyBootstrap(const fs::path& root, const fs::path& exe, const std::string& expected)
+{
+    const auto copy = Child(root, ".bootstrap-" + Unique());
+    fs::copy_file(exe, copy, fs::copy_options::none);
+    try
+    {
+        Require(Hash(copy) == expected, "Bootstrap copy failed validation");
+        const auto bootstrap = Child(root, "tse.exe");
+        Require(MoveFileExW(copy.c_str(), bootstrap.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
+                "Cannot replace the launcher. Close the game and retry with the same build.");
+    }
+    catch (...)
+    {
+        std::error_code ec;
+        fs::remove(copy, ec);
+        throw;
+    }
+}
+
+// Old launchers compare the installed index with one containing only model zero.
+// The writer lock covers both replacements. A retry trusts the new executable
+// only if it also matches this build, never just a digest from a pending file.
+void UpdateBootstrap(const fs::path& root, const fs::path& exe, const std::string& ownHash, const Json& content)
+{
+    const auto marker = Child(root, "installation.json");
+    auto metadata = Read(marker, "tse-install-root");
+    const auto recorded = metadata["bootstrap_sha256"].String();
+    const auto installed = Hash(Child(root, "tse.exe"));
+    const auto pending = Child(root, ".bootstrap-pending.json");
+    if (fs::exists(pending))
+    {
+        const auto transaction = Read(pending, "tse-bootstrap-pending");
+        const auto previous = transaction["previous_sha256"].String();
+        Require(previous.size() == 64 && previous.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                previous != ownHash && transaction["bootstrap_sha256"].String() == ownHash &&
+                ((recorded == previous && (installed == previous || installed == ownHash)) ||
+                 (recorded == ownHash && installed == ownHash)),
+                "Invalid launcher update. Retry with the original update build.");
+    }
+    else
+    {
+        Require(installed == recorded, "Installation bootstrap is missing or changed");
+        const auto ready = ReadyCars(content);
+        if (installed == ownHash || ready.empty() || ready.back() == 0) return;
+        auto transaction = Document("tse-bootstrap-pending");
+        transaction.Set("previous_sha256", recorded);
+        transaction.Set("bootstrap_sha256", ownHash);
+        AtomicWrite(pending, transaction);
+    }
+    if (installed != ownHash) CopyBootstrap(root, exe, ownHash);
+    if (recorded != ownHash)
+    {
+        metadata.Set("bootstrap_sha256", ownHash);
+        AtomicWrite(marker, metadata);
+    }
+    fs::remove(pending);
+}
+
+void Init(const fs::path& root, const fs::path& exe, const Json& content, const std::string& setupHash = {})
 {
     const auto marker = Child(root, "installation.json");
     const auto bootstrap = Child(root, "tse.exe");
+    const auto ownHash = Hash(exe);
+    Require(setupHash.empty() || setupHash == ownHash, "Setup engine changed during installation");
     if (fs::exists(marker))
     {
-        const auto metadata = Read(marker, "tse-install-root");
-        Require(Hash(bootstrap) == metadata["bootstrap_sha256"].String(), "Installation bootstrap is missing or changed");
+        UpdateBootstrap(root, exe, ownHash, content);
         return;
     }
     const auto pending = Child(root, ".installation-pending.json");
@@ -898,7 +957,6 @@ void Init(const fs::path& root, const fs::path& exe)
                 "Refusing to initialise a non-empty unrelated directory");
         NoReparse(item.path());
     }
-    const auto ownHash = Hash(exe);
     if (!recovering)
     {
         transaction.Set("bootstrap_sha256", ownHash);
@@ -910,17 +968,14 @@ void Init(const fs::path& root, const fs::path& exe)
     if (!fs::is_regular_file(bootstrap) || Hash(bootstrap) != expected)
     {
         Require(ownHash == expected, "Resume initialisation with the original bootstrap build");
-        const auto copy = Child(root, ".bootstrap-" + Unique());
-        fs::copy_file(exe, copy, fs::copy_options::none);
-        Require(Hash(copy) == expected, "Bootstrap copy failed validation");
-        Require(MoveFileExW(copy.c_str(), bootstrap.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
-                "Cannot finish bootstrap copy; retry this initialisation");
+        CopyBootstrap(root, exe, expected);
     }
     auto metadata = Document("tse-install-root");
     metadata.Set("bootstrap_sha256", expected);
     metadata.Set("indexed_props", ownHash == expected);
     AtomicWrite(marker, metadata);
     fs::remove(pending);
+    if (ownHash != expected) UpdateBootstrap(root, exe, ownHash, content);
 }
 
 Json Ref(const fs::path& root, const std::string& id)
@@ -1098,7 +1153,9 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     const auto runtimeFiles = Files(package["files"], true);
     const auto contentFiles = Files(content["files"], false);
     const auto originals = Files(content["originals"], false);
-    Require(Contains(runtimeFiles, "bin/tse.exe"), "Package engine is not inventoried");
+    const auto engine = std::find_if(runtimeFiles.begin(), runtimeFiles.end(),
+                                    [](const File& f) { return f.path == "bin/tse.exe"; });
+    Require(engine != runtimeFiles.end(), "Package engine is not inventoried");
     Require(!Contains(contentFiles, "_tse_index.json"), "Reserved generated index path");
     ContentContract(content, contentFiles);
     if (setup) setup->Start("Checking files", runtimeFiles.size() + contentFiles.size() + originals.size());
@@ -1118,7 +1175,7 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
     {
         fs::create_directories(root);
         lock.emplace(root);
-        Init(root, Executable());
+        Init(root, Executable(), content);
     }
     const auto target = Child(root, "versions/" + id);
     const bool receipted = fs::exists(Child(root, "staged/" + id + ".json"));
@@ -1228,7 +1285,9 @@ void Stage(const fs::path& root, const fs::path& packageRoot, const fs::path& co
         setup->Start("Activating version", 1);
         fs::create_directories(root);
         lock.emplace(root, CREATE_NEW);
-        Init(root, Child(staging, "runtime/bin/tse.exe"));
+        // The setup host can be tse-setup.exe. Use its sibling engine checked
+        // against the private setup inventory, never an arbitrary staged runtime.
+        Init(root, Child(Root(Executable().parent_path()), "tse.exe"), content, engine->hash);
         Require(!fs::exists(Child(root, "staged/" + id + ".json")), "Version ID already staged");
     }
     fs::create_directories(target.parent_path());
@@ -1255,7 +1314,12 @@ void ActivateLocked(const fs::path& root, const std::string& id, bool rollback, 
         Require(next["sha256"].String() == (*verified)["sha256"].String() &&
                 Hash(Child(root, "versions/" + id + "/version.json")) == next["sha256"].String(),
                 "The installed version changed before activation");
-    else ValidateVersion(root, next);
+    else
+    {
+        const auto version = ValidateVersion(root, next);
+        const auto exe = Executable();
+        UpdateBootstrap(root, exe, Hash(exe), version);
+    }
     const bool sameId = old["current"].IsObject() && old["current"]["id"].String() == next["id"].String();
     if (sameId && old["current"]["sha256"].String() == next["sha256"].String())
     {

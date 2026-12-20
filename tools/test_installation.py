@@ -1167,6 +1167,161 @@ class TrackSetInstallationTests(unittest.TestCase):
             write_json(self.content/row['driving_data'], data)
         self.local['files'] = [record(self.content, f['path']) for f in self.local['files']]
 
+    def mark_older_bootstrap(self):
+        # A distinct, recorded identity without depending on an archived build. Never run these bytes.
+        exe = self.root/'tse.exe'
+        exe.write_bytes(b'Invented single-car bootstrap.\n')
+        marker = self.root/'installation.json'
+        metadata = json.loads(marker.read_bytes())
+        metadata.update(bootstrap_sha256=digest(exe), indexed_props=False, extra='preserve this setting')
+        write_json(marker, metadata)
+        return metadata
+
+    def assert_upgraded_bootstrap(self, previous, engine=EXE):
+        expected = digest(engine)
+        self.assertNotEqual(previous['bootstrap_sha256'], expected)
+        self.assertEqual(digest(self.root/'tse.exe'), expected)
+        self.assertEqual(json.loads((self.root/'installation.json').read_bytes()),
+                         dict(previous, bootstrap_sha256=expected))
+        self.assertFalse((self.root/'.bootstrap-pending.json').exists())
+
+    def test_setup_upgrades_the_verified_launcher_before_selecting_multiple_cars(self):
+        self.add_tracks(1)
+        self.stage('old'); self.activate('old')
+        old = self.state()['current']
+        cue = make_cd(self.base/'chosen disc')
+        self.call('--install-music-cue', cue, '--install-root', self.root)
+        profile = self.root/'profiles/default/s1_profile.json'
+        profile.parent.mkdir(parents=True)
+        saved = b'{"progress": 7}\n'
+        profile.write_bytes(saved)
+        previous = self.mark_older_bootstrap()
+        self.add_sparse_cars()
+        self.save()
+        self.install_generated()
+        self.assert_upgraded_bootstrap(previous)
+        exe = self.root/'tse.exe'
+        check = json.loads(self.call('--install-check', exe=exe).stdout)
+        self.assertEqual(check['ready_cars'], [0, 2])
+        self.assertEqual(check['previous'], old)
+        self.assertTrue(check['music_readable'] and cue.samefile(check['music_cue']))
+        self.assertEqual(profile.read_bytes(), saved)
+        self.call('--install-rollback', exe=exe)
+        restored = json.loads(self.call('--install-check', exe=exe).stdout)
+        self.assertEqual(restored['current'], old)
+        self.assertEqual(restored['previous'], check['current'])
+        self.assertNotIn('ready_cars', restored)
+        self.assertTrue(restored['music_readable'] and cue.samefile(restored['music_cue']))
+        self.assertEqual(profile.read_bytes(), saved)
+        self.assert_upgraded_bootstrap(previous)
+
+    def test_setup_upgrades_from_the_verified_engine_beside_the_host(self):
+        self.stage('old'); self.activate('old')
+        previous = self.mark_older_bootstrap()
+        self.add_sparse_cars()
+        self.save()
+        host, engine = self.package/'bin/tse-setup.exe', self.package/'bin/tse.exe'
+        shutil.copyfile(EXE, host)
+        # Distinguish the files without running the placeholder engine.
+        engine.write_bytes(b'Invented sibling engine.\n')
+        self.install_generated(exe=host)
+        self.assert_upgraded_bootstrap(previous, engine)
+        active = self.root/'versions'/self.state()['current']['id']
+        self.assertEqual(digest(active/'runtime/bin/tse.exe'), digest(engine))
+
+    def test_stage_and_activation_use_the_maintenance_tool_not_the_package_as_launcher(self):
+        self.add_tracks(1)
+        self.stage('old'); self.activate('old')
+        before = self.state()
+        previous = self.mark_older_bootstrap()
+        self.local['ready_cars'] = [0]
+        self.stage('one')
+        self.assertEqual(digest(self.root/'tse.exe'), previous['bootstrap_sha256'])
+        self.add_sparse_cars()
+        payload = self.package/'bin/tse.exe'
+        payload.write_bytes(b'Inventoried version runtime only.\n')
+        self.pkg['files'] = [record(self.package, 'bin/tse.exe', role='runtime', license='synthetic-test-only')]
+        self.stage()
+        self.assertEqual(digest(self.root/'versions/r1/runtime/bin/tse.exe'), digest(payload))
+        self.assertEqual(self.state(), before)
+        self.assert_upgraded_bootstrap(previous)
+        # A version staged by an older installer must also be safe to activate separately.
+        previous = self.mark_older_bootstrap()
+        self.activate()
+        self.assert_upgraded_bootstrap(previous)
+        self.assertEqual(self.state()['previous'], before['current'])
+        check = json.loads(self.call('--install-check', exe=self.root/'tse.exe').stdout)
+        self.assertEqual(check['ready_cars'], [0, 2])
+
+    def test_setup_recovers_on_both_sides_of_the_launcher_replacement(self):
+        self.stage('old'); self.activate('old')
+        before = self.state()
+        previous = self.mark_older_bootstrap()
+        self.add_sparse_cars()
+        self.save()
+        exe, marker = self.root/'tse.exe', self.root/'installation.json'
+        pending = self.root/'.bootstrap-pending.json'
+        # Windows allows reads through these handles but denies replacement of the open file.
+        for locked, expected in ((exe, previous['bootstrap_sha256']), (marker, digest(EXE))):
+            with self.subTest(locked=locked.name):
+                with locked.open('rb'):
+                    self.install_generated(success=False)
+                self.assertEqual(self.state(), before)
+                self.assertEqual(json.loads(marker.read_bytes()), previous)
+                self.assertEqual(digest(exe), expected)
+                journal = json.loads(pending.read_bytes())
+                self.assertEqual(journal['previous_sha256'], previous['bootstrap_sha256'])
+                self.assertEqual(journal['bootstrap_sha256'], digest(EXE))
+        self.install_generated()
+        self.assert_upgraded_bootstrap(previous)
+        self.assertEqual(self.state()['previous'], before['current'])
+        self.call('--install-check', exe=exe)
+
+    def test_launcher_upgrade_rejects_tampering_and_unrelated_pending_identities(self):
+        self.stage('old'); self.activate('old')
+        before = self.state()
+        previous = self.mark_older_bootstrap()
+        self.add_sparse_cars()
+        self.save()
+        exe, marker = self.root/'tse.exe', self.root/'installation.json'
+        pending = self.root/'.bootstrap-pending.json'
+        original = exe.read_bytes()
+        exe.write_bytes(b'Unexpected replacement.\n')
+        self.install_generated(success=False)
+        self.assertEqual(exe.read_bytes(), b'Unexpected replacement.\n')
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.state(), before)
+        self.assertEqual(json.loads(marker.read_bytes()), previous)
+        exe.write_bytes(original)
+        for field in ('previous_sha256', 'bootstrap_sha256'):
+            with self.subTest(field=field):
+                journal = dict(format='tse-bootstrap-pending', schema=1,
+                               previous_sha256=previous['bootstrap_sha256'], bootstrap_sha256=digest(EXE))
+                journal[field] = 'a'*64
+                write_json(pending, journal)
+                self.install_generated(success=False)
+                self.assertEqual(exe.read_bytes(), original)
+                self.assertEqual(json.loads(marker.read_bytes()), previous)
+                self.assertEqual(self.state(), before)
+
+    def test_launcher_upgrade_rejects_a_link_even_if_the_recorded_hash_matches(self):
+        self.stage('old'); self.activate('old')
+        before = self.state()
+        previous = self.mark_older_bootstrap()
+        self.add_sparse_cars()
+        self.save()
+        exe = self.root/'tse.exe'
+        outside = exe.rename(self.base/'outside.bin')
+        try:
+            exe.symlink_to(outside)
+        except OSError as error:
+            self.skipTest('Host cannot create test symlink: '+str(error))
+        self.install_generated(success=False)
+        self.assertTrue(exe.is_symlink())
+        self.assertEqual(digest(outside), previous['bootstrap_sha256'])
+        self.assertEqual(json.loads((self.root/'installation.json').read_bytes()), previous)
+        self.assertEqual(self.state(), before)
+
     def test_only_ready_cars_appear_with_their_own_titles_and_model_numbers(self):
         self.add_sparse_cars()
         write_json(self.content/'generation.json', dict(format='tse-generation-evidence', schema=1, ready_cars=[0, 2]))
