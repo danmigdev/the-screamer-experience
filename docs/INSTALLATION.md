@@ -7,8 +7,8 @@ The version manager is native code in `tse.exe`, not a batch/Python product laun
 First-run setup prepares the private tools, runs the local worker and installs a validated
 version. The maintenance commands also support staging and activation as separate operations.
 
-Online delivery, signature verification,
-bootstrap updates, uninstall and release-provenance checks remain separate work.
+Online delivery, signature verification, uninstall and release-provenance checks
+remain separate work.
 
 ## Profile locations and migration
 
@@ -201,6 +201,20 @@ outside version folders. For manual setup, choose **Start game** when setup fini
 start the downloaded `bin\tse.exe` again. The installed version contains the base engine
 and notices. Setup leaves optional DLSS DLLs in the downloaded folder.
 
+### Updating an installation with one car
+
+Close the game, extract the full new release and open its `bin\tse.exe`.
+Choose **Update and play** to regenerate content with the expanded car list.
+Setup upgrades the installed launcher before selecting the new version.
+The Start menu shortcut still works. Your previous version, profile and
+working music CD link stay in place. Older recordings may need the matching
+content described in [Recordings after regeneration](#recordings-after-regeneration).
+
+If Windows cannot replace the launcher or interrupts this step, close any
+running copies of the game and retry from the same extracted release.
+Leave the launcher and its metadata together. A changed or missing launcher
+fails verification and requires recovery of the original files.
+
 ## Installed layout
 
 ```text
@@ -230,8 +244,22 @@ retain their original one-car index. The special car still needs its award.
 When the list has gaps, the installed and development indexes include an
 `s1_models` array alongside each set's car IDs. It maps the selected row to
 the original body and back again for recordings. Indexes without this field
-keep positional lookup. Before shipping a recipe with additional models,
-update any older bootstrap that still reconstructs a one-car index.
+keep positional lookup.
+
+Launchers from earlier releases validate only a one-car index. For a roster
+that includes another model, setup checks the installed launcher against
+`installation.json` and uses the release's `bin/tse.exe` verified against
+the setup inventory. Separate maintenance staging and activation use the
+running maintenance executable. Run those commands from the new release.
+The engine in a supplied package cannot replace the launcher.
+
+The installation lock covers the update. A temporary
+`.bootstrap-pending.json` records both SHA-256 values before setup swaps in
+the verified copy, then updates `installation.json`. Both files are replaced
+atomically, one at a time. A retry verifies the recorded identities against
+the launcher on disk and the update build before completing the transaction.
+Version selection happens afterwards. Rolling back to a one-car version
+keeps the compatible launcher and the previous index layout.
 
 Generating all layouts leaves the player's unlock level intact. A fresh profile offers
 three forward circuits. The first three league awards each open another forward circuit.
@@ -334,7 +362,7 @@ The classic S1 driving model is the normal way Screamer 1 races are played; its 
 | `--driving classic` | classic; refuses to start without `--driving-data` | |
 | Other tracks, network races (multiplayer is frozen) | arcade | the reason in the same line |
 
-- The menus pass the index set's driving data (`--driving-data`) to quick races and time trials. A race started without `--driving-data` but with a content index (the installed root always passes its version's `--content-index`) takes the driving data that index lists for the race's track file and logs `[race] classic driving data of the track from the content index: <path>`; so a direct race on the installed track uses it too, also when the root bootstrap is an older build than the activated version (the root `tse.exe` is not replaced by activation). Development runs without a content index keep the arcade model unless `--driving-data` is given. The bootstrap logs which applies: `Installation: version <id> plays S1 races with the classic driving model (data content/MAP1_drive.json)` or `Installation: version <id> has no classic S1 driving data (older content): its S1 races use the arcade model`.
+- The menus pass the index set's driving data (`--driving-data`) to quick races and time trials. A direct race with a content index and no explicit `--driving-data` uses the driving data listed for the track and logs `[race] classic driving data of the track from the content index: <path>`. The installed launcher always passes its version's `--content-index`. Development runs without a content index keep the arcade model unless `--driving-data` is given. The launcher logs either `Installation: version <id> plays S1 races with the classic driving model (data content/MAP1_drive.json)` or `Installation: version <id> has no classic S1 driving data (older content): its S1 races use the arcade model`.
 - No silent fallback: driving data that is listed but fails validation stops staging, activation, the installed check and the launch; a race whose chosen classic data does not load, belongs to another track or has no automatic-gearbox record for the car does not start. Content without driving data is not a failure: it keeps the arcade model, and the line above says so. To get the classic model, regenerate the content with the current recipe and stage a new version.
 - The arcade model itself is unchanged. Classic races keep their own lap records and ghosts (`|classic` record key).
 
