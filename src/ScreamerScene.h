@@ -850,6 +850,7 @@ private:
     std::vector<DamageCarPose> damagePoses_;
     std::vector<DirectX::XMFLOAT3> damagePrevPos_;
     std::vector<ContactEvent> damageEvents_;
+    std::vector<ContactEvent> mirrorContacts_; // classic player's impacts, visual accessories only
     double damageMs_ = 0.0, damageMaxMs_ = 0.0; // CPU cost of UpdateDamage (all frames, worst frame)
     uint64_t damageFrames_ = 0, damageContacts_ = 0;
     size_t damageSmokers_ = 0; // engine smoke emitters of the last update

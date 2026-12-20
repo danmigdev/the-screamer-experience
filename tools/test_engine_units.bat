@@ -33,6 +33,11 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src"
    /Fe"%OUT%\damage_reflections_test.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\damage_reflections_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\damage_mirror_test.cpp" "%ROOT%\src\CarCollision.cpp" "%ROOT%\src\CollisionWorld.cpp" ^
+   "%OUT%\Damage.obj" "%OUT%\DamageHeat.obj" "%OUT%\Common.obj" ^
+   /Fe"%OUT%\damage_mirror_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\damage_mirror_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\damage_smoke_test.cpp" "%ROOT%\src\Effects.cpp" "%ROOT%\src\Waterfalls.cpp" ^
    "%OUT%\Damage.obj" "%OUT%\DamageHeat.obj" "%OUT%\Common.obj" ^
    /Fe"%OUT%\damage_smoke_test.exe" /link user32.lib ole32.lib || exit /b 1

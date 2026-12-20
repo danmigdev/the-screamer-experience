@@ -1645,6 +1645,7 @@ void RaceSession::ClassicCarContacts(float dt)
         e.relSpeed = wall.closing;
         e.impulse = wall.impulse;
         e.type = wall.counted && wall.closing > scene_->contactParams_.impactSpeed ? 1u : 2u;
+        if (e.type == 1) scene_->mirrorContacts_.push_back(e);
         // The wall push itself can make a slow touch look fast in the interpolated tyre poses.
         if (e.type == 1 || wall.slideSpeed >= kWallScrapeMinSpeed) effectContacts_.push_back(e);
     }
@@ -1710,6 +1711,7 @@ void RaceSession::ClassicCarContacts(float dt)
                 e.impulse = (1.0f - KnockProps::kKeep) * e.relSpeed;
                 e.type = 1;
                 effectContacts_.push_back(e);
+                scene_->mirrorContacts_.push_back(e);
             }
             else if (scoring && opt_.challenge != S1Challenge::None)
                 AwardChallenge(p.placement, challenge_.Hit(p.placement), false);
@@ -1749,6 +1751,22 @@ void RaceSession::ClassicCarContacts(float dt)
         const float gap = FootprintGap(mine, them, axis); // the axis points from them towards us
         if (gap > kTouch) continue;
         const float dirX = axis.x, dirZ = axis.y, depth = std::max(0.0f, -gap);
+        // The classic player is an obstacle in the impulse solver. Its own response
+        // starts just before contact, so only a real, closing overlap may take a mirror.
+        if (depth > 0.0f)
+        {
+            const float closing = (vel.x - me.VelocityX()) * dirX + (vel.y - me.VelocityZ()) * dirZ;
+            if (closing > scene_->contactParams_.impactSpeed)
+            {
+                ContactEvent e;
+                e.carA = uint32_t(localSlot_);
+                e.carB = uint32_t(k);
+                e.normal = {dirX, 0.0f, dirZ};
+                e.position = FootprintContact(mine, them);
+                e.relSpeed = closing;
+                scene_->mirrorContacts_.push_back(e);
+            }
+        }
         classicContactCar_ = int(k);
         const double now = scene_->simTime_;
         const bool fresh = now - classicTouch_[k] > 0.3;
