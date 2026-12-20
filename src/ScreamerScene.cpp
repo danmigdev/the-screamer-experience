@@ -388,6 +388,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             else if (radius == -7.0f || radius == -8.0f) expectedContacts[owner] = -7.0f;
             else if (radius == -11.0f || radius == -12.0f) expectedContacts[owner] = -11.0f;
             else if (radius == -13.0f || radius == -14.0f) expectedContacts[owner] = -13.0f;
+            else if (radius == -15.0f || radius == -16.0f) expectedContacts[owner] = -15.0f;
             models_[owner].body = range;
             // Keep the seat with the original body through grid swaps and repeated rivals.
             if (owner == s1car::kSpecialModel) models_[owner].seat = CabinSeat::Centre;

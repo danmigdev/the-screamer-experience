@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import repair_shadow as repair
 from scrm_io import VERTEX_DTYPE
-from shadow_bonnet import align_marking, bonnet_reference, restore_bonnet_paint
+from shadow_bonnet import align_marking, bonnet_reference, fit_front_flanks, restore_bonnet_paint
 from shadow_mesh import MATTE_TAG
 from test_repair_shadow import NO_WINDOWS, PIVOTS, fixture, read_mesh
 
@@ -376,6 +376,63 @@ class BonnetAlignmentTests(unittest.TestCase):
         np.testing.assert_array_equal(align_marking(combined, self.atlas, treads()), combined)
         self.atlas.reshape(32, 256, 4)[8:24, 9 + 28] = (230, 211, 200, 255)
         np.testing.assert_array_equal(align_marking(self.faces, self.atlas, treads()), self.faces)
+
+
+class FrontFlankTest(unittest.TestCase):
+    def setUp(self):
+        # Invented side texture with one wheel cutout in its lower right quarter.
+        self.treads = {-1: (-.95, -2.), 1: (.95, -2.)}
+        self.panels = np.zeros((5, 3), dtype=VERTEX_DTYPE)
+        for t, side in zip(self.panels, [-1., 1., -1., 1., -1.]):
+            t['pos'] = [(1.2 * side, .8, -3.), (1.2 * side, .8, -1.8), (1.2 * side, .5, -2.15)]
+            t['uv'] = [(0., 0.), (248., 25.), (183., 204.)]
+        self.panels['pattern'] = 0x4005
+        self.panels['tex_base'] = 29
+        self.panels['tex_size'] = 31 + (23 << 16)
+        self.panels['pattern'][2] = 5                 # Bonnet paint.
+        self.panels['pattern'][3] |= 0x8000           # Glass.
+        self.panels['pattern'][4] |= 7 << 29         # Separate hardware.
+        self.atlas = np.zeros((256 * 24, 4), dtype=np.uint8)
+        points = 29 + np.arange(24)[:, None] * 256 + np.arange(32)
+        self.atlas[points, 3] = 255
+        self.atlas[points[10:, 19:], 3] = 0
+
+    def test_only_front_cutouts_follow_the_opening(self):
+        before = self.panels.copy()
+        painted = self.atlas.copy()
+        result = fit_front_flanks(self.panels, self.atlas, self.treads)
+        self.assertTrue(np.all(result['uv'][:2, 2, 0] < 19 * 8))
+        np.testing.assert_array_equal(result['uv'][0], result['uv'][1])
+        np.testing.assert_array_equal(result['uv'][:2, 0], before['uv'][:2, 0])
+        np.testing.assert_array_equal(result[2:], before[2:])
+        np.testing.assert_array_equal(self.atlas, painted)
+        for field in VERTEX_DTYPE.names:
+            if field != 'uv':
+                np.testing.assert_array_equal(result[field], before[field])
+        again = fit_front_flanks(result.copy(), self.atlas, self.treads)
+        np.testing.assert_array_equal(again, result)
+
+    def test_keep_unknown_and_unpaired_panels(self):
+        for case in ('unpaired', 'rear', 'tiny', 'interior_gap', 'opaque', 'bad_uv', 'missing_tread'):
+            with self.subTest(case=case):
+                panels, atlas, treads = self.panels.copy(), self.atlas.copy(), self.treads.copy()
+                if case == 'unpaired':
+                    panels['tex_base'][1] += 1
+                if case == 'rear':
+                    panels['pos'][:, :, 2] += 4.
+                if case == 'tiny':
+                    atlas = atlas[:120]
+                if case == 'interior_gap':
+                    atlas[29 + 256 * 6 + 4, 3] = 0
+                if case == 'opaque':
+                    atlas[:, 3] = 255
+                if case == 'bad_uv':
+                    panels['uv'][0, 0, 1] = -1.
+                if case == 'missing_tread':
+                    del treads[1]
+                before = panels.copy()
+                result = fit_front_flanks(panels, atlas, treads)
+                np.testing.assert_array_equal(result, before)
 
 
 if __name__ == '__main__':

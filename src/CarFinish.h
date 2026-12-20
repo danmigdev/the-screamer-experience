@@ -20,7 +20,8 @@ inline bool SupportedShell(uint32_t owner, float revision)
     return owner == 0 && (revision == -5.0f || revision == -6.0f ||
                           revision == -7.0f || revision == -8.0f ||
                           revision == -11.0f || revision == -12.0f ||
-                          revision == -13.0f || revision == -14.0f);
+                          revision == -13.0f || revision == -14.0f ||
+                          revision == -15.0f || revision == -16.0f);
 }
 
 // A valid two-lens nose and a full set of physical tyres provide the dimensions

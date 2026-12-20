@@ -47,6 +47,18 @@ class FrontArchTests(unittest.TestCase):
             self.assertTrue(np.all(area > 0))
             self.assertAlmostEqual(area.sum() / 2, 1.05 * 1.9, places=5)
 
+            # The forward return blends into the lip without a single
+            # hard corner between the two panels.
+            q = (p.reshape(-1, 3) - pivot) * (side, 1, 1)
+            lower = q[abs(q[:, 1] + .25) < 3e-6]
+            lower = lower[lower[:, 2].argsort()]
+            z = np.linspace(-.86, -.45, 83)
+            x = np.interp(z, lower[:, 2], lower[:, 0])
+            turn = np.arctan(np.diff(x) / np.diff(z))
+            self.assertGreater(turn[0], math.radians(15))
+            self.assertAlmostEqual(turn[-1], 0., places=4)
+            self.assertLess(np.abs(np.diff(turn)).max(), math.radians(10))
+
             # Compare the long edge with both short edges after pressing.
             joins = []
             for base in (0, 7):
