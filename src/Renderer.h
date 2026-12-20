@@ -16,6 +16,7 @@
 struct OverlayFrame;
 struct FontAtlas;
 class EffectsRenderer;
+namespace wheelArch { struct Table; }
 
 enum class DebugView : uint32_t
 {
@@ -144,7 +145,7 @@ private:
     void CreatePackTextures(const IScene& scene); // src/PackTextures.cpp
     ComPtr<ID3D12Resource> UploadTexture(const uint8_t* rgba, UINT w, UINT h, UINT srvSlot, const wchar_t* name);
     void CreateRaytracing(const IScene& scene);
-    void BuildTlas(const IScene& scene, UINT slot);
+    void BuildTlas(const IScene& scene, UINT slot, wheelArch::Table& arches);
     void DrawBeamShadows(const IScene& scene);
     void CreateTargets(UINT renderW, UINT renderH, bool withUpscaleOutput);
     void ReleaseTargets();
@@ -242,7 +243,7 @@ private:
 
     ComPtr<ID3D12Resource> frameCb_;
     uint8_t* frameCbMapped_ = nullptr;
-    static constexpr UINT kFrameCbStride = 2048; // FrameConstants, 256-byte aligned
+    static constexpr UINT kFrameCbStride = 4608; // FrameConstants, 256-byte aligned
 
     // Lighting / weather: environment of the frame, local lights (cbuffer LightCB, b2).
     EnvironmentParams env_;
