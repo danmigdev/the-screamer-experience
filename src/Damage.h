@@ -8,6 +8,7 @@
 #include <string>
 
 struct SmokeEmitter; // ScreamerScene.h
+class CollisionWorld;
 
 // One car model as loaded by the scene. Prepare() replaces body / glass / lamps with
 // re-tessellated ranges (fine enough to dent).
@@ -25,6 +26,13 @@ struct DamageModelDesc
         bool hub = false;              // hub disc: can come off
     };
     std::vector<Wheel> wheels;
+    struct Lens
+    {
+        DirectX::XMFLOAT3 centre;
+        float radius;
+        bool rear;
+    };
+    std::vector<Lens> lenses; // same order as the light sources on the car
 };
 
 // Where a car is in this update.
@@ -32,6 +40,31 @@ struct DamageCarPose
 {
     DirectX::XMFLOAT4X4 body;          // body world matrix as drawn (model -> world)
     DirectX::XMFLOAT3 velocity = {};   // world, m/s
+    // Destruction's simulation step supplies the motion at the body origin.
+    DirectX::XMFLOAT3 angularVelocity = {}; // world, rad/s
+    float halfWidth = 0, halfLength = 0;    // m, or infer from the mesh
+    float mass = 1200.0f;                   // kg
+    struct Hub
+    {
+        DirectX::XMFLOAT4X4 world = {};
+        float rate = 0; // rad/s around the hub's local X
+        bool valid = false;
+    };
+    std::array<Hub, 8> hubs{};
+    bool finished = false; // a classified circuit car no longer scatters debris
+};
+
+// A local tangent plane at the contact, with the velocity of the surface.
+struct DebrisSurface
+{
+    DirectX::XMFLOAT3 point = {}, normal = {0, 1, 0}, velocity = {};
+};
+
+struct DebrisWorld
+{
+    const void* context = nullptr;
+    bool (*road)(const void*, DirectX::XMFLOAT3 position, float floor, DebrisSurface&) = nullptr;
+    bool (*wall)(const void*, DirectX::XMFLOAT3 from, DirectX::XMFLOAT3 to, float radius, DebrisSurface&) = nullptr;
 };
 
 // Jet exhaust of a car in this update (jet scorch, src/DamageHeat.cpp): its nozzle in world space
@@ -74,6 +107,8 @@ class CarDamage
 public:
     static constexpr uint32_t kNone = 0xFFFFFFFFu;
     static constexpr size_t kDebrisSlots = 24; // draw items reserved for flying parts
+    static constexpr size_t kChipSlots = 36;   // Destruction glass cannot displace a panel or wheel
+    size_t DebrisSlots() const { return kDebrisSlots + (destruction_ && chips_[0].indexCount ? kChipSlots : 0); }
     // DeformVertex::damage flags (bits 24..31). Bits 3..7 of the flags: jet scorch dose 0..31 (char
     // on paint, soot on glass; shaders/Damage.hlsli).
     static constexpr uint32_t kFlagGlass = 1u, kFlagTorn = 2u, kFlagHidden = 4u;
@@ -106,13 +141,23 @@ public:
     // Grows dents, rebuilds the records of changed cars, moves debris.
     void Update(double time, const std::vector<DamageCarPose>& poses);
 
+    // Only the Destruction simulation owns these impacts. Each contact onset
+    // arrives once at its fixed step. Reactions are velocity changes in m/s.
+    void SetDestruction(bool on);
+    bool Destruction() const { return destruction_; }
+    void SetDebrisWorld(DebrisWorld world) { debrisWorld_ = world; }
+    void UseDebrisCourse(const CollisionWorld& course);
+    void StepDestruction(const std::vector<ContactEvent>& hits, const std::vector<DamageCarPose>& poses,
+                         double time, float dt, float arenaRadius, float floorY, std::vector<DirectX::XMFLOAT3>& deltaV);
+
     const DeformSet& Deformations() const { return set_; }
     // Deform instance of a car's body / lamp draws, kNone while the car is undamaged.
     uint32_t DeformIndex(size_t car) const;
     bool HubDetached(size_t car, size_t wheel) const;
+    bool LensBroken(size_t car, size_t unit) const;
     // Bent wheel: camber and wobble (wheel-local, applied after the spin), identity when intact.
     DirectX::XMMATRIX WheelTilt(size_t car, size_t wheel, float spinPhase) const;
-    // Writes the debris pool into kDebrisSlots draw items (hidden ones get indexCount 0).
+    // Writes the debris pool into DebrisSlots() draw items (hidden ones get indexCount 0).
     void FillDebris(DrawItem* draws) const;
     // Smoke from heavily damaged cars (appended to the scene's emitters).
     void EmitSmoke(const std::vector<DamageCarPose>& poses, std::vector<SmokeEmitter>& out) const;
@@ -137,6 +182,8 @@ public:
     struct Counters
     {
         uint64_t impacts = 0, scrapes = 0, ignored = 0, rebuilds = 0, settles = 0;
+        uint64_t partContacts = 0, carContacts = 0, hubContacts = 0;
+        uint64_t chipsOff = 0;
         uint64_t lampsBroken = 0, hubsOff = 0, panelsTorn = 0, merged = 0;
         uint64_t foldsRelaxed = 0, foldsLeft = 0; // faces turned over by the dents: evened out / still turned
         double rebuildMs = 0.0, maxRebuildMs = 0.0;
@@ -183,7 +230,7 @@ private:
         DirectX::XMFLOAT3 centroid = {}, outward = {};
         DirectX::XMFLOAT3 lo = {}, hi = {}; // bounds (model space)
         float area = 0.0f;
-        bool glass = false, accessory = false;
+        bool glass = false, accessory = false, liner = false;
     };
     struct Model
     {
@@ -197,6 +244,14 @@ private:
         std::vector<DirectX::XMFLOAT3> weldRest;      // per welded id
         std::vector<DirectX::XMFLOAT4> noise;         // per welded id - xyz: crumple direction, w: depth factor
         std::vector<uint8_t> glass;           // per vertex
+        struct Pane
+        {
+            uint32_t face = 0;
+            std::vector<DirectX::XMFLOAT3> sites; // inset points on the undeformed triangles
+            uint32_t Fracture(DirectX::XMFLOAT3 hit) const;
+        };
+        std::vector<Pane> panes;
+        std::vector<uint32_t> pane;           // per body vertex, kNone outside windows
         std::vector<int16_t> lamp;            // per vertex: lamp unit, -1 = none
         std::vector<uint8_t> lit;             // per vertex: 1 = lit overlay vertex
         std::vector<uint32_t> tris;           // local vertex indices, body then lamps
@@ -240,6 +295,8 @@ private:
         std::vector<uint8_t> lampBroken, torn; // per lamp unit / per polygon
         std::array<float, 8> camber = {}, wobble = {};
         std::array<bool, 8> hubGone = {};
+        std::array<bool, 4> paneBroken = {};
+        std::vector<uint32_t> fractures; // first visible impact per connected pane, reset on repair
         std::array<bool, 2> mirrorGone = {};
         float level = 0.0f;
         uint32_t impacts = 0, scrapes = 0;
@@ -262,10 +319,14 @@ private:
         float age = 0.0f, life = 6.0f, floor = 0.0f;
         bool fresh = true;
         uint32_t bounces = 0;
+        uint32_t owner = kNone;
+        float mass = 0.0f, radius = 0.0f;
+        bool separated = false, rim = false;
         DirectX::XMFLOAT4X4 world = {}, prevWorld = {};
     };
 
     static void PrepareMirrors(Model& m, const std::vector<Vertex>& vertices, std::vector<uint32_t>& indices);
+    static void PreparePanes(Model& m, DirectX::XMFLOAT3 centre);
     void Impact(size_t car, DirectX::XMFLOAT3 p, DirectX::XMFLOAT3 dir, float severity, uint32_t type,
                 const DamageCarPose& pose, double time);
     void MirrorImpact(size_t car, DirectX::XMFLOAT3 point, DirectX::XMFLOAT3 dir, float closing,
@@ -277,6 +338,13 @@ private:
     void SpawnDebris(MeshRange mesh, DirectX::XMFLOAT3 pivot, DirectX::XMFLOAT3 lo, DirectX::XMFLOAT3 hi,
                      DirectX::FXMMATRIX world, DirectX::XMFLOAT3 velocity, DirectX::XMFLOAT3 kick, uint32_t seed);
     void StepDebris(float dt);
+    void ScatterGlass(size_t car, const DamageCarPose& pose, DirectX::XMFLOAT3 point,
+                      DirectX::XMFLOAT3 normal, size_t kind);
+    bool Release(size_t car, MeshRange mesh, DirectX::XMFLOAT3 pivot, DirectX::XMFLOAT3 lo,
+                 DirectX::XMFLOAT3 hi, const DamageCarPose& pose, DirectX::XMFLOAT3 impact,
+                 DirectX::XMFLOAT3 kick, float mass, const DamageCarPose::Hub* hub = nullptr);
+    void MoveWreckage(float dt, float radius, float floorY, const std::vector<DamageCarPose>& poses,
+                      std::vector<DirectX::XMFLOAT3>& deltaV);
     float GroundHeight(const DirectX::XMFLOAT3& p, float fallback) const;
     const Model& ModelOf(size_t car) const { return models_[car % models_.size()]; }
     // Jet scorch (DamageHeat.cpp).
@@ -292,7 +360,16 @@ private:
     std::vector<DirectX::XMFLOAT3> scratchDisp_, scratchPos_, scratchAcc_;
     std::vector<uint8_t> scratchMoved_, scratchTouched_, scratchFace_;
     std::vector<uint32_t> scratchTris_;
-    std::array<Debris, kDebrisSlots> debris_{};
+    std::array<MeshRange, 3> chips_{};
+    std::array<Debris, kDebrisSlots + kChipSlots> debris_{};
+    bool destruction_ = false;
+    DebrisWorld debrisWorld_{};
+    struct ReleaseBounds
+    {
+        DirectX::XMFLOAT4X4 inverse;
+        DirectX::XMFLOAT3 centre, half;
+    };
+    std::vector<ReleaseBounds> releaseBounds_;
     double time_ = -1.0;
     uint32_t spawnCounter_ = 0;
     Counters counters_;
