@@ -1246,7 +1246,7 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
     if (manual)
     {
         S1Paint paint;
-        if (!paint.Load(set.file) || int(paint.model) != model) return no("its second paint is not installed");
+        if (!paint.Load(set.file) || !paint.HasCockpit(size_t(model))) return no("its second paint is not installed");
     }
     ClassicDriveData data;
     std::string error;

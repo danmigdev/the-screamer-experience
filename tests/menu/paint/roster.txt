@@ -1,0 +1,102 @@
+# Run on a fitted installation with a fresh temporary profile.
+# Track access alone leaves the championship car locked.
+s1-profile-unlocked
+relaunch
+expect key s1
+accept
+expect kind s1intro
+race
+menu
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+expect s1-cars 12
+expect s1-car 1
+expect s1-drivable 1 yes
+expect s1-drivable 2 yes
+expect s1-drivable 3 yes
+expect s1-drivable 4 yes
+expect s1-drivable 5 yes
+expect s1-drivable 6 yes
+expect s1-drivable 7 yes
+expect s1-drivable 8 yes
+expect s1-drivable 9 yes
+expect s1-drivable 10 yes
+expect s1-drivable 11 yes
+expect s1-drivable 12 yes
+expect s1-drivable 13 no
+
+# Select the last paired paint through the actual row.
+tick 0.55
+right
+tick 1.2
+expect s1-car 2
+right
+tick 1.2
+expect s1-car 3
+right
+tick 1.2
+expect s1-car 4
+right
+tick 1.2
+expect s1-car 5
+right
+tick 1.2
+expect s1-car 6
+right
+tick 1.2
+expect s1-car 7
+right
+tick 1.2
+expect s1-car 8
+right
+tick 1.2
+expect s1-car 9
+right
+tick 1.2
+expect s1-car 10
+right
+tick 1.2
+expect s1-car 11
+right
+tick 1.2
+expect s1-car 12
+accept
+expect command launch
+expect kind quick
+expect arg --s1-manual
+expect arg --player-car 5
+expect profile car 12
+
+# The award adds one automatic entry. Relaunch keeps the last choice.
+s1-award-league 4
+relaunch
+expect key s1
+accept
+expect kind s1intro
+race
+menu
+expect key normal
+accept
+tick 0.55
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
+expect s1-cars 13
+expect s1-drivable 13 yes
+expect s1-car 12
+tick 0.55
+right
+tick 1.2
+expect s1-car 13
+accept
+expect command launch
+expect kind quick
+expect arg --player-car 6
+expect no-arg --s1-manual
+expect profile car 13

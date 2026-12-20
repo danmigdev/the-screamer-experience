@@ -621,13 +621,37 @@ void TestPaint()
     Put(file, 60, 67u);
     S1Paint paint;
     auto read = [&]() { return paint.Decode({file.begin(), file.end()}, "DEMO"); };
-    Check(read() && paint.model == 3 && paint.Matches(256, 5), "paint table including a linear row crossing");
+    Check(read() && paint.HasCockpit(3) && !paint.HasCockpit(0) && paint.Matches(256, 5),
+          "v1 single cockpit table including a linear row crossing");
+    Put(file, 16, 16u);
+    Check(!read(), "out of range v1 owner");
+    Put(file, 4, 2u);
+    Put(file, 16, 0u);
+    Check(!read(), "empty cockpit mask");
+    Put(file, 16, 65536u);
+    Check(!read(), "cockpit mask outside the scene slots");
+    Put(file, 16, 9u);
+    Check(read() && paint.HasCockpit(3) && paint.HasCockpit(0) && !paint.HasCockpit(2) &&
+          !paint.HasCockpit(SIZE_MAX), "v2 sparse model mask, independent of car order");
     std::vector<Vertex> v(3);
     std::vector<uint32_t> idx = {0, 1, 2};
     v[0].pattern = kPatternAtlas | (3u << 16);
     v[0].texBase = 254;
     v[0].texSize = kSize;
     v[1].color = 23;
+    Check(paint.HasExterior({0, 3}, v, idx), "paired exterior with a separate cockpit owner");
+    Check(!paint.HasExterior({0, 3}, v, {1, 2, 1}), "unpaired body keeps its one paint");
+    Check(!paint.HasExterior({0, 3}, v, {0, 1, 7}), "later invalid vertex after a material match");
+    Check(!paint.HasExterior({1, 3}, v, idx), "invalid index range");
+    Check(!paint.HasExterior({0, 1}, v, idx), "incomplete triangle");
+    Check(!paint.HasExterior({}, v, idx), "empty body has no alternate paint");
+    const auto pattern = v[0].pattern;
+    v[0].pattern = 0;
+    Check(!paint.HasExterior({0, 3}, v, idx), "untextured vertex with matching address");
+    v[0].pattern = pattern;
+    ++v[0].texSize;
+    Check(!paint.HasExterior({0, 3}, v, idx), "material dimensions must also match");
+    --v[0].texSize;
     S1Paint::MaterialIndex hd{{(uint64_t(510) << 32) | kSize, 5}};
     auto body = paint.Copy({0, 3}, v, idx, &hd);
     auto cabin = paint.Copy({0, 3}, v, idx, nullptr, 0);

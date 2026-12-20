@@ -41,13 +41,16 @@ bool S1Paint::Decode(const std::vector<uint8_t>& bytes, const std::string& art)
         pos += 4;
         return value;
     };
-    if (read() != 1) return false;
+    const uint32_t version = read();
+    if (version != 1 && version != 2) return false;
     std::string name = art;
     name.resize(8, 0);
     if (_strnicmp(name.c_str(), reinterpret_cast<const char*>(bytes.data() + pos), 8)) return false;
     pos += 8;
     S1Paint next;
-    next.model = read();
+    const uint32_t ids = read();
+    if ((version == 1 && ids >= 16) || (version == 2 && (!ids || ids > 0xffff))) return false;
+    next.cockpitMask = version == 1 ? 1u << ids : ids;
     next.atlasWidth = read();
     next.atlasHeight = read();
     const uint32_t count = read();
@@ -77,6 +80,23 @@ bool S1Paint::Decode(const std::vector<uint8_t>& bytes, const std::string& art)
     }
     *this = std::move(next);
     return true;
+}
+
+bool S1Paint::HasExterior(MeshRange mesh, const std::vector<Vertex>& vertices,
+                          const std::vector<uint32_t>& indices) const
+{
+    // Test the stock atlas addresses before compacting the car row or replacing
+    // any race materials. A cockpit delta alone says nothing about a body.
+    const size_t end = size_t(mesh.indexStart) + mesh.indexCount;
+    if (end > indices.size() || mesh.indexCount % 3) return false;
+    bool found = false;
+    for (size_t i = mesh.indexStart; i < end; ++i)
+    {
+        if (indices[i] >= vertices.size()) return false;
+        const Vertex& v = vertices[indices[i]];
+        if (!found && IsAtlasPattern(v.pattern & 255) && materials.count(Key(v.texBase, v.texSize))) found = true;
+    }
+    return found;
 }
 
 MeshRange S1Paint::Copy(MeshRange mesh, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
