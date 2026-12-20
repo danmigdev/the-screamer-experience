@@ -651,8 +651,7 @@ private:
     size_t cockpitStart_ = 0, cockpitVertices_ = 0;
     size_t manualSlot_ = SIZE_MAX;
     MeshRange stockBody_{}, ghostBody_{};
-    CockpitModel manualInterior_;
-    size_t manualInteriorModel_ = SIZE_MAX;
+    std::unordered_map<size_t, CockpitModel> manualInteriors_;
     std::vector<CockpitAnim> cockpitAnim_;
     std::vector<size_t> glassDraw_; // per car: its glass draw; the cockpit parts follow it
     RainInfo rainInfo_;

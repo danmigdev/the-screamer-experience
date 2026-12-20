@@ -252,10 +252,11 @@ bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* 
 
     // Include both sets of texels before compacting either atlas.
     S1Paint paint;
-    if (paint.Load(scrmPath) && paint.Matches(atlasW, atlasH) && paint.model < out.models.size())
+    if (paint.Load(scrmPath) && paint.Matches(atlasW, atlasH))
     {
-        auto& m = out.models[paint.model];
-        m.alternate = paint.Copy(m.body, out.vertices, out.indices, nullptr);
+        for (auto& m : out.models)
+            if (m.present && paint.HasExterior(m.body, out.vertices, out.indices))
+                m.alternate = paint.Copy(m.body, out.vertices, out.indices, nullptr);
     }
 
     // The cars' original texels: the atlas rows their materials address (base + v * 256 + u, a material's rows in

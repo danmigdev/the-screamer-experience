@@ -784,13 +784,16 @@ bool ScreamerScene::SelectGridPaint(const std::wstring& track, size_t manualPlay
         return false;
     S1Paint paint;
     if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_)) return !manual;
-    if (manual && paint.model != OriginalModel(manualPlayer)) return false;
-    const auto* interior = cockpits_.Model(paint.model);
-    if (interior && paint.cockpitVertices != cockpitVertices_) interior = nullptr;
-    if (interior)
+    bool matchingCabins = paint.cockpitVertices == cockpitVertices_;
+    if (matchingCabins)
         for (const auto& change : paint.colours)
-            if (vertices_[cockpitStart_ + change.index].color != change.original) { interior = nullptr; break; }
-    if (!interior && manual) return false;
+            if (vertices_[cockpitStart_ + change.index].color != change.original) { matchingCabins = false; break; }
+    if (manual)
+    {
+        const size_t owner = OriginalModel(manualPlayer);
+        if (!matchingCabins || !paint.HasCockpit(owner) || !cockpits_.Model(owner) ||
+            !paint.HasExterior(models_[manualPlayer % models_.size()].body, vertices_, indices_)) return false;
+    }
     if (manual && cars_.size() > models_.size())
     {
         const size_t count = models_.size();
@@ -817,13 +820,16 @@ bool ScreamerScene::SelectGridPaint(const std::wstring& track, size_t manualPlay
         m.body = paint.Copy(m.body, vertices_, indices_, &hdIndex_);
         m.glass = paint.Copy(m.glass, vertices_, indices_, &hdIndex_);
         m.lamps = paint.Copy(m.lamps, vertices_, indices_, &hdIndex_);
-        if (interior && OriginalModel(i) == paint.model && !manualInterior_.valid)
-        {
-            manualInterior_ = *interior;
-            manualInteriorModel_ = paint.model;
-            for (auto& part : manualInterior_.parts)
+        // The same model may appear in several grid slots. Its cockpit
+        // geometry and colour delta only need applying once.
+        const size_t owner = OriginalModel(i);
+        if (!matchingCabins || !paint.HasCockpit(owner)) continue;
+        const auto* interior = cockpits_.Model(owner);
+        if (!interior) continue;
+        auto inserted = manualInteriors_.try_emplace(owner, *interior);
+        if (inserted.second)
+            for (auto& part : inserted.first->second.parts)
                 part.mesh = paint.Copy(part.mesh, vertices_, indices_, nullptr, cockpitStart_);
-        }
     }
     return true;
 }
@@ -838,7 +844,10 @@ bool ScreamerScene::SelectGhostPaint(const std::wstring& track, size_t model, bo
     else if (manual)
     {
         S1Paint paint;
-        if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_) || paint.model != OriginalModel(model))
+        // The ghost uses the exterior only. Its source keys can belong to a
+        // different car from the cockpit recorded in the same paint table.
+        if (!paint.Load(track) || !paint.Matches(atlasW_, trackAtlasH_) ||
+            !paint.HasExterior(models_[model].body, vertices_, indices_))
             return false;
         ghostBody_ = paint.Copy(models_[model].body, vertices_, indices_, &hdIndex_);
     }
@@ -1827,6 +1836,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             body.mesh = m.body;
             body.reflect = 1.0f; // clear-coated paint (ray-traced reflections)
             body.cabin = m.cabin;
+            const size_t owner = OriginalModel(k);
+            const CockpitModel* cabin = cockpits_.Model(owner);
             draws_.push_back(body);
             for (const Wheel& w : m.wheels)
             {
@@ -1850,9 +1861,10 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             glass.extra = XMFLOAT4(float(OriginalModel(k)), -1.0f, 0.0f, 0.0f);
             glassDraw_.push_back(draws_.size());
             draws_.push_back(glass);
-            if (m.alternate && manualInterior_.valid && OriginalModel(k) == manualInteriorModel_)
-                AppendCockpitDraws(manualInterior_, body, draws_);
-            else if (const CockpitModel* cm = cockpits_.Model(OriginalModel(k))) AppendCockpitDraws(*cm, body, draws_);
+            const auto manual = manualInteriors_.find(owner);
+            if (m.alternate && manual != manualInteriors_.end())
+                AppendCockpitDraws(manual->second, body, draws_);
+            else if (cabin) AppendCockpitDraws(*cabin, body, draws_);
         }
         carDrawsEnd_ = draws_.size();
         if (ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
