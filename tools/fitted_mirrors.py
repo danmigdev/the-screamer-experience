@@ -162,6 +162,12 @@ def build_interior_mirror(c3, car, eye):
     return mirror, report
 
 
+_GASKET_OUTLINE = (24, .66)
+_GASKET_ASPECT = .54
+_GASKET_INSET = .055
+_STALK_START = .037
+
+
 def body_mount(c3, car, side, sill, width):
     """Look inwards from the leading door corner and require an opaque outer surface."""
     origin = np.max(np.abs(car.T[:, :, 0])) + width
@@ -170,10 +176,15 @@ def body_mount(c3, car, side, sill, width):
                            for dz in (1.7, 1.3, .95, .6, .25, 0., -.4, -.8, -1.3, -2.)
                            for dy in (.37, .55, .75, .96, 1.15, 1.38, 1.62, 1.8)])
     depths, faces = c3.ray_tris(candidates, np.broadcast_to(axis, candidates.shape), car.T)
+    half = width * style_for(car).base
+    panel = car.T[~car.glass & ~car.decal & (car.pattern >> 29 == 0)]
     for p, d, i in zip(candidates, depths, faces):
         if (np.isfinite(d) and not car.glass[i] and not car.decal[i] and car.pattern[i] >> 29 == 0
                 and side * car.Nf[i, 0] > .62 and origin - d > abs(sill[0]) * .85):
-            return p + axis * d, car.Nf[i]
+            point = p + axis * d
+            if parts.supports_gasket(c3, panel, point, car.Nf[i], (half, half * _GASKET_ASPECT),
+                                     _GASKET_OUTLINE, width * _GASKET_INSET, width * _STALK_START):
+                return point, car.Nf[i]
     raise ValueError('No verified opaque mirror attachment surface')
 
 
@@ -246,7 +257,7 @@ def pod(c3, mesh, style, side, centre, normal, width, mount, axis, sample):
                                   (3, rubber, 0), (4, (60, 62, 65), 0),
                                   (len(shell) + 1, paint, finish)],
                 reverse=side < 0, sample=sample)
-    a, b = parts._outline(24, .66)
+    a, b = parts._outline(*_GASKET_OUTLINE)
 
     hint = (-side, 0., 0.) if abs(axis[1]) > .999 else (0., 1., 0.)
 
@@ -254,10 +265,10 @@ def pod(c3, mesh, style, side, centre, normal, width, mount, axis, sample):
         u, v = c3.frame_from(-direction, hint)[:2]
         return point + width * style.base * radius * (u * a + v * aspect * b)
 
-    gasket = [foot(mount + axis * width * d, axis, radius, .54)
-              for d, radius in ((-.055, .95), (.014, 1.), (.048, .97), (.078, .89))]
+    gasket = [foot(mount + axis * width * d, axis, radius, _GASKET_ASPECT)
+              for d, radius in ((-_GASKET_INSET, .95), (.014, 1.), (.048, .97), (.078, .89))]
     parts._loft(c3, mesh, gasket, [(1, rubber, 0), (len(gasket) + 1, rubber, 0)])
-    start = mount + axis * width * .037
+    start = mount + axis * width * _STALK_START
     end = centre - width * .56 * out - normal * .42 * depth - .45 * height * up
     direction = c3.nrm(end - start)
     stalk = [foot(start + (end - start) * t - up * width * .28 * t * (1 - t),
