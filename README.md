@@ -83,8 +83,9 @@ the engine in HD and widescreen:
   LOADING, then the race against nine opponents from the back of the grid, with the original start
   lights, race HUD and checkpoint clock. The end screen shows the position and the total time (or
   TIME OVER); a finished race is then shown again as a replay on the trackside cameras, and PLAY
-  AGAIN? asks whether to run the same race again or go back to the main page. **Esc in the race
-  opens PLAY AGAIN?** at once, as in the original, which has no pause menu.
+  AGAIN? asks whether to run the same race again or go back to the main page. From the starting
+  grid onwards, press **Esc** to pause. Choose **Seat and mirrors** to adjust your view or
+  **Restart or exit** to open PLAY AGAIN?. Press **C** while driving to cycle cameras.
 - **Records.** A finished race enters its best lap, and in a 3-lap race its total, into the track's
   tables (five best totals and five best laps, each with its 3-letter name). A total keeps its
   replay, marked R. BEST LAP in the race starts at the track's lap record: the record to beat.
@@ -1085,9 +1086,9 @@ Frozen work:
 Older states of the product that this README described before:
 
 - Before the original Screamer 1 flow (S1-072), SCREAMER's main page opened the remaster's Quick
-  Race and Time Trial, and Esc in a race opened the pause menu. NORMAL GAME and SPECIAL MODES now
-  follow the original's screens and Esc in a Screamer 1 race opens PLAY AGAIN?; the remaster's page
-  remains only for content without the front-end pack.
+  Race and Time Trial, and Esc in a race opened the pause menu. When the original screens first
+  returned, Esc went straight to PLAY AGAIN?. The cockpit controls later added a pause menu
+  before that prompt. The remaster's main page remains only for content without the front-end pack.
 - The first original HUD was drawn before the engine had the game's rules, with approximations (a
   countdown with three splits per lap, start lights green at once). Screamer 1's races now run the
   original's clocks and start lights.
