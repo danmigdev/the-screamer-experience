@@ -26,7 +26,7 @@ inline DirectX::XMFLOAT4 Sample(const DrawItem& item, const LocalLightConstants&
 
     // A shell's origin is at road level. A spinning hub has no stable local
     // up axis, so use the centre and measured radius for the wheel probe.
-    const auto& m = item.world;
+    const auto m = item.DisplayWorld();
     const float radius = body ? 0.0f : (wheel ? item.extra.y : item.extra.w);
     const XMFLOAT3 road(m._41, m._42 - radius, m._43);
     const XMFLOAT3 up = body ? XMFLOAT3(m._21, m._22, m._23) : XMFLOAT3(0, 1, 0);

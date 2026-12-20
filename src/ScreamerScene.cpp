@@ -393,6 +393,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             // Keep the seat with the original body through grid swaps and repeated rivals.
             if (owner == s1car::kSpecialModel) models_[owner].seat = CabinSeat::Centre;
             models_[owner].reconstructed = !legacyContacts && radius <= -2.0f;
+            models_[owner].flushFront = wheelArch::FlushFront(owner, radius);
             models_[owner].finishCandidate = carFinish::SupportedShell(owner, radius);
         }
         else if (kind == 4 || kind == 5)
@@ -873,26 +874,28 @@ void ScreamerScene::CarPoseDraws(size_t car, std::vector<size_t>& out) const
 
 void ScreamerScene::PlaceGhost(const std::vector<XMFLOAT4X4>* worlds, bool cut)
 {
-    if (ghostDrawCount_ == 0) return;
+    if (!ghostDrawCount_ || ghostDrawStart_ >= draws_.size() || ghostDrawCount_ > draws_.size() - ghostDrawStart_) return;
+    const CarModel* model = ghostModel_ >= 0 && size_t(ghostModel_) < models_.size() ? &models_[size_t(ghostModel_)] : nullptr;
+    // The part list is body, wheels, glass. A previous ghost may have reserved
+    // extra draws, so a valid pose must match the active model's range.
+    const bool complete = model && ghostDrawCount_ == model->wheels.size() + 2 && worlds && worlds->size() == ghostDrawCount_;
+    const bool reset = cut || (draws_[ghostDrawStart_].flags & kDrawHidden) != 0;
     for (size_t i = 0; i < ghostDrawCount_; ++i)
     {
         DrawItem& d = draws_[ghostDrawStart_ + i];
         const bool wasHidden = (d.flags & kDrawHidden) != 0;
-        if (!worlds || worlds->size() != ghostDrawCount_)
+        if (!complete)
         {
             d.flags |= kDrawHidden;
             continue;
         }
         d.world = (*worlds)[i];
-        if (i && ghostModel_ >= 0 && size_t(ghostModel_) < models_.size())
-        {
-            const CarModel& m = models_[size_t(ghostModel_)];
-            if (i <= m.wheels.size())
-                wheelArch::Apply(d, draws_[ghostDrawStart_].world, m, m.wheels[i - 1]);
-        }
+        if (i && i <= model->wheels.size())
+            wheelArch::Apply(d, draws_[ghostDrawStart_].world, *model, model->wheels[i - 1]);
         if (cut || wasHidden) d.prevWorld = d.world;
         d.flags &= ~uint32_t(kDrawHidden);
     }
+    if (complete) wheelArch::Present(&draws_[ghostDrawStart_], *model, reset, world_);
 }
 
 void ScreamerScene::UsePlayerGhost()
@@ -2011,7 +2014,11 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         draws_.insert(draws_.end(), lowExtras_.begin(), lowExtras_.end());
         cockpitAnim_.assign(cars, CockpitAnim{});
     }
-    for (auto& d : draws_) d.prevWorld = d.world;
+    for (auto& d : draws_)
+    {
+        d.prevWorld = d.world;
+        d.prevWheelShift = d.wheelShift;
+    }
 
     // Fixed-step simulation up to t (re-simulated from the start if time goes back).
     contacts_.clear(); // Contacts() reports this update's
@@ -2136,6 +2143,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                 tyres_.push_back(tc);
             }
         }
+        wheelArch::Present(&draws_[carDrawStart_[k]], m, firstUpdate_, world_);
     }
 
     // Lamps: drawn over the body (same transform) while lit; brake lights also as dim tail

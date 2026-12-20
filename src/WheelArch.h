@@ -1,10 +1,111 @@
 #pragma once
 
 #include "CarFinish.h"
+#include "CollisionWorld.h"
 #include <DirectXMath.h>
+#include <algorithm>
+#include <cmath>
 
 namespace wheelArch
 {
+// Only the blended front return has been qualified for this presentation.
+// Check the original owner before any race grid substitutions.
+inline bool FlushFront(unsigned owner, float revision)
+{
+    return owner == 0 && (revision == -15.0f || revision == -16.0f);
+}
+
+constexpr float kFrontShift = .225f; // fraction of the generated tyre radius
+
+// The shifted outer edge can reach an adjacent road triangle on a bank.
+// Check the bottom first, then both sides of the contact patch at the
+// trace's angular spacing and at the rounded tread's second ring.
+inline float TreadLift(const CollisionWorld& road, const DirectX::XMFLOAT4X4& physical,
+                       const DirectX::XMFLOAT3& delta, float edge, float radius)
+{
+    using namespace DirectX;
+    static const XMFLOAT2 arc[] = {
+        {-1, 0},
+        {-std::cos(XM_PI / 24),  std::sin(XM_PI / 24)}, {-std::cos(XM_PI / 24), -std::sin(XM_PI / 24)},
+        {-std::cos(XM_PI / 16),  std::sin(XM_PI / 16)}, {-std::cos(XM_PI / 16), -std::sin(XM_PI / 16)}
+    };
+    XMMATRIX wheel = XMLoadFloat4x4(&physical);
+    wheel.r[3] += XMLoadFloat3(&delta);
+    const float ref = XMVectorGetY(wheel.r[3]) - radius;
+    float reach = 0, depth = 0;
+    for (const XMFLOAT2& p : arc)
+    {
+        const XMVECTOR q = XMVector3TransformCoord(XMVectorSet(edge, radius * p.x, radius * p.y, 1), wheel);
+        float height;
+        if (road.SurfaceHeight(XMVectorGetX(q), XMVectorGetZ(q), ref, height))
+        {
+            const float contact = height - XMVectorGetY(q);
+            // Fade away from the support plane. Ignore gaps and unrelated layers.
+            const float weight = std::clamp(2.0f - std::fabs(contact) / (.05f * radius), 0.0f, 1.0f);
+            if (p.y == 0) reach = weight;
+            depth = std::max(depth, weight * std::clamp(contact - .0018f, 0.0f, .0035f));
+        }
+        if (reach == 0) return 0;
+    }
+    // Leave room for tyre compression. Bound the adjustment independently
+    // of frame time so cuts, replay seeks and ghosts use the same height.
+    return reach * depth;
+}
+
+// The two front assemblies follow the unsprung axle. The body tilts on
+// its springs, so retract the loaded side as its available clearance falls.
+// The rear tyre has no spin or steering: its X axis gives a stable lateral
+// direction even in a banked turn or a recorded ghost.
+template<class Draw, class Model>
+void Present(Draw* body, const Model& model, bool cut, const CollisionWorld& road)
+{
+    if (!model.flushFront || !model.contactShell.indexCount) return;
+    using namespace DirectX;
+    const auto& wheels = model.wheels;
+    size_t rear = 0;
+    while (rear < wheels.size() && (wheels[rear].front || wheels[rear].spins || wheels[rear].smoke)) ++rear;
+    if (rear == wheels.size()) return;
+    const XMVECTOR axle = XMLoadFloat4x4(&body[1 + rear].world).r[0];
+    const XMMATRIX shell = XMLoadFloat4x4(&body->world);
+    for (size_t t = 0; t < wheels.size(); ++t)
+    {
+        const auto& tyre = wheels[t];
+        if (!tyre.front || tyre.spins || tyre.smoke || !(tyre.radius > 0) || tyre.offset.x == 0) continue;
+        const float side = tyre.offset.x > 0 ? 1.0f : -1.0f;
+        const XMVECTOR centre = XMLoadFloat4x4(&body[1 + t].world).r[3];
+        const float dy = XMVectorGetX(XMVector3Dot(centre - shell.r[3], shell.r[1])) - tyre.offset.y;
+        const float travel = std::clamp(std::max(dy / .08f, -dy / .12f), 0.0f, 1.0f);
+        const float roll = std::max(0.0f, side * XMVectorGetX(XMVector3Dot(axle, shell.r[1])));
+        float shift = tyre.radius * std::max(0.0f, kFrontShift - roll * (.40f + travel * travel));
+        const float edge = tyre.treadCentre + side * .5f * tyre.treadWidth;
+        if (tyre.treadWidth > 0)
+        {
+            // Reserve room for the turned tread inside the existing footprint.
+            // Use the unsprung axes on a bank and the same rim allowance as CarBox.
+            const XMMATRIX pose = XMLoadFloat4x4(&body[1 + t].world);
+            const float cs = std::fabs(XMVectorGetX(XMVector3Dot(axle, pose.r[0])));
+            const float sn = std::fabs(XMVectorGetX(XMVector3Dot(axle, pose.r[2])));
+            constexpr float rimLip = .01f;
+            const float extent = (side * edge + rimLip) * cs + tyre.radius * sn;
+            const float room = model.halfW - side * (tyre.offset.x - model.boxX) - extent;
+            shift = std::min(shift, std::max(0.0f, room));
+        }
+        for (size_t h = 0; h < wheels.size(); ++h)
+        {
+            const auto& hub = wheels[h];
+            if (!hub.front || !hub.spins || hub.smoke || hub.offset.x != tyre.offset.x ||
+                hub.offset.y != tyre.offset.y || hub.offset.z != tyre.offset.z) continue;
+            XMFLOAT3 delta;
+            XMStoreFloat3(&delta, XMVectorScale(axle, side * shift));
+            if (shift > 0 && tyre.treadWidth > 0)
+                delta.y += TreadLift(road, body[1 + t].world, delta, edge, tyre.radius);
+            body[1 + h].wheelShift = body[1 + t].wheelShift = delta;
+            if (cut) body[1 + h].prevWheelShift = body[1 + t].prevWheelShift = delta;
+            break;
+        }
+    }
+}
+
 // A ray can hit another car's wheel. Inline queries reserve hit-group
 // contributions 0 for ordinary geometry and 1 for transmitting car glass.
 struct Table

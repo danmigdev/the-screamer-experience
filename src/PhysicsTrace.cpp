@@ -97,8 +97,9 @@ float PolyOverlap(const std::vector<V2>& a, const std::vector<V2>& b)
 }
 } // namespace
 
-void ScreamerScene::OpenTrace(const std::wstring& path)
+void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels)
 {
+    traceDisplayWheels_ = displayWheels;
     if (trace_) std::fclose(trace_);
     if (_wfopen_s(&trace_, path.c_str(), L"wb") != 0 || !trace_)
     {
@@ -181,6 +182,14 @@ void ScreamerScene::TraceFrame()
     std::vector<float> rec(1 + n * kFieldCount, 0.0f);
     rec[0] = float(simTime_);
 
+    // --wheel-view-trace uses the same PTRC format to audit the final
+    // rendered tyres. The ordinary trace retains physical wheel centres.
+    auto wheelPose = [&](size_t i) {
+        const auto& d = draws_[i];
+        const XMFLOAT4X4 pose = traceDisplayWheels_ ? d.DisplayWorld() : d.world;
+        return XMLoadFloat4x4(&pose);
+    };
+
     // Outlines as drawn (world) and the footprint boxes. Two cars are compared in the plane
     // across their mean road normal (on a banked road their bodies lean over the road).
     std::vector<std::vector<XMFLOAT3>> drawn(n);
@@ -197,7 +206,7 @@ void ScreamerScene::TraceFrame()
         const TraceModel& tm = traceModels_[k % traceModels_.size()];
         for (size_t wheel = 0; wheel < tm.wheels.size(); ++wheel)
         {
-            const XMMATRIX W = XMLoadFloat4x4(&draws_[carDrawStart_[k] + 1 + wheel].world);
+            const XMMATRIX W = wheelPose(carDrawStart_[k] + 1 + wheel);
             for (const XMFLOAT3& p : tm.wheels[wheel])
             {
                 XMFLOAT3 w;
@@ -240,7 +249,7 @@ void ScreamerScene::TraceFrame()
             if (w.spins) continue;
             const int corner = (w.front ? 0 : 2) + (w.offset.x > 0.0f ? 0 : 1);
             float* t = r + f + corner * 9;
-            const XMMATRIX W = XMLoadFloat4x4(&draws_[carDrawStart_[k] + 1 + wi].world);
+            const XMMATRIX W = wheelPose(carDrawStart_[k] + 1 + wi);
             // Tyre shape from its mesh: radius in y / z, tread across x.
             float rad = 0.0f, x0 = 1e9f, x1 = -1e9f;
             for (uint32_t i = w.mesh.indexStart; i < w.mesh.indexStart + w.mesh.indexCount; ++i)

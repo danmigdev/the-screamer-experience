@@ -4,6 +4,7 @@
 #include "WheelArch.h"
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 
@@ -50,6 +51,159 @@ void Expect(bool condition, const char* message)
         std::fprintf(stderr, "FAIL: %s\n", message);
         std::exit(1);
     }
+}
+
+void CheckFrontPresentation()
+{
+    Expect(wheelArch::FlushFront(0, -15) && wheelArch::FlushFront(0, -16) &&
+           !wheelArch::FlushFront(0, -14) && !wheelArch::FlushFront(1, -16),
+           "only the newly fitted original shell can change wheel presentation");
+    struct Wheel
+    {
+        XMFLOAT3 offset;
+        float radius;
+        bool front, spins, smoke = false;
+        float treadCentre = 0, treadWidth = .4f;
+    };
+    struct Model
+    {
+        bool flushFront = true;
+        float boxX = 0, halfW = 1.5f;
+        MeshRange contactShell = {1, 3};
+        std::vector<Wheel> wheels;
+    } model;
+    for (float x : {-.9f, .9f})
+    {
+        model.wheels.push_back({{x, .4f, -1.5f}, .4f, true, true});
+        model.wheels.push_back({{x, .4f, -1.5f}, .4f, true, false});
+        model.wheels.push_back({{x, .4f, 1.5f}, .4f, false, false});
+    }
+
+    DrawItem draw[7]{};
+    const CollisionWorld empty{};
+    const XMMATRIX road = XMMatrixRotationZ(.3f) * XMMatrixRotationY(-.8f) * XMMatrixTranslation(17, 3, 5);
+    XMStoreFloat4x4(&draw[0].world, road);
+    for (size_t i = 0; i < model.wheels.size(); ++i)
+    {
+        const auto& w = model.wheels[i];
+        const XMMATRIX pose = XMMatrixRotationX(w.spins ? 2.3f : 0) * XMMatrixRotationY(w.front ? -.55f : 0) *
+                              XMMatrixTranslationFromVector(XMLoadFloat3(&w.offset)) * road;
+        XMStoreFloat4x4(&draw[i + 1].world, pose);
+        draw[i + 1].prevWorld = draw[i + 1].world;
+    }
+    const auto physical = draw[2].world;
+    wheelArch::Present(draw, model, true, empty);
+    for (size_t i = 0; i < model.wheels.size(); ++i)
+    {
+        const auto& w = model.wheels[i];
+        const auto& d = draw[i + 1];
+        const auto visible = d.DisplayWorld();
+        const auto previous = d.DisplayWorld(true);
+        const XMVECTOR delta = XMLoadFloat4x4(&visible).r[3] - XMLoadFloat4x4(&d.world).r[3];
+        const XMVECTOR expected = XMVectorScale(road.r[0], w.front ? std::copysign(.09f, w.offset.x) : 0);
+        Expect(XMVectorGetX(XMVector3Length(delta - expected)) < 3e-6f,
+               "the steered wheel and spinning hub translate together along the chassis axle");
+        Expect(std::memcmp(&previous, &visible, sizeof(visible)) == 0, "a cut preserves zero motion");
+        Expect(std::memcmp(&visible, &d.world, 12 * sizeof(float)) == 0, "wheel angles unchanged");
+    }
+    Expect(std::memcmp(&physical, &draw[2].world, sizeof(physical)) == 0, "trace retains the physical matrix");
+    const auto first = draw[5].DisplayWorld();
+    XMStoreFloat4x4(&draw[0].world, XMMatrixRotationZ(-.12f) * road);
+    wheelArch::Present(draw, model, false, empty);
+    const auto previous = draw[5].DisplayWorld(true);
+    Expect(std::memcmp(&previous, &first, sizeof(first)) == 0, "preserve motion vector history on roll");
+    Expect(XMVectorGetX(XMVector3Length(XMLoadFloat3(&draw[5].wheelShift))) < .05f &&
+           XMVectorGetX(XMVector3Length(XMLoadFloat3(&draw[2].wheelShift))) > .089f,
+           "the loaded side retracts without disturbing its unloaded partner");
+
+    auto place = [&](float height, float bank) {
+        const XMMATRIX base = XMMatrixRotationZ(bank) * XMMatrixTranslation(0, height, 0);
+        XMStoreFloat4x4(&draw[0].world, base);
+        for (size_t i = 0; i < model.wheels.size(); ++i)
+        {
+            const auto& w = model.wheels[i];
+            const XMMATRIX pose = XMMatrixRotationX(w.spins ? 1.1f : 0) *
+                                  XMMatrixTranslationFromVector(XMLoadFloat3(&w.offset)) * base;
+            XMStoreFloat4x4(&draw[i + 1].world, pose);
+            draw[i + 1].prevWorld = draw[i + 1].world;
+        }
+    };
+    // A bank changes world X. The tyre limit is measured along the axle.
+    model.halfW = 1.22f;
+    model.boxX = .01f;
+    place(0, .3f);
+    wheelArch::Present(draw, model, true, empty);
+    auto amount = [&](int part) {
+        return XMVectorGetX(XMVector3Length(XMLoadFloat3(&draw[part].wheelShift)));
+    };
+    Expect(std::fabs(amount(2) - .09f) < 1e-6f && std::fabs(amount(5) - .09f) < 1e-6f,
+           "both faces retain their flush position at rest");
+    for (float turn : {-.20f, .20f, -.55f, .55f})
+    {
+        place(0, .3f);
+        for (int i : {1, 2, 4, 5})
+        {
+            const XMMATRIX posed = XMMatrixRotationY(turn) * XMLoadFloat4x4(&draw[i].world);
+            XMStoreFloat4x4(&draw[i].world, posed);
+        }
+        wheelArch::Present(draw, model, false, empty);
+        const float reach = .21f * std::cos(turn) + .4f * std::fabs(std::sin(turn));
+        Expect(std::fabs(amount(2) - std::max(0.0f, .31f - reach)) < 1e-6f &&
+               std::fabs(amount(5) - std::max(0.0f, .33f - reach)) < 1e-6f &&
+               amount(1) == amount(2) && amount(4) == amount(5),
+               "each front pair uses only its own remaining room when steering");
+    }
+    model.halfW = 1.5f;
+    model.boxX = 0;
+    Fixture slope;
+    slope.Quad(-3, 3, -3, 3, 0);
+    for (auto& v : slope.vertices) v.pos.y = .3f * v.pos.x;
+    slope.Build();
+    place(0, std::atan(.3f));
+    wheelArch::Present(draw, model, true, slope.world);
+    Expect(std::fabs(draw[5].wheelShift.y - .09f * std::sin(std::atan(.3f))) < 1e-6f,
+           "a continuous bank needs no lift beyond the lateral displacement");
+
+    Fixture seam;
+    seam.Quad(-3, -1.15f, -3, 3, .012f);
+    seam.Quad(-1.15f, 1.15f, -3, 3, 0);
+    seam.Quad(1.15f, 3, -3, 3, .004f);
+    seam.Build();
+    place(0, 0);
+    const auto unshifted = draw[5].world;
+    wheelArch::Present(draw, model, true, seam.world);
+    Expect(std::fabs(draw[5].wheelShift.y - .0022f) < 1e-6f && draw[4].wheelShift.y == draw[5].wheelShift.y &&
+           std::fabs(draw[2].wheelShift.y - .0035f) < 1e-6f && draw[1].wheelShift.y == draw[2].wheelShift.y,
+           "both outer edges clear a small local step, with a bounded lift shared by each hub");
+    const auto lifted = draw[5].DisplayWorld();
+    const auto cut = draw[4].DisplayWorld(true);
+    Expect(lifted._42 == cut._42 && !std::memcmp(&unshifted, &draw[5].world, sizeof(unshifted)),
+           "the cut includes the visible height and the physical transform stays untouched");
+    place(.1f, 0);
+    wheelArch::Present(draw, model, false, seam.world);
+    Expect(draw[5].wheelShift.y == 0 && draw[2].wheelShift.y == 0, "airborne tyres receive no extra lift");
+
+    Fixture lip;
+    lip.Quad(-3, 3, -3, -1.565f, .012f);
+    lip.Quad(-3, 3, -1.565f, 3, 0);
+    lip.Build();
+    place(0, 0);
+    wheelArch::Present(draw, model, false, lip.world);
+    Expect(draw[5].wheelShift.y > .002f && draw[5].wheelShift.y < .003f,
+           "the lower arc detects a lip just ahead of a level tyre");
+
+    draw[2].wheelShift = {};
+    model.flushFront = false;
+    wheelArch::Present(draw, model, true, seam.world);
+    Expect(draw[2].wheelShift.x == 0, "legacy models keep their displayed centres");
+    model.flushFront = true;
+    model.contactShell = {};
+    wheelArch::Present(draw, model, true, seam.world);
+    Expect(draw[2].wheelShift.x == 0, "a shell without contacts cannot opt in");
+    model.contactShell = {1, 3};
+    model.wheels[0].offset.x += .01f;
+    wheelArch::Present(draw, model, true, seam.world);
+    Expect(draw[2].wheelShift.x == 0, "a mismatched hub cannot separate from its tyre");
 }
 
 void CheckWheelArch()
@@ -326,6 +480,7 @@ void CheckSlidingVerge()
 int main()
 {
     CheckWheelArch();
+    CheckFrontPresentation();
     Fixture flat;
     flat.Quad(-2, 2, -2, 2, 0);
     Expect(std::fabs(Support(flat) - .4f) < 1e-5f, "flat road: tyre radius");
