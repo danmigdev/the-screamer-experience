@@ -1260,10 +1260,13 @@ class Cockpit:
         # Leave the shaft coaxial under steering. Taper it inside the boot
         # and flatten the cushion to clear the lower edge of the digit too.
         taper = .10 if round_row else .035
-        tube(mesh, [hub, boot], [.13*R, (taper if slim else .16)*R], charcoal*.52, sides=16, up=up)
-        # Bellows on the column above the fascia.
-        for back in np.linspace(.22, .58, 6):
-            torus(mesh, hub - axis*back*R, axis, .134*R, .022*R, charcoal, nu=14, nv=6, up_hint=up)
+        bearing = getattr(self.kit, 'shaft_depth', None)
+        end_radius = .13 if bearing else (taper if slim else .16)
+        tube(mesh, [hub, boot], [.13*R, end_radius*R], charcoal*.52, sides=16, up=up)
+        # Short bellows fit between the padded hub and the fixed bearing.
+        ribs = np.linspace(.12*R+.007, bearing-.007, 3) if bearing else np.linspace(.22, .58, 6)*R
+        for back in ribs:
+            torus(mesh, hub - axis*back, axis, .134*R, .022*R, charcoal, nu=14, nv=6, up_hint=up)
         for direction in (across, -across, -up):
             tube(mesh, [hub + direction*.32*R, C + (.71*direction - .06*axis)*R,
                         C + direction*.91*R, C + direction*.985*R],
@@ -1383,6 +1386,8 @@ class Cockpit:
         angle = np.arange(24) * (2*math.pi/24)
         rings = []
         for t, radius in section:
+            if hasattr(self.kit, 'arm_fit'):
+                radius *= 1. + (.07 if upper else .05*np.clip((.85-t)*2, 0., 1.))
             folds = np.clip(min(t, .88-t)*10, 0., 1.)
             a = angle + .18 * math.sin(t*4)
             r = radius * (1. + folds * (.036*np.cos(a*3 + 7*t) + .022*np.sin(5*a - 13*t)))
@@ -1428,6 +1433,11 @@ class Cockpit:
                     (.244, .142, .096), (.292, .149, .105), (.353, .168, .117), (.407, .183, .124),
                     (.463, .191, .116), (.500, .204, .102), (.531, .209, .092), (.562, .204, .081),
                     (.588, .169, .069), (.604, .122, .058), (.612, .075, .047)]
+        if hasattr(self.kit, 'arm_fit'):
+            # Fill the jacket across the shoulder blades and chest while
+            # leaving the pelvis and legs seated between the same bolsters.
+            sections = [(y, w*(1.+.065*t), d*(1.+.075*t)) for y,w,d in sections
+                        for t in (np.clip((y-.22)*4.,0.,1.),)]
         def point(k, x):
             y, w, depth = sections[k]
             z = -.033 - depth * math.sqrt(max(0., 1.-(x/w)**2))
@@ -1449,8 +1459,9 @@ class Cockpit:
             return fabric
 
         self._suit_panels(mesh, rings, colour)
-        collar = self.E + (0., -.180, .083)
-        tube(mesh, [shoulders, collar, self.E + (0., -.095, .085)],
+        shift = getattr(self.kit, 'head_offset', np.zeros(3))
+        collar = self.E + (0., -.180, .083) + shift
+        tube(mesh, [shoulders, collar, self.E + (0., -.095, .085) + shift],
              [.065, .066, .058], panel*.68, sides=18, up=across)
         torus(mesh, collar, spine, .067, .016, fabric, nu=24, nv=8)
         torus(mesh, collar + spine*.013, spine, .072, .003, piping, nu=24, nv=5)
@@ -1674,6 +1685,10 @@ class Cockpit:
         shoulder_l = E + np.array([0.20, -0.215, 0.11])
         shoulder_r = E + np.array([-0.20, -0.215, 0.11])
         L1, L2 = 0.33, 0.31
+        if hasattr(self.kit, 'arm_fit'):
+            width, height, setback, L1, L2 = self.kit.arm_fit
+            shoulder_l = E + (width, height, setback)
+            shoulder_r = E + (-width, height, setback)
         # Use the same hand position for the reach sweep, posed wrists and meshes.
         grip_angle = getattr(self.kit, "grip_angle", math.radians(60))
         # Move the wheel towards the driver until the hands reach it comfortably.
@@ -1718,6 +1733,10 @@ class Cockpit:
               nv=12 if detailed_wheel else 6, up_hint=wup)
         hub = C + axis * -0.04
         column_length = .30 + (getattr(self.kit, 'dash_recess', 0.) / axis[2] if detailed_wheel else 0.)
+        if hasattr(self.kit, 'column_length'):
+            if not np.allclose(C, self.kit.wheel_centre):
+                raise ValueError('Steering reach would pull the wheel out of its bearing')
+            column_length = self.kit.column_length
         grips = ((grip_l, wrist_l, 1), (grip_r, wrist_r, -1))
         if detailed_wheel:
             self._padded_wheel(wheel, hub, column_length, grips)
@@ -1748,7 +1767,7 @@ class Cockpit:
             fabric = np.minimum(.88*suit + self.trim*.32, 255.)
             panel, piping = self.trim*.87, np.minimum(self.head*1.95, 255.)
             self._racing_suit(drv, H, (shoulder_l + shoulder_r)*.5, fabric, panel, piping)
-            hc = E + np.array([0., -.025, .085])
+            hc = E + np.array([0., -.025, .085]) + getattr(self.kit, 'head_offset', np.zeros(3))
             self._racing_helmet(drv, hc, suit)
             crown = max(p[1] for p in drv.P)
             self.info['driver_headroom'] = float(self.roof_y - crown)

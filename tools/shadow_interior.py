@@ -165,11 +165,28 @@ class ShadowInterior:
         self.up = self.c3.nrm(np.cross(self.normal, self.right))
         if self.up[1] < 0:
             self.up = -self.up
-        self.wheel_offset = np.array((0., -.285, -.41))
+        # Match the column to a full-size, slightly more upright driver.
+        # Move the binnacle along the original sightlines so that the artwork
+        # keeps its angular size. The dashboard, seat and eye remain fixed.
+        self.arm_fit = (.212, -.190, .052, .36, .34)
+        self.head_offset = np.array((0., .006, -.028))
+        self.reference_wheel_offset = np.array((0., -.285, -.41))
+        self.wheel_offset = self.reference_wheel_offset + (0., -.037, -.105)
         self.wheel_centre = self.E + self.wheel_offset
         self.wheel_radius = .185
         self.wheel_tilt = math.radians(22)
-        self.cluster_centre = self.dash_origin + (0., -.27, -.87)
+        self.axis = np.array((0., math.sin(self.wheel_tilt), math.cos(self.wheel_tilt)))
+        self.upright = np.array((0., self.axis[2], -self.axis[1]))
+        eye = self.nominal_eye(cockpit.spec)
+        mount = self.dash_origin + (0., -.27, -.87)
+        # Keep the pressed lip outside the moving gloves' swept ring.
+        sweep = self.wheel_radius * abs(self.upright @ self.normal)
+        margin = .055 + .040 + .018  # gloves, working gap and rolled edge
+        self.cluster_scale = (self.wheel_offset @ self.normal - sweep - margin) / ((mount - eye) @ self.normal)
+        self.cluster_centre = eye + (mount - eye)*self.cluster_scale
+        self.column_gap = .040
+        self.shaft_depth = .12*self.wheel_radius + self.column_gap
+        self.column_length = self.shaft_depth + .016
         self.sections = {}
         self.dash_half_width = 1.12
         self.pod_half_width = .387
@@ -343,7 +360,9 @@ class ShadowInterior:
         # sideways and climb the pad only far enough to clear the rim.
         angles = np.linspace(0,2*math.pi,48,endpoint=False)
         upright = np.array((0.,math.cos(self.wheel_tilt),-math.sin(self.wheel_tilt)))
-        wheel = self.wheel_offset + self.wheel_radius*(
+        # Retain the original larger projected rim as the keep-out for the
+        # padded outlet. The more distant grip fits inside that envelope.
+        wheel = self.reference_wheel_offset + self.wheel_radius*(
             np.cos(angles)[:,None]*self.right + np.sin(angles)[:,None]*upright)
         clearance = self.wheel_radius*np.where(abs(np.sin(angles))<.25,.31,.14)
         for z in np.linspace(near,far,32,endpoint=False):
@@ -492,10 +511,48 @@ class ShadowInterior:
         bottom = max(item['c'][1]*ASPECT_Y + item['r'] for item in items)
         axis = np.mean([item['c'][0] for item in layout['lamps']])
         extent = max(abs(item['c'][0]-axis)+item['r'] for item in items)
-        scale = min(.166/(bottom-top), .162/extent)
+        scale = min(.166/(bottom-top), .162/extent)*self.cluster_scale
         def local(x,y):
-            return ((x-axis)*scale, ((top+bottom)*.5-y*ASPECT_Y)*scale-.005)
+            return ((x-axis)*scale, ((top+bottom)*.5-y*ASPECT_Y)*scale-.005*self.cluster_scale)
         return layout,local,scale
+
+    def column_housing(self):
+        """Fixed, tapered lower pod with a recessed bearing around the rotating shaft."""
+        m = self.mesh
+        axis, up = self.axis, self.upright
+        side = np.cross(up, axis)
+        hub = self.nominal_eye(self.ck.spec) + self.wheel_offset - axis*.04
+        start = self.shaft_depth
+        end = ((hub - self.cluster_centre) @ self.normal + .035) / (axis @ self.normal)
+        if end - start < .045:
+            raise ValueError('Insufficient clearance between hub and binnacle')
+        # A rounded nose and a shadow seam lead into the wider flange.
+        # Return the underside through the bore to make a closed shell.
+        profile = [(start, .030, .030), (start, .038, .038),
+                   (start+.004, .044, .042), (start+.012, .050, .043),
+                   (start+.014, .048, .042), (start+.017, .051, .043),
+                   (end-.030, .076, .046), (end-.018, .085, .047),
+                   (end-.008, .089, .048), (end, .089, .048),
+                   (end, .025, .025), (start+.004, .025, .025)]
+        rings = []
+        for i, (z, w, h) in enumerate(profile):
+            a, b = profile[i-1], profile[(i+1) % len(profile)]
+            row = []
+            for t in np.arange(21)*(2*math.pi/21):
+                u, v = side*math.cos(t), up*math.sin(t)
+                p = hub-axis*z + u*w + v*h
+                tangent = up*h*math.cos(t) - side*w*math.sin(t)
+                along = -axis*(b[0]-a[0]) + u*(b[1]-a[1]) + v*(b[2]-a[2])
+                normal = np.cross(along,tangent)
+                shade = .54 if i in (0,4,10,11) else 1.16
+                row.append(m.vert(p,normal,DARK*shade,bake=2,gloss=.09))
+            rings.append(row)
+        for k, row in enumerate(rings):
+            other = rings[k-1]
+            for i in range(len(row)):
+                m.quad(other[i-1],row[i-1],row[i],other[i],m.N[row[i]]+m.N[other[i]])
+        self.info['column_housing'] = dict(nose=(hub-axis*start).tolist(), base=(hub-axis*end).tolist(),
+                                           exposed=self.column_gap, panel_scale=self.cluster_scale)
 
     def cluster(self, dial_hd=None):
         from dash3d import ASPECT_Y, earcut
@@ -503,15 +560,20 @@ class ShadowInterior:
         layout,local,scale = self.instrument_frame
         outline = np.array([local(x,y) for x,y in layout['outline']])
         outline[:,0] *= 1.10
-        outline[:,1] += .017
-        outline[[0,-1],1] = -.132
+        outline[:,1] += .017*self.cluster_scale
+        outline[[0,-1],1] = -.132*self.cluster_scale
         if np.max(abs(outline[:,0])) > self.pod_half_width:
             raise ValueError('Measured instrument hood exceeds its mounting bay')
 
         # Closed outer cowl, open front: instrument wells are cut out of the panel.
         outlines=[]
         for depth,ratio in ((-.19,.90),(-.045,1.),(.012,1.)):
-            outlines.append([self.face_point(C,x*ratio,y*ratio,depth) for x,y in outline])
+            row = [self.face_point(C,x*ratio,y*ratio,depth*self.cluster_scale) for x,y in outline]
+            if not outlines:
+                # The rear flange remains on the original mounting surface.
+                eye = self.nominal_eye(self.ck.spec)
+                row = [eye + (p-eye)/self.cluster_scale for p in row]
+            outlines.append(row)
         for front,back in zip(outlines[:-1],outlines[1:]):
             for i in range(len(outline)):
                 j=(i+1)%len(outline)
@@ -560,6 +622,7 @@ class ShadowInterior:
         self.info['instrument_fasteners']=len(layout['bolts'])
         self.info['warning_strip']=point.tolist()
         self.info['instrument_centres']={name:info['centre'].tolist() for name,info in self.dials.items()}
+        self.column_housing()
 
     def console_surface(self, x, z):
         profile=np.array([(-.57,.79),(-.36,.63),(-.12,.50),(.35,.47)])
