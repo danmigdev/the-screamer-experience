@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v84.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v85.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v86.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v87.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v84'
-PROFILES = {RECIPE_ID: ('84', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v85': ('85', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v86'
+PROFILES = {RECIPE_ID: ('86', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v87': ('87', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -138,6 +138,7 @@ PROFILES = {RECIPE_ID: ('84', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v85': ('85
 # v80 / CPU v81 fit the inner door returns and mark opaque upholstery materials.
 # v82 / CPU v83 keep the top of the centre stack behind the fitted vent.
 # v84 / CPU v85 clear the passenger-side controls at the door return.
+# v86 / CPU v87 keep the Shadow front fenders closed above the moving tyres.
 COCKPIT_MODELS = tuple(range(7))
 ORDINARY_MODELS = COCKPIT_MODELS[:-1]
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,

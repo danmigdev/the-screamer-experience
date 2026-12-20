@@ -18,7 +18,8 @@ inline bool SupportedShell(uint32_t owner, float revision)
     // These tags are accepted only alongside the matching contact part.
     if (owner > 0 && owner < 16) return revision == -9.0f || revision == -10.0f;
     return owner == 0 && (revision == -5.0f || revision == -6.0f ||
-                          revision == -7.0f || revision == -8.0f);
+                          revision == -7.0f || revision == -8.0f ||
+                          revision == -11.0f || revision == -12.0f);
 }
 
 // A valid two-lens nose and a full set of physical tyres provide the dimensions

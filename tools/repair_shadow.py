@@ -30,7 +30,8 @@ from scrm_io import VERTEX_DTYPE
 HEADER = struct.Struct("<4s7I")
 PART = struct.Struct("<32s4I4f")
 LEGACY_REVISION = -5.0  # Last fixed-centre repair, including the bonnet and glazing.
-REVISION = -7.0  # Wheelhouses follow the wheel centres through body pitch and roll.
+SWEEP_REVISION = -7.0  # Moving wheelhouses before the raised front wings.
+REVISION = -11.0  # The painted front wings clear the swept wheelhouses.
 MIRROR_REVISION = REVISION - 1.
 CURRENT_REVISIONS = (REVISION, MIRROR_REVISION)
 CONTACT_KIND = 6  # Indexed positions for the rigid footprint only. Never drawn.
@@ -300,9 +301,10 @@ def contact_part(owner):
 
 def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, moving):
     from shadow_bonnet import restore_bonnet_paint
-    from shadow_mesh import MATTE_TAG, conform_seams, solidify, wheel_clearance_profile, wheel_opening
+    from shadow_mesh import MATTE_TAG, conform_seams, lift_front_wing, solidify, wheel_clearance_profile, wheel_opening
     liners = []
     floor_y = float(triangles['pos'][:, :, 1].min()) - .004
+    wells = []
     for part in wheel_parts:
         key = part[5] > 0, part[7] > 0
         half_width = widths.get(key, .28)
@@ -310,6 +312,10 @@ def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, m
         pivot[0] += centres.get(key, 0.)
         opening, profile = wheel_clearance_profile(part[8], half_width, part[7] < 0, part[6], floor_y,
                                                    axle=(pivot[0], pivot[2]) if moving else None)
+        if moving and part[7] < 0:
+            triangles = lift_front_wing(triangles, pivot, profile, part[8])
+        wells.append((pivot, opening, profile))
+    for pivot, opening, profile in wells:
         triangles, liner = wheel_opening(triangles, pivot, opening, .68, LINER_COLOR, profile)
         liners.append(solidify(conform_seams(liner), .004, LINER_COLOR))
     points = triangles['pos']
@@ -427,7 +433,8 @@ def repair(path, output=None, *, pivots, windows, cache=None):
             return False
         if parts[target][2] < 3:
             raise ValueError(f'{path}: the Shadow has no body triangles')
-        if parts[target][8] in (LEGACY_REVISION, LEGACY_REVISION - 1., *CURRENT_REVISIONS):
+        if parts[target][8] in (LEGACY_REVISION, LEGACY_REVISION - 1., SWEEP_REVISION,
+                                 SWEEP_REVISION - 1., *CURRENT_REVISIONS):
             return False
         if parts[target][8] not in (0.0, -1.0, -2.0, -4.0):
             raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')

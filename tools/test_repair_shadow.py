@@ -302,7 +302,7 @@ class ShadowRepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'old.scrm'
             cache = {}
-            for revision in (-2., -4., -5., -6.):
+            for revision in (-2., -4., -5., -6., repair.SWEEP_REVISION, repair.SWEEP_REVISION - 1.):
                 fixture(path)
                 old = bytearray(path.read_bytes())
                 struct.pack_into('<f', old, 60 + 60, revision)
@@ -444,6 +444,50 @@ class ShadowRepairTests(unittest.TestCase):
         fitted, _ = shadow_mesh.texture_circle(texture)
         np.testing.assert_allclose(hub['uv'][centre], np.tile(np.array(fitted) * 8, (centre.sum(), 1)), atol=1e-5)
         self.assertFalse(np.any((hub['pattern'] & 255) == 6))
+
+    def test_painted_wing_and_flank_stay_joined_above_the_front_tread(self):
+        # The descending edge is shared by the sloping top and the vertical
+        # side. They have separate UVs, and only the side should be cut away.
+        top = [(1.26, .57, -2.), (1.26, 1.03, -1.2), (.56, .96, -1.2)]
+        side = [top[1], top[0], (1.26, .17, -1.2)]
+        radius = .4
+        profile = [(np.array((0., 1., 0.)), .51)]
+        for sign in (-1, 1):
+            with self.subTest(sign=sign):
+                pivot = np.array((sign * 1.06, .4, -1.4))
+                original = np.zeros((3, 3), dtype=VERTEX_DTYPE)
+                original['pos'] = np.array([top, side, top]) * (sign, 1., 1.)
+                original['pattern'] = np.array([5, 0x4005, 0x8005])[:, None]
+                original['tex_base'] = np.array([12, 24, 36])[:, None]
+                original['uv'][:, :, 0] = original['pos'][:, :, 2] * 8 + original['tex_base']
+                before = original.copy()
+                result = shadow_mesh.lift_front_wing(original, pivot, profile, radius)
+                np.testing.assert_array_equal(original, before)
+                np.testing.assert_array_equal(result[result['tex_base'][:, 0] == 36], original[2:])
+                p = result['pos']
+                edge = np.isclose(p[:, :, 0], sign * 1.26) & np.isclose(p[:, :, 2], -1.6)
+                crown = result[edge & (p[:, :, 1] > .7)]
+                self.assertEqual(set(crown['tex_base']), {12, 24})
+                self.assertGreater(float(crown['pos'][:, 1].min()), pivot[1] + .51)
+                self.assertEqual(len(np.unique(crown['pos'], axis=0)), 1)
+                np.testing.assert_allclose(crown['uv'][:, 0], crown['tex_base'].astype(float) - 12.8,
+                                           atol=2e-5)
+                self.assertTrue(np.any(p[:, :, 1][edge] < .6))
+
+    def test_wing_lift_retains_the_vertical_lip(self):
+        # A thin painted strip above the opening must retain some height
+        # along the split, including when both edges need lifting.
+        pivot = np.array((1.06, .4, -1.4))
+        profile = [(np.array((0., 1., 0.)), .51)]
+        a, b = (1.26, .85, -2.), (1.26, .85, -1.2)
+        c, d = (1.26, .88, -2.), (1.26, .88, -1.2)
+        strip = np.zeros((2, 3), dtype=VERTEX_DTYPE)
+        strip['pos'] = [[a, b, d], [a, d, c]]
+        strip['pattern'] = 5
+        p = shadow_mesh.lift_front_wing(strip, pivot, profile, .4)['pos']
+        lip = p[:, :, 1][np.isclose(p[:, :, 2], -1.6)]
+        self.assertGreater(float(lip.min()), .91)
+        self.assertGreater(float(np.ptp(lip)), .002)
 
     def test_wheelhouse_contains_the_motion_envelope(self):
         radius, half_width = .35, .225
