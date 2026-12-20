@@ -282,9 +282,18 @@ def form_front_arch(triangles, pivot, profile, radius, half_width):
             for axis, limit, rate in (
                 ((side, 0., 0.), offset, 1.),
                 ((-side, 0., 0.), -.11 * radius, 2.5),
-                ((0., 0., -1.), 2.20 * radius, .65),
+                ((0., 0., -1.), 2.3 * radius, .61),
                 ((0., 0., 1.), 2.15 * radius, .72),
                 ((0., 1., 1.), 2.24 * radius, 1.10))]
+    # Round the crease between the wing and nose with support planes
+    # tangent to a quadratic fillet. The original two planes still bound
+    # the displacement, and both sides of any seam share every cut.
+    side_n, side_d = cuts[0]
+    nose_n, nose_d = cuts[2]
+    for i in range(1, 5):
+        t = i / 5
+        cuts.append((t * side_n + (1 - t) * nose_n,
+                     t * side_d + (1 - t) * nose_d - .38 * radius * t * (1 - t)))
     result = []
     for tri in triangles:
         if tri['pattern'][0] & 0x8000 or any(np.min(tri['pos'] @ n) > d for n, d in cuts):

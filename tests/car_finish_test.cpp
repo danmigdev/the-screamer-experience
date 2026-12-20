@@ -33,6 +33,8 @@ int main()
     check(SupportedShell(0, -11.0f) && SupportedShell(0, -12.0f) && !SupportedShell(1, -12.0f), "raised front wings only on the matching body");
     check(SupportedShell(0, -13.0f) && SupportedShell(0, -14.0f) && !SupportedShell(1, -14.0f),
           "rounded tyres require the matching shell");
+    check(SupportedShell(0, -15.0f) && SupportedShell(0, -16.0f) && !SupportedShell(1, -16.0f),
+          "blended arch with and without exterior mirrors");
     check(!SupportedShell(1, -8.0f) && !SupportedShell(0, -9.0f), "unrelated owner or untested repair");
     check(!SupportedShell(1, -6.0f) && !SupportedShell(0, -2.0f), "unrelated slot or older shell");
     check(SupportedShell(1, -9.0f) && SupportedShell(5, -10.0f), "body-only repair and fitted mirrors");

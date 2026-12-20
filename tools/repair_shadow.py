@@ -32,7 +32,8 @@ PART = struct.Struct("<32s4I4f")
 LEGACY_REVISION = -5.0  # Last fixed-centre repair, including the bonnet and glazing.
 SWEEP_REVISION = -7.0  # Moving wheelhouses before the raised front wings.
 WING_REVISION = -11.0  # The raised wings before the rounded tyres and arch lip.
-REVISION = -13.0  # Rounded rubber shoulders inside the revised front openings.
+ROUND_REVISION = -13.0  # Circular openings with a straight leading return.
+REVISION = -15.0  # Blended return and paint up to the circular lip.
 MIRROR_REVISION = REVISION - 1.
 CURRENT_REVISIONS = (REVISION, MIRROR_REVISION)
 CONTACT_KIND = 6  # Indexed positions for the rigid footprint only. Never drawn.
@@ -336,7 +337,7 @@ def contact_part(owner):
 
 
 def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, moving):
-    from shadow_bonnet import restore_bonnet_paint
+    from shadow_bonnet import fit_front_flanks, restore_bonnet_paint
     from shadow_mesh import (MATTE_TAG, conform_seams, form_front_arch, lift_front_wing, solidify,
                              wheel_clearance_profile, wheel_opening)
     liners = []
@@ -370,7 +371,10 @@ def cut_wheelhouses(triangles, wheel_parts, widths, centres, atlas, treads, *, m
                           smooth=False, inside_color=INNER_SKIN_COLOR)
     reconstructed = conform_seams(np.concatenate((body_panels, glazing, *liners)))
     reconstructed = normalise_reconstructed_normals(reconstructed)
-    return restore_bonnet_paint(reconstructed, atlas, treads).ravel()
+    reconstructed = restore_bonnet_paint(reconstructed, atlas, treads)
+    if moving:
+        reconstructed = fit_front_flanks(reconstructed, atlas, treads)
+    return reconstructed.ravel()
 
 
 def cached_reconstruction(parts, target, vertices, indices, atlas, cache, *, windows):
@@ -473,7 +477,7 @@ def repair(path, output=None, *, pivots, windows, cache=None):
             raise ValueError(f'{path}: the Shadow has no body triangles')
         if parts[target][8] in (LEGACY_REVISION, LEGACY_REVISION - 1., SWEEP_REVISION,
                                  SWEEP_REVISION - 1., WING_REVISION, WING_REVISION - 1.,
-                                 *CURRENT_REVISIONS):
+                                 ROUND_REVISION, ROUND_REVISION - 1., *CURRENT_REVISIONS):
             return False
         if parts[target][8] not in (0.0, -1.0, -2.0, -4.0):
             raise ValueError(f'{path}: unsupported Shadow revision; regenerate from the original game data')

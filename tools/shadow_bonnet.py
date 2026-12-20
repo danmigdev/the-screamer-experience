@@ -112,6 +112,53 @@ def _mark_axis(atlas, base, size):
     return axis * 256. / width
 
 
+def fit_front_flanks(triangles, atlas, treads):
+    """Fit the forward side patches to the round front lip without a painted second arch."""
+    if atlas is None or not treads or not all(side in treads for side in (-1, 1)):
+        return triangles
+    x, _, z = triangles['pos'].transpose(2, 0, 1)
+    # The original cutouts became opaque panels when the liner was cut in geometry.
+    pattern = triangles['pattern'][:, 0]
+    panel = ((pattern & 0xc0ff) == 0x4005) & ((pattern >> 29) < 6)
+    axle = np.mean([treads[s][1] for s in (-1, 1)])
+    lip = min(abs(treads[s][0]) for s in (-1, 1))
+    # Identify the matching forward flank on both sides, crossing the front
+    # axle with most of its length ahead of the tyre, never the top panel.
+    region = panel & (np.abs(x).max(1) > lip) & (z.min(1) <= axle)
+    keys = np.unique(triangles[['tex_base', 'tex_size']][region, 0])
+    for key in keys:
+        base, size = int(key['tex_base']), int(key['tex_size'])
+        selected = panel & (triangles['tex_base'][:, 0] == base) & (triangles['tex_size'][:, 0] == size)
+        depth = z[selected]
+        if not (x[selected].min() < -lip and x[selected].max() > lip and
+                depth.min() < axle < depth.max() < axle + (axle - depth.min()) * .5):
+            continue
+        width, height = (size & 65535) + 1, (size >> 16) + 1
+        if not (8 <= min(width, height) and max(width, height) <= 256 and
+                base + (height - 1) * 256 + width <= len(atlas)):
+            continue
+        alpha = atlas[base + np.arange(height)[:, None] * 256 + np.arange(width), 3]
+        ink = alpha != 0
+        edge = ink.sum(axis=1)
+        if (edge[0] != width or edge[-1] >= width or edge.min() < max(4, width // 3) or
+                np.any(np.diff(edge) > 0) or not np.array_equal(ink, np.arange(width) < edge[:, None])):
+            continue
+        uv = triangles['uv'][selected].astype(float) / 256.
+        u, v = uv.transpose(2, 0, 1)
+        if not np.all((uv >= 0.) & (uv <= 1.)):
+            continue
+        lower = np.minimum(np.ceil(v * height).astype(int), height - 1)
+        # Allow one row for filtering and three texels for the dark antialiased edge.
+        # A single projective map keeps the front seam and every triangle's winding.
+        reach = np.maximum(1., edge[lower] - 3.) / width
+        strength = np.max(1. / reach - 1. / np.maximum(u, 1.e-6))
+        if not 1e-6 < strength < 1.:
+            continue
+        anchor = np.array([0., .75 * np.argmax(edge < width) / height])
+        triangles['uv'][selected] = 256. * (anchor + (uv - anchor) / (1. + strength * u[:, :, None]))
+    return triangles
+
+
 def align_marking(triangles, atlas, treads):
     """Give the centre panel one planar projection. Leave the wings and the source pixels alone."""
     if atlas is None or not all(side in treads for side in (-1, 1)):
