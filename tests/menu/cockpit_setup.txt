@@ -1,6 +1,6 @@
-# A live cockpit with all three mirrors.
+# Esc on the starting grid with all three mirrors fitted.
 cockpit-race 17 7
-cockpit-pause
+pause
 expect screen PAUSED
 down
 expect key cockpit
@@ -96,13 +96,16 @@ expect row SEAT HEIGHT = DOWN 1
 back
 back
 expect command resume
-# Esc on the running race still opens the original prompt.
+# Esc on the running race offers the original prompt as a separate action.
 pause
+expect screen PAUSED
+select again
+accept
 expect screen S1 PLAY AGAIN
 
 # A centre-seat cockpit with both side mirrors and no interior reflector.
 cockpit-race 29 6
-cockpit-pause
+pause
 down
 accept
 expect key axis-0

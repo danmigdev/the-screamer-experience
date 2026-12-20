@@ -441,27 +441,28 @@ opponent racing lines (the remaster's kinematic model: steering, body roll and p
 wheelspin, tyre smoke); the camera and the HUD follow car 1. Screamer 1's NORMAL GAME puts nine
 opponents ahead of the player, as the original.
 
-In local Screamer 1 races, F1 selects the bumper, F2 the 3D cockpit, F3 the near chase
-and F4 the far chase. Wait for the camera to arrive before changing views again.
-C visits the trackside and orbit cameras and returns to the selected view.
+In local Screamer 1 races, press **C** to cycle from near chase to cockpit,
+bumper, far chase, trackside, orbit and back to near chase. Wait for each
+camera move to finish before pressing C again.
 Races launched from the menus save the view and radar zoom in the Screamer 1 profile.
 Hold OEM 3 (the grave accent key on a US keyboard) with F1 through F4 or M to use
 the renderer shortcuts or mute music in these races.
 
-In a single-player Screamer 1 cockpit race started from the menus, press **P** or
-**Back on the gamepad** and choose **Seat and mirrors**. Move up or down to
-choose a setting and left or right to adjust it. Selecting a mirror shows
-a close-up from your seat. Move to a seat setting or a button to return
-to the driving view. **Apply** saves this car's view. **Cancel** or Esc discards the
+In a single-player Screamer 1 race started from the menus, press **Esc** or
+**Start on the gamepad** as soon as the starting grid appears. Choose
+**Seat and mirrors** from any driving view. Move up or down to choose a
+setting and left or right to adjust it. Mirror adjustments keep the road
+and dashboard in place. If the glass lies outside the view, a small inset
+shows the reflection from your seat. **Apply** saves this car's view. **Cancel** or Esc discards the
 preview. To reset this car, select **Restore defaults**, then **Apply**.
-Choose **Resume** to drive again. Esc during the race still opens the PLAY AGAIN? prompt.
+Choose **Resume** to drive again or **Restart or exit** for the original retry prompt.
 
 The general controls are C for camera, H for HUD, P for pause, F1 to cycle DLSS modes,
 F2 vsync, F3 debug views, F6 original nearest texels vs bilinear, F7 ray-traced shadows,
 F8 original / HD textures, F9 ray-traced reflections (car paint, glass, reflective HD texels),
 G glass look, V wind strength, B grass, K motion blur, J bloom, U post effects, M music mute,
 N next song, + / - music volume, Backspace repair all cars. Esc quits a race started from the
-command line; in the menus' races it opens the pause menu, or PLAY AGAIN? in Screamer 1's.
+command line. In a live race started from the menus it opens the pause menu.
 
 The cars collide with each other and with the track: footprints from the car models, walls
 and objects from the track mesh near the racing lines (not what the original drivers go

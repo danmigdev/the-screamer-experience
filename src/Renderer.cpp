@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Cockpit.h"
 #include "EnvDamage.h"
 #include "Flipbook.h"
 #include "RoadBounce.h"
@@ -296,7 +297,8 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
     CreateDeform(scene); // car damage: vertex records, BLAS of deformed cars (RendererDamage.cpp)
     InitEnvDamage(scene); // environment damage: buffer edits, decals, trample map (RendererEnvDamage.cpp)
 
-    frameCb_ = CreateUploadBuffer(d, nullptr, 2 * kFrameCbStride * Device::kFramesInFlight);
+    // World, camera car and optional off-screen glass in the pause menu.
+    frameCb_ = CreateUploadBuffer(d, nullptr, 3 * kFrameCbStride * Device::kFramesInFlight);
     D3D12_RANGE none = {0, 0};
     CHECK_HR(frameCb_->Map(0, &none, reinterpret_cast<void**>(&frameCbMapped_)));
     lightCb_ = CreateUploadBuffer(d, nullptr, kLightCbStride * Device::kFramesInFlight);
@@ -1292,7 +1294,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
     cmd->ResourceBarrier(1, &end);
 }
 
-void Renderer::Render(const IScene& scene, float time, float mirrorNear)
+void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
 {
     ID3D12GraphicsCommandList* cmd = dev_->Cmd();
     const UINT slot = dev_->FrameSlot();
@@ -1306,8 +1308,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
     const XMMATRIX view = XMMatrixLookAtLH(eye, target, XMLoadFloat3(&cam.up));
     // The scene's pixel aspect widens the view of a picture composed for tall pixels (the original S1 menu); 1 elsewhere.
     const float aspect = float(W) / float(H) * (cam.pixelAspect > 0.0f ? cam.pixelAspect : 1.0f);
-    const float viewNearZ = std::max(kNearZ, mirrorNear);
-    const XMMATRIX proj = XMMatrixPerspectiveFovLH(cam.fovY, aspect, kFarZ, viewNearZ); // reversed-Z
+    const XMMATRIX proj = XMMatrixPerspectiveFovLH(cam.fovY, aspect, kFarZ, kNearZ); // reversed-Z
     const XMMATRIX viewProj = view * proj;
     const XMMATRIX prevViewProj = hasPrevCamera_ ? XMLoadFloat4x4(&prevViewProj_) : viewProj;
     const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
@@ -1457,7 +1458,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
     constexpr UINT cabinOffset = Device::kFramesInFlight * kFrameCbStride;
     using C = CockpitAdjustment;
     const auto& aim = cockpitView.steps;
-    const bool ownView = reflectCabin || std::any_of(aim.begin() + C::CentreX, aim.end(), [](int n) { return n != 0; });
+    const bool ownView = reflectCabin || inset || std::any_of(aim.begin() + C::CentreX, aim.end(), [](int n) { return n != 0; });
     if (ownView)
     {
         FrameConstants cabin = fc;
@@ -1471,6 +1472,15 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         cabin.mirrorCentre = XMFLOAT4(step * aim[C::CentreX], step * aim[C::CentreY], 0, 0);
         cabin.mirrorSides = XMFLOAT4(step * aim[C::LeftX], step * aim[C::LeftY], step * aim[C::RightX], step * aim[C::RightY]);
         std::memcpy(frameCbMapped_ + cabinOffset + slot * kFrameCbStride, &cabin, sizeof(cabin));
+        if (inset)
+        {
+            XMMATRIX glassView = XMLoadFloat4x4(&inset->viewProj);
+            if (reflectCabin) glassView *= XMMatrixScaling(-1.0f, 1.0f, 1.0f);
+            XMStoreFloat4x4(&cabin.viewProj, glassView);
+            cabin.prevViewProj = cabin.viewProj;
+            cabin.mirrorCentre.z = float(inset->mask);
+            std::memcpy(frameCbMapped_ + 2 * cabinOffset + slot * kFrameCbStride, &cabin, sizeof(cabin));
+        }
     }
     {
         // Lamp shadows follow the RT sun shadows (F7).
@@ -1499,7 +1509,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         fx.lightBlend = fc.lightBlend;
         fx.envSunColor = fc.sunColor;
         fx.envAmbient = fc.ambient;
-        fx.nearZ = viewNearZ;
+        fx.nearZ = kNearZ;
         fx.farZ = kFarZ;
         fx.renderW = renderW_;
         fx.renderH = renderH_;
@@ -1578,9 +1588,9 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         cmd->SetGraphicsRootConstantBufferView(0, cabin ? cbAddr + cabinOffset : cbAddr);
         if (opaque && reflectCabin) cmd->SetPipelineState(cabin ? cabinPso : worldPso);
     };
-    auto drawItem = [&](const DrawItem& item, bool opaque = false) {
+    auto drawItem = [&](const DrawItem& item, bool opaque = false, bool glassInset = false) {
         if (hideCameraCar && (item.flags & kDrawCameraCar)) return;
-        if (ownView) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
+        if (ownView && !glassInset) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.DisplayWorld();
         oc.prevWorld = item.DisplayWorld(true);
@@ -1636,6 +1646,17 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         setCabin(false, false);
     }
 
+    if (inset)
+    {
+        // Reuse the actual reflector, deformation and ray origin. The extra
+        // pass filters out everything except the selected car's glass.
+        cmd->SetPipelineState(reflectCabin ? cabinPso : worldPso);
+        cmd->SetGraphicsRootConstantBufferView(0, cbAddr + 2 * cabinOffset);
+        for (const DrawItem& item : scene.Draws())
+            if ((item.flags & kDrawCameraCar) && !(item.flags & (kDrawHidden | kDrawNoRaster | kDrawGlassOverlay)))
+                drawItem(item, true, true);
+        cmd->SetGraphicsRootConstantBufferView(0, cbAddr);
+    }
     // Camera-car mask for the motion blur (src/PostFx.cpp): the camera's own car (chase, interior,
     // orbit; flagged by the scene) again into an R8 target, depth EQUAL: 1 where it is visible.
     bool postMask = false;
@@ -1699,7 +1720,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         XMStoreFloat3(&in.cameraUp, invView.r[1]);
         XMStoreFloat3(&in.cameraFwd, invView.r[2]);
         XMStoreFloat3(&in.cameraPos, invView.r[3]);
-        in.nearZ = viewNearZ;
+        in.nearZ = kNearZ;
         in.farZ = kFarZ;
         in.fovY = cam.fovY;
         in.aspect = aspect;
@@ -1771,7 +1792,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         bc.colorSource = colorSource;
         bc.view = static_cast<uint32_t>(debugView);
         bc.motionScale = kMotionDebugScale;
-        bc.nearZ = viewNearZ;
+        bc.nearZ = kNearZ;
         bc.farZ = kFarZ;
         // Dither against banding at dusk, night, under clouds and in fog (never by clear day); the
         // post composite (PostFx.hlsl) dithers its own output.
@@ -1851,7 +1872,7 @@ void Renderer::Render(const IScene& scene, float time, float mirrorNear)
         static_assert(sizeof(OverlayConstants) == 28 * 4, "matches OverlayCB in Overlay.hlsl");
         XMStoreFloat4x4(&oc.viewProj, viewProj);
         oc.displaySize = XMFLOAT2(float(W), float(H));
-        oc.nearZ = viewNearZ;
+        oc.nearZ = kNearZ;
         oc.farZ = kFarZ;
         oc.fogColor = fc.fogColor;
         oc.fogDensity = fc.fogDensity;

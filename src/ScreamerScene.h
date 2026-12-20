@@ -417,7 +417,7 @@ public:
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
     int CockpitMirrors(MirrorTargets* targets = nullptr) const;
-    float PreviewMirror(const MirrorTarget& target);
+    MirrorInset PreviewMirror(const MirrorTarget& target, float aspect) const;
     CockpitAdjustment cockpitView_;
     bool SelectGridPaint(const std::wstring& track, size_t manualPlayer);
     bool SelectGhostPaint(const std::wstring& track, size_t model, bool manual);

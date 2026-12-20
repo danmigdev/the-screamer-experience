@@ -766,13 +766,11 @@ int ScreamerScene::CockpitMirrors(MirrorTargets* targets) const
                          vertices_, indices_, targets);
 }
 
-float ScreamerScene::PreviewMirror(const MirrorTarget& target)
+MirrorInset ScreamerScene::PreviewMirror(const MirrorTarget& target, float aspect) const
 {
-    if (!HasDashboard() || followCar_ >= carDrawStart_.size()) return 0.0f;
+    if (!HasDashboard() || followCar_ >= carDrawStart_.size()) return {};
     const auto& body = draws_[carDrawStart_[followCar_]];
-    const float nearZ = FrameMirror(camera_, body.world, target);
-    if (nearZ > 0.0f) RefreshSceneryVisibility();
-    return nearZ;
+    return MakeMirrorInset(camera_, body.world, target, aspect);
 }
 
 bool ScreamerScene::HasDashboard() const

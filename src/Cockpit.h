@@ -183,7 +183,8 @@ CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const D
 struct MirrorTarget
 {
     DirectX::XMFLOAT3 centre = {};
-    float radius = 0.0f;
+    DirectX::XMFLOAT3 extent = {};
+    int mask = 0;
 };
 struct MirrorTargets
 {
@@ -192,8 +193,14 @@ struct MirrorTargets
 };
 int FittedMirrors(const CockpitModel& cm, MeshRange body, const std::vector<Vertex>& vertices,
                   const std::vector<uint32_t>& indices, MirrorTargets* targets = nullptr);
-// Pause only. Return the preview near plane, or zero to keep the driving projection.
-float FrameMirror(CameraState& camera, const DirectX::XMFLOAT4X4& body, const MirrorTarget& mirror);
+// A second draw of the glass only, when the driver cannot see all of it.
+struct MirrorInset
+{
+    DirectX::XMFLOAT4X4 viewProj = {};
+    int mask = 0;
+};
+MirrorInset MakeMirrorInset(const CameraState& camera, const DirectX::XMFLOAT4X4& body,
+                            const MirrorTarget& mirror, float aspect);
 // Only used when there is no dedicated interior with its own eye.
 enum class CabinSeat { Side, Centre };
 CameraState InteriorCameraFromCabin(const DirectX::XMFLOAT4& cabin, const DirectX::XMFLOAT4X4& body,

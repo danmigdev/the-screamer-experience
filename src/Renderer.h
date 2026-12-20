@@ -14,6 +14,7 @@
 #include <memory>
 
 struct OverlayFrame;
+struct MirrorInset;
 struct FontAtlas;
 class EffectsRenderer;
 namespace wheelArch { struct Table; }
@@ -65,7 +66,7 @@ public:
     void OnDisplayResized();
 
     // Records the whole frame into the device command list (between BeginFrame/EndFrame).
-    void Render(const IScene& scene, float time, float mirrorNear = 0.0f);
+    void Render(const IScene& scene, float time, const MirrorInset* inset = nullptr);
 
     // Captures the back buffer of the next rendered frame; read it after the GPU is idle.
     void RequestScreenshot() { screenshotRequested_ = true; }

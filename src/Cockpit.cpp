@@ -500,7 +500,7 @@ const MirrorTarget* MirrorTargets::Find(CockpitAdjustment::Axis axis) const
     using C = CockpitAdjustment;
     if (axis < C::CentreX || axis >= C::Count) return nullptr;
     const auto& target = glass[(axis - C::CentreX) / 2];
-    return target.radius > 0.0f ? &target : nullptr;
+    return target.mask ? &target : nullptr;
 }
 
 int FittedMirrors(const CockpitModel& cm, MeshRange body, const std::vector<Vertex>& vertices,
@@ -532,28 +532,55 @@ int FittedMirrors(const CockpitModel& cm, MeshRange body, const std::vector<Vert
         {
             auto& target = targets->glass[i];
             XMStoreFloat3(&target.centre, (Load3(lo[i]) + Load3(hi[i])) * 0.5f);
-            target.radius = XMVectorGetX(XMVector3Length(Load3(hi[i]) - Load3(lo[i]))) * 0.5f;
+            XMStoreFloat3(&target.extent, (Load3(hi[i]) - Load3(lo[i])) * 0.5f);
+            target.mask = mask & (1 << i);
         }
     }
     return mask;
 }
 
-float FrameMirror(CameraState& camera, const XMFLOAT4X4& body, const MirrorTarget& mirror)
+MirrorInset MakeMirrorInset(const CameraState& camera, const XMFLOAT4X4& body,
+                            const MirrorTarget& mirror, float aspect)
 {
-    // Keep the eye fixed so the reflection is the one the driver will see.
-    // Clip the intervening pillar, leaving room for the complete glass.
+    // Visible mirrors adjust in place. Check the glass against the normal
+    // windscreen view and leave room for the control strip at the bottom.
+    if (!mirror.mask || !(aspect > 0.0f)) return {};
     const XMMATRIX pose = XMLoadFloat4x4(&body);
-    const XMVECTOR glass = XMVector3TransformCoord(Load3(mirror.centre), pose);
-    const XMVECTOR ray = glass - Load3(camera.eye);
+    const XMVECTOR eye = Load3(camera.eye);
+    const XMMATRIX toEye = pose * XMMatrixLookAtLH(eye, Load3(camera.target), Load3(camera.up));
+    const float slope = std::tan(camera.fovY * 0.5f);
+    const XMVECTOR centre = Load3(mirror.centre), extent = Load3(mirror.extent);
+    bool visible = true;
+    for (int i = 0; i < 8; ++i)
+    {
+        const XMVECTOR side = XMVectorSet(i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, i & 4 ? 1.f : -1.f, 0);
+        const XMVECTOR point = XMVector3TransformCoord(centre + side * extent, toEye);
+        const float h = XMVectorGetZ(point) * slope;
+        if (std::fabs(XMVectorGetX(point)) > h * aspect || XMVectorGetY(point) > h || XMVectorGetY(point) < -0.5f * h)
+            visible = false;
+    }
+    if (visible) return {};
+
+    // The glass can be beyond the passenger pillar. Keep the same world
+    // eye and outgoing rays. Only the extra glass draw uses this matrix.
+    const XMVECTOR glass = XMVector3TransformCoord(centre, pose);
+    const XMVECTOR ray = glass - eye;
     const float distance = XMVectorGetX(XMVector3Length(ray));
-    const float nearZ = distance - 1.25f * mirror.radius;
-    if (!(mirror.radius > 0.0f && nearZ > 0.1f && std::isfinite(distance)) ||
+    const float radius = XMVectorGetX(XMVector3Length(extent));
+    if (!(radius > 0.0f && distance > radius && std::isfinite(distance)) ||
         std::fabs(XMVectorGetX(XMVector3Dot(pose.r[1], ray))) >= 0.95f * distance)
-        return 0.0f;
-    XMStoreFloat3(&camera.target, glass);
-    XMStoreFloat3(&camera.up, pose.r[1]);
-    camera.fovY = 2.0f * std::atan2(2.2f * mirror.radius, nearZ);
-    return nearZ;
+        return {};
+    const float fov = 2.0f * std::atan2(radius, distance - radius);
+    const float h = 0.21f * std::min(1.0f, aspect), w = h / aspect;
+    const float x = (mirror.mask == CockpitAdjustment::Left ? -1.f : 1.f) * (0.96f - w);
+    const XMMATRIX glassView = XMMatrixLookAtLH(eye, glass, pose.r[1]);
+    const XMMATRIX projection = XMMatrixPerspectiveFovLH(fov, 1.0f, distance + radius, distance - radius);
+    // Reversed Z puts this small overlay in front of the dashboard.
+    MirrorInset inset;
+    inset.mask = mirror.mask;
+    XMStoreFloat4x4(&inset.viewProj, glassView * projection * XMMatrixScaling(w, h, 0.01f) *
+                    XMMatrixTranslation(x, -0.25f, 0.98f));
+    return inset;
 }
 
 CameraState InteriorCamera(const CockpitModel& cm, const CockpitAnim& a, const XMFLOAT4X4& bodyF, float fovY,
