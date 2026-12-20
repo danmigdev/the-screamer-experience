@@ -106,7 +106,13 @@ void SmoothCarNormals(std::vector<Vertex>& vertices, const std::vector<uint32_t>
         }
         XMStoreFloat3(&smooth[i], XMVectorGetX(XMVector3LengthSq(sum)) > 1e-12f ? XMVector3Normalize(sum) : own);
     }
-    for (size_t i = 0; i < verts.size(); ++i) vertices[verts[i]].normal = smooth[i];
+    // A mirror shares its edge with the bevel. Blending the bevel into the plate
+    // curves the reflection and can flip the horizon. Keep smoothing the housing.
+    for (size_t i = 0; i < verts.size(); ++i)
+    {
+        Vertex& v = vertices[verts[i]];
+        if ((v.pattern & 255u) != kPatternMirror) v.normal = smooth[i];
+    }
 }
 
 bool LoadS1RaceCars(const std::wstring& scrmPath, S1RaceCars& out, std::string* error)

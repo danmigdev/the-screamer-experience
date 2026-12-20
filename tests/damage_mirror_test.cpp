@@ -1,5 +1,6 @@
 #include "CarCollision.h"
 #include "Damage.h"
+#include "S1RaceCars.h"
 
 #include <cassert>
 #include <cmath>
@@ -13,6 +14,32 @@ constexpr uint32_t kExterior = 6u << kSurfaceTagShift;
 bool Same(XMFLOAT3 a, XMFLOAT3 b)
 {
     return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+void CheckReflectorNormals()
+{
+    // A flat plate meets a shallow bevel. The same edge positions have separate
+    // vertices so the plate can retain its optical normal while the bevel blends.
+    const std::vector<uint32_t> indices{0, 1, 2, 3, 4, 5};
+    const MeshRange body{0, 6};
+    std::vector<Vertex> vertices(6);
+    vertices[0].pos = vertices[4].pos = {1, 0, 0};
+    vertices[1].pos = vertices[3].pos = {-1, 0, 0};
+    vertices[2].pos = {0, -1, 0};
+    vertices[5].pos = {0, 1, 0.25f};
+    for (Vertex& v : vertices) v.normal = {0, 0, 1};
+    auto control = vertices;
+    SmoothCarNormals(control, indices, body, {});
+    assert(control[0].normal.y < -0.1f && Same(control[0].normal, control[4].normal));
+
+    for (uint32_t tag : {0u, kExterior})
+    {
+        auto actual = vertices;
+        for (size_t i = 0; i < 3; ++i) actual[i].pattern = kPatternMirror | tag;
+        SmoothCarNormals(actual, indices, body, {});
+        for (size_t i = 0; i < actual.size(); ++i)
+            assert(Same(actual[i].normal, i < 3 ? vertices[i].normal : control[i].normal));
+    }
 }
 
 struct Fixture
@@ -232,6 +259,7 @@ void CheckRejected()
 
 int main()
 {
+    CheckReflectorNormals();
     CheckDetachment();
     CheckClassic();
     CheckRejected();
