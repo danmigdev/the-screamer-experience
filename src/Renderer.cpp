@@ -647,7 +647,8 @@ void Renderer::CreateRaytracing(const IScene& scene)
 
         ComPtr<ID3D12Resource> result = CreateUavBuffer(
             d5, info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-        ComPtr<ID3D12Resource> tmp = CreateUavBuffer(d5, info.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        // The build promotes scratch buffers from COMMON to UAV on first use.
+        ComPtr<ID3D12Resource> tmp = CreateUavBuffer(d5, info.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON);
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
         desc.Inputs = in;
         desc.DestAccelerationStructureData = result->GetGPUVirtualAddress();
@@ -679,7 +680,7 @@ void Renderer::CreateRaytracing(const IScene& scene)
     {
         tlas_[i] = CreateUavBuffer(d5, topInfo.ResultDataMaxSizeInBytes,
                                    D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-        tlasScratch_[i] = CreateUavBuffer(d5, topInfo.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        tlasScratch_[i] = CreateUavBuffer(d5, topInfo.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON);
         instances_[i] = CreateUploadBuffer(d5, nullptr, sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * maxInstances_);
         D3D12_RANGE none = {0, 0};
         CHECK_HR(instances_[i]->Map(0, &none, reinterpret_cast<void**>(&instancesMapped_[i])));
