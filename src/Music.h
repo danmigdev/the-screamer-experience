@@ -10,6 +10,7 @@
 #include "Common.h"
 #include "MusicResampler.h"
 #include "S1Sound.h"
+#include "S1RaceSound.h"
 
 #include <atomic>
 #include <memory>
@@ -102,6 +103,8 @@ public:
     void SetEffectSample(int number, std::vector<float> mono);
     void PlayEffect(const S1SoundCue& cue);
     void SetEngine(float rpm01, bool running);
+    void LoadRaceSounds(std::vector<s1audio::Sample> samples);
+    void RaceSounds(const s1audio::Frame& frame, const std::vector<ContactEvent>& contacts, bool running);
     // Offline: no audio device; the caller pulls the mix (--audio-capture recordings, the sound test). Same options and
     // mix as Start.
     bool StartOffline(const MusicOptions& o, const std::wstring& track, bool scriptedRun);
@@ -133,5 +136,6 @@ private:
     bool offline_ = false;
     bool mf_ = false;      // offline: Media Foundation started here
     SfxMixer sfx_{kMusicRate};
+    s1audio::Mixer raceMix_{kMusicRate};
     PeakLimiter limiter_;
 };

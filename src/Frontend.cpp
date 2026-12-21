@@ -2388,7 +2388,7 @@ std::vector<MenuRow> Frontend::PageRows() const
         std::vector<std::string> vol;
         for (int k = 0; k <= 100; k += 10) vol.push_back(std::to_string(k));
         rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "Mute with OEM 3 + M in S1 races, M elsewhere"));
-        rows.push_back(Info("SOUND EFFECTS", "LATER (AUDIO IS THE LAST PHASE)"));
+        rows.push_back(Info("SOUND EFFECTS", "SHARE THE MUSIC VOLUME"));
     }
     else // menu
     {

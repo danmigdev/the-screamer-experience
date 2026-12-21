@@ -467,6 +467,19 @@ class PackTests(unittest.TestCase):
         for row in m['texts'] + m['tables'] + m['sounds'] + m['music']:
             self.assertEqual((self.root/'cpu'/row['file']).read_bytes(), (self.extract/row['source']).read_bytes())
 
+    def test_race_sound_tables_follow_the_extraction(self):
+        source = make_extraction(self.root/'extract-race-sounds')
+        for name in fe.RACE_SOUND_TABLES:
+            path = source/name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b'SOUND_FX\r\nsbell d1 d0 d0 d0 d0 d0\r\nEND_LIST\r\n')
+        directory = self.root/'sound-pack'
+        fe.generate(source, directory, cpu=True)
+        rows = fe.validate_pack(directory)['tables']
+        self.assertEqual([r['source'] for r in rows], ['GEN/MENU.DTR', *fe.RACE_SOUND_TABLES])
+        for row in rows:
+            self.assertEqual((source/row['source']).read_bytes(), (directory/row['file']).read_bytes())
+
     def test_sprites_use_their_screen_palettes_and_placement(self):
         m = self.manifest
         atlas = np.asarray(Image.open(self.root/'cpu'/m['atlas']['file']))

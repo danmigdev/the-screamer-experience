@@ -26,7 +26,7 @@ Writes (all names relative to the pack manifest, S1_frontend.json, format tse-s1
                        atlas in the palette of the screen that shows them (the letter cubes: the menu pages;
                        the cars: the car page; the maquettes: the track page).
     S1FE_menu_hd.bin / .png   their HD texture pack ('SCHD' v2, the layout of tools/hd_textures.py).
-    text/*.TXT  tables/MENU.DTR  sound/*.RAW  music/*   extracted members, read at run time later.
+    text/*.TXT  tables/*.DTR  tables/*.SPL  sound/*.RAW  music/*   extracted members, read at run time.
 
 'SMNU' v1 (little endian): char magic[4], u32 version (1), objectCount, partCount, vertexCount,
 indexCount, atlasWidth (256), atlasHeight; objects (64 bytes): char name[32], u32 firstPart,
@@ -102,6 +102,9 @@ REQUIRED = (['GRAF/%s.PCX' % p for p in PICTURES] + ['GRAF/LOGOH.SPR', 'GRAF/MEN
             'GRAF/MENUH.FNT', 'MENU/MENU.COL', 'MENU/MENU.MLB', 'MAP1H/MAP1.COL', 'GEN/MENU.DTR']
             + ['MENU/%s.3DX' % name for name in MENU_OBJECTS] + ['LOCAL/' + name for name in TEXTS]
             + ['SOUND/MENU%d.RAW' % k for k in range(1, 10)] + ['MUSIC/MELODIC.BNK', 'MUSIC/DRUM.BNK'])
+# The moving scenery uses the forward layout's models and sound references in either direction.
+RACE_SOUND_TABLES = ('GEN/SFXSBASE.DTR',) + tuple(
+    f'MAP{i}/MAP{i}{suffix}' for i in range(1, 7) for suffix in ('DAT.DTR', 'ANM.SPL'))
 MAT_TRANSPARENT, MAT_FLAT, MAT_REFLECTION, MAT_SEE_THROUGH = 64, 128, 160, 224
 PATTERN_FLAT, PATTERN_ATLAS, PATTERN_ATLAS_ALPHA, PATTERN_REFLECTIVE = 0, 5, 6, 0x8000
 UNITS_PER_METRE = 256.0
@@ -829,6 +832,11 @@ def generate(extract, out, *, runner=None, root=None, model=None, cpu=False, ide
                          if p.is_file() and p.suffix.upper() == '.RAW'],
               'music': [('MUSIC/' + p.name, 'music/' + p.name) for p in sorted((extract/'MUSIC').iterdir())
                         if p.is_file() and p.suffix.upper() in ('.HMP', '.BNK')]}
+    # A standalone front-end extraction can lack race data. Never invent a
+    # sample or map an object by name in place of its original row index.
+    for source in RACE_SOUND_TABLES:
+        if (extract/source).is_file():
+            copies['tables'].append((source, 'tables/' + Path(source).name))
     members = {}
     for group, pairs in copies.items():
         members[group] = []

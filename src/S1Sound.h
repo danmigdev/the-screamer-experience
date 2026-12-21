@@ -67,6 +67,8 @@ struct S1SoundCue
 // low 16 bits as a signed offset from the centre (/ 32768). On the original the menu sounds were measured at full
 // level, the sample's own rate and centred, as their rows say. A missing row: those measured values.
 S1SoundCue S1SfxCue(S1Sfx s, const std::vector<S1SoundRow>& rows);
+S1SoundCue S1TableCue(const S1SoundRow& row);
+double S1EnginePitch(float rpm01);
 constexpr float kS1MenuLevel = 1.0f; // measured: the menu samples at the CD music's level
 
 // Unsigned 8-bit mono PCM (128 = silence, the user's .RAW samples) as float -1 .. 1 (127 / 128 at most).

@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v100`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v102`** builds all six
 circuits in both directions, seven fitted cars and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v101`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v103`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 They also build one 4096 × 3072 sky per circuit from its own exported
 panorama. The `sky` stage uses the same CPU method with either recipe.
@@ -76,9 +76,12 @@ The v88 and CPU v89 recipes round the tyre shoulders on all seven cars,
 shape the Shadow front arches around the steering sweep and straighten
 the Yankee bonnet artwork. The original hubs, support widths and contact
 surfaces remain.
-The current recipes preserve the arrows on both sides of chevron boards.
+The current recipes include race samples' playback tables and ambient sound
+locations in the local front-end pack. Regenerate to enable spatial race
+audio. Older packs keep the existing engine and course cues.
+The v100 and CPU v101 recipes preserve the arrows on both sides of chevron boards.
 Regenerate content to see the corrected signs in an existing installation.
-The v100 and CPU v101 recipes keep the Rising Sun controls visible beside the
+The v98 and CPU v99 recipes keep the Rising Sun controls visible beside the
 instrument surround.
 The v96 and CPU v97 recipes smooth the upper edge of the Hammer instrument
 surround where it meets the wood panel.
@@ -142,8 +145,8 @@ model. Compare `generation.json`'s `recipe_sha256` with the appropriate file.
 
 | Recipe file | SHA-256 |
 | --- | --- |
-| [`s1_tracks_realesrgan_v100.json`](../tools/recipes/s1_tracks_realesrgan_v100.json) | `440d72af97e46e3661e20dab6273a3bc5cb4089cc2704c5f83bb9b9057652dbd` |
-| [`s1_tracks_cpu_v101.json`](../tools/recipes/s1_tracks_cpu_v101.json) | `620e50031ca81f45ac05d30171f59b4bd7c7d74b625f11348f7207070f871a75` |
+| [`s1_tracks_realesrgan_v102.json`](../tools/recipes/s1_tracks_realesrgan_v102.json) | `cb5db498c05bf3284e3aa46e5a8d98f9790ed3e47a0cd2be407f50615ca57d89` |
+| [`s1_tracks_cpu_v103.json`](../tools/recipes/s1_tracks_cpu_v103.json) | `75121f21b7d92edfd1ca85dbaac1a6c64534a836eb2bb6152731a473f3857f14` |
 
 Each circuit needs four archives. In the paths below, n runs from 1 to 6.
 

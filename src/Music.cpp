@@ -1157,6 +1157,7 @@ void MusicPlayer::RestartRace()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     sfx_.StopAll();
+    raceMix_.Reset();
     limiter_ = PeakLimiter{};
     next_ = finish_ = false;
     restart_ = music_;
@@ -1186,6 +1187,7 @@ void MusicPlayer::RenderMix(float* lr, size_t frames)
     if (!effects_) return;     // a session without effects: the music exactly as before
     // The effects at the music's master level (the shared volume, squared like the music's), whatever its fades.
     sfx_.Mix(lr, frames, volume_ * volume_);
+    if (!paused_) raceMix_.Mix(lr, frames, volume_ * volume_ * fade_);
     limiter_.Process(lr, frames);
 }
 
@@ -1211,6 +1213,19 @@ void MusicPlayer::PlayEffect(const S1SoundCue& cue)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (effects_) sfx_.Play(cue);
+}
+
+void MusicPlayer::LoadRaceSounds(std::vector<s1audio::Sample> samples)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    raceMix_.Load(std::move(samples));
+}
+
+void MusicPlayer::RaceSounds(const s1audio::Frame& frame, const std::vector<ContactEvent>& contacts, bool running)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!running) raceMix_.Reset();
+    else if (!paused_) raceMix_.Update(frame, contacts);
 }
 
 void MusicPlayer::SetEngine(float rpm01, bool running)
@@ -1379,34 +1394,10 @@ void MusicPlayer::Shutdown()
         event_ = nullptr;
     }
     deck_.reset();
+    raceMix_.Load({});
 }
 
 // ------------------------------------------------------------------------------------- tests
-
-bool WriteWavStereo16(const std::wstring& path, const std::vector<float>& lr, int rate)
-{
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
-    const uint32_t dataBytes = uint32_t(lr.size() * 2);
-    auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
-    auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
-    f.write("RIFF", 4);
-    u32(36 + dataBytes);
-    f.write("WAVEfmt ", 8);
-    u32(16);
-    u16(1);
-    u16(2);
-    u32(uint32_t(rate));
-    u32(uint32_t(rate) * 4);
-    u16(4);
-    u16(16);
-    f.write("data", 4);
-    u32(dataBytes);
-    std::vector<int16_t> pcm(lr.size());
-    for (size_t i = 0; i < lr.size(); ++i) pcm[i] = int16_t(std::lround(std::clamp(lr[i], -1.0f, 1.0f) * 32767.0f));
-    f.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * 2));
-    return bool(f);
-}
 
 namespace
 {

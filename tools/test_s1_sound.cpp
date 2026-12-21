@@ -5,6 +5,8 @@
 // from clipping. Synthetic samples and a synthetic table only. Built and run by tools/test_s1_sound.bat.
 
 #include "S1Sound.h"
+#include "Music.h"
+#include <fstream>
 
 #include <algorithm>
 #include <cmath>
@@ -279,16 +281,133 @@ void Limiter()
         Check(after < 1e-6, "the gain is back to 1 after the effect (release)", after, 0.0);
     }
 }
+void RaceVoices(const std::wstring& directory)
+{
+    using namespace s1audio;
+    std::vector<uint8_t> paths(64);
+    paths[0] = 1;
+    paths[13] = 2;
+    paths[17] = 3;
+    paths[21] = 4;
+    std::vector<Animation> sources;
+    const std::string list = "ANIMATIONS\nsbell f0 d0 d1\nsbird f4 d0 d0\nEND_LIST\n";
+    Check(ReadAnimations(list, paths, 2, sources) && sources.size() == 2 &&
+          sources[0].moving == SIZE_MAX && sources[0].sample == 1 && sources[0].fixed.x == 2 &&
+          sources[0].fixed.y == 4 && sources[0].fixed.z == 3 && sources[1].moving == 0,
+          "fixed sound sources do not consume moving object indices");
+    Check(!ReadAnimations(list, paths, 1, sources) && sources.empty(), "reject a missing scenery sample");
+    paths.pop_back();
+    Check(!ReadAnimations(list, paths, 2, sources) && sources.empty(), "reject a short scenery path");
+
+    // A different invented tone per row. Check the actual PCM written by the capture path.
+    constexpr size_t ambient = JetTunnel + 1;
+    std::vector<Sample> samples(ambient + 1);
+    auto hz = [](size_t r) { return 200.0 + 100.0 * double(r); };
+    for (size_t r = 0; r < samples.size(); ++r)
+    {
+        samples[r].row.volume = 0x7fff;
+        samples[r].pcm = Sine(hz(r), .4, .5);
+    }
+    s1audio::Mixer mix;
+    Frame f;
+    f.right = {1, 0, 0};
+    f.cars.resize(2);
+    f.driver = 0;
+    f.rpm = .5f / 1.923f;
+    std::vector<ContactEvent> hits;
+    constexpr size_t frames = kMusicRate / 5;
+    auto capture = [&](const wchar_t* name, size_t row, double ratio = 1.0, int channel = 0) {
+        auto bank = samples;
+        for (size_t j = 0; j < bank.size(); ++j)
+            if (j != row && !(row == JetTunnel && j == Jet)) bank[j].pcm.clear();
+        mix.Load(std::move(bank));
+        mix.Update(f, hits);
+        std::vector<float> lr(2 * frames);
+        mix.Mix(lr.data(), frames, 1);
+        if (!directory.empty())
+        {
+            const auto path = directory + L"/" + name + L".wav";
+            Check(WriteWavStereo16(path, lr), "write synthetic event WAV");
+            std::ifstream in(path, std::ios::binary);
+            in.seekg(44);
+            std::vector<int16_t> pcm(lr.size());
+            in.read(reinterpret_cast<char*>(pcm.data()), std::streamsize(2 * pcm.size()));
+            Check(bool(in), "complete stereo capture");
+            for (size_t j = 0; j < lr.size(); ++j) lr[j] = pcm[j] / 32767.f;
+        }
+        Check(Peak(lr, channel) > .01, "race cue reached the output");
+        Near(ZeroCrossingHz(lr, channel, 0, frames, kMusicRate), hz(row) * ratio, 3.0, "source rate and pitch");
+        return lr;
+    };
+    f.cars[0].active = true;
+    capture(L"motor", Motor);
+    f.cars[0].tunnel = true;
+    capture(L"tunnel", Tunnel);
+    f.cars[0].jet = true;
+    capture(L"jet-tunnel", JetTunnel);
+    f.cars[0].tunnel = false;
+    capture(L"jet", Jet);
+    f.cars[0].slip = 8;
+    capture(L"skid", Skid);
+    f.cars[0].slip = 0;
+    mix.Update(f, {});
+    std::vector<float> quiet(frames * 2);
+    mix.Mix(quiet.data(), frames, 1);
+    Check(Peak(quiet, 0) == 0, "slip ending stops the skid");
+    ContactEvent hit;
+    hit.type = 1;
+    hit.relSpeed = 8;
+    hits = {hit, hit};
+    Near(Peak(capture(L"wall", Wall), 0), .5, .001, "one wall impact across substeps");
+    hit.type = 0;
+    hit.carB = 1;
+    const ContactEvent wall = hits.front();
+    CollectImpacts({wall}, {hit, wall}, hits);
+    Check(hits.size() == 2 && hits[0].type == 1 && hits[1].type == 0, "include classic car hits without repeating walls");
+    std::swap(hit.carA, hit.carB);
+    hits.push_back(hit);
+    Near(Peak(capture(L"crash", Crash), 0), .5, .001, "one crash per pair");
+    hits.clear();
+    f.props = f.gates = 1;
+    const double prop = Peak(capture(L"prop", Prop), 0);
+    const double gate = Peak(capture(L"gate", Gate), 0);
+    f.props = f.gates = 2;
+    Near(Peak(capture(L"two-props", Prop), 0), 2 * prop, .0001, "two props can move in the same frame");
+    Near(Peak(capture(L"two-gates", Gate), 0), 2 * gate, .0001, "two awards in one frame");
+    f.props = f.gates = 0;
+    f.driver = SIZE_MAX;
+    f.cars[0].jet = false;
+    f.cars[0].position = {10, 0, 0};
+    f.cars[0].velocity = {-40, 0, 0};
+    const double pitch = S1EnginePitch(.5f);
+    const auto nearCar = capture(L"approach", Rival, pitch * 343 / 303, 1);
+    Check(Peak(nearCar, 0) == 0, "a source on the right");
+    f.cars[0].position.x = -30;
+    const auto away = capture(L"depart", Rival, pitch * 343 / 383);
+    Check(Peak(away, 1) == 0 && Peak(away, 0) < Peak(nearCar, 1), "a more distant car on the left");
+    f.scenery.resize(1);
+    f.scenery[0].sample = ambient;
+    f.scenery[0].position.z = 5;
+    f.listener.velocity.z = 12;
+    capture(L"scenery", ambient, 355.0 / 343);
+    mix.Reset();
+    mix.Mix(quiet.data(), frames, 1);
+    Check(Peak(quiet, 0) == 0, "restart clears every voice");
+    mix.Update(f, {});
+    mix.Mix(quiet.data(), frames, 0);
+    Check(Peak(quiet, 0) == 0, "silent at zero gain");
+}
 } // namespace
 
-int main()
+int wmain(int argc, wchar_t** argv)
 {
     Mapping();
     Table();
     Decode();
     Mixer();
     EngineLoop();
+    RaceVoices(argc > 1 ? argv[1] : L"");
     Limiter();
-    std::printf("S1 menu sounds: %d checks, %d failed\n", g_checks, g_failed);
+    std::printf("S1 menu and race sounds: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

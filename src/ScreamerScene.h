@@ -238,6 +238,10 @@ public:
     // at that test site, looking at the wall or the verge from the road (screenshots, videos).
     std::string envView_;
 
+    bool CarInTunnel(size_t k) const { return k < cars_.size() && cars_[k].inTunnel; }
+    const std::vector<S1SceneryObject>& SceneryObjects() const { return scenery_; }
+    // The classic driver resolves its own impacts outside the scene's impulse solver.
+    const std::vector<ContactEvent>& ClassicImpacts() const { return mirrorContacts_; }
     const CarTelemetry& Telemetry() const { return telemetry_; }
     // Generic smoke sources of this frame (e.g. engine smoke); tyre smoke comes from Tyres().
     const std::vector<SmokeEmitter>& Emitters() const { return emitters_; }

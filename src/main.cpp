@@ -455,7 +455,7 @@ void PrintUsage()
         "  --view-distance M        draw the scene to M metres along the view axis (S1 DETAIL LOW / MID; 0 = all)\n"
         "  --s1-scenery-log FILE    S1 race, replay or attract animation and draw eligibility per frame (CSV)\n"
         "  --s1-detail N            moving scenery detail (0 low, 1 mid, 2 high)\n"
-        "  --audio-capture FILE     with --frames: the session's music and S1 menu sounds into a WAV, frame by frame\n"
+        "  --audio-capture FILE     with --frames: the session's music and S1 effects into a WAV, frame by frame\n"
         "  --s1-cameras FILE        the track's original camera posts for the intro's attract cameras (default: the\n"
         "                           content index's, else <track>_cameras.json next to the track)\n"
         "  --s1-attract-log FILE    with --s1-intro --sim-only S: headless attract cameras, every shot to a CSV, checks\n"
@@ -3047,7 +3047,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     const bool propSounds = s1RaceStart && screamer && screamer->PropLayout();
     const bool engineSound = match || (s1RaceStart && race && race->S1ClocksOn());
     bool engineReady = false;
-    musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound) && s1ViewOk;
+    S1RaceAudio raceAudio;
+    const bool raceEffects = s1Intro || s1ReplaySession || (s1RaceStart && race && !race->Networked());
+    bool raceSounds = false;
+    musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound || raceEffects) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
         if (music.Active())
         {
@@ -3059,6 +3062,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (musicOptions.effects && music.Active())
         {
             std::string err;
+            if (raceEffects)
+            {
+                raceSounds = raceAudio.Load(s1Pack, opt.track, music);
+                if (raceSounds) return;
+                LogInfo("[s1-race] no race sound tables, using the earlier pack's effects");
+            }
             if (engineSound)
             {
                 engineReady = LoadS1EngineSound(s1Pack, music, &err);
@@ -3069,7 +3078,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 s1Sounds = LoadS1PropSounds(s1Pack, music, &err);
                 if (!s1Sounds) LogWarn("[race] no course object sounds: %s", err.c_str());
             }
-            if (engineSound || propSounds) return;
+            if (engineSound || propSounds || raceEffects) return;
             s1Sounds = LoadS1MenuSounds(s1Pack, music, s1SoundTable, &err);
             if (s1Sounds) LogInfo("[s1-menu] the original menu sounds: MENU1-9 and MENU.DTR's SOUND_FX (%zu rows)", s1SoundTable.size());
             else LogWarn("[s1-menu] no menu sounds: %s", err.c_str());
@@ -3078,7 +3087,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     if (!race && !s1ReplaySession) // a kept S1 replay starts its race's song with the replay (measured)
     {
         // The menu backdrop plays the title music (no track), a race its track's songs.
-        startMusic(link && link->backdrop ? std::wstring() : opt.track);
+        startMusic(s1Intro || (link && link->backdrop) ? std::wstring() : opt.track);
         musicStarted = true;
     }
     if (opt.viewDistance > 0.0f)
@@ -3842,12 +3851,14 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (challenge && race && s1Sounds)
             for (auto count = race->TakeGateCues(); count; --count)
                 music.PlayEffect(S1PropCue(true));
+        bool audioCut = s1ReplayStarted;
         if (s1ShowReplay && s1ReplayCam.Ready())
         {
             // Its camera: the player's car from the replay posts; each cut (the start, a post change) restarts the history.
             const S1AttractShot& shot = s1ReplayCam.Update(screamer->CarPositions()[std::min(screamer->followCar_, screamer->CarCount() - 1)],
                                                            s1ReplayStarted || (s1ReplaySession && !s1Run.Active() && frame == sessionFirstFrame));
             screamer->SetCamera(shot.Camera());
+            audioCut = shot.cut;
             if (shot.cut) renderer.ResetHistory();
         }
         if (s1Run.GetPhase() == S1ReplayRun::Phase::Over && !s1ReplayOverSeen)
@@ -3942,11 +3953,23 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         {
             // The attract cameras: the shot of this frame; each cut restarts the picture's history.
             const S1AttractShot shot = s1Director.Update(s1Frame.raceTime, AttractCars(*screamer));
+            audioCut = shot.cut;
             ApplyAttractShot(shot, *screamer, [&] {
                 renderer.ResetHistory();
                 LogInfo("[s1-attract] %.2f s: cut (%s) to car %zu at post %d%s; DLSS/TAA history reset", s1Frame.raceTime,
                         shot.why, shot.car, s1Posts.attract[size_t(shot.post)].id, shot.closeIn ? ", closing in" : "");
             });
+        }
+        if (raceSounds && screamer && (!paused || s1Asking))
+        {
+            const bool local = race && !s1ShowReplay;
+            const bool audioRunning = !s1Held && !s1Asking && (s1Intro || s1ShowReplay ||
+                                      (local && !s1Run.Active() && !race->HudInfo().finished));
+            raceAudio.Update(music, *screamer, sceneryTime, float(dt),
+                             local ? race->EffectContacts() : screamer->Contacts(),
+                             local ? screamer->followCar_ : SIZE_MAX, local ? race->EngineRpm01() : 0,
+                             screamer->TakePropCues(), local && challenge ? race->TakeGateCues() : 0,
+                             audioRunning, audioCut);
         }
         if (screamer && race) screamer->RefreshSceneryVisibility();
         if (screamer) screamer->TraceScenery(s1ShowReplay ? "replay" : opt.s1Intro ? "attract" : "race");
