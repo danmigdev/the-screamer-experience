@@ -7,6 +7,7 @@
 // wheels), the footprints and the contacts are those of the collision pass: unchanged.
 #include "ScreamerScene.h"
 #include "TyreSupport.h"
+#include "WheelArch.h"
 
 #include <cmath>
 
@@ -14,8 +15,8 @@ using namespace DirectX;
 
 namespace
 {
-constexpr float kBump = 0.08f;   // compression to the bump stop (m; the models are ~1.5x real size)
-constexpr float kDroop = 0.12f;  // extension to full droop (m)
+using suspension::kBump;
+using suspension::kDroop;
 // A car whose driver places its chassis on its own ground (the classic S1 model): how far above
 // its bump stop a wheel still rests on the drawn road (a kerb over the original road faces; the
 // body is lifted over it). Higher faces are walls the driver keeps its drawn box off.
@@ -70,6 +71,32 @@ void ScreamerScene::BuildSuspension()
             c.x0 = x0;
             c.x1 = x1;
         }
+        // Only the split original wheels use the arch mask. Cache their
+        // lower faces once, keeping the original pivot and tread profile.
+        for (SuspensionCorner& q : sm.corner)
+        {
+            if (!m.finishCandidate || m.reconstructed || !m.contactShell.indexCount || q.tyre < 0) continue;
+            const Wheel& tyre = m.wheels[q.tyre];
+            if (tyre.spins || tyre.smoke) continue;
+            for (size_t w = 0; w < m.wheels.size(); ++w)
+            {
+                const Wheel& hub = m.wheels[w];
+                if (!hub.spins || hub.smoke || hub.offset.x != q.x || hub.offset.y != q.rest || hub.offset.z != q.z)
+                    continue;
+                q.hub = int(w);
+                break;
+            }
+            if (q.hub < 0) continue;
+            const MeshRange& mesh = tyre.mesh;
+            const size_t end = std::min(indices_.size(), size_t(mesh.indexStart) + mesh.indexCount);
+            for (size_t i = mesh.indexStart; i + 2 < end; i += 3)
+            {
+                const auto& a = vertices_[indices_[i]].pos;
+                const auto& b = vertices_[indices_[i + 1]].pos;
+                const auto& c = vertices_[indices_[i + 2]].pos;
+                if (std::min({a.y, b.y, c.y}) < 0) q.tread.insert(q.tread.end(), {a, b, c});
+            }
+        }
         // Where the body rests on a flat road: the plane through the four corners' (radius - centre
         // height), least squares, at the chassis origin (models whose wheel centres are not one
         // radius over their road ride that much higher or lower; the body check measures from it).
@@ -109,6 +136,30 @@ void ScreamerScene::BuildSuspension()
         LogInfo("Car model %zu tyres: front radius %.3f m (centre %.3f m above the model's road), rear %.3f m (%.3f "
                 "m), tread %.2f / %.2f m, body at rest %+.3f m",
                 k, f.radius, f.rest, r.radius, r.rest, f.x1 - f.x0, r.x1 - r.x0, sm.restHeave);
+    }
+}
+
+void ScreamerScene::FitOpponentWheels()
+{
+    if (physicsLegacy_ || suspModels_.empty()) return;
+    const float sign = carFacing_ < 0 ? -1.f : 1.f;
+    for (size_t k = 0; k < cars_.size() && k < susp_.size(); ++k)
+    {
+        const SuspensionState& s = susp_[k];
+        if (!s.ready || cars_[k].external || !CarInWorld(k)) continue;
+        const auto& model = models_[k % models_.size()];
+        const auto& sm = suspModels_[k % suspModels_.size()];
+        DrawItem* body = &draws_[carDrawStart_[k]];
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto& q = sm.corner[i];
+            if (q.hub < 0) continue;
+            // Bent wheels already have their own tilt and lift.
+            if (damage_.Ready() && !XMMatrixIsIdentity(damage_.WheelTilt(k, q.tyre, 0))) continue;
+            // Replay records the spring plane and wheel heights, but no travel.
+            const float mount = q.rest + s.heave + s.pitch * (sign * q.z) + s.roll * (sign * q.x);
+            wheelArch::FitRoad(body, model, q, s.wheelY[i] - mount, firstUpdate_, world_);
+        }
     }
 }
 

@@ -54,6 +54,10 @@ public:
     bool TyreSupport(DirectX::XMFLOAT3 origin, DirectX::XMFLOAT3 axle, DirectX::XMFLOAT3 up,
                      DirectX::XMFLOAT3 forward, float x0, float x1, float radius, float& height) const;
 
+    // Overlap beyond the contact allowance along the wheel's up axis, for display only.
+    float TreadOverlap(const DirectX::XMFLOAT4X4& wheel, const std::vector<DirectX::XMFLOAT3>& tread,
+                       float x0, float x1, float radius, float allowance = 0) const;
+
     // A car's collision box standing on its road plane.
     struct Box
     {

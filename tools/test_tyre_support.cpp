@@ -206,6 +206,104 @@ void CheckFrontPresentation()
     Expect(draw[2].wheelShift.x == 0, "a mismatched hub cannot separate from its tyre");
 }
 
+void CheckRoadPresentation()
+{
+    // A flat strip with a chamfer at the outer shoulder. The narrow raised
+    // road below crosses the strip but misses all six vertices.
+    struct Wheel
+    {
+        XMFLOAT3 offset = {0, .4f, 0};
+        float radius = .4f;
+        bool spins = false, smoke = false;
+    };
+    struct Model
+    {
+        bool finishCandidate = true, reconstructed = false;
+        MeshRange contactShell = {1, 3};
+        Wheel wheels[2];
+    } model;
+    model.wheels[0].spins = true;
+    struct Corner
+    {
+        int tyre = 1, hub = 0;
+        float radius = .42f, x0 = -.2f, x1 = .2f;
+        std::vector<XMFLOAT3> tread;
+    } corner;
+    auto strip = [&](float x0, float y0, float x1, float y1) {
+        const XMFLOAT3 a(x0, y0, -.1f), b(x1, y1, -.1f), c(x1, y1, .1f), d(x0, y0, .1f);
+        corner.tread.insert(corner.tread.end(), {a, b, c, a, c, d});
+    };
+    strip(-.2f, -.4f, .1f, -.4f);
+    strip(.1f, -.4f, .2f, -.36f);
+    Fixture seam;
+    seam.Quad(-2, 2, -2, 2, 0);
+    seam.Quad(-.04f, .04f, -.2f, .2f, .014f);
+    seam.Quad(-2, 2, -2, 2, 2);
+    const XMMATRIX bank = XMMatrixRotationZ(.3f) * XMMatrixRotationY(.5f);
+    for (auto& v : seam.vertices) XMStoreFloat3(&v.pos, XMVector3TransformCoord(XMLoadFloat3(&v.pos), bank));
+    seam.Build();
+    DrawItem draw[3]{};
+    XMStoreFloat4x4(&draw[0].world, bank);
+    for (int i = 1; i <= 2; ++i)
+    {
+        draw[i].mesh = {0, 3};
+        XMStoreFloat4x4(&draw[i].world, XMMatrixRotationX(i == 1 ? 1.1f : 0) * XMMatrixTranslation(0, .4f, 0) * bank);
+        draw[i].prevWorld = draw[i].world;
+    }
+    const auto raw = draw[2].world;
+    auto lift = [&](float travel, bool cut = false) {
+        wheelArch::FitRoad(draw, model, corner, travel, cut, seam.world);
+        return XMVectorGetY(XMVector3TransformNormal(XMLoadFloat3(&draw[2].wheelShift), XMMatrixTranspose(bank)));
+    };
+    const float h = lift(0, true);
+    Expect(h > .012f && h <= .01401f, "a finite seam between tread vertices lifts the displayed wheel");
+    for (int i = 1; i <= 2; ++i)
+    {
+        const auto now = draw[i].DisplayWorld(), prev = draw[i].DisplayWorld(true);
+        Expect(!std::memcmp(&now, &prev, sizeof(now)) && std::fabs(draw[i].extra.y - h) < 1e-6f &&
+               std::fabs(now._41 - raw._41 + h * std::sin(.3f) * std::cos(.5f)) < 1e-6f &&
+               std::fabs(now._42 - raw._42 - h * std::cos(.3f)) < 1e-6f,
+               "the tyre, spinning hub, cut and arch use the same banked correction");
+    }
+    Expect(!std::memcmp(&raw, &draw[2].world, sizeof(raw)), "the steering pivot and raw trace stay fixed");
+    const CollisionWorld empty;
+    wheelArch::FitRoad(draw, model, corner, 0, false, empty);
+    Expect(draw[2].wheelShift.y == 0 && draw[1].wheelShift.y == 0 && draw[2].prevWheelShift.y > 0 &&
+           std::fabs(draw[2].extra.y) < 1e-6f, "a missing support clears both shifts and restores the arch");
+    Expect(std::fabs(lift(.077f) - .003f) < 1e-6f, "take only the compression left before bump");
+    Expect(lift(.08f) == 0 && lift(-.12f) == 0, "respect both stops");
+    Expect(draw[2].prevWheelShift.y > 0, "dropping the shift preserves the previous displayed pose");
+    draw[1].mesh.indexCount = 0;
+    Expect(lift(0) == 0, "a detached hub keeps its damage pose");
+    draw[1].mesh.indexCount = 3;
+    model.reconstructed = true;
+    Expect(lift(0) == 0, "the reconstructed control retains its own wheel presentation");
+
+    Fixture shoulder;
+    shoulder.Quad(-2, 2, -2, 2, -.02f);
+    for (auto& v : shoulder.vertices) v.pos.y += .2f * v.pos.x;
+    shoulder.Build();
+    XMFLOAT4X4 pose;
+    XMStoreFloat4x4(&pose, XMMatrixTranslation(0, .4f, 0));
+    auto depth = [&](const Fixture& f) {
+        return f.world.TreadOverlap(pose, corner.tread, corner.x0, corner.x1, corner.radius);
+    };
+    Expect(depth(shoulder) < 1e-6f,
+           "a bank tangent to the rounded shoulder leaves no gap under the tread");
+
+    Fixture patch;
+    patch.Quad(-.15f, -.13f, .03f, .06f, .009f, .1f);
+    std::reverse(patch.indices.begin(), patch.indices.end());
+    patch.Quad(-1, 1, -1, 1, .2f);
+    patch.Build();
+    Expect(std::fabs(depth(patch) - .015f) < 1e-6f,
+           "a reversed road triangle inside the tread supports it at the high corner below an unrelated layer");
+    Fixture outside;
+    outside.Quad(-1, 1, .11f, .3f, .012f);
+    outside.Build();
+    Expect(depth(outside) == 0, "a nearby ledge beyond the finite tread does not move the wheel");
+}
+
 void CheckWheelArch()
 {
     struct Model
@@ -481,6 +579,7 @@ int main()
 {
     CheckWheelArch();
     CheckFrontPresentation();
+    CheckRoadPresentation();
     Fixture flat;
     flat.Quad(-2, 2, -2, 2, 0);
     Expect(std::fabs(Support(flat) - .4f) < 1e-5f, "flat road: tyre radius");

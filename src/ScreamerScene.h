@@ -790,6 +790,8 @@ private:
     struct SuspensionCorner
     {
         int tyre = -1;                 // wheel index of the tyre at this corner (FL, FR, RL, RR)
+        int hub = -1;                  // paired spinning draw, for presentation only
+        std::vector<DirectX::XMFLOAT3> tread; // lower triangles in the unspun wheel frame
         float x = 0.0f, z = 0.0f;      // wheel centre, model x / z (carFacing_ maps them to the chassis)
         float rest = 0.4f;             // wheel centre height over the chassis frame at zero travel (model y)
         float radius = 0.4f;           // tyre radius (from its mesh)
@@ -822,6 +824,7 @@ private:
     std::vector<uint8_t> placed_;   // chassis placed before (its plane predicts the road under the wheels)
     uint64_t lineLayerPlacements_ = 0; // wheel placements that took the layer of the car's line (log)
     void BuildSuspension();
+    void FitOpponentWheels();
     void UpdateSuspension(float dt);
     DirectX::XMMATRIX SuspendedBody(size_t car, bool forContacts) const; // body over the chassis frame
     DirectX::XMMATRIX BodyLocal(size_t car, bool forContacts = false) const;

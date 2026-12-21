@@ -5,6 +5,12 @@
 #include <algorithm>
 #include <cmath>
 
+namespace suspension
+{
+constexpr float kBump = 0.08f;   // compression to the bump stop (m)
+constexpr float kDroop = 0.12f;  // extension to full droop (m)
+}
+
 // Least squares plane through the wheel heights. The result gives heave
 // at the chassis origin and rise per metre forward and to the right.
 inline int SuspensionPlane(const float (&need)[4], const float (&rest)[4], const float (&X)[4], const float (&Z)[4],
