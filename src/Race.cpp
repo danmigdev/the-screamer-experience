@@ -460,7 +460,7 @@ void RaceSession::SetLocalSlot(int slot)
             t.speedKmh = float(ClassicReadout(c.Speed())); // the panel's digits [feel 8]
             t.gear = c.Gear();                             // 0 = neutral
             t.rpm01 = EngineRpm01();
-            t.checkpointClock = classicClock_.Started() ? classicClock_.Left() : -1.0f; // the countdown at the top
+            t.checkpointClock = Networked() ? -1.0f : classicClock_.HudSeconds();
         };
         if (s1ClocksOn_)
             scene_->onCockpit = [this](size_t car, CockpitInput& in) {
@@ -928,8 +928,6 @@ void RaceSession::S1Hud(CarTelemetry& t) const
 {
     if (!s1ClocksOn_) return;
     const double now = std::max(0.0, clock_);
-    // The grid already shows the full checkpoint allowance before green.
-    if (!classicClock_.Started()) t.checkpointClock = ClassicCheckpointClock::kStart;
     t.clock = t.totalTime; // the scene clock keeps the checkpoint display still on the grid
     t.totalTime = float(s1Clocks_.Total(now));
     t.lapTime = float(s1Clocks_.LapTime(now));

@@ -2714,9 +2714,14 @@ void TestCheckpointClock()
 {
     // Invented track: markers 0 (the line), 1, 2 (a checkpoint), 3; bonus 30 s.
     ClassicCheckpointClock c;
+    Check(!c.Step(kTick, 0) && !c.Started() && c.HudSeconds() == ClassicCheckpointClock::kStart && c.Refills() == 0,
+          "clock: the grid shows the starting allowance without counting down or awarding time");
     c.Start(30.0f, {true, false, true, false});
-    Check(c.Running() && c.Left() == 15.0f, "clock: 15 s at the green light");
-    for (int i = 0; i < 100; ++i) c.Step(kTick, -1); // 2 s to the line
+    Check(c.Running() && c.Left() == 15.0f && c.HudSeconds() == c.Left(), "clock: 15 s at the green light");
+    c.Step(kTick, -1);
+    Check(c.HudSeconds() == c.Left() && c.HudSeconds() < ClassicCheckpointClock::kStart,
+          "clock: the HUD follows the first racing step");
+    for (int i = 1; i < 100; ++i) c.Step(kTick, -1); // 2 s to the line
     Check(std::fabs(c.Left() - 13.0f) < 1e-3f, "clock: counts down (%.3f s after 2 s)", c.Left());
     const bool first = c.Step(kTick, 0);
     Check(first && std::fabs(c.Left() - (12.98f / 5.0f + 30.0f)) < 1e-3f, "clock: the line the first time: left / 5 + bonus (%.3f s)",
@@ -2748,7 +2753,8 @@ void TestCheckpointClock()
     Check(!out.TimeUp() && std::fabs(out.Left() - 30.0f) < 1e-4f, "clock: reaching the line still refills it (%.2f s)", out.Left());
     out.Stop();
     out.Step(kTick, -1);
-    Check(!out.Running() && std::fabs(out.Left() - 30.0f) < 1e-4f, "clock: stopped at the finish");
+    Check(!out.Running() && std::fabs(out.Left() - 30.0f) < 1e-4f && out.HudSeconds() == out.Left(),
+          "clock: the HUD keeps the stopped value at the finish");
 }
 
 void TestRaceOver()
