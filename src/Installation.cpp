@@ -1625,7 +1625,8 @@ bool InstallGeneratedContent(const fs::path& destination, const fs::path& genera
     const auto package = Child(work, "package");
     Json files = Json::MakeArray();
     for (const char* name : {"bin/tse.exe", "LICENSE", "THIRD_PARTY_NOTICES.md", "bin/nvngx_dlss.license.txt",
-                             "licenses/nvidia-streamline/license.txt", "licenses/nvidia-streamline/3rd-party-licenses.md"})
+                             "licenses/nvidia-streamline/license.txt", "licenses/nvidia-streamline/3rd-party-licenses.md",
+                             "licenses/ymfm/LICENSE"})
     {
         const std::string path(name);
         const bool engine = path == "bin/tse.exe";

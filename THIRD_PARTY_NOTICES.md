@@ -6,6 +6,7 @@ downloads or uses them on your machine.
 
 | Component | How it is used | Licence and terms |
 |---|---|---|
+| [ymfm (7c14828)](https://github.com/aaronsgiles/ymfm/tree/7c14828549bcfc0fde5347aa32518eb25386d68b) | Source builds fetch and verify the FM chip library, then link it into `tse.exe` to render timed OPL register writes. | [BSD-3-Clause](https://github.com/aaronsgiles/ymfm/blob/7c14828549bcfc0fde5347aa32518eb25386d68b/LICENSE). The Windows ZIP includes the copyright, conditions and disclaimer in `licenses/ymfm/LICENSE`. Preserve them in source distributions. Endorsement requires prior written permission. |
 | NVIDIA Streamline SDK (v2.14.16) | Source builds fetch the SDK from NVIDIA. The Windows ZIP includes the integration and offers a separate [runtime installation](README.md#optional-dlss-on-windows). | The ZIP includes the SDK licence at `licenses/nvidia-streamline/license.txt` and component notices at `licenses/nvidia-streamline/3rd-party-licenses.md`. |
 | NVIDIA DLSS (`nvngx_dlss.dll`, delivered with Streamline) | Optional upscaling and anti-aliasing at run time. | NVIDIA RTX SDKs License (`bin/nvngx_dlss.license.txt`). Applications that use DLSS must attribute it and show the NVIDIA marks on splash screens, in the about box (if present) and in the credits. |
 | Microsoft DirectX Shader Compiler (`dxc`) | Compiles the shaders at build time; part of the Windows SDK. | Microsoft Windows SDK licence terms. |

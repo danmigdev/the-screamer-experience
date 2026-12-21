@@ -14,6 +14,7 @@ import package_release
 
 EXE = Path(os.environ.get('TSE_INSTALL_TEST_EXE', '')).resolve()
 NOTICES = {
+    'licenses/ymfm/LICENSE': '2d2e9213c170a9866c616fa85b6da993a6724e10befc61f468ed9bfb84c4691c',
     'licenses/nvidia-streamline/license.txt': '7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d',
     'licenses/nvidia-streamline/3rd-party-licenses.md': 'cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca',
     'bin/nvngx_dlss.license.txt': '3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294',

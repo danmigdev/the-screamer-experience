@@ -330,14 +330,19 @@ build.bat debug      debug build
 build.bat devsl      use Streamline development DLLs (on-screen debug info)
 ```
 
-The Streamline SDK is fetched into `third_party/streamline` by `tools/fetch_streamline.ps1`
-on the first build.
+The first build fetches the Streamline SDK and the ymfm chip library into
+`third_party/`. The build verifies the pinned ymfm archive and selected sources
+on each run. See the [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Run `build\release\bin\tse.exe --opl-test tone.wav` to write a one-second
+stereo WAV with a synthetic OPL2 tone. This checks FM synthesis without
+game files or an audio device.
 
 The tests run without any game file; tests that need generated content skip themselves:
 
 ```
 tools\test_classic_driving.bat            native tests; also test_frontend_pack, test_s1_intro,
-                                          test_s1_attract, test_s1_menu, test_s1_sound,
+                                          test_s1_attract, test_s1_menu, test_s1_sound, test_opl_player,
                                           test_s1_replay, test_s1_attack, test_s1_scenery_native,
                                           test_tyre_support, test_engine_units
 set TSE_INSTALL_TEST_EXE=%CD%\build\release\bin\tse.exe

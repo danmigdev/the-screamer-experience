@@ -125,6 +125,8 @@ class InstallationTests(unittest.TestCase):
         shutil.copyfile(EXE, host)
         (self.package/'bin/unlisted.dll').write_bytes(b'Not a runtime dependency.')
         (self.package/'THIRD_PARTY_NOTICES.md').write_bytes(b'Example release notices.')
+        (self.package/'licenses/ymfm').mkdir(parents=True)
+        (self.package/'licenses/ymfm/LICENSE').write_bytes(b'Example FM licence.')
         # A renamed setup host cannot substitute for a missing release engine.
         (self.package/'bin/tse.exe').unlink()
         self.install_generated(exe=host, success=False)
@@ -139,6 +141,7 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(digest(self.root/'tse.exe'), digest(EXE))
         self.assertEqual(digest(version/'runtime/bin/tse.exe'), digest(EXE))
         self.assertEqual((version/'runtime/THIRD_PARTY_NOTICES.md').read_bytes(), b'Example release notices.')
+        self.assertEqual((version/'runtime/licenses/ymfm/LICENSE').read_bytes(), b'Example FM licence.')
         self.assertEqual([p.name for p in (version/'runtime/bin').iterdir()], ['tse.exe'])
         self.assertFalse((self.root/'profiles').exists())
         self.assertEqual(list(self.base.glob('.tse-setup-*')), [])

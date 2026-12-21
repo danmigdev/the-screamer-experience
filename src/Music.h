@@ -8,6 +8,7 @@
 // for each map comes from its executable (MENU.DTR CD_TRACKS, see docs/plans/*_soundtrack.md).
 
 #include "Common.h"
+#include "MusicResampler.h"
 #include "S1Sound.h"
 
 #include <atomic>
@@ -26,6 +27,7 @@ struct MusicOptions
     std::string slot;             // --music-slot: title | menu | map1..map6 (default: the track's own)
     std::wstring cue;             // CD image (default game\Screamer\cd\Screamer.cue)
     std::wstring testWav;         // --music-test: mix to this WAV headless and exit
+    std::wstring oplTestWav;      // --opl-test: a synthetic tone with no content or audio device
     double testSeconds = 20.0;
     double playTestSeconds = 0.0; // --music-play-test: play to the audio device headless and exit
     double fromEnd = 0.0;         // --music-from-end: start the first song this long before its end
@@ -33,7 +35,7 @@ struct MusicOptions
     // the player runs even without music, with 10 ms blocks (40 ms queued) instead of 50 ms ones.
     bool effects = false;
     std::wstring soundTestWav;    // --s1-sound-test OUT.wav: the S1 menu sounds over the menu song, headless
-    bool HeadlessTest() const { return !testWav.empty() || playTestSeconds > 0.0 || !soundTestWav.empty(); }
+    bool HeadlessTest() const { return !testWav.empty() || !oplTestWav.empty() || playTestSeconds > 0.0 || !soundTestWav.empty(); }
 };
 
 // Parses the music option at argv[i] (advancing i past its value); false if it is not one.
@@ -55,13 +57,13 @@ bool CanUseSetupCd(const std::wstring& cue);
     "  --music-crossfade S      seconds between songs (default 3)\n" \
     "  --music-repeat one|all   one: loop the track's own song like the original (default); all: playlist\n" \
     "  --music-test OUT.wav     headless: decode and mix 20 s (--music-test-seconds S) to a WAV, no window/GPU\n" \
+    "  --opl-test OUT.wav       headless: render a synthetic OPL2 tone at 48 kHz, no game files\n" \
     "  --music-play-test S      headless: play S seconds to the default audio device\n" \
     "  --music-from-end S       start the first song S seconds before its end (to hear it loop)\n" \
     "  --s1-sound-test OUT.wav  headless: the original S1 menu sounds (the content's pack) over the menu song, checked\n" \
     "  Mute with OEM 3 + M in local S1 races, M elsewhere. N next song, + / - volume, P pause\n"
 // --music-test / --music-play-test: no window, no GPU. COM must be initialised. Returns the exit code.
 int RunMusicTest(const MusicOptions& o, const std::wstring& track);
-constexpr int kMusicRate = 48000; // the player's mix rate
 // Interleaved stereo float (-1..1) as a 16-bit PCM WAV file at `rate`.
 bool WriteWavStereo16(const std::wstring& path, const std::vector<float>& lr, int rate = kMusicRate);
 

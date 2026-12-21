@@ -68,7 +68,7 @@ installs, invoke the 3.12.6 interpreter directly in place of `py -3.12`.
 build.bat release
 ```
 
-The first build downloads the pinned NVIDIA Streamline SDK into `third_party/` by itself.
+The first build downloads the pinned NVIDIA Streamline SDK and ymfm library into `third_party/`.
 
 ### Generate your content (needs your copy)
 
