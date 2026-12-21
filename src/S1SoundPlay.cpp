@@ -2,6 +2,9 @@
 
 #include "Common.h"
 #include "FrontEndPack.h"
+#include "ScreamerScene.h"
+
+#include <cctype>
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +33,132 @@ bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector
         player.SetEffectSample(n, DecodePcmU8(data.data(), data.size()));
     }
     return true;
+}
+
+bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player)
+{
+    auto upper = [](std::string name) {
+        for (auto& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        return name;
+    };
+    auto table = [&](const std::string& name) {
+        const auto* member = pack.Table(name);
+        std::vector<uint8_t> data;
+        if (member && !FrontEndPack::ReadMember(*member, data, 1u << 20)) data.clear();
+        return data;
+    };
+    std::vector<s1audio::Sample> samples;
+    size_t bytes = 0;
+    auto append = [&](const std::vector<S1SoundRow>& rows) {
+        for (const auto& row : rows)
+        {
+            s1audio::Sample sample;
+            sample.row = row;
+            const auto* member = pack.Sound(upper(row.name) + ".RAW");
+            std::vector<uint8_t> pcm;
+            if (member && bytes < (32u << 20) && FrontEndPack::ReadMember(*member, pcm, 8u << 20))
+            {
+                bytes += pcm.size();
+                sample.pcm = DecodePcmU8(pcm.data(), pcm.size());
+            }
+            samples.push_back(std::move(sample));
+        }
+    };
+    const auto base = table("SFXSBASE.DTR");
+    std::vector<S1SoundRow> rows;
+    if (!ParseSoundFxTable(std::string(base.begin(), base.end()), rows) ||
+        rows.size() <= s1audio::Gate || rows.size() > 256) return false;
+    append(rows);
+    if (samples[s1audio::Motor].pcm.empty()) return false;
+    // Keep an absent optional engine variant separate from the first ambient voice.
+    samples.resize(std::max(samples.size(), size_t(s1audio::JetTunnel + 1)));
+    const std::string stem = upper(WideToUtf8(S1TrackArtStem(track)));
+    const auto data = table(stem + "DAT.DTR");
+    const std::string map(data.begin(), data.end());
+    sources_.clear();
+    if (ParseSoundFxTable(map, rows) && rows.size() <= 256 &&
+        s1audio::ReadAnimations(map, table(stem + "ANM.SPL"), rows.size(), sources_))
+    {
+        for (auto& source : sources_) source.sample += samples.size();
+        append(rows);
+    }
+    const auto loaded = std::count_if(samples.begin(), samples.end(), [](const auto& s) { return !s.pcm.empty(); });
+    LogInfo("[s1-race] %zu of %zu sounds, %zu spatial scenery sources", size_t(loaded), samples.size(), sources_.size());
+    player.LoadRaceSounds(std::move(samples));
+    listening_ = false;
+    return true;
+}
+
+void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double time, float dt,
+                         const std::vector<ContactEvent>& contacts, size_t driver, float rpm, unsigned props,
+                         unsigned gates, bool running, bool cut)
+{
+    using namespace DirectX;
+    if (!running)
+    {
+        if (listening_) player.RaceSounds(frame_, contacts, false);
+        listening_ = false;
+        return;
+    }
+    const CameraState& camera = scene.Camera();
+    const auto eye = XMLoadFloat3(&camera.eye);
+    const auto direction = XMVectorSubtract(XMLoadFloat3(&camera.target), eye);
+    XMStoreFloat3(&frame_.right, XMVector3Normalize(XMVector3Cross(XMLoadFloat3(&camera.up), direction)));
+    auto& listener = frame_.listener;
+    listener.velocity = {};
+    if (listening_ && !cut && dt > 0)
+    {
+        const auto v = XMVectorScale(XMVectorSubtract(eye, XMLoadFloat3(&listener.position)), 1 / dt);
+        if (XMVectorGetX(XMVector3Length(v)) < 150) XMStoreFloat3(&listener.velocity, v);
+    }
+    listener.position = camera.eye;
+    listening_ = true;
+    frame_.driver = driver;
+    frame_.rpm = rpm;
+    frame_.props = props;
+    frame_.gates = gates;
+    const auto& positions = scene.CarPositions();
+    const auto& velocities = scene.CarVelocities();
+    frame_.cars.assign(std::min(positions.size(), velocities.size()), {});
+    for (size_t i = 0; i < frame_.cars.size(); ++i)
+    {
+        auto& car = frame_.cars[i];
+        car.active = scene.CarInWorld(i);
+        car.tunnel = scene.CarInTunnel(i);
+        car.position = positions[i];
+        car.velocity = velocities[i];
+    }
+    for (const auto& jet : scene.Thrusters())
+        if (jet.car < frame_.cars.size()) frame_.cars[jet.car].jet = true;
+    for (const auto& tyre : scene.Tyres())
+        if (tyre.car < frame_.cars.size())
+        {
+            auto& slip = frame_.cars[tyre.car].slip;
+            slip = std::max(slip, XMVectorGetX(XMVector3Length(XMLoadFloat3(&tyre.slip))));
+        }
+    frame_.scenery.clear();
+    const auto& objects = scene.SceneryObjects();
+    for (const auto& src : sources_)
+    {
+        s1audio::Ambient sound;
+        sound.sample = src.sample;
+        if (src.moving == SIZE_MAX) sound.position = src.fixed;
+        else
+        {
+            if (src.moving >= objects.size()) continue;
+            const auto& object = objects[src.moving];
+            XMFLOAT3 tangent;
+            if (!SampleS1Scenery(object, time, sound.position, tangent)) continue;
+            XMStoreFloat3(&sound.velocity, XMVectorScale(XMLoadFloat3(&tangent), object.speed));
+        }
+        frame_.scenery.push_back(sound);
+    }
+    if (driver != SIZE_MAX && !scene.ClassicImpacts().empty())
+    {
+        s1audio::CollectImpacts(contacts, scene.ClassicImpacts(), impacts_);
+        player.RaceSounds(frame_, impacts_, true);
+    }
+    else player.RaceSounds(frame_, contacts, true);
 }
 
 bool LoadS1EngineSound(const FrontEndPack& pack, MusicPlayer& player, std::string* error)

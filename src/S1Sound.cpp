@@ -114,20 +114,23 @@ bool ParseSoundFxTable(const std::string& text, std::vector<S1SoundRow>& rows, s
     return true;
 }
 
-S1SoundCue S1SfxCue(S1Sfx s, const std::vector<S1SoundRow>& rows)
+S1SoundCue S1TableCue(const S1SoundRow& r)
 {
     S1SoundCue c;
-    c.sample = S1SfxSample(s);
-    if (c.sample == 0) return c;
-    c.gain = kS1MenuLevel;
-    if (size_t(c.sample) <= rows.size())
-    {
-        const S1SoundRow& r = rows[size_t(c.sample) - 1];
-        c.gain = kS1MenuLevel * std::min(1.0f, float(r.volume & 0xFFFFu) / float(0x7FFF));
-        const uint32_t pitch = r.pitch & 0xFFFFFFu;
-        c.pitch = pitch ? float(pitch) / 65536.0f : 1.0f;
-        c.pan = std::clamp(float(int16_t(uint16_t(r.pan & 0xFFFFu))) / 32768.0f, -1.0f, 1.0f);
-    }
+    c.gain = std::min(1.0f, float(r.volume & 0xFFFFu) / float(0x7FFF));
+    const uint32_t pitch = r.pitch & 0xFFFFFFu;
+    c.pitch = pitch ? float(pitch) / 65536.0f : 1.0f;
+    c.pan = float(int16_t(uint16_t(r.pan & 0xFFFFu))) / 32768.0f;
+    return c;
+}
+
+S1SoundCue S1SfxCue(S1Sfx s, const std::vector<S1SoundRow>& rows)
+{
+    const int sample = S1SfxSample(s);
+    if (sample == 0) return {};
+    S1SoundCue c = size_t(sample) <= rows.size() ? S1TableCue(rows[size_t(sample) - 1]) : S1SoundCue{0, 1};
+    c.sample = sample;
+    c.gain *= kS1MenuLevel;
     return c;
 }
 
@@ -161,10 +164,15 @@ void SfxMixer::Play(const S1SoundCue& cue)
     voices_.push_back(v);
 }
 
-void SfxMixer::SetEngine(float rpm01, bool running)
+double S1EnginePitch(float rpm01)
 {
     // The measured idle and held grid pitches relative to the source (#170).
-    const double pitch = 0.5 + 1.923 * std::clamp(double(rpm01), 0.0, 1.0);
+    return 0.5 + 1.923 * std::clamp(double(rpm01), 0.0, 1.0);
+}
+
+void SfxMixer::SetEngine(float rpm01, bool running)
+{
+    const double pitch = S1EnginePitch(rpm01);
     engineStep_ = running && HasSample(kEngineSample) && std::isfinite(pitch) && rate_ > 0
                       ? double(kSourceRate) * pitch / double(rate_) : 0.0;
 }

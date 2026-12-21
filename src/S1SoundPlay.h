@@ -9,6 +9,23 @@
 #include <vector>
 
 class FrontEndPack;
+class ScreamerScene;
+
+// One bank per S1 track. The audio thread only sees copied source positions and samples.
+class S1RaceAudio
+{
+public:
+    bool Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player);
+    void Update(MusicPlayer& player, const ScreamerScene& scene, double time, float dt,
+                const std::vector<ContactEvent>& contacts, size_t driver, float rpm, unsigned props,
+                unsigned gates, bool running, bool cut);
+
+private:
+    s1audio::Frame frame_;
+    std::vector<s1audio::Animation> sources_;
+    std::vector<ContactEvent> impacts_;
+    bool listening_ = false;
+};
 
 // The pack's MENU1-9.RAW (unsigned 8-bit mono at 11025 Hz) into the player's effects, and MENU.DTR's SOUND_FX table
 // into `table`. False with a message when a sample or the table is missing or malformed.
