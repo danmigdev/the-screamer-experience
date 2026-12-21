@@ -402,7 +402,9 @@ means the choice will be checked again when installation finishes.
 Choose a local `.cue` sheet with a single raw `.bin` file in the same folder and audio
 for every music slot. Setup checks the track positions and reads a sector of each
 required song. It stores only the location and leaves the audio on your drive.
-Missing or damaged media never blocks installation.
+Missing or damaged media never blocks installation. Without a CD image linked
+or found, Screamer's **Original** music option plays the FM songs and instrument
+banks in your generated front-end pack. You can still select **New Songs** or **Off**.
 
 For an existing installation, reopen the downloaded `bin\tse.exe`, open **More options** and choose
 **Set installed music CD**. Choose the CUE at its new location. **Linked** confirms

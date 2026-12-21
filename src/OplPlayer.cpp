@@ -1,5 +1,6 @@
 #include "OplPlayer.h"
 #include "MusicResampler.h"
+#include <optional>
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -25,6 +26,8 @@ public:
     {
         chip_.reset();
     }
+
+    bool Saturated() const { return saturated_; }
 
     size_t Read(float* out, size_t frames)
     {
@@ -53,6 +56,8 @@ public:
             for (size_t i = 0; i < count; ++i)
             {
                 const auto& buses = samples[i].data;
+                for (auto sample : buses)
+                    if (sample >= 32767 || sample <= -32768) saturated_ = true;
                 if constexpr (Device::OUTPUTS == 1)
                 {
                     out[0] = out[1] = float(buses[0]) / 32768.0f;
@@ -77,38 +82,60 @@ private:
     const std::vector<Write>& writes_;
     size_t frames_, next_ = 0;
     uint64_t position_ = 0;
+    bool saturated_ = false;
 };
 
 template<class Device>
-bool RenderChip(const std::vector<Write>& writes, size_t frames, std::vector<float>& stereo)
+class ChipStream final : public Stream
 {
-    Source<Device> source(writes, frames);
-    MusicResampler<Source<Device>> resampler;
-    resampler.Init(int(kNativeRate));
-    stereo.resize(frames * 2);
-    if (resampler.Process(source, stereo.data(), frames) != frames)
+public:
+    ChipStream(std::vector<Write> writes, size_t frames) : writes_(std::move(writes)), frames_(frames) { Reset(); }
+
+    bool Saturated() const override { return source_->Saturated(); }
+
+    void Reset() override
     {
-        stereo.clear();
-        return false;
+        source_.emplace(writes_, frames_);
+        resampler_.Init(int(kNativeRate));
+        left_ = frames_;
     }
-    for (float& sample : stereo) sample = std::clamp(sample, -1.0f, 1.0f);
-    return true;
-}
+
+    size_t Read(float* stereo, size_t frames) override
+    {
+        const size_t n = resampler_.Process(*source_, stereo, std::min(frames, left_));
+        for (size_t i = 0; i < n * 2; ++i) stereo[i] = std::clamp(stereo[i], -1.0f, 1.0f);
+        left_ -= n;
+        return n;
+    }
+
+private:
+    std::vector<Write> writes_;
+    size_t frames_, left_ = 0;
+    std::optional<Source<Device>> source_;
+    MusicResampler<Source<Device>> resampler_;
+};
 } // namespace
+
+std::unique_ptr<Stream> Start(Chip chip, std::vector<Write> writes, size_t frames)
+{
+    if (chip != Chip::OPL2 && chip != Chip::OPL3) return nullptr;
+    if (frames > (UINT64_MAX - kMusicRate) / kNativeRate) return nullptr;
+    uint64_t previous = 0;
+    for (const auto& w : writes)
+    {
+        if (w.frame < previous || w.frame > frames || w.reg >= (chip == Chip::OPL2 ? 256 : 512)) return nullptr;
+        previous = w.frame;
+    }
+    if (chip == Chip::OPL2) return std::make_unique<ChipStream<ymfm::ym3812>>(std::move(writes), frames);
+    return std::make_unique<ChipStream<ymfm::ymf262>>(std::move(writes), frames);
+}
 
 bool Render(Chip chip, const std::vector<Write>& writes, size_t frames, std::vector<float>& stereo)
 {
     stereo.clear();
-    if (chip != Chip::OPL2 && chip != Chip::OPL3) return false;
-    if (frames > stereo.max_size() / 2 || frames > (UINT64_MAX - kMusicRate) / kNativeRate) return false;
-    uint64_t previous = 0;
-    for (const auto& w : writes)
-    {
-        if (w.frame < previous || w.frame > frames || w.reg >= (chip == Chip::OPL2 ? 256 : 512)) return false;
-        previous = w.frame;
-    }
-    if (!frames) return true;
-    return chip == Chip::OPL2 ? RenderChip<ymfm::ym3812>(writes, frames, stereo)
-                             : RenderChip<ymfm::ymf262>(writes, frames, stereo);
+    auto stream = Start(chip, writes, frames);
+    if (!stream || frames > stereo.max_size() / 2) return false;
+    stereo.resize(frames * 2);
+    return stream->Read(stereo.data(), frames) == frames;
 }
 } // namespace Opl

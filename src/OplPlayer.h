@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace Opl
@@ -19,4 +20,15 @@ struct Write
 // A write exactly at the end is allowed and inaudible. Invalid input clears the output.
 // Success produces exactly frames * 2 floats, left then right, in [-1, 1].
 bool Render(Chip chip, const std::vector<Write>& writes, size_t frames, std::vector<float>& stereo);
+
+// Incremental playback uses the same validation, time base and mix as Render.
+class Stream
+{
+public:
+    virtual ~Stream() = default;
+    virtual size_t Read(float* stereo, size_t frames) = 0;
+    virtual bool Saturated() const = 0; // a chip bus reached the signed 16-bit limit before mixing
+    virtual void Reset() = 0;
+};
+std::unique_ptr<Stream> Start(Chip chip, std::vector<Write> writes, size_t frames);
 } // namespace Opl

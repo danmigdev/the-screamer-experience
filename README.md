@@ -28,8 +28,7 @@ replays, browse VIEW RECORDS and race in TIME ATTACK.
 
 Freshly generated content gives each of the six standard cars an automatic and a manual
 entry with different paint. Win the final championship league to unlock the Bullet.
-Race sounds, commentary, the CD player screen and the original FM music when no CD image
-is present are still pending. The
+Race sounds, commentary and the CD player screen are still pending. The
 [Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
 original with its status here.
 
@@ -193,7 +192,7 @@ Both directions share the same HD textures. See
 [distribution policy](docs/DISTRIBUTION_POLICY.md).
 
 Setup looks for your copy's CD image. The engine [plays songs directly from it](#music).
-FM music for copies without CD audio is still to come.
+Without a CD image, Screamer plays the FM songs from your local game files.
 
 ## Requirements
 
@@ -556,10 +555,18 @@ You can also set the location from the installation directory with
 `tse.exe --install-music-cue "path\to\disc.cue"`.
 `--music-cue FILE` overrides the location for one run. A development checkout still looks
 for `game\Screamer\cd\Screamer.cue` by default. See [installation](docs/INSTALLATION.md#cd-music).
-`--music original|new|off` chooses the source (`new` uses songs from a folder, `--music-dir
-DIR`), `--music-volume V` the level. Without the CD image there is no original music yet: the
-original FM music is still to come (issue #44). `src/Music.*`; plan:
-`docs/plans/20261129_061157_soundtrack.md`.
+`--music original|new|off` chooses the source and `--music-volume V` the level. With
+`original` and no CD selected or found, Screamer plays your local HMP songs through
+an emulated OPL3 using the instrument banks in the generated front-end pack.
+It reads the title, menu and race order from the pack and repeats the current song.
+Use `new` with `--music-dir DIR` for songs from your own folder.
+
+To check a local FM song without a CD image, run
+`tse.exe --fm-test out.wav --s1-front S1_frontend.json --music-slot title`
+with the path to your generated manifest. The test checks two loops and saves one.
+Other slots are `menu` and `map1` through `map6`. Keep the audio private.
+See the [soundtrack](docs/plans/20261129_061157_soundtrack.md) and
+[FM playback](docs/plans/20261221_214821_fm_fallback.md) plans.
 
 ### Shadow body geometry
 
@@ -904,8 +911,7 @@ them); `--track` with `--track-pack` drives the original cars on a contributed t
                           `src/PackTextures.cpp` (content pack texture array)
 - `src/StreamlineDlss.*`  Streamline loading, DLSS options, tagging, constants, evaluation
 - `src/PostFx.*`          post-processing after DLSS: motion blur, bloom, vignette, grain
-- `src/Music.*`           music: the CD tracks straight from the image, or new songs (XAudio2, Media Foundation;
-                          tools/cd_audio.py, music_analysis.py, gen_music.py, music_check.py; soundtrack plan)
+- `src/Music.*`           CD and folder music, and FM playback with `src/S1Fm.*` and `src/OplPlayer.*`
 - `src/ScreamerScene.*`   original track and cars loaded from `.scrm` (tools/export_track.py);
                           `src/ScreamerReplay.cpp` the recording and replay of a race's frames
 - `src/ScreamerCollision.cpp` the cars' collisions: footprints, chassis on the road surface,
