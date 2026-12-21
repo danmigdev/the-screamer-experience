@@ -1924,6 +1924,8 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
             ++clockFrames;
             const S1RaceClocks& c = race.S1Clocks();
             const double now = std::max(0.0, double(info.raceClock));
+            if (info.raceClock <= 0.0f && tel.checkpointClock != ClassicCheckpointClock::kStart)
+                fail("the grid did not show the full checkpoint allowance", t);
             if (!c.Started() && (tel.totalTime != 0.0f || tel.lapTime != 0.0f)) fail("TOTAL or LAP TIME ran before the first crossing", t);
             if (c.Started() && !c.IsOver() && std::fabs(double(tel.totalTime) - (now - race.S1FirstLine())) > 1e-3)
                 fail("TOTAL is not the time since the first crossing of the line", t);

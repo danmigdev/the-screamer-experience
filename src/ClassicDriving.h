@@ -104,6 +104,8 @@ public:
     void Award(unsigned seconds) { if (Running()) left_ += float(seconds); }
     void Stop() { stopped_ = true; }
     float Left() const { return left_; }
+    // Show the full allowance on the grid without starting the clock before green.
+    float HudSeconds() const { return started_ ? left_ : kStart; }
     bool Started() const { return started_; }
     bool Running() const { return started_ && !stopped_; }
     bool TimeUp() const { return started_ && left_ <= 0.0f; }
