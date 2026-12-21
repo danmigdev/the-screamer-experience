@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -788,15 +789,31 @@ class FirstRunTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('TSE_PYTHON_ARCHIVES'), 'Provide the four official Python archives')
     def test_private_python_passes_generation_toolchain_and_works_offline(self):
         archives = Path(os.environ['TSE_PYTHON_ARCHIVES']).resolve()
-        # Deep enough for the longest staged wheel members to cross Windows' classic path limit.
-        local = self.root / ('x' * max(1, 86 - len(str(self.root))))
+        # At 120 characters SciPy's rigid transform extension reaches MAX_PATH even after publication.
+        local = self.root / ('é' + 'x' * max(0, 120 - len(str(self.root)) - 2))
         local.mkdir()
-        env = dict(os.environ, LOCALAPPDATA=str(local), PYTHONPATH=str(self.root), PYTHONHOME=str(self.root))
+        # The test runner itself may have Windows long paths disabled.
+        self.addCleanup(shutil.rmtree, '\\\\?\\' + str(local.resolve()))
+        home = local/'The Screamer Experience'/'toolchains'
+        env = dict(os.environ, LOCALAPPDATA=str(local), TEMP=str(self.root), TMP=str(self.root),
+                   PYTHONPATH=str(self.root), PYTHONHOME=str(self.root))
         (self.root/'numpy.py').write_text('raise RuntimeError("ambient import")', encoding='utf-8')
+        # Fail after extracting the interpreter. A retry must start with an empty tool directory.
+        partial = self.root/'incomplete'
+        partial.mkdir()
+        shutil.copyfile(archives/'python-3.12.6-embed-amd64.zip', partial/'python-3.12.6-embed-amd64.zip')
+        failed = subprocess.run([EXE, '--install-python', '--python-archives', partial], cwd=self.root, env=env,
+                                capture_output=True, timeout=60)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b'Missing local file for NumPy', failed.stdout + failed.stderr)
+        self.assertEqual(list(home.iterdir()), [])
         subprocess.run([EXE, '--install-python', '--python-archives', archives], cwd=self.root, env=env,
                        check=True, timeout=180)
-        home = local/'The Screamer Experience'/'toolchains'
         python, = home.glob('python-*/python.exe')
+        # Check the final location even when Windows allows long paths without the prefix.
+        paths = python.with_name('python312._pth')
+        packages = '\\\\?\\' + str(python.parent/'Lib/site-packages')
+        self.assertEqual(paths.read_text(encoding='utf-8').splitlines(), ['python312.zip', '.', packages])
         generator = Path(__file__).with_name('s1_generate.py').resolve()
         subprocess.run([python, '-I', '-B', generator, '--quality', 'cpu', '--check-toolchain'],
                        cwd=self.root, env=env, check=True, timeout=60)
@@ -828,3 +845,10 @@ class FirstRunTests(unittest.TestCase):
             expect command none
         """, local=local)
         self.assertFalse((home.parent/'installation').exists())
+
+        # Redirecting even an otherwise valid search path must invalidate the cache before execution.
+        paths.write_bytes(paths.read_bytes() + b'other\n')
+        changed = subprocess.run([EXE, '--install-python', '--python-archives', archives], cwd=self.root, env=env,
+                                 capture_output=True, timeout=60)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn(b'Python files changed', changed.stdout + changed.stderr)
