@@ -824,6 +824,8 @@ private:
     std::vector<uint8_t> placed_;   // chassis placed before (its plane predicts the road under the wheels)
     uint64_t lineLayerPlacements_ = 0; // wheel placements that took the layer of the car's line (log)
     void BuildSuspension();
+    void PresentWheels(DrawItem* body, size_t model, bool cut) const;
+    void FitClassicPlayerWheels();
     void FitOpponentWheels();
     void UpdateSuspension(float dt);
     DirectX::XMMATRIX SuspendedBody(size_t car, bool forContacts) const; // body over the chassis frame

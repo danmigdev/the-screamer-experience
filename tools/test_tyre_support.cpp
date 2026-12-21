@@ -500,6 +500,64 @@ void CheckKnockOnBank()
     }
 }
 
+void CheckKerbPresentation()
+{
+    Fixture lip;
+    lip.Quad(-2, 2, -2, 2, 0);
+    lip.Quad(.23f, .24f, .01f, .03f, .07f);
+    lip.Quad(-2, 2, -2, 2, 3);
+    lip.Build();
+    struct Corner
+    {
+        int tyre = 0, hub = 1;
+        float radius = .42f, x0 = -.2f, x1 = .2f;
+        std::vector<XMFLOAT3> tread = {{-.2f, -.4f, -.1f}, {.2f, -.4f, -.1f}, {.2f, -.4f, .1f},
+                                       {-.2f, -.4f, -.1f}, {.2f, -.4f, .1f}, {-.2f, -.4f, .1f}};
+    } corner;
+    DrawItem draw[3]{};
+    for (int i : {1, 2})
+    {
+        XMStoreFloat4x4(&draw[i].world, XMMatrixRotationX(i == 2 ? .4f : 0) * XMMatrixTranslation(0, .4f, 0));
+        draw[i].wheelShift = {.08f, 0, 0};
+    }
+    const auto physical = draw[1].world;
+    auto depth = [&](float range) {
+        return lip.world.TreadOverlap(draw[1].DisplayWorld(), corner.tread, corner.x0, corner.x1, corner.radius,
+                                      .001f, range);
+    };
+    Expect(depth(0) == 0 && std::fabs(depth(suspension::kKerbRise) - .069f) < 1e-5f,
+           "only the kerb probe reaches the raised face between tread samples");
+    wheelArch::Retract(draw, corner, true, lip.world);
+    const float shift = draw[1].wheelShift.x;
+    Expect(shift >= .029f && shift < .03f && depth(suspension::kKerbRise) == 0,
+           "a narrow lip leaves the available flush displacement intact");
+    Expect(shift == draw[2].wheelShift.x && shift == draw[1].prevWheelShift.x && shift == draw[2].prevWheelShift.x,
+           "the hub follows the tread on a camera cut");
+    Expect(std::memcmp(&physical, &draw[1].world, sizeof(physical)) == 0, "retraction keeps the steering pivot");
+    draw[1].wheelShift = draw[2].wheelShift = {.02f, 0, 0};
+    wheelArch::Retract(draw, corner, false, lip.world);
+    Expect(draw[1].wheelShift.x == .02f && draw[2].prevWheelShift.x == shift, "a clear tread keeps its history");
+
+    const float x[4] = {-1, 1, -1, 1}, z[4] = {2, 2, -2, -2};
+    float h = 0, p = 0, r = 0;
+    const float raised[4] = {0, 0, .12f, 0};
+    Expect(suspension::KerbPlane(raised, x, z, h, p, r) && std::fabs(h - .02f) < 1e-6f &&
+           std::fabs(p + .01f) < 1e-6f && r == 0, "pitch the shell about the unaffected axle");
+    const float loaded[4] = {-.12f, -.12f, .12f, -.12f};
+    Expect(suspension::KerbPlane(loaded, x, z, h, p, r) && std::fabs(r + .02f) < 1e-6f,
+           "roll only enough to keep the opposite wheel at full droop");
+    for (int i = 0; i < 4; ++i)
+    {
+        const float travel = loaded[i] - (h + p * z[i] + r * x[i]);
+        Expect(travel >= -suspension::kDroop - 1e-6f && travel <= suspension::kBump + 1e-6f,
+               "all four supported tyre heights fit the stroke");
+    }
+    const float twisted[4] = {-.12f, .12f, .12f, -.12f};
+    Expect(!suspension::KerbPlane(twisted, x, z, h, p, r), "opposite high corners cannot force a wheel off the road");
+    const float stagger[4] = {2, 1.5f, -2, -2};
+    Expect(!suspension::KerbPlane(raised, x, stagger, h, p, r), "skip staggered wheel mounts");
+}
+
 void CheckSlidingVerge()
 {
     Fixture shoulder;
@@ -618,6 +676,7 @@ int main()
     CheckTreadFit();
     CheckBankedTurn();
     CheckKnockOnBank();
+    CheckKerbPresentation();
     CheckSlidingVerge();
     std::puts("PASS: tyre support, banked turns and sliding verges (no game assets or GPU)");
     return 0;

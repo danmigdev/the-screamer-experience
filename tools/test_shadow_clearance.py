@@ -256,7 +256,8 @@ class ClearanceTests(unittest.TestCase):
     def test_paired_recording_checks_physical_slot_and_measures_displayed_tyre(self):
         from physics import ptrace
         fields = dict(px=0., py=0., pz=0., rx=-1., ry=0., rz=0., ux=0., uy=1., uz=0.,
-                      fx=0., fy=0., fz=-1., steer=0., t0x=1., t0y=1., t0z=-1., t0pen=-.1)
+                      fx=0., fy=0., fz=-1., steer=0., t0x=1., t0y=1., t0z=-1., t0pen=-.1,
+                      t2x=1., t2y=1., t2z=1., t2travel=.08, t2pen=.02)
         fields.update({f'b{i}{j}': float(i == j) for i in range(4) for j in range(3)})
 
         def sample(**changes):
@@ -273,9 +274,16 @@ class ClearanceTests(unittest.TestCase):
             row, = clearance.recorded(*args)
         self.assertAlmostEqual(row['tyre_body_m'], .17)
         self.assertAlmostEqual(row['tyre_road_m'], -.001)
+        with patch.object(ptrace, 'load', side_effect=[sample(), sample(t0x=1.08, t2y=1.04, b30=.01)]):
+            row, = clearance.recorded(*args)
+        self.assertAlmostEqual(row['tyre_body_m'], .18)
         for control, view, error in (
                 (sample(), sample(), 'No front wheel movement'),
                 (sample(), sample(t0x=1.08, steer=.4), 'simulation pose'),
+                (sample(), sample(t0x=1.08, t2travel=.11), 'simulation pose'),
+                (sample(), sample(t0x=1.08, t2x=1.1), 'suspension axis'),
+                (sample(), sample(t0x=1.08, t2pen=0.), 'without a lift'),
+                (sample(), sample(t0x=1.08, b30=.01), 'without lifting'),
                 (sample(), sample(t0x=1.08, t0pen=np.nan), 'Invalid wheel'),
                 (sample(), dict(sample(t0x=1.08), t=[1.]), 'timing'),
                 (sample(t0x=1.08), sample(), 'pivots')):

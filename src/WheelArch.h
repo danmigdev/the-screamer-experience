@@ -106,6 +106,39 @@ void Present(Draw* body, const Model& model, bool cut, const CollisionWorld& roa
     }
 }
 
+// The outer shoulder can cross a narrow kerb between the five probes,
+// even when the unshifted tread clears it. Keep the largest tested
+// fraction of the existing shift that adds no overlap at the contact.
+template<class Corner>
+void Retract(DrawItem* body, const Corner& corner, bool cut, const CollisionWorld& road)
+{
+    if (corner.hub < 0 || corner.tyre < 0) return;
+    DrawItem& tyre = body[1 + corner.tyre];
+    DrawItem& hub = body[1 + corner.hub];
+    const auto full = DirectX::XMLoadFloat3(&tyre.wheelShift);
+    if (DirectX::XMVector3Equal(full, DirectX::XMVectorZero())) return;
+    auto depth = [&](const DirectX::XMFLOAT4X4& pose) {
+        return road.TreadOverlap(pose, corner.tread, corner.x0, corner.x1, corner.radius,
+                                 .0015f, suspension::kKerbRise);
+    };
+    const float shifted = depth(tyre.DisplayWorld());
+    if (shifted <= 0) return;
+    const float base = depth(tyre.world);
+    if (shifted <= base) return;
+    float safe = 0.f, outside = 1.f;
+    // Seven halvings give sub-millimetre resolution for a car tyre.
+    for (int i = 0; i < 7; ++i)
+    {
+        const float f = .5f * (safe + outside);
+        DirectX::XMStoreFloat3(&tyre.wheelShift, DirectX::XMVectorScale(full, f));
+        if (depth(tyre.DisplayWorld()) <= base) safe = f;
+        else outside = f;
+    }
+    DirectX::XMStoreFloat3(&tyre.wheelShift, DirectX::XMVectorScale(full, safe));
+    hub.wheelShift = tyre.wheelShift;
+    if (cut) tyre.prevWheelShift = hub.prevWheelShift = tyre.wheelShift;
+}
+
 // A ray can hit another car's wheel. Inline queries reserve hit-group
 // contributions 0 for ordinary geometry and 1 for transmitting car glass.
 struct Table
