@@ -177,24 +177,83 @@ void Apply(Draw& draw, const DirectX::XMFLOAT4X4& body, const Model& model, cons
     draw.extra = XMFLOAT4(carFinish::kArchWheel, XMVectorGetY(delta), XMVectorGetZ(delta), wheel.radius);
 }
 
+// The loaded tyre can already be at its stop. Measure the support it
+// needs before deciding which portion the spring alone can take up.
+template<class Model, class Corner>
+float RoadLift(const DrawItem* body, const Model& model, const Corner& corner, float travel,
+               const CollisionWorld& road)
+{
+    if (model.reconstructed || !model.finishCandidate || !model.contactShell.indexCount ||
+        corner.tyre < 0 || corner.hub < 0 || travel <= -suspension::kDroop + .0001f) return 0;
+    const DrawItem& tyre = body[1 + corner.tyre];
+    if (!tyre.mesh.indexCount || !body[1 + corner.hub].mesh.indexCount) return 0;
+    // Leave a millimetre of contact for floating-point error on a bank.
+    return road.TreadOverlap(tyre.world, corner.tread, corner.x0, corner.x1, corner.radius, .001f);
+}
+
+// Both springs on an axle share the rise of the body. The other wheel
+// may already be at full extension. Never pull it away from its support.
+inline float AxleRise(float left, float right, float liftL, float liftR)
+{
+    const float a = left + liftL, b = right + liftR;
+    const float need = std::max(a, b) - suspension::kBump;
+    if (need <= .0001f || (liftL <= 0 && liftR <= 0)) return 0;
+    return std::max(0.f, std::min(need, std::min(a, b) + suspension::kDroop));
+}
+
+// The hubs on a single axle can be staggered. Fit the body plane to
+// the two axle midpoints and check each pivot against full extension.
+inline bool FitAxles(const float z[4], float travel[4], const float lift[4],
+                     float& front, float& rear, float& riseF, float& riseR)
+{
+    front = .5f * (z[0] + z[1]);
+    rear = .5f * (z[2] + z[3]);
+    if (std::fabs(front - rear) <= .001f) return false;
+    riseF = AxleRise(travel[0], travel[1], lift[0], lift[1]);
+    riseR = AxleRise(travel[2], travel[3], lift[2], lift[3]);
+    if (riseF <= 0 && riseR <= 0) return false;
+    const float slope = (riseR - riseF) / (rear - front);
+    float fitted[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        fitted[i] = travel[i] - (riseF + slope * (z[i] - front));
+        if (fitted[i] + lift[i] < -suspension::kDroop - .0001f) return false;
+    }
+    for (int i = 0; i < 4; ++i) travel[i] = fitted[i];
+    return true;
+}
+
+// Rotate the shell as a rigid unit about the chassis axle. The front
+// and rear heights are specified along the chassis up axis, in metres.
+inline void RaiseShell(DirectX::XMFLOAT4X4& shell, const DirectX::XMFLOAT3& origin,
+                       const DirectX::XMFLOAT3& right, const DirectX::XMFLOAT3& up,
+                       float frontZ, float rearZ, float front, float rear)
+{
+    using namespace DirectX;
+    const float slope = (rear - front) / (rearZ - frontZ);
+    const float heave = front - frontZ * slope;
+    XMMATRIX m = XMLoadFloat4x4(&shell);
+    const XMVECTOR pivot = XMLoadFloat3(&origin);
+    m.r[3] -= pivot;
+    m *= XMMatrixRotationAxis(XMLoadFloat3(&right), -std::atan(slope));
+    m.r[3] += pivot + XMVectorScale(XMLoadFloat3(&up), heave);
+    XMStoreFloat4x4(&shell, m);
+}
+
 // Keep the physical pivot and the previous frame intact. Both parts use
 // the same displacement, including when a camera cut resets their history.
 template<class Model, class Corner>
-void FitRoad(DrawItem* body, const Model& model, const Corner& corner, float travel, bool cut,
-             const CollisionWorld& road)
+void FitRoad(DrawItem* body, const Model& model, const Corner& corner, float travel, float request, bool cut)
 {
     if (model.reconstructed || !model.finishCandidate || !model.contactShell.indexCount ||
         corner.tyre < 0 || corner.hub < 0) return;
     DrawItem& tyre = body[1 + corner.tyre];
     DrawItem& hub = body[1 + corner.hub];
     DirectX::XMFLOAT3 delta{};
-    if (tyre.mesh.indexCount && hub.mesh.indexCount &&
-        travel > -suspension::kDroop + .0001f && travel < suspension::kBump)
+    if (request > 0 && travel < suspension::kBump)
     {
         const auto& w = tyre.world;
-        // Leave a millimetre of contact for floating-point error on a bank.
-        const float overlap = road.TreadOverlap(w, corner.tread, corner.x0, corner.x1, corner.radius, .001f);
-        const float lift = std::min(overlap, suspension::kBump - travel);
+        const float lift = std::min(request, suspension::kBump - travel);
         delta = {w._21 * lift, w._22 * lift, w._23 * lift};
     }
     tyre.wheelShift = hub.wheelShift = delta;

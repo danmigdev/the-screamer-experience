@@ -252,7 +252,8 @@ void CheckRoadPresentation()
     }
     const auto raw = draw[2].world;
     auto lift = [&](float travel, bool cut = false) {
-        wheelArch::FitRoad(draw, model, corner, travel, cut, seam.world);
+        const float request = wheelArch::RoadLift(draw, model, corner, travel, seam.world);
+        wheelArch::FitRoad(draw, model, corner, travel, request, cut);
         return XMVectorGetY(XMVector3TransformNormal(XMLoadFloat3(&draw[2].wheelShift), XMMatrixTranspose(bank)));
     };
     const float h = lift(0, true);
@@ -267,12 +268,45 @@ void CheckRoadPresentation()
     }
     Expect(!std::memcmp(&raw, &draw[2].world, sizeof(raw)), "the steering pivot and raw trace stay fixed");
     const CollisionWorld empty;
-    wheelArch::FitRoad(draw, model, corner, 0, false, empty);
+    wheelArch::FitRoad(draw, model, corner, 0, wheelArch::RoadLift(draw, model, corner, 0, empty), false);
     Expect(draw[2].wheelShift.y == 0 && draw[1].wheelShift.y == 0 && draw[2].prevWheelShift.y > 0 &&
            std::fabs(draw[2].extra.y) < 1e-6f, "a missing support clears both shifts and restores the arch");
     Expect(std::fabs(lift(.077f) - .003f) < 1e-6f, "take only the compression left before bump");
     Expect(lift(.08f) == 0 && lift(-.12f) == 0, "respect both stops");
     Expect(draw[2].prevWheelShift.y > 0, "dropping the shift preserves the previous displayed pose");
+    const float request = wheelArch::RoadLift(draw, model, corner, .077f, seam.world);
+    const float rise = wheelArch::AxleRise(.077f, -.07f, request, 0);
+    Expect(std::fabs(rise - .010f) < .00001f, "the body takes only the part above the bump stop");
+    Expect(wheelArch::AxleRise(.08f, -.12f, request, 0) == 0, "full droop on the same axle prevents a gap");
+    Expect(std::fabs(wheelArch::AxleRise(-.117f, .08f, 0, request) - .003f) < 1e-6f,
+           "the opposite spring limits body lift");
+    Expect(wheelArch::AxleRise(.02f, .01f, request, request) == 0, "ordinary compression keeps the shell fixed");
+    const float z[4] = {1.502f, 1.498f, -.998f, -1.002f};
+    const float loads[4] = {request, 0, 0, 0};
+    float strokes[4] = {.077f, -.07f, .01f, .01f};
+    float front, rear, riseF, riseR;
+    Expect(wheelArch::FitAxles(z, strokes, loads, front, rear, riseF, riseR) &&
+           std::fabs(strokes[0] - .066992f) < .000001f && std::fabs(strokes[3] - .010008f) < .000001f,
+           "the pitched plane accounts for staggered pivots at both ends");
+    const float sameZ[4] = {request, 0, request, 0};
+    Expect(!wheelArch::FitAxles(sameZ, strokes, loads, front, rear, riseF, riseR),
+           "coincident axles leave the chassis alone");
+    XMFLOAT3 right, up;
+    XMStoreFloat3(&right, bank.r[0]);
+    XMStoreFloat3(&up, bank.r[1]);
+    const auto original = draw[0].world;
+    wheelArch::RaiseShell(draw[0].world, {}, right, up, 1.5f, -1.f, rise, 0);
+    const auto relative = XMLoadFloat4x4(&draw[0].world) * XMMatrixTranspose(bank);
+    auto height = [&](float z) { return XMVectorGetY(XMVector3TransformCoord(XMVectorSet(0, 0, z, 1), relative)); };
+    Expect(std::fabs(height(-1)) < .000001f && std::fabs(height(1.5f) - rise) < .000001f,
+           "a banked shell pitches about the unloaded axle");
+    wheelArch::FitRoad(draw, model, corner, .077f - rise, request, true);
+    const auto shown = draw[2].DisplayWorld();
+    Expect(std::fabs(draw[2].wheelShift.y - request * up.y) < .000001f &&
+           std::fabs(draw[1].extra.y - draw[2].extra.y) < .000001f &&
+           std::fabs(seam.world.TreadOverlap(shown, corner.tread, corner.x0, corner.x1, corner.radius) - .001f) < .00001f,
+           "the assembly reaches the seam without exceeding the stop");
+    draw[0].world = original;
     draw[1].mesh.indexCount = 0;
     Expect(lift(0) == 0, "a detached hub keeps its damage pose");
     draw[1].mesh.indexCount = 3;
