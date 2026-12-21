@@ -134,9 +134,10 @@ files in one folder and run `tse.exe --install-python --python-archives "folder"
 
 The runtime lives in `%LOCALAPPDATA%\The Screamer Experience\toolchains\python-3.12.6-b4f3109c`,
 beside the installation. Setup verifies the extracted files and imports the packages before
-publishing this directory. Running setup again checks the existing runtime offline. If the files
-have changed, close the engine, move that runtime folder aside and retry. Leave the other toolchains
-and profiles in place.
+publishing this directory. Running setup again checks the existing runtime offline. On long Windows
+paths, setup records the full private package directory in `python312._pth`. If you move your
+profile or setup reports changed Python files, close the engine, move that runtime folder aside
+and run setup again. Leave the other toolchains and profiles in place.
 
 ## Real-ESRGAN and CPU bicubic
 

@@ -126,6 +126,23 @@ fs::path Extended(fs::path path)
     return L"\\\\?\\" + path.make_preferred().wstring();
 }
 
+// Embedded Python resolves relative ._pth entries without the extended prefix, even when
+// python.exe itself has it. The longest member of the pinned wheels adds 99 characters
+// including the separator and Lib\site-packages.
+std::string PythonSearchPath(const fs::path& root)
+{
+    if (root.native().size() + 99 < MAX_PATH) return kSearchPath;
+    return "python312.zip\n.\n" + Extended(root / L"Lib/site-packages").u8string() + "\n";
+}
+
+void WriteSearchPath(const fs::path& runtime, const std::string& contents)
+{
+    std::ofstream paths(runtime / L"python312._pth", std::ios::binary);
+    paths << contents;
+    paths.close();
+    Check(bool(paths), "Cannot set the private Python search path.");
+}
+
 std::map<std::string, std::string> FileHashes(const fs::path& root, const char* changed)
 {
     std::map<std::string, std::string> files;
@@ -178,8 +195,19 @@ void CheckRuntime(Tool tool, const fs::path& root, const Progress& progress)
     }
     const char* changed = "Python files changed. Move the private runtime aside and retry.";
     std::string inventory;
-    for (const auto& item : FileHashes(Extended(root), changed))
+    for (auto& item : FileHashes(Extended(root), changed))
+    {
+        if (item.first == "python312._pth")
+        {
+            // Accept the original relative file or exactly this runtime's private search path.
+            // Only after checking its bytes use the location-independent digest in the inventory.
+            const auto relative = Digest(kSearchPath, sizeof(kSearchPath) - 1);
+            const auto expected = PythonSearchPath(root);
+            Check(item.second == relative || item.second == Digest(expected.data(), expected.size()), changed);
+            item.second = relative;
+        }
         inventory += item.first + "\t" + item.second + "\n";
+    }
     Check(Digest(inventory.data(), inventory.size()) == kTree, changed);
     if (progress) progress(DownloadBytes(tool));
     Run(root / L"python.exe", root,
@@ -324,14 +352,11 @@ fs::path Install(Tool tool, const fs::path& archives, const Progress& progress)
         done += data.size();
         if (progress) progress(done);
     }
-    if (python)
-    {
-        std::ofstream paths(runtime / L"python312._pth", std::ios::binary);
-        paths << kSearchPath;
-        paths.close();
-        Check(bool(paths), "Cannot set the private Python search path.");
-    }
+    if (python) WriteSearchPath(runtime, PythonSearchPath(runtime));
     CheckRuntime(tool, runtime, progress);
+    // Never publish an absolute path back into the disposable staging folder.
+    if (python && PythonSearchPath(runtime) != kSearchPath)
+        WriteSearchPath(runtime, PythonSearchPath(target));
     fs::rename(runtime, target);
     return target;
 }
