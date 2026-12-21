@@ -2104,6 +2104,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             const XMMATRIX wm = XMMatrixRotationX(spin) * steer *
                                 XMMatrixTranslation(w.offset.x, WheelHeight(k, size_t(&w - m.wheels.data())), w.offset.z) *
                                 face * chassis; // centre height on the road (ScreamerSuspension.cpp)
+            draws_[d].wheelShift = {};
             XMStoreFloat4x4(&draws_[d++].world, wm);
             wheelArch::Apply(draws_[d - 1], draws_[carDrawStart_[k]].world, m, w);
 
@@ -2168,6 +2169,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                             car.braking, running, tailLevel_);
     }
     UpdateDamage(t); // car damage: contacts -> dents, broken parts, debris, smoke (ScreamerDamage.cpp)
+    FitOpponentWheels();
     UpdateEnvDamage(t); // environment damage: marks, wall patches, trampled grass (ScreamerEnvDamage.cpp)
 
     UpdateCockpits(t, cameraMode); // needles, wipers, head (the interior camera uses it), draws

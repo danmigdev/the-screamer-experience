@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CarFinish.h"
-#include "CollisionWorld.h"
+#include "TyreSupport.h"
 #include <DirectXMath.h>
 #include <algorithm>
 #include <cmath>
@@ -133,7 +133,8 @@ void Apply(Draw& draw, const DirectX::XMFLOAT4X4& body, const Model& model, cons
         wheel.smoke || !(wheel.radius > 0.0f)) return;
     using namespace DirectX;
     const XMMATRIX b = XMLoadFloat4x4(&body);
-    const XMMATRIX w = XMLoadFloat4x4(&draw.world);
+    const XMFLOAT4X4 pose = draw.DisplayWorld();
+    const XMMATRIX w = XMLoadFloat4x4(&pose);
     const XMMATRIX inverse = XMMatrixTranspose(b);
     const XMVECTOR delta = XMVector3TransformNormal(w.r[3] - b.r[3], inverse) - XMLoadFloat3(&wheel.offset);
     XMVECTOR q = XMQuaternionNormalize(XMQuaternionRotationMatrix(w * inverse));
@@ -141,5 +142,31 @@ void Apply(Draw& draw, const DirectX::XMFLOAT4X4& body, const Model& model, cons
     const XMVECTOR p = XMVectorScale(q, 1.0f / (1.0f + XMVectorGetW(q)));
     XMStoreFloat4(&draw.cabin, XMVectorSetW(p, 0.0f));
     draw.extra = XMFLOAT4(carFinish::kArchWheel, XMVectorGetY(delta), XMVectorGetZ(delta), wheel.radius);
+}
+
+// Keep the physical pivot and the previous frame intact. Both parts use
+// the same displacement, including when a camera cut resets their history.
+template<class Model, class Corner>
+void FitRoad(DrawItem* body, const Model& model, const Corner& corner, float travel, bool cut,
+             const CollisionWorld& road)
+{
+    if (model.reconstructed || !model.finishCandidate || !model.contactShell.indexCount ||
+        corner.tyre < 0 || corner.hub < 0) return;
+    DrawItem& tyre = body[1 + corner.tyre];
+    DrawItem& hub = body[1 + corner.hub];
+    DirectX::XMFLOAT3 delta{};
+    if (tyre.mesh.indexCount && hub.mesh.indexCount &&
+        travel > -suspension::kDroop + .0001f && travel < suspension::kBump)
+    {
+        const auto& w = tyre.world;
+        // Leave a millimetre of contact for floating-point error on a bank.
+        const float overlap = road.TreadOverlap(w, corner.tread, corner.x0, corner.x1, corner.radius, .001f);
+        const float lift = std::min(overlap, suspension::kBump - travel);
+        delta = {w._21 * lift, w._22 * lift, w._23 * lift};
+    }
+    tyre.wheelShift = hub.wheelShift = delta;
+    if (cut) tyre.prevWheelShift = hub.prevWheelShift = delta;
+    Apply(tyre, body->world, model, model.wheels[corner.tyre]);
+    Apply(hub, body->world, model, model.wheels[corner.hub]);
 }
 }

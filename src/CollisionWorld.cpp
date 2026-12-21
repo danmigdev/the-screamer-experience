@@ -646,6 +646,81 @@ bool CollisionWorld::TyreSupport(XMFLOAT3 origin, XMFLOAT3 axle, XMFLOAT3 up, XM
     return true;
 }
 
+float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XMFLOAT3>& tread,
+                                   float x0, float x1, float radius, float allowance) const
+{
+    if (tread.empty() || !(radius > 0) || !(x1 > x0)) return 0;
+    const V3 origin{wheel._41, wheel._42, wheel._43};
+    const V3 axle{wheel._11, wheel._12, wheel._13}, up{wheel._21, wheel._22, wheel._23};
+    const V3 forward{wheel._31, wheel._32, wheel._33};
+    const float half = .5f * (x1 - x0);
+    const V3 centre = origin + axle * (.5f * (x0 + x1));
+    const float ex = half * std::fabs(axle.x) + radius * std::sqrt(up.x * up.x + forward.x * forward.x);
+    const float ez = half * std::fabs(axle.z) + radius * std::sqrt(up.z * up.z + forward.z * forward.z);
+    static thread_local std::vector<uint32_t> faces;
+    GatherSurface(centre.x - ex, centre.z - ez, centre.x + ex, centre.z + ez, faces);
+
+    // Interpolated replay axes need not be exactly perpendicular.
+    const XMMATRIX inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&wheel));
+    auto local = [&](V3 p) {
+        const XMFLOAT3 d = F(p - origin);
+        XMFLOAT3 q;
+        XMStoreFloat3(&q, XMVector3TransformNormal(XMLoadFloat3(&d), inverse));
+        return L(q);
+    };
+    float best = allowance;
+    for (uint32_t id : faces)
+    {
+        const SurfaceFace& f = surfaces_[id];
+        const V3 n = L(f.n);
+        const float u = Dot(up, n), a = Dot(axle, n), b = Dot(forward, n);
+        // Most road planes clear even the enclosing cylinder within the allowance.
+        const float reach = half * std::fabs(a) + radius * std::sqrt(u * u + b * b);
+        if (u <= .1f || Dot(centre - L(f.a), n) + best * u >= reach) continue;
+        if (.5f * Len(Cross(L(f.b) - L(f.a), L(f.c) - L(f.a))) > 100.0f) continue;
+        const V3 road[] = {local(L(f.a)), local(L(f.b)), local(L(f.c))};
+        const float sign = Cross(road[1] - road[0], road[2] - road[0]).y > 0 ? 1.f : -1.f;
+        // Each projected road edge bounds a half-plane in the wheel frame.
+        // Reject faces that only meet the tyre on an extension of the road.
+        struct Edge { float x, z, limit; };
+        Edge bounds[3];
+        bool outside = false;
+        for (int j = 0; j < 3; ++j)
+        {
+            const V3 v = road[j], edge = (road[(j + 1) % 3] - v) * sign;
+            const float limit = edge.x * v.z - edge.z * v.x;
+            bounds[j] = {-edge.z, edge.x, limit};
+            if (-edge.z * (edge.z > 0 ? x1 : x0) - std::fabs(edge.x) * radius > limit) outside = true;
+        }
+        if (outside) continue;
+        const float plane = Dot(L(f.a) - origin, n);
+        float depth = 0;
+        for (size_t i = 0; i + 2 < tread.size(); i += 3)
+        {
+            // Store road minus tread height at each corner. It varies linearly
+            // over the common polygon, including where two edges cross.
+            Poly p;
+            p.n = 3;
+            for (int j = 0; j < 3; ++j)
+            {
+                const XMFLOAT3& v = tread[i + j];
+                p.p[j] = {v.x, (plane - a * v.x - b * v.z) / u - v.y, v.z};
+            }
+            if (std::max({p.p[0].h, p.p[1].h, p.p[2].h}) <= std::max(best, depth)) continue;
+            for (const Edge& edge : bounds)
+            {
+                p = Clip(p, edge.x, 0, edge.z, edge.limit);
+                if (!p.n) break;
+            }
+            for (int j = 0; j < p.n; ++j) depth = std::max(depth, p.p[j].h);
+        }
+        // Fade out beyond small surface seams. A separate layer above the
+        // contact patch must not pull the wheel up to its bump stop.
+        best = std::max(best, std::min(depth, .1f * radius - depth));
+    }
+    return best - allowance;
+}
+
 void CollisionWorld::GatherWalls(const Box& box, float margin, std::vector<uint32_t>& out) const
 {
     const float ex = std::fabs(box.right.x) * box.halfW + std::fabs(box.fwd.x) * box.halfL + margin;
