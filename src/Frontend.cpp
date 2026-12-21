@@ -100,7 +100,7 @@ const std::vector<std::string> kUpscalerNames = {"AUTO", "DLAA", "DLSS QUALITY",
 const std::vector<std::string> kHuds = {"original", "flat", "off"};
 const std::vector<std::string> kHudNames = {"ORIGINAL 3D", "ORIGINAL FLAT", "OFF"};
 const std::vector<std::string> kMusic = {"original", "new", "off"};
-const std::vector<std::string> kMusicNames = {"ORIGINAL CD", "NEW SONGS", "OFF"};
+const std::vector<std::string> kMusicNames = {"ORIGINAL", "NEW SONGS", "OFF"};
 const std::vector<std::string> kOnOff = {"OFF", "ON"};
 
 std::string GameTitle(const std::string& id)
@@ -2384,7 +2384,7 @@ std::vector<MenuRow> Frontend::PageRows() const
     }
     else if (page_ == "audio")
     {
-        rows.push_back(Choice("music", "MUSIC", kMusicNames, IndexOf(kMusic, s.music), "Original: the CD tracks from your game's CD image"));
+        rows.push_back(Choice("music", "MUSIC", kMusicNames, IndexOf(kMusic, s.music), "Play the CD tracks or use FM in Screamer without a CD"));
         std::vector<std::string> vol;
         for (int k = 0; k <= 100; k += 10) vol.push_back(std::to_string(k));
         rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "Mute with OEM 3 + M in S1 races, M elsewhere"));

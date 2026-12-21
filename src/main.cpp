@@ -2227,7 +2227,23 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         }
         return RunS1SoundTest(opt.music, manifest);
     }
-    if (opt.music.HeadlessTest()) return RunMusicTest(opt.music, opt.track); // no window, no GPU
+    if (opt.music.HeadlessTest())
+    {
+        FrontEndPack pack;
+        if (opt.music.oplTestWav.empty() && opt.music.cue.empty() && opt.music.source != MusicOptions::Source::New)
+        {
+            std::wstring manifest = opt.s1Front;
+            ContentIndex index;
+            if (manifest.empty())
+            {
+                if (const auto* content = SessionIndex(opt, link, index)) manifest = content->frontEnd;
+            }
+            std::string err;
+            if (!manifest.empty() && pack.Load(manifest, &err)) opt.music.front = &pack;
+            else if (!err.empty()) LogWarn("Music: %s", err.c_str());
+        }
+        return RunMusicTest(opt.music, opt.track);
+    }
 
     // World routes: --route-set NAME plays that route's course; "select" shows the selection
     // screen on the test scene (with --sim-only and --screenshot: its CPU preview, select:NAME).
@@ -3025,6 +3041,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     std::vector<S1SoundRow> s1SoundTable;
     bool s1Sounds = false;
     MusicOptions musicOptions = opt.music;
+    if (s1ViewOk && !match) musicOptions.front = &s1Pack;
     const bool propSounds = s1RaceStart && screamer && screamer->PropLayout();
     const bool engineSound = match || (s1RaceStart && race && race->S1ClocksOn());
     bool engineReady = false;

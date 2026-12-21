@@ -74,6 +74,23 @@ void TestTone(Chip chip, uint8_t routing)
     if (audio.size() != rate * 2) return;
     Check(Render(chip, notes, rate, repeat) && repeat.size() == audio.size() &&
           !std::memcmp(audio.data(), repeat.data(), audio.size() * sizeof(float)), "bit-identical restart");
+    auto stream = Opl::Start(chip, notes, rate);
+    Check(stream != nullptr, "stream created");
+    if (!stream) return;
+    for (size_t block : {size_t(457), size_t(1024)})
+    {
+        std::fill(repeat.begin(), repeat.end(), 0.0f);
+        size_t pos = 0;
+        while (pos < rate)
+        {
+            size_t n = stream->Read(repeat.data() + pos * 2, block);
+            if (!n) break;
+            pos += n;
+        }
+        Check(pos == rate && stream->Read(repeat.data(), 1) == 0 && repeat == audio, "stream matches full render");
+        Check(!stream->Saturated(), "native bus below full scale");
+        stream->Reset();
+    }
     write(rate, 0xb0, 0x32);
     Check(Render(chip, notes, rate, repeat) && audio == repeat, "end boundary is silent");
     const size_t side = routing & 0xa0 ? 1 : 0;
@@ -94,6 +111,26 @@ void TestTone(Chip chip, uint8_t routing)
         Check(mono, "OPL2 centred");
     }
 }
+
+void TestSaturation()
+{
+    // Nine full-level carriers in phase on one bus saturate at the chip, before stereo folding.
+    std::vector<Write> notes = {{0, 0x105, 1}};
+    for (unsigned i = 0; i < 9; ++i)
+    {
+        const unsigned op = (i / 3) * 8 + i % 3;
+        notes.push_back({0, uint16_t(0x40 + op), 63});
+        notes.push_back({0, uint16_t(0x23 + op), 0x21});
+        notes.push_back({0, uint16_t(0x63 + op), 0xf0});
+        notes.push_back({0, uint16_t(0xc0 + i), 0x10});
+        notes.push_back({0, uint16_t(0xb0 + i), 0x32});
+    }
+    float buffer[1024];
+    auto stream = Opl::Start(Chip::OPL3, std::move(notes), 512);
+    Check(stream && stream->Read(buffer, 512) == 512 && stream->Saturated(), "detect native bus saturation");
+    if (stream) stream->Reset();
+    Check(stream && !stream->Saturated(), "reset clears saturation");
+}
 } // namespace
 
 int main()
@@ -112,6 +149,7 @@ int main()
     Check(!Render(Chip::OPL2, {{0, 0x100, 1}}, 1, audio), "OPL2 register range");
     Check(!Render(Chip::OPL3, {{0, 0x200, 1}}, 1, audio), "OPL3 register range");
     TestTone(Chip::OPL2, 0);
+    TestSaturation();
     for (int mask : {0x10, 0x20, 0x40, 0x80}) TestTone(Chip::OPL3, uint8_t(mask));
     std::printf("OPL player: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;

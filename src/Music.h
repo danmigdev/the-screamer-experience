@@ -1,8 +1,8 @@
 #pragma once
 
-// Music for OpenScreamer RTX: the user's original CD tracks, played straight from the CD image
-// (Screamer.cue / .bin: raw 16-bit 44.1 kHz audio sectors, nothing extracted), or new music from a
-// folder (FLAC / WAV / MP3 / M4A / WMA decoded by Media Foundation, a Windows component).
+// Music from the user's original CD image (raw 16-bit 44.1 kHz audio sectors), the HMP songs
+// and instrument banks in the S1 pack, or a folder of new music (FLAC / WAV / MP3 / M4A / WMA
+// decoded by Media Foundation, a Windows component).
 // A mixer resamples to 48 kHz (windowed sinc), crossfades between songs, applies volume, mute and
 // pause, and feeds one XAudio2 voice from its own thread. The CD track the original game plays
 // for each map comes from its executable (MENU.DTR CD_TRACKS, see docs/plans/*_soundtrack.md).
@@ -16,10 +16,12 @@
 #include <mutex>
 #include <thread>
 
+class FrontEndPack;
+
 struct MusicOptions
 {
     enum class Source { Auto, Original, New, Off };
-    Source source = Source::Auto; // Auto: original if the CD image is found; off in scripted runs
+    Source source = Source::Auto; // Auto prefers CD, then S1 FM. Scripted runs default to off.
     float volume = 0.8f;          // 0..1
     float crossfade = 3.0f;       // seconds between songs (and when a song loops)
     bool repeatAll = false;       // false: repeat the race's own song like the original game
@@ -28,6 +30,8 @@ struct MusicOptions
     std::wstring cue;             // CD image (default game\Screamer\cd\Screamer.cue)
     std::wstring testWav;         // --music-test: mix to this WAV headless and exit
     std::wstring oplTestWav;      // --opl-test: a synthetic tone with no content or audio device
+    std::wstring fmTestWav;       // --fm-test: verify and write one complete no-CD song
+    const FrontEndPack* front = nullptr; // available during initialisation, owned by the session
     double testSeconds = 20.0;
     double playTestSeconds = 0.0; // --music-play-test: play to the audio device headless and exit
     double fromEnd = 0.0;         // --music-from-end: start the first song this long before its end
@@ -35,7 +39,10 @@ struct MusicOptions
     // the player runs even without music, with 10 ms blocks (40 ms queued) instead of 50 ms ones.
     bool effects = false;
     std::wstring soundTestWav;    // --s1-sound-test OUT.wav: the S1 menu sounds over the menu song, headless
-    bool HeadlessTest() const { return !testWav.empty() || !oplTestWav.empty() || playTestSeconds > 0.0 || !soundTestWav.empty(); }
+    bool HeadlessTest() const
+    {
+        return !testWav.empty() || !oplTestWav.empty() || !fmTestWav.empty() || playTestSeconds > 0.0 || !soundTestWav.empty();
+    }
 };
 
 // Parses the music option at argv[i] (advancing i past its value); false if it is not one.
@@ -48,8 +55,7 @@ bool CanUseSetupCd(const std::wstring& cue);
 
 // Usage lines, a string literal so that it joins PrintUsage's list.
 #define MUSIC_USAGE \
-    "  --music original|new|off music: the CD tracks straight from game\\Screamer\\cd\\Screamer.cue (default\n" \
-    "                           when found, except in --frames / --seconds runs), new songs, or none\n" \
+    "  --music original|new|off original CD or local FM without a CD, new songs, or none\n" \
     "  --music-volume V         0..1 or 0..100 (default 0.8)\n" \
     "  --music-dir DIR          new songs (default work\\agent_music\\new\\selected; MAPn plays mapn* first)\n" \
     "  --music-cue FILE         override the installed or default CD image for this run\n" \
@@ -58,6 +64,7 @@ bool CanUseSetupCd(const std::wstring& cue);
     "  --music-repeat one|all   one: loop the track's own song like the original (default); all: playlist\n" \
     "  --music-test OUT.wav     headless: decode and mix 20 s (--music-test-seconds S) to a WAV, no window/GPU\n" \
     "  --opl-test OUT.wav       headless: render a synthetic OPL2 tone at 48 kHz, no game files\n" \
+    "  --fm-test OUT.wav        headless: verify one FM loop (--s1-front FILE and --music-slot SLOT, no CD)\n" \
     "  --music-play-test S      headless: play S seconds to the default audio device\n" \
     "  --music-from-end S       start the first song S seconds before its end (to hear it loop)\n" \
     "  --s1-sound-test OUT.wav  headless: the original S1 menu sounds (the content's pack) over the menu song, checked\n" \

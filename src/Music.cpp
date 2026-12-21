@@ -1,5 +1,7 @@
 #include "Music.h"
 #include "OplPlayer.h"
+#include "FrontendPack.h"
+#include "S1Fm.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -15,8 +17,7 @@
 #include <map>
 #include <sstream>
 
-// Windows components only: XAudio2 2.9 (output) and Media Foundation (decoding). Linked here so
-// that build.bat does not change.
+// Windows components for output (XAudio2 2.9) and file decoding (Media Foundation).
 #pragma comment(lib, "xaudio2.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
@@ -117,10 +118,80 @@ public:
     virtual size_t Read(float* lr, size_t frames) = 0;
     virtual double Duration() const = 0; // seconds, < 0 if unknown
     virtual bool Seek(double seconds) = 0;
+    virtual bool Loops() const { return false; }
     const std::string& Name() const { return name_; }
 
 protected:
     std::string name_;
+};
+
+class FmSource : public PcmSource
+{
+public:
+    bool Open(const std::string& name, S1Fm::Song song, bool loop)
+    {
+        name_ = name;
+        frames_ = song.frames;
+        loop_ = loop;
+        stream_ = Opl::Start(Opl::Chip::OPL3, std::move(song.writes), frames_);
+        return stream_ && frames_ != 0;
+    }
+
+    int Rate() const override { return kRate; }
+    bool Saturated() const { return stream_->Saturated(); }
+    bool Loops() const override { return loop_; }
+    double Duration() const override { return double(frames_) / kRate; }
+    bool Seek(double seconds) override
+    {
+        if (seconds < 0 || seconds > Duration()) return false;
+        stream_->Reset();
+        float scratch[2048];
+        size_t left = position_ = size_t(std::llround(seconds * kRate));
+        while (left)
+        {
+            const size_t n = stream_->Read(scratch, std::min(left, size_t(1024)));
+            if (!n) return false;
+            left -= n;
+        }
+        return true;
+    }
+    size_t Read(float* out, size_t frames) override
+    {
+        if (!loop_) return stream_->Read(out, frames);
+        size_t done = 0;
+        while (done < frames)
+        {
+            if (position_ == frames_)
+            {
+                stream_->Reset();
+                position_ = 0;
+            }
+            float* block = out + done * 2;
+            const size_t n = stream_->Read(block, frames - done);
+            if (!n) break;
+            // Some release tails are still sounding when the chip resets. Taper one millisecond
+            // on either side of the wrap without moving an event or changing the loop period.
+            constexpr size_t ramp = kRate / 1000;
+            if (position_ < ramp || frames_ - position_ - n < ramp)
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const size_t p = position_ + i;
+                    const size_t edge = std::min(p, frames_ - 1 - p);
+                    if (edge >= ramp) continue;
+                    const float gain = float(edge) / ramp;
+                    block[2 * i] *= gain;
+                    block[2 * i + 1] *= gain;
+                }
+            position_ += n;
+            done += n;
+        }
+        return done;
+    }
+
+private:
+    std::unique_ptr<Opl::Stream> stream_;
+    size_t frames_ = 0, position_ = 0;
+    bool loop_ = false;
 };
 
 struct CueTrack
@@ -579,8 +650,8 @@ bool CanUseSetupCd(const std::wstring& cue)
 
 struct Song
 {
-    bool cd = false;
-    int cdTrack = 0;
+    bool original = false;
+    int number = 0;
     std::wstring path;
 };
 
@@ -592,6 +663,7 @@ public:
     bool Init(const MusicOptions& o, const std::wstring& track, bool scripted)
     {
         opt_ = o;
+        opt_.front = nullptr;
         volume_ = o.volume;
         slot_ = SlotOfTrack(track);
         // --music-slot: the playlist of a screen that is not the track's own (the S1 intro plays the
@@ -606,6 +678,9 @@ public:
         std::wstring cue = o.cue.empty() ? FindDefault(L"game\\Screamer\\cd\\Screamer.cue", track, false) : o.cue;
         if (!cue.empty() && cd_.Load(cue))
             cdOk_ = true;
+        else if (o.cue.empty() && o.front && (o.source == MusicOptions::Source::Original ||
+                 (o.source == MusicOptions::Source::Auto && !scripted)) && LoadFm(*o.front))
+            fmOk_ = true;
         else if (o.source == MusicOptions::Source::Original ||
                  (o.source == MusicOptions::Source::Auto && (!scripted || !o.cue.empty())))
         {
@@ -620,7 +695,7 @@ public:
         mode_ = o.source;
         if (mode_ == MusicOptions::Source::Auto)
             mode_ = scripted ? MusicOptions::Source::Off
-                             : (cdOk_ ? MusicOptions::Source::Original
+                             : (cdOk_ || fmOk_ ? MusicOptions::Source::Original
                                       : (!files_.empty() ? MusicOptions::Source::New : MusicOptions::Source::Off));
         if (mode_ == MusicOptions::Source::New && files_.empty())
         {
@@ -628,8 +703,9 @@ public:
                     cdOk_ ? "; playing the CD tracks instead" : "");
             mode_ = cdOk_ ? MusicOptions::Source::Original : MusicOptions::Source::Off;
         }
-        if (mode_ == MusicOptions::Source::Original && !cdOk_) mode_ = MusicOptions::Source::Off;
-        if (mode_ == MusicOptions::Source::Original)
+        if (mode_ == MusicOptions::Source::Original && !cdOk_ && !fmOk_) mode_ = MusicOptions::Source::Off;
+        if (fmOk_) LogInfo("Music: FM from local HMP and instrument banks, playlist '%s'", slot_.c_str());
+        else if (mode_ == MusicOptions::Source::Original)
             LogInfo("Music: original CD tracks from %s (%d audio tracks), playlist '%s'", WideToUtf8(cd_.bin).c_str(),
                     cd_.AudioTracks(), slot_.c_str());
         else if (mode_ == MusicOptions::Source::New)
@@ -640,7 +716,40 @@ public:
     const std::string& Slot() const { return slot_; }
     double FromEnd() const { return opt_.fromEnd; }
     bool HasNew() const { return !files_.empty(); }
-    bool HasCd() const { return cdOk_; }
+    bool HasOriginal() const { return cdOk_ || fmOk_; }
+    bool HasFm() const { return fmOk_; }
+
+    bool TestFm(const std::wstring& wav)
+    {
+        if (!fmOk_)
+        {
+            LogError("FM test requires an S1 pack and no CD image");
+            return false;
+        }
+        auto source = OpenFm(fmOrder_[SlotIndex(slot_)]);
+        if (!source || !source->Loops()) return false;
+        const size_t frames = size_t(std::llround(source->Duration() * kRate));
+        std::vector<float> pcm(frames * 2);
+        if (source->Read(pcm.data(), frames) != frames) return false;
+        float peak = 0;
+        for (float sample : pcm) peak = std::max(peak, std::abs(sample));
+        if (!(peak > 0 && peak < 1) || source->Saturated())
+        {
+            LogError("FM test: silent or clipped song (peak %.6f, chip saturated %d)", peak, int(source->Saturated()));
+            return false;
+        }
+        for (size_t side = 0; side < 2; ++side)
+            if (pcm[side] != 0.0f || pcm[(frames - 1) * 2 + side] != 0.0f) return false;
+        float check[2048];
+        for (size_t i = 0; i < frames;)
+        {
+            const size_t n = std::min(frames - i, size_t(1024));
+            if (source->Read(check, n) != n || std::memcmp(check, pcm.data() + 2 * i, n * 2 * sizeof(float))) return false;
+            i += n;
+        }
+        LogInfo("FM test: %zu frames, peak %.6f, identical second loop", frames, peak);
+        return WriteWavStereo16(wav, pcm);
+    }
 
     void UseSource(MusicOptions::Source s) { mode_ = s; }
 
@@ -685,7 +794,7 @@ public:
         while (frames > 0)
         {
             size_t n = frames;
-            if (!list_.empty() && current_ && !current_->handedOver && !(paused_ && pauseGain_ <= 0.0f))
+            if (!list_.empty() && current_ && !current_->handedOver && !current_->src->Loops() && !(paused_ && pauseGain_ <= 0.0f))
             {
                 const double d = current_->src->Duration();
                 const double left = std::ceil((d - opt_.crossfade - current_->played) * kRate - 1e-6);
@@ -728,7 +837,7 @@ public:
         }
         // The current song hands over to the next one a crossfade before its end; songs that
         // ended or faded out are dropped.
-        if (!list_.empty() && current_ && !current_->handedOver)
+        if (!list_.empty() && current_ && !current_->handedOver && !current_->src->Loops())
         {
             const double d = current_->src->Duration();
             if (current_->ended || (d > 0.0 && current_->played + 0.5 / kRate >= d - opt_.crossfade)) Next(false);
@@ -809,21 +918,46 @@ private:
         }
     }
 
+    bool LoadFm(const FrontEndPack& pack)
+    {
+        const auto* table = pack.Table("MENU.DTR");
+        std::vector<uint8_t> data;
+        if (!table || !FrontEndPack::ReadMember(*table, data, 1 << 20) ||
+            !S1Fm::ReadOrder(std::string(data.begin(), data.end()), fmOrder_) || fmOrder_.size() != kSlotCount)
+        {
+            LogWarn("Music: missing or invalid FM song order in MENU.DTR");
+            return false;
+        }
+        auto member = [&](const std::string& name) {
+            if (fmData_.count(name)) return true;
+            const auto& files = pack.Music();
+            const auto entry = std::find_if(files.begin(), files.end(), [&](const FrontEndMember& m) { return m.name == name; });
+            if (entry != files.end() && FrontEndPack::ReadMember(*entry, fmData_[name], 1 << 20)) return true;
+            LogWarn("Music: missing or unreadable %s", name.c_str());
+            return false;
+        };
+        if (!member("MELODIC.BNK") || !member("DRUM.BNK")) return false;
+        for (int id : fmOrder_)
+            if (!member("MUSIC" + std::to_string(id) + ".HMP")) return false;
+        return true;
+    }
+
     // The slot's own songs first, then the others (all slots' songs once each).
     std::vector<Song> Playlist(const std::string& slot) const
     {
         std::vector<Song> out;
         if (mode_ == MusicOptions::Source::Original)
         {
-            const int own = kCdTrackOfSlot[SlotIndex(slot)];
+            const int* order = fmOk_ ? fmOrder_.data() : kCdTrackOfSlot;
+            const int own = order[SlotIndex(slot)];
             out.push_back({true, own, {}});
             for (int i = 2; i < kSlotCount; ++i) // races, then menu and title
             {
-                const int t = kCdTrackOfSlot[i];
-                if (std::none_of(out.begin(), out.end(), [t](const Song& s) { return s.cdTrack == t; })) out.push_back({true, t, {}});
+                const int t = order[i];
+                if (std::none_of(out.begin(), out.end(), [t](const Song& s) { return s.number == t; })) out.push_back({true, t, {}});
             }
-            for (int t : {kCdTrackOfSlot[1], kCdTrackOfSlot[0]})
-                if (std::none_of(out.begin(), out.end(), [t](const Song& s) { return s.cdTrack == t; })) out.push_back({true, t, {}});
+            for (int t : {order[1], order[0]})
+                if (std::none_of(out.begin(), out.end(), [t](const Song& s) { return s.number == t; })) out.push_back({true, t, {}});
         }
         else if (mode_ == MusicOptions::Source::New)
         {
@@ -845,13 +979,30 @@ private:
         return out;
     }
 
+    std::unique_ptr<FmSource> OpenFm(int number)
+    {
+        const std::string name = "MUSIC" + std::to_string(number) + ".HMP";
+        S1Fm::Song song;
+        std::string error;
+        if (!S1Fm::Compile(fmData_.at(name), fmData_.at("MELODIC.BNK"), fmData_.at("DRUM.BNK"), song, error))
+        {
+            LogWarn("Music: %s: %s", name.c_str(), error.c_str());
+            return nullptr;
+        }
+        LogInfo("Music: %s, %zu notes, %zu releases, %zu voices", name.c_str(), song.notes, song.releases, song.maxVoices);
+        auto source = std::make_unique<FmSource>();
+        if (source->Open(name, std::move(song), !opt_.repeatAll)) return source;
+        return nullptr;
+    }
+
     std::unique_ptr<PcmSource> Open(const Song& s)
     {
-        if (s.cd)
+        if (s.original && fmOk_) return OpenFm(s.number);
+        if (s.original)
         {
             auto c = std::make_unique<CdTrackSource>();
-            if (c->Open(cd_, s.cdTrack)) return c;
-            LogWarn("Music: cannot read CD track %d", s.cdTrack);
+            if (c->Open(cd_, s.number)) return c;
+            LogWarn("Music: cannot read CD track %d", s.number);
             return nullptr;
         }
         auto m = std::make_unique<MfSource>();
@@ -867,6 +1018,7 @@ private:
             auto src = Open(list_[index_]);
             if (!src)
             {
+                if (fmOk_ && list_[index_].original) break; // a bad local song must not silently change the slot
                 index_ = (index_ + 1) % list_.size();
                 continue;
             }
@@ -897,6 +1049,9 @@ private:
     MusicOptions::Source mode_ = MusicOptions::Source::Off;
     CdImage cd_;
     bool cdOk_ = false;
+    bool fmOk_ = false;
+    std::vector<int> fmOrder_;
+    std::map<std::string, std::vector<uint8_t>> fmData_;
     std::vector<std::wstring> files_;
     std::map<std::string, std::vector<std::wstring>> playlistFile_;
     std::string slot_ = "title";
@@ -939,6 +1094,7 @@ bool ParseMusicArg(int argc, wchar_t** argv, int& i, MusicOptions& o)
     else if (a == L"--music-repeat" && value(v)) o.repeatAll = v == L"all";
     else if (a == L"--music-test" && value(v)) o.testWav = v;
     else if (a == L"--opl-test" && value(v)) o.oplTestWav = v;
+    else if (a == L"--fm-test" && value(v)) o.fmTestWav = v;
     else if (a == L"--music-test-seconds" && value(v)) o.testSeconds = std::max(1.0, _wtof(v.c_str()));
     else if (a == L"--music-play-test" && value(v)) o.playTestSeconds = std::max(1.0, _wtof(v.c_str()));
     else if (a == L"--music-from-end" && value(v)) o.fromEnd = std::max(0.0, _wtof(v.c_str()));
@@ -1265,7 +1421,7 @@ int MixTest(const MusicOptions& opt, const std::wstring& track)
     if (o.source == MusicOptions::Source::Auto || o.source == MusicOptions::Source::Off) o.source = MusicOptions::Source::Original;
     MusicDeck deck;
     if (!deck.Init(o, track, false)) return 1;
-    const bool both = deck.HasCd() && deck.HasNew();
+    const bool both = deck.HasOriginal() && deck.HasNew();
     const size_t total = size_t(o.testSeconds * kRate);
     std::vector<float> mix(total * 2);
     deck.PlaySlot(deck.Slot(), 0.1, 8.0);
@@ -1314,7 +1470,7 @@ int MixTest(const MusicOptions& opt, const std::wstring& track)
     LogInfo("Music test: %.1f s, RMS dBFS per second:%s", o.testSeconds, levels.c_str());
     LogInfo("Music test: largest sample step %.3f at %.3f s, clipped samples %zu, silent seconds %d (pause expected)", maxStep,
             double(maxStepAt) / kRate, clipped, silentSeconds);
-    if (!both) LogWarn("Music test: only %s available", deck.HasCd() ? "the CD tracks" : "new music");
+    if (!both) LogWarn("Music test: only %s available", deck.HasFm() ? "FM" : deck.HasOriginal() ? "the CD tracks" : "new music");
     if (!WriteWav16(o.testWav, mix))
     {
         LogError("Cannot write %s", WideToUtf8(o.testWav).c_str());
@@ -1351,6 +1507,11 @@ int PlayTest(const MusicOptions& opt, const std::wstring& track)
 
 int RunMusicTest(const MusicOptions& o, const std::wstring& track)
 {
+    if (!o.fmTestWav.empty())
+    {
+        MusicDeck deck;
+        return deck.Init(o, track, false) && deck.TestFm(o.fmTestWav) ? 0 : 1;
+    }
     if (!o.oplTestWav.empty())
     {
         // A single carrier near 440 Hz, with a quarter second of quiet at either end.
