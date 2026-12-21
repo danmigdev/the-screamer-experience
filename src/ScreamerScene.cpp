@@ -893,7 +893,7 @@ void ScreamerScene::PlaceGhost(const std::vector<XMFLOAT4X4>* worlds, bool cut)
         if (cut || wasHidden) d.prevWorld = d.world;
         d.flags &= ~uint32_t(kDrawHidden);
     }
-    if (complete) wheelArch::Present(&draws_[ghostDrawStart_], *model, reset, world_);
+    if (complete) PresentWheels(&draws_[ghostDrawStart_], size_t(ghostModel_), reset);
 }
 
 void ScreamerScene::UsePlayerGhost()
@@ -2149,7 +2149,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                 tyres_.push_back(tc);
             }
         }
-        wheelArch::Present(&draws_[carDrawStart_[k]], m, firstUpdate_, world_);
+        PresentWheels(&draws_[carDrawStart_[k]], k % models_.size(), firstUpdate_);
     }
 
     // Lamps: drawn over the body (same transform) while lit; brake lights also as dim tail
@@ -2169,7 +2169,10 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                             car.braking, running, tailLevel_);
     }
     UpdateDamage(t); // car damage: contacts -> dents, broken parts, debris, smoke (ScreamerDamage.cpp)
+    // Sample the physical shell and wheels together, before either draw is fitted to a seam.
+    if (!traceDisplayWheels_) TraceFrame();
     FitOpponentWheels();
+    FitClassicPlayerWheels();
     UpdateEnvDamage(t); // environment damage: marks, wall patches, trampled grass (ScreamerEnvDamage.cpp)
 
     UpdateCockpits(t, cameraMode); // needles, wipers, head (the interior camera uses it), draws
@@ -2335,7 +2338,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
     }
     if (!envView_.empty()) EnvViewCamera(t); // --env-view: parked at an environment damage test site
     RefreshSceneryVisibility();
-    TraceFrame(); // --physics-trace (src/PhysicsTrace.cpp)
+    if (traceDisplayWheels_) TraceFrame(); // final shell and wheels for --wheel-view-trace
 }
 
 // Cockpit animation (needles, wipers, head) and draws (transforms, level of detail, glass mode).

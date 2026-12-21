@@ -9,6 +9,38 @@ namespace suspension
 {
 constexpr float kBump = 0.08f;   // compression to the bump stop (m)
 constexpr float kDroop = 0.12f;  // extension to full droop (m)
+constexpr float kKerbRise = 0.12f; // classic wheel probe above the bump stop (m)
+
+// Travel includes the extra support under each tread. Find the smallest
+// change of roll that lets both sides of each axle share one stroke.
+// Then pitch only as far as the two axles require. A twisted surface may
+// have no solution without lifting an opposite wheel off its support.
+inline bool KerbPlane(const float (&travel)[4], const float (&x)[4], const float (&z)[4],
+                      float& heave, float& pitch, float& roll)
+{
+    if (std::fabs(z[0] - z[2]) < .001f) return false;
+    float low = -1e9f, high = 1e9f;
+    for (int i : {0, 2})
+    {
+        const float span = x[i] - x[i + 1];
+        if (std::fabs(span) < .001f || z[i] != z[i + 1]) return false;
+        const float slope = (travel[i] - travel[i + 1]) / span;
+        const float range = (kBump + kDroop) / std::fabs(span);
+        low = std::max(low, slope - range);
+        high = std::min(high, slope + range);
+    }
+    if (low > high) return false;
+    roll = std::clamp(0.0f, low, high);
+    float rise[2];
+    for (int i : {0, 2})
+    {
+        const float left = travel[i] - roll * x[i], right = travel[i + 1] - roll * x[i + 1];
+        rise[i / 2] = std::max(std::max(left, right) - kBump, std::min(0.0f, std::min(left, right) + kDroop));
+    }
+    pitch = (rise[0] - rise[1]) / (z[0] - z[2]);
+    heave = rise[0] - pitch * z[0];
+    return true;
+}
 }
 
 // Least squares plane through the wheel heights. The result gives heave

@@ -265,7 +265,7 @@ def tyre_in_body(tyre, pivot, center, axes, origin, body, steer, displayed=None)
 
 
 def paired_view(trace, view, slot):
-    """Only drawn contacts and front tyre measurements may differ."""
+    """Keep the simulated pose fixed while checking the displayed wheels and shell."""
     if (trace['idx'] != view['idx'] or trace['d'].shape != view['d'].shape
             or not np.array_equal(trace['t'], view['t'])):
         raise ValueError('Wheel view must match the physics trace format, grid and timing')
@@ -274,13 +274,39 @@ def paired_view(trace, view, slot):
     if not np.isfinite(shown).all():
         raise ValueError('Invalid wheel view pose')
     centres = {f't{i}{k}' for i in (0, 1) for k in 'xyz'}
-    allowed = centres | {'carPen', 'carPenWith', 'wallPen'}
-    allowed.update(f't{i}{k}' for i in (0, 1) for k in ('ground', 'step', 'ny', 'pen'))
+    allowed = {'carPen', 'carPenWith', 'wallPen'}
+    allowed.update(f't{i}{k}' for i in range(4) for k in ('x', 'y', 'z', 'ground', 'step', 'ny', 'pen'))
+    shell = {f'b{i}{j}' for i in range(4) for j in range(3)}
     changed = {k for k, j in trace['idx'].items() if not np.array_equal(physical[:, j], shown[:, j])}
-    if changed - allowed:
+    if changed - allowed - shell:
         raise ValueError('Wheel view has a different simulation pose')
     if not changed & centres:
         raise ValueError('No front wheel movement between traces for this slot')
+    # A classic kerb can lift a rear wheel along chassis up and take the
+    # shell with it. A rear wheel cannot move sideways or change its
+    # road reading while its centre is unchanged.
+    def columns(prefix):
+        return [trace['idx'][prefix + c] for c in 'xyz']
+
+    if changed & shell or any(k[:2] in ('t2', 't3') for k in changed):
+        up = physical[:, columns('u')]
+        lifted = np.zeros(len(up), dtype=bool)
+        for i in range(4):
+            if not any(k.startswith(f't{i}') for k in changed):
+                continue
+            indices = columns(f't{i}')
+            delta = shown[:, indices] - physical[:, indices]
+            rise = dot(delta, up)
+            if i >= 2:
+                if np.any(rise < 0) or np.any(np.linalg.norm(np.cross(delta, up), axis=1) > .001):
+                    raise ValueError('Rear wheel moved off its suspension axis')
+                fixed = rise == 0
+                if any(np.any(physical[fixed, j] != shown[fixed, j])
+                       for k, j in trace['idx'].items() if k.startswith(f't{i}')):
+                    raise ValueError('Rear wheel measurement changed without a lift')
+            lifted |= rise > 0
+        if any(np.any(physical[~lifted, j] != shown[~lifted, j]) for k, j in trace['idx'].items() if k in shell):
+            raise ValueError('Wheel view changed the shell without lifting a wheel')
     return shown
 
 
@@ -301,12 +327,13 @@ def recorded(body, wheels, path, slot, samples, view_path=None):
             return np.array([values[trace['idx'][k]] for k in keys], dtype=float)
         origin = read('p' + k for k in 'xyz')
         axes = read(a + k for a in 'ruf' for k in 'xyz').reshape(3, 3)
-        transform = read(f'b{i}{j}' for i in range(4) for j in range(3)).reshape(4, 3)
+        measured = values if view is None else view[frame]
+        transform = np.array([measured[trace['idx'][f'b{i}{j}']] for i in range(4) for j in range(3)],
+                             dtype=float).reshape(4, 3)
         steer = float(values[trace['idx']['steer']])
         for pivot, parts in wheels.items():
             i = (0 if pivot[2] < 0 else 2) + (0 if pivot[0] > 0 else 1)
             center = read(f't{i}' + k for k in 'xyz')
-            measured = values if view is None else view[frame]
             displayed = None if view is None else measured[[trace['idx'][f't{i}{k}'] for k in 'xyz']]
             placed = tyre_in_body(parts[2], pivot, center, axes, origin, transform, steer, displayed)
             distance, surface, wheel = body.closest(placed)

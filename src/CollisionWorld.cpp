@@ -647,7 +647,7 @@ bool CollisionWorld::TyreSupport(XMFLOAT3 origin, XMFLOAT3 axle, XMFLOAT3 up, XM
 }
 
 float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XMFLOAT3>& tread,
-                                   float x0, float x1, float radius, float allowance) const
+                                   float x0, float x1, float radius, float allowance, float kerb) const
 {
     if (tread.empty() || !(radius > 0) || !(x1 > x0)) return 0;
     const V3 origin{wheel._41, wheel._42, wheel._43};
@@ -714,9 +714,9 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
             }
             for (int j = 0; j < p.n; ++j) depth = std::max(depth, p.p[j].h);
         }
-        // Fade out beyond small surface seams. A separate layer above the
+        // Fade out beyond the support range. A separate layer above the
         // contact patch must not pull the wheel up to its bump stop.
-        best = std::max(best, std::min(depth, .1f * radius - depth));
+        best = std::max(best, std::min(depth, std::max(.1f * radius, 2 * kerb) - depth));
     }
     return best - allowance;
 }

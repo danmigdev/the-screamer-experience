@@ -17,10 +17,7 @@ namespace
 {
 using suspension::kBump;
 using suspension::kDroop;
-// A car whose driver places its chassis on its own ground (the classic S1 model): how far above
-// its bump stop a wheel still rests on the drawn road (a kerb over the original road faces; the
-// body is lifted over it). Higher faces are walls the driver keeps its drawn box off.
-constexpr float kKerbRise = 0.12f;
+using suspension::kKerbRise;
 constexpr float kDamping = 0.7f; // damping ratio of heave, pitch and roll
 constexpr float kBodyPivot = 0.55f; // the body pitches and rolls about this height (m, ScreamerScene's lean pivot)
 // Natural frequencies (Hz) and the fastest change of rate the body follows without lag (the road
@@ -71,11 +68,12 @@ void ScreamerScene::BuildSuspension()
             c.x0 = x0;
             c.x1 = x1;
         }
-        // Only the split original wheels use the arch mask. Cache their
-        // lower faces once, keeping the original pivot and tread profile.
+        // Both the original split wheels and the fitted front assemblies
+        // need the actual lower faces, keeping the original pivot.
         for (SuspensionCorner& q : sm.corner)
         {
-            if (!m.finishCandidate || m.reconstructed || !m.contactShell.indexCount || q.tyre < 0) continue;
+            if (!m.finishCandidate || (m.reconstructed && !m.flushFront) || !m.contactShell.indexCount || q.tyre < 0)
+                continue;
             const Wheel& tyre = m.wheels[q.tyre];
             if (tyre.spins || tyre.smoke) continue;
             for (size_t w = 0; w < m.wheels.size(); ++w)
@@ -139,6 +137,14 @@ void ScreamerScene::BuildSuspension()
     }
 }
 
+void ScreamerScene::PresentWheels(DrawItem* body, size_t model, bool cut) const
+{
+    const auto& m = models_[model];
+    wheelArch::Present(body, m, cut, world_);
+    if (!m.flushFront || model >= suspModels_.size()) return;
+    for (int i : {0, 1}) wheelArch::Retract(body, suspModels_[model].corner[i], cut, world_);
+}
+
 void ScreamerScene::FitOpponentWheels()
 {
     if (physicsLegacy_ || suspModels_.empty()) return;
@@ -148,6 +154,7 @@ void ScreamerScene::FitOpponentWheels()
         const SuspensionState& s = susp_[k];
         if (!s.ready || cars_[k].external || !CarInWorld(k)) continue;
         const auto& model = models_[k % models_.size()];
+        if (model.reconstructed) continue;
         const auto& sm = suspModels_[k % suspModels_.size()];
         DrawItem* body = &draws_[carDrawStart_[k]];
         for (int i = 0; i < 4; ++i)
@@ -466,12 +473,10 @@ float ScreamerScene::LeanScale(size_t car) const
 
 // The body over the chassis frame: the plane of its springs (heave at the chassis origin,
 // slopes forward and to the right), in chassis coordinates.
-XMMATRIX ScreamerScene::SuspendedBody(size_t car, bool forContacts) const
+static XMMATRIX SpringPose(float heave, float pitch, float roll)
 {
-    if (car >= susp_.size() || !susp_[car].ready) return XMMatrixIdentity();
-    const SuspensionState& s = susp_[car];
-    XMVECTOR fwd = XMVector3Normalize(XMVectorSet(0.0f, forContacts ? s.contactPitch : s.pitch, 1.0f, 0.0f));
-    XMVECTOR right = XMVector3Normalize(XMVectorSet(1.0f, forContacts ? s.contactRoll : s.roll, 0.0f, 0.0f));
+    XMVECTOR fwd = XMVector3Normalize(XMVectorSet(0.0f, pitch, 1.0f, 0.0f));
+    XMVECTOR right = XMVector3Normalize(XMVectorSet(1.0f, roll, 0.0f, 0.0f));
     const XMVECTOR up = XMVector3Normalize(XMVector3Cross(fwd, right));
     right = XMVector3Normalize(XMVector3Cross(up, fwd));
     fwd = XMVector3Cross(right, up);
@@ -479,8 +484,87 @@ XMMATRIX ScreamerScene::SuspendedBody(size_t car, bool forContacts) const
     m.r[0] = XMVectorSetW(right, 0.0f);
     m.r[1] = XMVectorSetW(up, 0.0f);
     m.r[2] = XMVectorSetW(fwd, 0.0f);
-    m.r[3] = XMVectorSet(0.0f, (forContacts ? s.contactHeave : s.heave) + kBodyPivot, 0.0f, 1.0f);
+    m.r[3] = XMVectorSet(0.0f, heave + kBodyPivot, 0.0f, 1.0f);
     return XMMatrixTranslation(0.0f, -kBodyPivot, 0.0f) * m;
+}
+
+XMMATRIX ScreamerScene::SuspendedBody(size_t car, bool forContacts) const
+{
+    if (car >= susp_.size() || !susp_[car].ready) return XMMatrixIdentity();
+    const SuspensionState& s = susp_[car];
+    return forContacts ? SpringPose(s.contactHeave, s.contactPitch, s.contactRoll) : SpringPose(s.heave, s.pitch, s.roll);
+}
+
+// The classic driver limits road height relative to its own chassis.
+// Where a loaded wheel reaches that ceiling, the rendered kerb can still
+// cross its tread. Fit the draws without changing the recorded springs.
+void ScreamerScene::FitClassicPlayerWheels()
+{
+    if (physicsLegacy_ || suspModels_.empty()) return;
+    const float sign = carFacing_ < 0 ? -1.f : 1.f;
+    for (size_t k = 0; k < cars_.size() && k < susp_.size(); ++k)
+    {
+        const auto& car = cars_[k];
+        const bool player = replay_ ? replay_->header.playerSlot == int(k) : car.ownContacts;
+        if (!car.external || !player) continue;
+        const auto& model = models_[k % models_.size()];
+        const auto& s = susp_[k];
+        if (!model.reconstructed || !model.flushFront || !s.ready || !CarInWorld(k)) continue;
+        const auto& sm = suspModels_[k % suspModels_.size()];
+        DrawItem* body = &draws_[carDrawStart_[k]];
+        const XMVECTOR up = XMLoadFloat3(&car.up);
+        float travel[4]{}, lift[4]{}, x[4]{}, z[4]{};
+        bool complete = true, loaded = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto& q = sm.corner[i];
+            if (q.hub < 0 || !body[1 + q.hub].mesh.indexCount || !body[1 + q.tyre].mesh.indexCount ||
+                (damage_.Ready() && (!XMMatrixIsIdentity(damage_.WheelTilt(k, q.tyre, 0)) ||
+                                     !XMMatrixIsIdentity(damage_.WheelTilt(k, q.hub, 0)))))
+            {
+                complete = false;
+                break;
+            }
+            x[i] = sign * q.x;
+            z[i] = sign * q.z;
+            const auto& tyre = body[1 + q.tyre];
+            const float mount = q.rest + s.heave + s.pitch * z[i] + s.roll * x[i];
+            const float compression = s.wheelY[i] - mount;
+            if (compression > -kDroop + .0001f && s.wheelY[i] >= q.rest + kBump + kKerbRise - .0001f)
+                lift[i] = world_.TreadOverlap(tyre.DisplayWorld(), q.tread, q.x0, q.x1, q.radius, .001f, kKerbRise);
+            // The existing front presentation can also use a few millimetres
+            // of compression when its outer shoulder reaches a seam.
+            travel[i] = compression + lift[i] + XMVectorGetX(XMVector3Dot(up, XMLoadFloat3(&tyre.wheelShift)));
+            loaded |= travel[i] > kBump + .0001f;
+        }
+        if (!complete) continue;
+        float h = 0, p = 0, r = 0;
+        if (loaded && suspension::KerbPlane(travel, x, z, h, p, r))
+        {
+            const XMMATRIX chassis(XMLoadFloat3(&car.right), up, XMLoadFloat3(&car.fwd),
+                                   XMVectorSetW(XMLoadFloat3(&car.pos), 1));
+            const XMMATRIX face = sign < 0 ? XMMatrixRotationY(XM_PI) : XMMatrixIdentity();
+            XMStoreFloat4x4(&body->world, face * SpringPose(s.heave + h, s.pitch + p, s.roll + r) * chassis);
+            if (model.lamps.indexCount) body[1 + model.wheels.size()].world = body->world;
+            for (auto& th : thrusters_)
+                if (th.car == k) th.world = body->world;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (lift[i] <= 0) continue;
+            const auto& q = sm.corner[i];
+            const float room = kBump - travel[i] + lift[i] + h + p * z[i] + r * x[i];
+            const auto delta = XMVectorScale(up, Clamp(room, 0, lift[i]));
+            // Ghosts store the wheel world matrices and reapply the lateral shift.
+            for (int part : {q.tyre, q.hub})
+            {
+                auto& w = body[1 + part].world;
+                w._41 += XMVectorGetX(delta);
+                w._42 += XMVectorGetY(delta);
+                w._43 += XMVectorGetZ(delta);
+            }
+        }
+    }
 }
 
 XMMATRIX ScreamerScene::BodyLocal(size_t car, bool forContacts) const

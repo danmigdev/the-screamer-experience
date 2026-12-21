@@ -3,7 +3,6 @@
 // bent wheels, lost hub discs), the debris draws and engine smoke; headless dumps and statistics.
 
 #include "ScreamerScene.h"
-#include "WheelArch.h"
 
 #include <cmath>
 #include <cwchar>
@@ -165,7 +164,7 @@ void ScreamerScene::FillDamageHubs(size_t car, DamageCarPose& pose, XMFLOAT2 whe
                                XMMatrixTranslation(wheel.offset.x, WheelHeight(car, w), wheel.offset.z);
         XMStoreFloat4x4(&items[w + 1].world, local * face * chassis);
     }
-    wheelArch::Present(items.data(), model, true, world_);
+    PresentWheels(items.data(), car % models_.size(), true);
     const auto* suspension = suspModels_.empty() ? nullptr : &suspModels_[car % suspModels_.size()];
     for (size_t w = 0; w < model.wheels.size(); ++w)
     {
