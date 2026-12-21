@@ -969,6 +969,46 @@ def _board_legs(A, res):
     return bottom, top, board_bottom, [t for t in tracks if len(t["rows"]) >= max(2, 0.5 * n_leg_rows)]
 
 
+def _chevron_board(cv, bottom, top, left, right):
+    """A reflection is meaningful on a turn board. Both approaches see the
+    same marks at the same points, pointing in opposite screen directions."""
+    h, w = top - bottom + 1, right - left + 1
+    if w < 2 * h or h < 8:
+        return False
+    board = np.s_[bottom:top + 1, left:right + 1]
+    if not np.array_equal(cv.cov[1][board], cv.cov[-1][board]) or not np.allclose(
+            cv.uv[1][board], cv.uv[-1][board], atol=1e-4):
+        return False
+    # Across the wings and the tips, alternating light and dark bands
+    # repeat at the same pitch. Each tip shifts equally from both wings.
+    rows = cv.rgb(1)[board][[h // 4, h // 2, h - 1 - h // 4]].mean(axis=2)
+    if np.ptp(rows) < 64:
+        return False
+    light = rows > (rows.min() + rows.max()) / 2
+    low, tips, high = [np.flatnonzero(np.diff(row)) for row in light]
+    if len(tips) < 4:
+        return False
+    pitch = np.median(tips[2:] - tips[:-2])
+    tolerance = max(2, 0.1 * pitch)
+    if np.any(np.abs(tips[2:] - tips[:-2] - pitch) > tolerance):
+        return False
+    shifts = []
+    for wing, row in ((low, light[0]), (high, light[2])):
+        if abs(len(wing) - len(tips)) > 1:
+            return False
+        # A band can be clipped at the left edge. Pair like transitions
+        # (light to dark or dark to light) before measuring the offset.
+        start = 0
+        if row[0] != light[1, 0]:
+            if wing[0] < tips[0]:
+                wing = wing[1:]
+            else:
+                start = 1
+        shifts.extend(a - b for a, b in zip(tips[start:], wing))
+    shift = np.median(shifts)
+    return abs(shift) > tolerance and np.all(np.abs(shifts - shift) <= tolerance)
+
+
 def build_sign(blocks, mats, seed=0):
     faces = object_faces(blocks, mats)
     if not any(f.pattern == P_ALPHA for f in faces):
@@ -1013,7 +1053,9 @@ def build_sign(blocks, mats, seed=0):
     plate_back = bool(backs) and any(f.mat not in front_mats for f in backs)
     # the same picture readable from behind: a double-sided board, legs inside it
     double = bool(backs) and not plate_back and not any(mirrored(f, pl) for f in backs)
-    own_back = plate_back or double
+    chevrons = (bool(backs) and not plate_back and not double and bool(legs) and len(front_mats) == 1
+                and _chevron_board(cv, board_bottom, top, bj0, bj1))
+    own_back = plate_back or double or chevrons
     if double and legs:
         widest = max(float(np.median([b - a + 1 for _, a, b in leg["rows"]])) for leg in legs) * res
         t = max(t, widest * 1.15 + 0.02 * UNITS)
@@ -1035,7 +1077,9 @@ def build_sign(blocks, mats, seed=0):
     walls(out, cv, B, t / 2, -t / 2, uv_fixed=neutral, shade=0.78)
     # legs behind the board, up to most of its height
     leg_rects = []
-    y_leg_top = y_bb + 0.85 * (y_bt - y_bb)
+    # Keep the original footprint for the wall clearance measured along the
+    # driving lines. End the posts under the strip so neither face is obscured.
+    y_leg_top = y_bb if chevrons else y_bb + 0.85 * (y_bt - y_bb)
     for leg in legs:
         R = np.array(leg["rows"])
         j0, j1 = float(np.median(R[:, 1])), float(np.median(R[:, 2]))

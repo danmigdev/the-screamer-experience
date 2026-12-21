@@ -257,6 +257,82 @@ def placed(o, x=0.0, y=0.0, z=0.0, road=False):
     return Instance(o, int(x * U), int(y * U), int(z * U), 0, tuple(raw), 0 if road else 1, (0, 0))
 
 
+class SignFacesTests(unittest.TestCase):
+    def setUp(self):
+        props3d.Tex._cache.clear()
+        self.m = Mats()
+
+    def board(self, pattern='arrows', reverse='mirror', flip=False):
+        # A strip on posts. Both sides of the sheet use the same picture at
+        # the same point, so one approach sees its horizontal reflection.
+        img = np.zeros((48, 144), np.uint8)
+        y, x = np.indices((32, 144))
+        if pattern == 'letters':
+            img[:32] = WHITE
+            for start in range(4, 144, 36):
+                img[3:29, start:start + 5] = img[24:29, start:start + 22] = DARK
+        else:
+            offset = {'arrows': abs(y - 16), 'stripes': 0, 'slant': y}[pattern]
+            img[:32] = np.where((x + offset) % 36 < 18, WHITE, DARK)
+        img[32:, 17:20] = img[32:, 124:127] = GREY
+        mat = self.m.add(img[:, ::-1] if flip else img)
+        other = self.m.add(np.where(img, GREY, 0)) if reverse == 'plate' else mat
+        faces = []
+        for left, right in ((-6, 0), (0, 6)):
+            rect = upright(left, right, 0, 4)
+            uv = tuple((128 - x * 128 / 6, 256 - y * 64) for x, y, _ in rect)
+            faces.append((rect, mat, uv))
+            if not reverse:
+                continue
+            rear = back(uv)
+            if reverse == 'readable':
+                rear = tuple((256 - u, v) for u, v in rear)
+            elif reverse == 'offset':
+                rear = tuple((u * 0.9, v) for u, v in rear)
+            faces.append((back(rect), other, rear))
+        blocks = obj(*faces)
+        self.assertEqual(props3d.classify(blocks, self.m), 'sign')
+        polys = props3d.build_sign(blocks, self.m)
+        self.assertTrue(polys)
+        # Only the panels span the picture. The cap and rim sample a single texel.
+        panels = [(np.array(p), np.array(u), m) for p, u, m, *_ in polys if np.ptp(np.array(u)[:, 0]) > 100]
+        # Only the round posts have smooth per-vertex normals.
+        legs = [q for poly in polys if len(poly) == 6 for q in poly[0]]
+        self.assertTrue(legs)
+        return panels, np.array(legs)
+
+    def test_chevrons_keep_both_mappings_and_end_posts_under_the_board(self):
+        baseline, posts = self.board('stripes')
+        for flip in (False, True):
+            with self.subTest(flip=flip):
+                panels, legs = self.board(flip=flip)
+                self.assertEqual(len(panels), 4)
+                self.assertEqual(len({mat for _, _, mat in panels}), 1)
+                for points, uv, _ in panels:
+                    np.testing.assert_allclose(uv[:, 0], 128 - points[:, 0] / 12, atol=1e-6)
+                    np.testing.assert_allclose(uv[:, 1], 256 - points[:, 1] / 4, atol=1e-6)
+                depths = sorted(points[0, 2] for points, _, _ in panels)
+                front = baseline[0][0][0, 2]
+                np.testing.assert_allclose(depths, [-front, -front, front, front])
+                # The driving model measures lateral room against these posts.
+                np.testing.assert_allclose(legs[:, [0, 2]], posts[:, [0, 2]])
+                self.assertAlmostEqual(legs[:, 1].max(), min(p[:, 1].min() for p, _, _ in panels))
+
+    def test_mirrored_text_stripes_and_unmatched_backs_keep_a_neutral_cap(self):
+        for pattern, reverse in (('letters', 'mirror'), ('stripes', 'mirror'), ('slant', 'mirror'),
+                                 ('arrows', None), ('arrows', 'offset')):
+            with self.subTest(pattern=pattern, reverse=reverse):
+                panels, _ = self.board(pattern, reverse)
+                self.assertEqual(len(panels), 2)
+
+    def test_readable_backs_and_distinct_plates_keep_their_own_picture(self):
+        for reverse in ('readable', 'plate'):
+            with self.subTest(reverse=reverse):
+                panels, _ = self.board(reverse=reverse)
+                self.assertEqual(len(panels), 4)
+                self.assertEqual(len({mat for _, _, mat in panels}), 1 if reverse == 'readable' else 2)
+
+
 class TunnelTests(unittest.TestCase):
     def setUp(self):
         props3d.Tex._cache.clear()
