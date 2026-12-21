@@ -204,7 +204,7 @@ void Renderer::CreateDeform(const IScene& scene)
             deform_[s].blas[draw] = MakeBuffer(d5, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
                                             D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, true, L"DeformBlas");
             deform_[s].scratch[draw] = MakeBuffer(d5, std::max<UINT64>(info.ScratchDataSizeInBytes, info.UpdateScratchDataSizeInBytes),
-                                               D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true,
+                                               D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, true,
                                                L"DeformBlasScratch");
             blasBytes += info.ResultDataMaxSizeInBytes + info.ScratchDataSizeInBytes;
         }
@@ -373,7 +373,7 @@ D3D12_GPU_VIRTUAL_ADDRESS Renderer::BlasFor(const IScene& scene, const DrawItem&
     ComPtr<ID3D12Resource> result = MakeBuffer(d5, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
                                                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, true, L"LateBlas");
     ComPtr<ID3D12Resource> scratch = MakeBuffer(d5, info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
-                                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, L"LateBlasScratch");
+                                                D3D12_RESOURCE_STATE_COMMON, true, L"LateBlasScratch");
     desc.DestAccelerationStructureData = result->GetGPUVirtualAddress();
     desc.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
     cmd4_->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
