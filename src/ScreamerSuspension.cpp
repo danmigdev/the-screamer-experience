@@ -150,15 +150,35 @@ void ScreamerScene::FitOpponentWheels()
         const auto& model = models_[k % models_.size()];
         const auto& sm = suspModels_[k % suspModels_.size()];
         DrawItem* body = &draws_[carDrawStart_[k]];
+        float travel[4]{}, lift[4]{}, z[4]{};
+        bool ready[4]{};
         for (int i = 0; i < 4; ++i)
         {
             const auto& q = sm.corner[i];
-            if (q.hub < 0) continue;
+            if (q.hub < 0 || q.tyre < 0 || !body[1 + q.hub].mesh.indexCount || !body[1 + q.tyre].mesh.indexCount) continue;
             // Bent wheels already have their own tilt and lift.
             if (damage_.Ready() && !XMMatrixIsIdentity(damage_.WheelTilt(k, q.tyre, 0))) continue;
             // Replay records the spring plane and wheel heights, but no travel.
             const float mount = q.rest + s.heave + s.pitch * (sign * q.z) + s.roll * (sign * q.x);
-            wheelArch::FitRoad(body, model, q, s.wheelY[i] - mount, firstUpdate_, world_);
+            z[i] = sign * q.z;
+            travel[i] = s.wheelY[i] - mount;
+            lift[i] = wheelArch::RoadLift(body, model, q, travel[i], world_);
+            ready[i] = true;
+        }
+        float front, rear, riseF, riseR;
+        if (ready[0] && ready[1] && ready[2] && ready[3] &&
+            wheelArch::FitAxles(z, travel, lift, front, rear, riseF, riseR))
+        {
+            const auto& car = cars_[k];
+            wheelArch::RaiseShell(body->world, car.pos, car.right, car.up, front, rear, riseF, riseR);
+            if (model.lamps.indexCount) body[1 + model.wheels.size()].world = body->world;
+            for (auto& th : thrusters_)
+                if (th.car == k) th.world = body->world;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (!ready[i]) continue;
+            wheelArch::FitRoad(body, model, sm.corner[i], travel[i], lift[i], firstUpdate_);
         }
     }
 }

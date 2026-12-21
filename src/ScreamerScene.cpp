@@ -2169,6 +2169,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
                             car.braking, running, tailLevel_);
     }
     UpdateDamage(t); // car damage: contacts -> dents, broken parts, debris, smoke (ScreamerDamage.cpp)
+    // Sample the physical shell and wheels together, before either draw is fitted to a seam.
+    if (!traceDisplayWheels_) TraceFrame();
     FitOpponentWheels();
     UpdateEnvDamage(t); // environment damage: marks, wall patches, trampled grass (ScreamerEnvDamage.cpp)
 
@@ -2335,7 +2337,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
     }
     if (!envView_.empty()) EnvViewCamera(t); // --env-view: parked at an environment damage test site
     RefreshSceneryVisibility();
-    TraceFrame(); // --physics-trace (src/PhysicsTrace.cpp)
+    if (traceDisplayWheels_) TraceFrame(); // final shell and wheels for --wheel-view-trace
 }
 
 // Cockpit animation (needles, wipers, head) and draws (transforms, level of detail, glass mode).
