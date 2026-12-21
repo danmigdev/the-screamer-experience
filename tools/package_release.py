@@ -9,6 +9,7 @@ from build_generation_payload import generation_files, generation_zip
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / 'third_party/streamline'
+YMFM_LICENSE = '2d2e9213c170a9866c616fa85b6da993a6724e10befc61f468ed9bfb84c4691c'
 
 
 def package(version, output, engine):
@@ -21,10 +22,13 @@ def package(version, output, engine):
     files['bin/nvngx_dlss.license.txt'] = SDK / 'bin/x64/nvngx_dlss.license.txt'
     for name in ('license.txt', '3rd-party-licenses.md'):
         files['licenses/nvidia-streamline/' + name] = SDK / name
+    files['licenses/ymfm/LICENSE'] = engine.parent.parent / 'licenses/ymfm/LICENSE'
 
     for name, source in files.items():
         if not source.is_file() or not source.stat().st_size:
             raise ValueError(f'Missing or empty release file: {name}')
+        if name == 'licenses/ymfm/LICENSE' and hashlib.sha256(source.read_bytes()).hexdigest() != YMFM_LICENSE:
+            raise ValueError('Incorrect ymfm licence. Rebuild before packaging.')
         if name == 'bin/tse-setup.exe':
             # Package the bytes checked here so an older setup build cannot slip into the ZIP.
             setup = source.read_bytes()

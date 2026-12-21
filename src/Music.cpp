@@ -1,4 +1,5 @@
 #include "Music.h"
+#include "OplPlayer.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -23,7 +24,7 @@
 
 namespace
 {
-constexpr int kRate = 48000;        // mix rate
+constexpr int kRate = kMusicRate;        // mix rate
 constexpr size_t kBlock = 2400;     // frames per XAudio2 buffer (50 ms)
 constexpr int kBuffers = 4;         // queued buffers (200 ms)
 constexpr int kCdRate = 44100;
@@ -562,121 +563,6 @@ private:
     size_t pendingPos_ = 0;
 };
 
-// --------------------------------------------------------------------------------- resampler
-
-// Source rate -> 48 kHz: windowed-sinc interpolation (32 taps, Kaiser beta 8, 256 phases with
-// linear interpolation between them), cutoff at 92% of the lower Nyquist frequency.
-class Resampler
-{
-public:
-    void Init(int srcRate)
-    {
-        pass_ = srcRate == kRate;
-        step_ = double(srcRate) / kRate;
-        buf_.assign(size_t(kHalf) * 2, 0.0f); // history before the first sample
-        avail_ = kHalf;
-        pos_ = kHalf;
-        endPos_ = 1e300;
-        eof_ = false;
-        if (pass_) return;
-        const double fc = 0.92 * std::min(1.0, double(kRate) / srcRate);
-        table_.resize(size_t(kPhases + 1) * kTaps);
-        for (int p = 0; p <= kPhases; ++p)
-        {
-            double sum = 0.0;
-            for (int k = 0; k < kTaps; ++k)
-            {
-                const double t = (k - (kHalf - 1)) - double(p) / kPhases; // tap distance from the read position
-                const double x = 3.14159265358979323846 * fc * t;
-                const double sinc = std::abs(x) < 1e-9 ? 1.0 : std::sin(x) / x;
-                const double w = t / (kHalf + 0.5);
-                const double win = std::abs(w) >= 1.0 ? 0.0 : BesselI0(8.0 * std::sqrt(1.0 - w * w)) / BesselI0(8.0);
-                table_[size_t(p) * kTaps + k] = float(fc * sinc * win);
-                sum += fc * sinc * win;
-            }
-            for (int k = 0; k < kTaps; ++k) table_[size_t(p) * kTaps + k] = float(table_[size_t(p) * kTaps + k] / sum);
-        }
-    }
-
-    // Writes up to n frames; fewer only when the source has ended.
-    size_t Process(PcmSource& src, float* out, size_t n)
-    {
-        if (pass_) return src.Read(out, n);
-        for (size_t o = 0; o < n; ++o)
-        {
-            if (pos_ >= endPos_) return o;
-            int64_t i = int64_t(pos_);
-            while (i + kHalf >= avail_ && Fill(src)) {}
-            if (i + kHalf >= avail_) return o;
-            const double pf = (pos_ - double(i)) * kPhases;
-            const int p = std::min(int(pf), kPhases - 1);
-            const float t = float(pf - p);
-            const float* h0 = &table_[size_t(p) * kTaps];
-            const float* h1 = h0 + kTaps;
-            const float* x = &buf_[size_t(i - (kHalf - 1)) * 2];
-            float l = 0.0f, r = 0.0f;
-            for (int k = 0; k < kTaps; ++k)
-            {
-                const float h = h0[k] + t * (h1[k] - h0[k]);
-                l += h * x[2 * k];
-                r += h * x[2 * k + 1];
-            }
-            out[2 * o] = l;
-            out[2 * o + 1] = r;
-            pos_ += step_;
-            i = int64_t(pos_);
-            if (i > 8192 + kHalf) // drop consumed history
-            {
-                const int64_t drop = i - kHalf;
-                buf_.erase(buf_.begin(), buf_.begin() + size_t(drop) * 2);
-                avail_ -= drop;
-                pos_ -= double(drop);
-                endPos_ -= double(drop);
-            }
-        }
-        return n;
-    }
-
-private:
-    static constexpr int kHalf = 16, kTaps = 32, kPhases = 256;
-
-    static double BesselI0(double x)
-    {
-        double sum = 1.0, term = 1.0;
-        for (int k = 1; k < 30; ++k)
-        {
-            term *= (x / (2.0 * k)) * (x / (2.0 * k));
-            sum += term;
-        }
-        return sum;
-    }
-
-    bool Fill(PcmSource& src)
-    {
-        if (eof_) return false;
-        constexpr size_t chunk = 2048;
-        const size_t base = buf_.size();
-        buf_.resize(base + chunk * 2);
-        const size_t got = src.Read(buf_.data() + base, chunk);
-        buf_.resize(base + got * 2);
-        avail_ += int64_t(got);
-        if (got < chunk)
-        {
-            eof_ = true;
-            endPos_ = double(avail_); // past the last real frame
-            buf_.resize(buf_.size() + size_t(kHalf + 1) * 2, 0.0f);
-            avail_ += kHalf + 1;
-        }
-        return true;
-    }
-
-    bool pass_ = true;
-    double step_ = 1.0, pos_ = 0.0, endPos_ = 1e300;
-    int64_t avail_ = 0;
-    bool eof_ = false;
-    std::vector<float> buf_, table_;
-};
-
 } // namespace
 
 bool CanReadCdImage(const std::wstring& cue)
@@ -868,7 +754,7 @@ private:
     struct Voice
     {
         std::unique_ptr<PcmSource> src;
-        Resampler resampler;
+        MusicResampler<PcmSource> resampler;
         float gain = 0.0f, target = 1.0f, step = 1.0f;
         double played = 0.0;
         bool ended = false;
@@ -1052,6 +938,7 @@ bool ParseMusicArg(int argc, wchar_t** argv, int& i, MusicOptions& o)
     else if (a == L"--music-crossfade" && value(v)) o.crossfade = std::max(0.0f, static_cast<float>(_wtof(v.c_str())));
     else if (a == L"--music-repeat" && value(v)) o.repeatAll = v == L"all";
     else if (a == L"--music-test" && value(v)) o.testWav = v;
+    else if (a == L"--opl-test" && value(v)) o.oplTestWav = v;
     else if (a == L"--music-test-seconds" && value(v)) o.testSeconds = std::max(1.0, _wtof(v.c_str()));
     else if (a == L"--music-play-test" && value(v)) o.playTestSeconds = std::max(1.0, _wtof(v.c_str()));
     else if (a == L"--music-from-end" && value(v)) o.fromEnd = std::max(0.0, _wtof(v.c_str()));
@@ -1464,6 +1351,20 @@ int PlayTest(const MusicOptions& opt, const std::wstring& track)
 
 int RunMusicTest(const MusicOptions& o, const std::wstring& track)
 {
+    if (!o.oplTestWav.empty())
+    {
+        // A single carrier near 440 Hz, with a quarter second of quiet at either end.
+        const std::vector<Opl::Write> writes = {
+            {0, 0x40, 63}, {0, 0x23, 0x21}, {0, 0x43, 12}, {0, 0x63, 0xf0}, {0, 0x83, 0x0f},
+            {0, 0xa0, 0x44}, {kRate / 4, 0xb0, 0x32}, {3 * kRate / 4, 0xb0, 0x12}};
+        std::vector<float> pcm;
+        if (!Opl::Render(Opl::Chip::OPL2, writes, kRate, pcm) || !WriteWavStereo16(o.oplTestWav, pcm))
+        {
+            LogError("Cannot write OPL test to %s", WideToUtf8(o.oplTestWav).c_str());
+            return 1;
+        }
+        return 0;
+    }
     if (!o.testWav.empty())
     {
         if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE)))
