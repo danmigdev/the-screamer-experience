@@ -149,7 +149,7 @@ struct Table
     template<class Draw>
     unsigned Capture(const Draw& draw, unsigned& used)
     {
-        if (draw.extra.x != carFinish::kArchWheel || used >= carFinish::kArchSlots) return 0;
+        if (!carFinish::ArchWheel(draw.extra.x) || used >= carFinish::kArchSlots) return 0;
         wheel[used] = {draw.cabin, draw.extra};
         return 2u + used++;
     }
@@ -177,6 +177,30 @@ void Apply(Draw& draw, const DirectX::XMFLOAT4X4& body, const Model& model, cons
     draw.extra = XMFLOAT4(carFinish::kArchWheel, XMVectorGetY(delta), XMVectorGetZ(delta), wheel.radius);
 }
 
+// An original spinning alpha plane includes a flat black border that
+// extends beyond the rounded rubber. Keep the rim and half the shoulder.
+inline float HubLimit(const std::vector<DirectX::XMFLOAT3>& tread, float edge, float radius,
+                      const MeshRange& mesh, const std::vector<Vertex>& vertices,
+                      const std::vector<uint32_t>& indices)
+{
+    const size_t end = size_t(mesh.indexStart) + mesh.indexCount;
+    if (!(radius > 0) || !mesh.indexCount || end > indices.size()) return 0;
+    const float x = vertices[indices[mesh.indexStart]].pos.x;
+    if (std::fabs(x - edge) > .05f * radius) return 0;
+    for (size_t i = mesh.indexStart; i < end; ++i)
+    {
+        const auto& v = vertices[indices[i]];
+        if ((v.pattern & 255u) != kPatternAtlasAlpha || std::fabs(v.pos.x - x) > .0001f) return 0;
+    }
+    float sidewall = 0;
+    for (const auto& v : tread)
+        if (std::fabs(v.x - edge) <= .0001f)
+            sidewall = std::max(sidewall, std::sqrt(v.y * v.y + v.z * v.z));
+    if (!(sidewall > 0 && sidewall < radius - .0001f)) return 0;
+    const float limit = .5f * (1 + sidewall / radius);
+    return carFinish::ArchWheel(carFinish::kArchWheel - limit) ? limit : 0;
+}
+
 // The loaded tyre can already be at its stop. Measure the support it
 // needs before deciding which portion the spring alone can take up.
 template<class Model, class Corner>
@@ -188,14 +212,16 @@ float RoadLift(const DrawItem* body, const Model& model, const Corner& corner, f
     const DrawItem& tyre = body[1 + corner.tyre];
     if (!tyre.mesh.indexCount || !body[1 + corner.hub].mesh.indexCount) return 0;
     // Leave a millimetre of contact for floating-point error on a bank.
-    return road.TreadOverlap(tyre.world, corner.tread, corner.x0, corner.x1, corner.radius, .001f);
+    return road.TreadOverlap(tyre.world, corner.tread, corner.x0, corner.x1, corner.radius, .001f, 0,
+                             corner.hubLimit > 0 ? &corner.bottom : nullptr);
 }
 
 // Both springs on an axle share the rise of the body. The other wheel
 // may already be at full extension. Never pull it away from its support.
 inline float AxleRise(float left, float right, float liftL, float liftR)
 {
-    const float a = left + liftL, b = right + liftR;
+    // Fit the loaded axle first. Extra extension can only use the travel left over.
+    const float a = left + std::max(0.f, liftL), b = right + std::max(0.f, liftR);
     const float need = std::max(a, b) - suspension::kBump;
     if (need <= .0001f || (liftL <= 0 && liftR <= 0)) return 0;
     return std::max(0.f, std::min(need, std::min(a, b) + suspension::kDroop));
@@ -217,7 +243,7 @@ inline bool FitAxles(const float z[4], float travel[4], const float lift[4],
     for (int i = 0; i < 4; ++i)
     {
         fitted[i] = travel[i] - (riseF + slope * (z[i] - front));
-        if (fitted[i] + lift[i] < -suspension::kDroop - .0001f) return false;
+        if (fitted[i] + std::max(0.f, lift[i]) < -suspension::kDroop - .0001f) return false;
     }
     for (int i = 0; i < 4; ++i) travel[i] = fitted[i];
     return true;
@@ -250,15 +276,17 @@ void FitRoad(DrawItem* body, const Model& model, const Corner& corner, float tra
     DrawItem& tyre = body[1 + corner.tyre];
     DrawItem& hub = body[1 + corner.hub];
     DirectX::XMFLOAT3 delta{};
-    if (request > 0 && travel < suspension::kBump)
+    if (request != 0)
     {
         const auto& w = tyre.world;
-        const float lift = std::min(request, suspension::kBump - travel);
+        const float lift = std::clamp(request, std::min(0.f, -suspension::kDroop - travel),
+                                      std::max(0.f, suspension::kBump - travel));
         delta = {w._21 * lift, w._22 * lift, w._23 * lift};
     }
     tyre.wheelShift = hub.wheelShift = delta;
     if (cut) tyre.prevWheelShift = hub.prevWheelShift = delta;
     Apply(tyre, body->world, model, model.wheels[corner.tyre]);
     Apply(hub, body->world, model, model.wheels[corner.hub]);
+    if (hub.extra.x == carFinish::kArchWheel) hub.extra.x -= corner.hubLimit;
 }
 }

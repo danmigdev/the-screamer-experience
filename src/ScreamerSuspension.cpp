@@ -94,6 +94,12 @@ void ScreamerScene::BuildSuspension()
                 const auto& c = vertices_[indices_[i + 2]].pos;
                 if (std::min({a.y, b.y, c.y}) < 0) q.tread.insert(q.tread.end(), {a, b, c});
             }
+            if (!m.reconstructed)
+                q.hubLimit = wheelArch::HubLimit(q.tread, q.x > 0 ? q.x1 : q.x0, q.radius,
+                                                 m.wheels[q.hub].mesh, vertices_, indices_);
+            if (q.hubLimit > 0)
+                q.bottom = *std::min_element(q.tread.begin(), q.tread.end(),
+                                              [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.y < b.y; });
         }
         // Where the body rests on a flat road: the plane through the four corners' (radius - centre
         // height), least squares, at the chassis origin (models whose wheel centres are not one

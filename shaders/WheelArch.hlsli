@@ -1,6 +1,7 @@
 // Use the same sprung-body opening for direct pixels, beam depth and ray hits.
 float WheelClearance(float3 vertexPos, float3 p, float4 arch)
 {
+    if (!InsideHub(arch.x, arch.w, dot(vertexPos.yz, vertexPos.yz))) return -1.0;
     // Modified Rodrigues parameters keep rotations near half a turn stable.
     const float d = dot(p, p);
     const float4 q = float4(2.0 * p, 1.0 - d) / (1.0 + d);

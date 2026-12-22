@@ -56,8 +56,10 @@ public:
 
     // Overlap beyond the contact allowance along the wheel's up axis, for display only.
     // By default only small seams count. A kerb can have a larger support range.
+    // Pass a bottom vertex to also settle small gaps on a supported, rounded shoulder.
     float TreadOverlap(const DirectX::XMFLOAT4X4& wheel, const std::vector<DirectX::XMFLOAT3>& tread,
-                       float x0, float x1, float radius, float allowance = 0, float kerb = 0) const;
+                       float x0, float x1, float radius, float allowance = 0, float kerb = 0,
+                       const DirectX::XMFLOAT3* bottom = nullptr) const;
 
     // A car's collision box standing on its road plane.
     struct Box

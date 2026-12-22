@@ -17,6 +17,19 @@ inline bool FinishInterior(float role)
 
 static const int kArchSlots = 10 * 8; // ten cars, each with four tyres and four spinning hubs
 
+// The fractional part on a spinning alpha plane limits its black border
+// to the shoulder of the paired tyre, independent of spin and filtering.
+inline bool ArchWheel(float role)
+{
+    return role <= kArchWheel && role > kFinishSleeve;
+}
+
+inline bool InsideHub(float role, float radius, float distanceSquared)
+{
+    const float limit = (kArchWheel - role) * radius;
+    return role == kArchWheel || distanceSquared <= limit * limit;
+}
+
 // Draw-only return behind the top of the wheelhouse. Keep the tread below
 // the crown intact even at full lock. The 80 mm bump stroke has 40 mm of
 // headroom for the original off-centre wheel art and the sprung body's tilt.

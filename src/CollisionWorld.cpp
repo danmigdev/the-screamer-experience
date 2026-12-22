@@ -647,7 +647,8 @@ bool CollisionWorld::TyreSupport(XMFLOAT3 origin, XMFLOAT3 axle, XMFLOAT3 up, XM
 }
 
 float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XMFLOAT3>& tread,
-                                   float x0, float x1, float radius, float allowance, float kerb) const
+                                   float x0, float x1, float radius, float allowance, float kerb,
+                                   const XMFLOAT3* bottom) const
 {
     if (tread.empty() || !(radius > 0) || !(x1 > x0)) return 0;
     const V3 origin{wheel._41, wheel._42, wheel._43};
@@ -655,8 +656,11 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
     const V3 forward{wheel._31, wheel._32, wheel._33};
     const float half = .5f * (x1 - x0);
     const V3 centre = origin + axle * (.5f * (x0 + x1));
-    const float ex = half * std::fabs(axle.x) + radius * std::sqrt(up.x * up.x + forward.x * forward.x);
-    const float ez = half * std::fabs(axle.z) + radius * std::sqrt(up.z * up.z + forward.z * forward.z);
+    const float maxGap = bottom ? .1f * radius : 0;
+    const float ex = half * std::fabs(axle.x) + radius * std::sqrt(up.x * up.x + forward.x * forward.x)
+                   + maxGap * std::fabs(up.x);
+    const float ez = half * std::fabs(axle.z) + radius * std::sqrt(up.z * up.z + forward.z * forward.z)
+                   + maxGap * std::fabs(up.z);
     static thread_local std::vector<uint32_t> faces;
     GatherSurface(centre.x - ex, centre.z - ez, centre.x + ex, centre.z + ez, faces);
 
@@ -668,7 +672,7 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
         XMStoreFloat3(&q, XMVector3TransformNormal(XMLoadFloat3(&d), inverse));
         return L(q);
     };
-    float best = allowance;
+    float best = maxGap > 0 ? -maxGap : allowance;
     for (uint32_t id : faces)
     {
         const SurfaceFace& f = surfaces_[id];
@@ -676,7 +680,8 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
         const float u = Dot(up, n), a = Dot(axle, n), b = Dot(forward, n);
         // Most road planes clear even the enclosing cylinder within the allowance.
         const float reach = half * std::fabs(a) + radius * std::sqrt(u * u + b * b);
-        if (u <= .1f || Dot(centre - L(f.a), n) + best * u >= reach) continue;
+        const float distance = Dot(centre - L(f.a), n);
+        if (u <= .1f || distance + best * u >= reach) continue;
         if (.5f * Len(Cross(L(f.b) - L(f.a), L(f.c) - L(f.a))) > 100.0f) continue;
         const V3 road[] = {local(L(f.a)), local(L(f.b)), local(L(f.c))};
         const float sign = Cross(road[1] - road[0], road[2] - road[0]).y > 0 ? 1.f : -1.f;
@@ -694,7 +699,21 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
         }
         if (outside) continue;
         const float plane = Dot(L(f.a) - origin, n);
-        float depth = 0;
+        // On level road one actual vertex often establishes contact while
+        // the enclosing cylinder rules out a lift. Still check other faces.
+        if (bottom && best < -allowance && distance + allowance * u >= reach &&
+            plane - a * bottom->x - b * bottom->z >= (bottom->y - allowance) * u)
+        {
+            bool inside = true;
+            for (const Edge& edge : bounds)
+                if (edge.x * bottom->x + edge.z * bottom->z > edge.limit) inside = false;
+            if (inside)
+            {
+                best = allowance;
+                continue;
+            }
+        }
+        float depth = best;
         for (size_t i = 0; i + 2 < tread.size(); i += 3)
         {
             // Store road minus tread height at each corner. It varies linearly
@@ -706,7 +725,7 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
                 const XMFLOAT3& v = tread[i + j];
                 p.p[j] = {v.x, (plane - a * v.x - b * v.z) / u - v.y, v.z};
             }
-            if (std::max({p.p[0].h, p.p[1].h, p.p[2].h}) <= std::max(best, depth)) continue;
+            if (std::max({p.p[0].h, p.p[1].h, p.p[2].h}) <= depth) continue;
             for (const Edge& edge : bounds)
             {
                 p = Clip(p, edge.x, 0, edge.z, edge.limit);
@@ -716,9 +735,18 @@ float CollisionWorld::TreadOverlap(const XMFLOAT4X4& wheel, const std::vector<XM
         }
         // Fade out beyond the support range. A separate layer above the
         // contact patch must not pull the wheel up to its bump stop.
-        best = std::max(best, std::min(depth, std::max(.1f * radius, 2 * kerb) - depth));
+        const float reachUp = std::max(.1f * radius, 2 * kerb);
+        if (depth < reachUp) best = std::max(best, std::min(depth, reachUp - depth));
     }
-    return best - allowance;
+    if (best >= -allowance) return std::max(0.f, best - allowance);
+    if (best <= -maxGap) return 0;
+    // A rounded shoulder can miss the bank that already supports the
+    // suspension cylinder. Never extend a wheel over a clear or missing road.
+    float height;
+    if (!TyreSupport(F(origin - up * radius), F(axle), F(up), F(forward), x0, x1, radius, height) ||
+        height < radius - .0001f || height > radius + .1f * radius) return 0;
+    // Blend in past the contact allowance and fade at the outer search limit.
+    return std::max({best, 2 * (best + allowance), -maxGap - best});
 }
 
 void CollisionWorld::GatherWalls(const Box& box, float margin, std::vector<uint32_t>& out) const

@@ -22,7 +22,7 @@ inline DirectX::XMFLOAT4 Sample(const DrawItem& item, const LocalLightConstants&
     const float role = item.extra.x;
     const bool body = carFinish::FinishShell(role);
     const bool wheel = role == carFinish::kFinishTyre || role == carFinish::kFinishHub;
-    if (!body && !wheel && role != carFinish::kArchWheel) return {};
+    if (!body && !wheel && !carFinish::ArchWheel(role)) return {};
 
     // A shell's origin is at road level. A spinning hub has no stable local
     // up axis, so use the centre and measured radius for the wheel probe.
