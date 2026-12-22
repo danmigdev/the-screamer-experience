@@ -1076,10 +1076,10 @@ void Renderer::InitOverlay(const FontAtlas& font)
     LogInfo("Overlay ready (font atlas %ux%u)", font.width, font.height);
 }
 
-void Renderer::SetEffects(EffectsRenderer* effects)
+void Renderer::InitEffects(Device& device, EffectsRenderer& effects)
 {
-    effects_ = effects;
-    if (effects_) effects_->Init(*dev_, kColorFormat, kMotionFormat, kDepthDsvFormat);
+    effects.Init(device, kColorFormat, kMotionFormat, kDepthDsvFormat);
+    effects_ = &effects;
 }
 
 void Renderer::CreateGeometry(const IScene& scene)

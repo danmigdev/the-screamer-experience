@@ -33,6 +33,8 @@ const char* DebugViewName(DebugView v);
 class Renderer
 {
 public:
+    // Optional before Init. The effects own their pipelines and upload buffers.
+    void InitEffects(Device& device, EffectsRenderer& effects);
     void Init(Device& device, StreamlineDlss& dlss, const IScene& scene);
     // Overlay drawn after upscaling at display resolution (smoke, HUD).
     void InitOverlay(const FontAtlas& font);
@@ -45,8 +47,6 @@ public:
     void SetViewDistance(float metres) { viewDistance_ = metres > 0.0f ? metres : 0.0f; }
     float ViewDistance() const { return viewDistance_; }
     float DisplayFade() const { return displayFade_; }
-    // Car effects (skid marks in the scene pass, smoke and sparks after upscaling); initialises them.
-    void SetEffects(EffectsRenderer* effects);
     void Shutdown();
     // Time of day / weather and the local lights (car lamps) of the next frame. Without it the
     // renderer draws the original day look with the scene's fog.

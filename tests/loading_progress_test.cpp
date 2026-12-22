@@ -21,9 +21,11 @@ int main()
     bar.Advance(-1.0f);
     check(previous == bar.fill, "a clock adjustment cannot reverse the fill");
     bool bounded = true, animated = true;
-    for (Step step : {Step::Scene, Step::Lighting, Step::Overlay, Step::Effects})
+    for (Step step : {Step::Scene, Step::Grid, Step::Art, Step::Lighting, Step::Effects, Step::Renderer, Step::Overlay})
     {
+        const float previousTarget = bar.target;
         bar.Completed(step);
+        check(bar.target > previousTarget, "finishing each loading stage advances the target");
         const float target = bar.target;
         bar.Completed(Step::Handoff);
         for (int i = 0; i < 600; ++i)

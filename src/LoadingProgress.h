@@ -7,8 +7,8 @@
 // that a job is still running, even if its duration cannot be predicted.
 struct LoadingProgress
 {
-    enum class Step { Handoff = 4, Scene = 32, Grid = 42, Art = 48, Lighting = 58, Renderer = 81,
-                      Overlay = 92, Effects = 97, Ready = 100 };
+    enum class Step { Handoff = 4, Scene = 32, Grid = 42, Art = 48, Lighting = 58, Effects = 69,
+                      Renderer = 92, Overlay = 97, Ready = 100 };
 
     float fill = 0.0f;
     float target = 0.0f;

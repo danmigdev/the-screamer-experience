@@ -1,4 +1,5 @@
 #include "Device.h"
+#include "FrameStalls.h"
 
 #include <stdexcept>
 
@@ -272,26 +273,31 @@ void Device::AcquireBackBuffer()
     backBufferIndex_ = swapChain_->GetCurrentBackBufferIndex();
 }
 
-void Device::BeginFrame()
+void Device::BeginFrame(FrameStalls* timings)
 {
     AcquireBackBuffer();
+    if (timings) timings->Mark(FrameStalls::Acquire);
     const UINT slot = FrameSlot();
     if (fence_->GetCompletedValue() < slotFenceValues_[slot])
     {
         CHECK_HR(fence_->SetEventOnCompletion(slotFenceValues_[slot], fenceEvent_));
         WaitForSingleObject(fenceEvent_, INFINITE);
     }
+    if (timings) timings->Mark(FrameStalls::Fence);
     CHECK_HR(allocators_[slot]->Reset());
     CHECK_HR(cmd_->Reset(allocators_[slot].Get(), nullptr));
 }
 
-void Device::EndFrame(bool vsync)
+void Device::EndFrame(bool vsync, FrameStalls* timings)
 {
+    if (timings) timings->Mark(FrameStalls::Record);
     CHECK_HR(cmd_->Close());
     ID3D12CommandList* lists[] = {cmd_.Get()};
     queue_->ExecuteCommandLists(1, lists);
 
+    if (timings) timings->Mark(FrameStalls::Submit);
     Present(vsync);
+    if (timings) timings->Mark(FrameStalls::Present);
 
     ++fenceCounter_;
     CHECK_HR(queue_->Signal(fence_.Get(), fenceCounter_));
