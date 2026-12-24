@@ -1035,7 +1035,7 @@ BeamVertex VSBeam(VSIn i, uint vertexId : SV_VertexID)
 void PSBeam(BeamVertex i)
 {
     const float4 arch = g_prevWorld[0];
-    if (arch.x == kArchWheel) clip(WheelClearance(i.objPos, g_surface.xyz, arch));
+    if (ArchWheel(arch.x)) clip(WheelClearance(i.objPos, g_surface.xyz, arch));
     if (i.material.x == 6u) clip(SampleAtlas(i.uv, i.material.y, i.material.z, true).a - 0.5);
 }
 
@@ -2407,7 +2407,7 @@ PSOut PSMain(VSOut i)
     const float blendFw = fwidth(i.blendShare);
     const float fractureFp = length(fwidth(i.objPos));
     ViewCut(i.worldPos);
-    if (g_extra.x == kArchWheel) clip(WheelClearance(i.objPos, g_surface.yzw, g_extra));
+    if (ArchWheel(g_extra.x)) clip(WheelClearance(i.objPos, g_surface.yzw, g_extra));
     // Waterfalls: the procedural water (Water.hlsli); with it off the falls are the original's
     // frame 0 (alpha tested, below) and the pool is not drawn.
     if (i.pattern == kPatternWaterfall || i.pattern == kPatternPool)

@@ -795,6 +795,8 @@ private:
     {
         int tyre = -1;                 // wheel index of the tyre at this corner (FL, FR, RL, RR)
         int hub = -1;                  // paired spinning draw, for presentation only
+        float hubLimit = 0;            // fraction of the wheel radius retained on an alpha plane
+        DirectX::XMFLOAT3 bottom{};    // one actual contact vertex for the flat-road fast path
         std::vector<DirectX::XMFLOAT3> tread; // lower triangles in the unspun wheel frame
         float x = 0.0f, z = 0.0f;      // wheel centre, model x / z (carFacing_ maps them to the chassis)
         float rest = 0.4f;             // wheel centre height over the chassis frame at zero travel (model y)

@@ -227,6 +227,8 @@ void CheckRoadPresentation()
     {
         int tyre = 1, hub = 0;
         float radius = .42f, x0 = -.2f, x1 = .2f;
+        float hubLimit = 0;
+        XMFLOAT3 bottom{};
         std::vector<XMFLOAT3> tread;
     } corner;
     auto strip = [&](float x0, float y0, float x1, float y1) {
@@ -336,6 +338,81 @@ void CheckRoadPresentation()
     outside.Quad(-1, 1, .11f, .3f, .012f);
     outside.Build();
     Expect(depth(outside) == 0, "a nearby ledge beyond the finite tread does not move the wheel");
+
+    // The full-width cylinder touches the high side, but the road under
+    // the rounded shoulder is eight millimetres below the tread.
+    Fixture slope;
+    slope.Quad(-2, 2, -2, 2, -.028f);
+    for (auto& v : slope.vertices) v.pos.y += .2f * v.pos.x;
+    slope.Build();
+    model.reconstructed = false;
+    corner.radius = .4f;
+    draw[1].world = draw[2].world = pose;
+    XMStoreFloat4x4(&draw[0].world, XMMatrixIdentity());
+    auto place = [&](const Fixture& f, float travel) {
+        const float shift = wheelArch::RoadLift(draw, model, corner, travel, f.world);
+        wheelArch::FitRoad(draw, model, corner, travel, shift, true);
+        return draw[2].wheelShift.y;
+    };
+    Expect(depth(slope) == 0, "the default overlap query still only raises a wheel");
+    Expect(place(slope, 0) == 0, "an unqualified spinning mesh does not lower into the road");
+    std::vector<Vertex> plane(3);
+    for (auto& v : plane)
+    {
+        v.pattern = kPatternAtlasAlpha;
+        v.pos.x = corner.x1;
+    }
+    auto limit = [&] {
+        return wheelArch::HubLimit(corner.tread, corner.x1, corner.radius, {0, 3}, plane, {0, 1, 2});
+    };
+    corner.hubLimit = limit();
+    corner.bottom = corner.tread.front();
+    Expect(std::fabs(corner.hubLimit - .5f * (1 + std::hypot(.36f, .1f) / .4f)) < .00001f,
+           "the mask ends halfway across the measured shoulder");
+    plane[1].pattern = kPatternAtlas;
+    Expect(limit() == 0, "opaque wheels keep their full geometry");
+    plane[1].pattern = kPatternAtlasAlpha;
+    plane[1].pos.x -= .01f;
+    Expect(limit() == 0, "a three-dimensional rim keeps its full geometry");
+    plane[1].pos.x = corner.x1;
+    Expect(wheelArch::HubLimit({{corner.x1, -999.9998f, 0}}, corner.x1, 1000, {0, 3}, plane, {0, 1, 2}) == 0,
+           "a fraction rounding to the sleeve role cannot be encoded");
+    Expect(std::fabs(place(slope, 0) + .008f) < .00001f, "a loaded rounded shoulder settles onto a bank");
+    const float role = draw[1].extra.x;
+    wheelArch::Table poses{};
+    unsigned used = 0;
+    Expect(carFinish::ArchWheel(role) && !carFinish::ArchWheel(carFinish::kFinishSleeve) &&
+           carFinish::InsideHub(role, .4f, .38f * .38f) && !carFinish::InsideHub(role, .4f, .39f * .39f) &&
+           carFinish::InsideHub(draw[2].extra.x, .4f, .4f * .4f) &&
+           poses.Capture(draw[1], used) == 2 && poses.wheel[0].arch.x == role,
+           "a ray retains the spinning rim and trims only its outer border");
+    Expect(draw[2].wheelShift.y == draw[1].wheelShift.y && draw[1].prevWheelShift.y == draw[1].wheelShift.y,
+           "the rim and tread settle together on a cut");
+    Expect(std::fabs(place(slope, -.117f) + .003f) < .00001f && place(slope, -.12f) == 0,
+           "settling stops at full droop");
+    Expect(place(outside, 0) == 0, "no extension over an unsupported edge");
+    Fixture clear;
+    clear.Quad(-2, 2, -2, 2, -.009f);
+    clear.Quad(-2, 2, -2, 2, 1.5f);
+    clear.Build();
+    Expect(place(clear, 0) == 0, "neither an overpass nor a road below the cylinder attracts the wheel");
+    Fixture banked;
+    banked.Quad(-2, 2, -2, 2, -.046f);
+    for (auto& v : banked.vertices) v.pos.y += .3f * v.pos.x;
+    banked.Build();
+    Expect(std::fabs(place(banked, 0) + .016f) < .00001f,
+           "the shoulder reaches the high side of a steeper bank within its support range");
+    Fixture flat;
+    flat.Quad(-2, 2, -2, 2, 0);
+    flat.Quad(-.02f, .02f, -.02f, .02f, .009f);
+    flat.Build();
+    Expect(std::fabs(place(flat, 0) - .008f) < .00001f,
+           "a bottom vertex in contact does not hide a second seam between vertices");
+    Expect(std::fabs(wheelArch::AxleRise(-.117f, .08f, -.016f, request) - .003f) < 1e-6f,
+           "settling cannot consume extension needed for an opposite bump");
+    slope.Quad(-.02f, .02f, -.02f, .02f, -.003f);
+    slope.Build();
+    Expect(std::fabs(place(slope, 0) + .003f) < .00001f, "a nearer finite seam limits the extension");
 }
 
 void CheckWheelArch()
