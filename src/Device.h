@@ -4,6 +4,8 @@
 
 #include <functional>
 
+struct FrameStalls;
+
 struct GpuAdapterInfo
 {
     std::wstring name;
@@ -51,8 +53,8 @@ public:
     // and leaves the simulation frame counter and slots alone.
     void AcquireBackBuffer();
     void Present(bool vsync);
-    void BeginFrame();
-    void EndFrame(bool vsync);
+    void BeginFrame(FrameStalls* timings = nullptr);
+    void EndFrame(bool vsync, FrameStalls* timings = nullptr);
     void WaitIdle();
     // Debug layer: prints the queued warnings / errors (the first 3 of each id) and returns how
     // many there were since the last call. Called by EndFrame and WaitIdle.

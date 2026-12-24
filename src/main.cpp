@@ -7,6 +7,7 @@
 #include "Device.h"
 #include "LoadingScreen.h"
 #include "WindowTiming.h"
+#include "FrameStalls.h"
 #include "Effects.h"
 #include "EffectsRenderer.h"
 #include "Renderer.h"
@@ -312,7 +313,7 @@ void PrintUsage()
         "                           or select: the selection screen (Left / Right, Enter)\n"
         "  --route-art PATH         course: illustrated map (route_art.txt or its folder; default\n"
         "                           work\\agent_routemaps\\<route>\\, tools/route_art.py); --no-route-art: vector map\n"
-        "  --frame-log FILE.csv     write every frame's sim time and frame time (pacing analysis)\n"
+        "  --frame-log FILE.csv     write frame times to CSV and report stages for stalls over 100 ms\n"
         "  --debug-layer, --gbv     D3D12 debug layer (messages printed to the console), --gbv with\n"
         "                           GPU-based validation\n"
         "  --nearest                nearest texels (original look) instead of bilinear\n"
@@ -2905,6 +2906,30 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     std::string holeWorstName;
 
     Renderer renderer;
+    // Build the smoke flipbook before the large scene uploads and ray-tracing builds.
+    // Several seconds of CPU work after them can leave the GPU idle until the first race frames.
+    Effects effects;
+    uint64_t effectsGround = 0; // version of the course legs' ground the effects have
+    EffectsRenderer effectsRenderer;
+    if (screamer)
+    {
+        loading.Prepare([&] { effects.Init(*screamer); });
+        effects.settings.enabled = opt.effects && !hole; // no smoke over the hole check's images
+        effects.settings.quality = opt.effectsQuality;
+        effects.settings.test = opt.effectsTest;
+        effects.settings.log = opt.verbose || opt.effectsTest;
+        effects.SetWetness(opt.wetness); // then every frame from the Environment (rain, --wetness)
+        effects.settings.waterfalls = opt.waterfalls.enabled;
+        effects.settings.waterfallMist = opt.waterfalls.mist;
+        effects.settings.rainbow = opt.waterfalls.rainbow;
+        if (opt.wetness > 0.0f) LogInfo("Effects: road wetness %.2f", opt.wetness);
+        effectsRenderer.flipbookQuality = opt.effectsQuality;
+        effectsRenderer.dumpDir = opt.effectsDump;
+        effectsRenderer.SetSource(&effects);
+        loading.Prepare([&] { renderer.InitEffects(device, effectsRenderer); });
+    }
+    loading.Completed(LoadStep::Effects);
+
     // Post-processing (src/PostFx.*), before Init (its targets are sized for the blur radius); none
     // over the hole check's counted images.
     renderer.postFx.settings = opt.postFx;
@@ -2997,28 +3022,6 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         renderer.InitOverlay(font);
     }
     loading.Completed(LoadStep::Overlay);
-    // Car effects: tyre smoke, skid marks, sparks (original content only).
-    Effects effects;
-    uint64_t effectsGround = 0; // version of the course legs' ground the effects have
-    EffectsRenderer effectsRenderer;
-    if (screamer)
-    {
-        loading.Prepare([&] { effects.Init(*screamer); });
-        effects.settings.enabled = opt.effects && !hole; // no smoke over the hole check's images
-        effects.settings.quality = opt.effectsQuality;
-        effects.settings.test = opt.effectsTest;
-        effects.settings.log = opt.verbose || opt.effectsTest;
-        effects.SetWetness(opt.wetness); // then every frame from the Environment (rain, --wetness)
-        effects.settings.waterfalls = opt.waterfalls.enabled;
-        effects.settings.waterfallMist = opt.waterfalls.mist;
-        effects.settings.rainbow = opt.waterfalls.rainbow;
-        if (opt.wetness > 0.0f) LogInfo("Effects: road wetness %.2f", opt.wetness);
-        effectsRenderer.flipbookQuality = opt.effectsQuality;
-        effectsRenderer.dumpDir = opt.effectsDump;
-        effectsRenderer.SetSource(&effects);
-        loading.Prepare([&] { renderer.SetEffects(&effectsRenderer); });
-    }
-    loading.Completed(LoadStep::Effects);
     if (opt.flipJitter) renderer.jitterSignDlss = -1.0f;
     UpscaleMode wanted = opt.modeGiven ? opt.mode : (dlss.Available() ? UpscaleMode::DLAA : UpscaleMode::Off);
     renderer.SetMode(wanted);
@@ -3130,6 +3133,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     }
     std::vector<uint8_t> capturePixels;
     bool screenshotSaved = false;
+    FrameStalls stalls;
+    FrameStalls* timings = opt.frameLog.empty() ? nullptr : &stalls;
     std::vector<float> frameTimesMs; // real-time frame pacing statistics
     std::vector<double> frameSimTimes; // sim time of each entry of frameTimesMs
     const double runStart = link ? platform->runStart : double(last.QuadPart) / double(freq.QuadPart);
@@ -3739,6 +3744,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             frameTimesMs.push_back(static_cast<float>(dt * 1000.0));
             frameSimTimes.push_back(simTime);
         }
+        if (timings) timings->Tick(frameTimesMs.size(), dt, now.QuadPart, freq.QuadPart);
         if (opt.seconds > 0.0 && double(now.QuadPart) / double(freq.QuadPart) - runStart >= opt.seconds)
         {
             if (link) link->end = SessionLink::End::Quit;
@@ -4584,7 +4590,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             renderer.wind.gust = forced ? ep.windGustiness : std::max(trackWind.gust, ep.windGustiness);
         }
 
-        device.BeginFrame();
+        if (timings) timings->Mark(FrameStalls::Update);
+        device.BeginFrame(timings);
         const auto inset = preview && screamer ?
             screamer->PreviewMirror(*preview, float(device.Width()) / float(device.Height())) : MirrorInset{};
         renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime),
@@ -4597,7 +4604,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             loading.Begin(device, page == ScreenId::Loading ? View::Selector
                                 : page == ScreenId::S1Loading ? View::Picture : View::Black);
         }
-        device.EndFrame(vsync);
+        device.EndFrame(vsync, timings);
         ++frame;
         ++framesSinceTitle;
         if (audioOffline) // this frame's 1/60 s of the session's sound (silence when the session has none)
@@ -4695,6 +4702,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             framesSinceTitle = 0;
         }
 
+        if (timings) timings->Mark(FrameStalls::Finish);
         if (lastFrame)
         {
             running = false;
@@ -4761,6 +4769,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     }
     if (!opt.frameLog.empty())
     {
+        // Defer output until the session ends so the log does not stall the following frame.
+        for (const auto& s : stalls.samples)
+        {
+            using F = FrameStalls;
+            const auto& t = s.ms;
+            LogInfo("Frame stall %zu: %.3f ms (main thread wall ms: update %.3f, acquire %.3f, fence %.3f, "
+                    "record %.3f, submit %.3f, present %.3f, finish %.3f, events %.3f)",
+                    s.frame, frameTimesMs[s.frame - 1], t[F::Update], t[F::Acquire], t[F::Fence], t[F::Record],
+                    t[F::Submit], t[F::Present], t[F::Finish], t[F::Events]);
+        }
         FILE* f = nullptr;
         if (_wfopen_s(&f, opt.frameLog.c_str(), L"w") == 0 && f)
         {
