@@ -11,9 +11,12 @@
 
 #include "Frontend.h"
 #include "Overlay.h"
+#include "RenderFallback.h"
 
 #include <string>
 #include <vector>
+
+class MenuPointer;
 
 class MenuView
 {
@@ -25,14 +28,16 @@ public:
 
     // The menu of this frame. staticBackdrop: no 3D scene behind (draws its own background).
     void Build(OverlayFrame& out, const FontAtlas& font, const Frontend& fe, UINT width, UINT height,
-               bool staticBackdrop) const;
+               bool staticBackdrop, RenderFallback fallback = {}) const;
     // Row under a point of the last Build (-1 none); part: -1 left chevron, 1 right, 0 the row.
     int HitTest(float x, float y, int& part) const;
+    void BuildNavigation(OverlayFrame& out, const FontAtlas& font, const Frontend& fe, UINT width, UINT height,
+                         MenuPointer& pointer, float x, float y) const;
 
     // CPU preview of the current screen of `fe` (no device): writes a PNG. backdrop: an image
     // (e.g. a GPU screenshot) scaled to fill, or empty for a gradient.
     static bool PreviewPng(const Frontend& fe, UINT width, UINT height, const std::wstring& backdrop,
-                           const std::wstring& png, bool staticBackdrop = false);
+                           const std::wstring& png, bool staticBackdrop = false, RenderFallback fallback = {});
     // Rasterises overlay HUD triangles over an RGB float image (shared with other previews).
     static void Rasterise(const std::vector<OverlayVertex>& tri, const FontAtlas& font, std::vector<float>& rgb,
                           UINT width, UINT height);

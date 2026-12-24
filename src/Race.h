@@ -20,7 +20,10 @@ struct RaceOptions
 {
     bool player = false;       // --player: car slot 0 (or the slot the host assigns) is driven by the player
     bool autopilot = false;    // --autopilot: the player car drives itself (tests)
+    bool autopilotShifts = false; // opt in to simulated gear presses for manual test runs
     std::wstring inputScript;  // --input-script FILE: timed throttle / brake / steer (tests)
+    bool matchmaking = false;
+    int splitSeat = 0; // 1 keyboard, 2 gamepad, 0 ordinary race
     std::string host;          // --host [IP:]PORT
     std::string join;          // --join IP:PORT
     int autostart = 0;         // --autostart N: the host starts the countdown once N players are in
@@ -41,6 +44,7 @@ struct RaceOptions
     // the checkpoint clock's bonus and the opponents' pace (ClassicDifficultyPace). Screamer 1's OPTIONS set it (their
     // three values in order: A, B, C).
     int difficulty = 1; // --difficulty A..E
+    bool overdrive = false; // extra rival pace on an S1 normal race using file E
     // Tests with --driving classic (src/ClassicTestDriver.*): the original's automatic test driver
     // steering by a local reference-point file, and a CSV of every fixed step it drove.
     std::string testDriver;     // --test-driver follower|taps
@@ -164,6 +168,13 @@ public:
     }
     bool S1ClocksOn() const { return s1ClocksOn_; }
     float EngineRpm01() const; // local player's tachometer and engine loop
+    float EngineLoad() const { return classic_ ? classic_->Core().Throttle() : frameInput_.raw.throttle; }
+    int CheckpointRefills() const { return classicClock_.Refills(); }
+    int BendMarker() const
+    {
+        const int zone = classic_ ? classic_->Zone() : -1;
+        return classicData_ && size_t(zone) < classicData_->zones.size() && classicData_->zones[size_t(zone)].bend ? zone : -1;
+    }
     void S1Hud(CarTelemetry& t) const;
     S1RaceResult S1Result() const;
     const S1RaceClocks& S1Clocks() const { return s1Clocks_; }

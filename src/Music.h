@@ -1,14 +1,14 @@
 #pragma once
 
 // Music from the user's original CD image (raw 16-bit 44.1 kHz audio sectors), the HMP songs
-// and instrument banks in the S1 pack, or a folder of new music (FLAC / WAV / MP3 / M4A / WMA
-// decoded by Media Foundation, a Windows component).
+// and instrument banks in the S1 pack.
 // A mixer resamples to 48 kHz (windowed sinc), crossfades between songs, applies volume, mute and
 // pause, and feeds one XAudio2 voice from its own thread. The CD track the original game plays
 // for each map comes from its executable (MENU.DTR CD_TRACKS, see docs/plans/*_soundtrack.md).
 
 #include "Common.h"
 #include "MusicResampler.h"
+#include "S1Stereo.h"
 #include "S1Sound.h"
 #include "S1RaceSound.h"
 
@@ -21,12 +21,12 @@ class FrontEndPack;
 
 struct MusicOptions
 {
-    enum class Source { Auto, Original, New, Off };
+    enum class Source { Auto, Original, Off, SoundTest };
     Source source = Source::Auto; // Auto prefers CD, then S1 FM. Scripted runs default to off.
     float volume = 0.8f;          // 0..1
     float crossfade = 3.0f;       // seconds between songs (and when a song loops)
     bool repeatAll = false;       // false: repeat the race's own song like the original game
-    std::wstring dir;             // new music (default work\agent_music\new\selected)
+    std::wstring soundTestInput;  // Private fixture path supplied only by the offline sound check.
     std::string slot;             // --music-slot: title | menu | map1..map6 (default: the track's own)
     std::wstring cue;             // CD image (default game\Screamer\cd\Screamer.cue)
     std::wstring testWav;         // --music-test: mix to this WAV headless and exit
@@ -56,9 +56,8 @@ bool CanUseSetupCd(const std::wstring& cue);
 
 // Usage lines, a string literal so that it joins PrintUsage's list.
 #define MUSIC_USAGE \
-    "  --music original|new|off original CD or local FM without a CD, new songs, or none\n" \
+    "  --music original|off     original CD or local FM without a CD, or none\n" \
     "  --music-volume V         0..1 or 0..100 (default 0.8)\n" \
-    "  --music-dir DIR          new songs (default work\\agent_music\\new\\selected; MAPn plays mapn* first)\n" \
     "  --music-cue FILE         override the installed or default CD image for this run\n" \
     "  --music-slot SLOT        title|menu|map1..map6: that screen's playlist instead of the track's own\n" \
     "  --music-crossfade S      seconds between songs (default 3)\n" \
@@ -93,6 +92,9 @@ public:
     void RaceFinished(); // crossfade to the menu music (for a race with a finish line)
     // A level over the volume for fades that move picture and sound together (the S1 intro): 0..1.
     void SetFade(float level);
+    void SetLevels(const S1Levels& levels);
+    S1Stereo OpenStereo();
+    void CloseStereo(const S1Stereo& panel);
     void Shutdown();
     bool Active() const { return thread_.joinable() || offline_; }
 
@@ -103,6 +105,7 @@ public:
     void SetEffectSample(int number, std::vector<float> mono);
     void PlayEffect(const S1SoundCue& cue);
     void SetEngine(float rpm01, bool running);
+    bool SpeechPending();
     void LoadRaceSounds(std::vector<s1audio::Sample> samples);
     void RaceSounds(const s1audio::Frame& frame, const std::vector<ContactEvent>& contacts, bool running);
     // Offline: no audio device; the caller pulls the mix (--audio-capture recordings, the sound test). Same options and
@@ -126,6 +129,9 @@ private:
     HANDLE event_ = nullptr;
     float volume_ = 0.8f;
     float fade_ = 1.0f;
+    S1Levels levels_ = {100, 100, 100};
+    bool ejected_ = false;
+    int stereoSelection_ = -1;
     bool muted_ = false;
     bool paused_ = false;
     bool restart_ = false;
@@ -137,5 +143,6 @@ private:
     bool mf_ = false;      // offline: Media Foundation started here
     SfxMixer sfx_{kMusicRate};
     s1audio::Mixer raceMix_{kMusicRate};
+    ULONGLONG soundTick_ = 0;
     PeakLimiter limiter_;
 };

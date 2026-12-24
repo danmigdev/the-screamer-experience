@@ -9,7 +9,11 @@ class S1RivalPace
 public:
     using Driver = ClassicDriveData::Driver;
 
-    bool Configure(const ClassicDriveData& data, size_t file, size_t cars, size_t player)
+    // The optional remaster step raises each rival's target while keeping the original
+    // acceleration, braking, passing and marker rules. Never change the source rows.
+    static constexpr float kOverdriveSpeed = 1.035f;
+
+    bool Configure(const ClassicDriveData& data, size_t file, size_t cars, size_t player, bool overdrive = false)
     {
         if (cars < 2 || player >= cars || file >= data.opponents.size() || data.zones.empty()) return false;
         const auto& rows = data.opponents[file].drivers;
@@ -21,6 +25,7 @@ public:
             // The unfilmed last car in an attract run also needs a driver.
             const size_t row = i == player || rows.size() == 1 ? 0 : i - size_t(i > player);
             drivers_.push_back(rows[row]);
+            if (overdrive && i != player) drivers_.back().maxSpeed *= kOverdriveSpeed;
         }
         return true;
     }

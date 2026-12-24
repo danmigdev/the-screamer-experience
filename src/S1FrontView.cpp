@@ -2,6 +2,7 @@
 
 #include "Common.h"
 #include "MenuView.h"
+#include "MenuPointer.h"
 #include "Overlay.h"
 #include "Renderer.h"
 #include "S1Profile.h"
@@ -388,7 +389,7 @@ void S1FrontView::Picture(OverlayFrame& out, const S1Frame& f) const
 }
 
 void S1FrontView::BuildMainPage(OverlayFrame& out, const FontAtlas& font, const std::vector<PageRow>& rows, int focus,
-                                const std::string& hint, unsigned width, unsigned height) const
+                                const std::string& hint, unsigned width, unsigned height, MenuPointer* pointer) const
 {
     if (!merged_) return;
     texW_ = font.width;
@@ -406,6 +407,9 @@ void S1FrontView::BuildMainPage(OverlayFrame& out, const FontAtlas& font, const 
         const float x0 = 320.0f - 0.5f * kLetterPitch * float(label.size());
         const int colour = int(i) == focus ? kChosenColour : kOtherColour;
         const float alpha = rows[i].enabled ? 1.0f : 0.45f;
+        if (pointer && rows[i].enabled)
+            pointer->Add(f.X(x0), f.Y(cy - 0.5f * kRowPitch), f.X(640.0f - x0), f.Y(cy + 0.5f * kRowPitch),
+                         MenuAction::Click, int(i));
         for (size_t k = 0; k < label.size(); ++k)
         {
             const FrontEndGlyph* g = menuFont_->Find(static_cast<unsigned char>(label[k]));
@@ -497,6 +501,64 @@ void S1FrontView::RaceLine(OverlayFrame& out, const std::string& text, float y, 
     Text(out, *raceFont_, trackPalette_, ramp, text, S1CentredX(Width(*raceFont_, text)) + 1.0f, y, 1.0f, f);
 }
 
+void S1FrontView::BuildStereo(OverlayFrame& out, const FontAtlas& font, const S1Stereo& panel,
+                              unsigned width, unsigned height) const
+{
+    if (!merged_ || !raceFont_) return;
+    texW_ = font.width;
+    texH_ = font.height;
+    const S1Frame f = S1Frame::For(width, height);
+    const auto& white = font.Get(char(127));
+    const float u = (white.u0 + white.u1) * 0.5f, v = (white.v0 + white.v1) * 0.5f;
+    const XMFLOAT4 red(1.0f, 0.15f, 0.08f, 1.0f);
+    auto bar = [&](float x, float y, float w, float h, XMFLOAT4 colour) {
+        Quad(out.hud, f.X(x), f.Y(y), f.X(x+w), f.Y(y+h), u, v, u, v, colour);
+    };
+    for (int i = 0; i < s1race::kDarkenSteps; ++i)
+        Quad(out.hud, 0, 0, float(width), float(height), u, v, u, v, XMFLOAT4(0, 0, 0, 1-s1race::kDarken));
+    auto label = [&](const std::string& text, float x, float y, float scale, bool bright) {
+        Text(out, *raceFont_, trackPalette_, bright ? s1race::kLitRamp : s1race::kDimRamp, text, x, y, scale, f);
+    };
+    if (const auto* art = pack_->Sprite("CDFRONTH.PKC"))
+    {
+        Sprite(out, *art, 0, 0, f);
+        constexpr int sprites[] = {7, 8, 9, 10, 57, 58, 61};
+        constexpr int left[] = {117, 165, 225, 273, 333, 333, 434};
+        if (const auto* b = pack_->Sprite("GAMEH.SPR/" + std::to_string(sprites[panel.focus])))
+            Sprite(out, *b, float(left[panel.focus]), panel.focus < 4 ? 194.0f : 196.0f, f);
+    }
+    else
+    {
+        // Earlier packs still expose every control without a regenerated atlas.
+        bar(55, 80, 530, 152, XMFLOAT4(0.06f, 0.07f, 0.085f, 0.97f));
+        label("RACE AUDIO", 116, 91, 0.48f, true);
+        constexpr const char* names[] = {"PLAY", "OUT", "PREV", "NEXT", "VOL-", "VOL+", "MODE"};
+        for (int i = 0; i < S1Stereo::Count; ++i)
+            label(names[i], float(S1Stereo::x[i]-19), 201, 0.25f, panel.focus == i);
+    }
+    bar(float(S1Stereo::x[panel.focus]-18), 226, 36, 2, red);
+    const bool lit = int(panel.elapsed * 3.0) % 2 == 0;
+    if (panel.numbers.empty() || panel.ejected)
+        label(panel.ejected ? "EJECT" : "NO TRACK", 136, 136, 0.39f, true);
+    else
+    {
+        const int start = (panel.selected / 8) * 8;
+        for (int n = start; n < std::min(int(panel.numbers.size()), start + 8); ++n)
+            if (n != panel.selected || lit)
+                label(std::to_string(panel.numbers[n]), 133.0f + (n-start)*32, 136, 0.34f, n == panel.selected);
+    }
+    constexpr const char* bus[] = {"CD", "FX", "FM"};
+    for (int i = 0; i < 3; ++i)
+    {
+        const float x = 132.0f + 89 * i;
+        label(bus[i], x, 162, 0.27f, panel.channel == i);
+        for (int k = 0; k < 20; ++k)
+            bar(x + 26 + k * 2.8f, 164, 2, 10, k*5 < panel.levels[i] ? red : XMFLOAT4(.18f,.12f,.1f,1));
+        if (panel.channel == i) bar(x, 179, 80, 1, red);
+    }
+    Hint(out, font, "LEFT / RIGHT   SELECT     ENTER   USE     UP / DOWN   VOLUME     ESC   RETURN", width, height);
+}
+
 void S1FrontView::BuildRaceLights(OverlayFrame& out, const FontAtlas& font, int sprite, unsigned width, unsigned height) const
 {
     if (!merged_ || sprite < 0 || sprite > 3 || !lights_[sprite]) return;
@@ -528,7 +590,7 @@ void S1FrontView::BuildReplayMark(OverlayFrame& out, const FontAtlas& font, unsi
 }
 
 void S1FrontView::BuildPlayAgain(OverlayFrame& out, const FontAtlas& font, const std::vector<std::string>& words,
-                                 const S1PlayAgain& q, unsigned width, unsigned height) const
+                                 const S1PlayAgain& q, unsigned width, unsigned height, MenuPointer* pointer) const
 {
     if (!merged_) return;
     texW_ = font.width;
@@ -546,6 +608,16 @@ void S1FrontView::BuildPlayAgain(OverlayFrame& out, const FontAtlas& font, const
     RaceLine(out, word(s1race::kPlayAgain), s1race::kAskY, s1race::kLitRamp, f);
     RaceLine(out, word(s1race::kYes), s1race::kYesY, yes && lit ? s1race::kLitRamp : s1race::kDimRamp, f);
     RaceLine(out, word(s1race::kNo), s1race::kNoY, !yes && lit ? s1race::kLitRamp : s1race::kDimRamp, f);
+    if (pointer && q.Asked() && !q.Leaving())
+    {
+        pointer->Enable();
+        for (int i = 0; i < 2; ++i)
+        {
+            const float w = Width(*raceFont_, word(i == 0 ? s1race::kYes : s1race::kNo));
+            const float x = S1CentredX(w), y = i == 0 ? s1race::kYesY : s1race::kNoY;
+            pointer->Add(f.X(x), f.Y(y), f.X(x + w), f.Y(y + float(raceFont_->height)), MenuAction::Click, i);
+        }
+    }
 }
 
 // ---- VIEW RECORDS (S1-072 increment 5b) ----------------------------------------------------------------------------
@@ -654,7 +726,7 @@ void S1FrontView::BuildCareer(OverlayFrame& out, const FontAtlas& font, s1champi
 }
 
 void S1FrontView::BuildRecords(OverlayFrame& out, const FontAtlas& font, const RecordsLayer& l, const std::string& hint,
-                               unsigned width, unsigned height) const
+                               unsigned width, unsigned height, MenuPointer* pointer) const
 {
     if (!merged_) return;
     texW_ = font.width;
@@ -676,9 +748,18 @@ void S1FrontView::BuildRecords(OverlayFrame& out, const FontAtlas& font, const R
     }
     if (smallerFont_)
     {
+        int widest = 0;
+        for (const auto& g : smallerFont_->glyphs) widest = std::max(widest, g.width);
         for (size_t i = 0; i < l.totals.size(); ++i)
+        {
+            const float top = s1recview::kTotalRowsY + s1recview::kRowPitch * float(i);
+            const float w = float(widest + smallerFont_->spacing) * float(l.totals[i].size());
+            const float x = S1CentredX(w);
+            if (pointer) pointer->Add(f.X(x), f.Y(top), f.X(x + w), f.Y(top + s1recview::kRowPitch),
+                                      MenuAction::Click, int(i));
             RecordsLine(out, *smallerFont_, palette, int(i) == l.chosen ? s1recview::kChosenRamp : s1recview::kTextRamp, l.totals[i],
-                        s1recview::kTotalRowsY + s1recview::kRowPitch * float(i), true, f);
+                        top, true, f);
+        }
         for (size_t i = 0; i < l.laps.size(); ++i)
             RecordsLine(out, *smallerFont_, palette, s1recview::kTextRamp, l.laps[i], s1recview::kLapRowsY + s1recview::kRowPitch * float(i),
                         true, f);
@@ -700,7 +781,7 @@ float S1FrontView::Width(const FrontEndFont& font, const std::string& text)
 }
 
 void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const SelectLayer& s, const std::string& hint,
-                              unsigned width, unsigned height) const
+                              unsigned width, unsigned height, MenuPointer* pointer) const
 {
     if (!merged_) return;
     texW_ = font.width;
@@ -748,6 +829,9 @@ void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const Se
         {
             const std::string ch(1, s.name[i]);
             const float cx = kNameX0 + kNamePitch * float(i);
+            if (pointer)
+                pointer->Add(f.X(cx - 0.5f * kNamePitch), f.Y(kNameY), f.X(cx + 0.5f * kNamePitch),
+                             f.Y(kNameY + float(menuFont_->height)), MenuAction::Click, int(i));
             Text(out, *menuFont_, palette, kSelectColour, ch, cx - 0.5f * Width(*menuFont_, ch), kNameY, 1.0f, f);
         }
         if (s.position >= 0 && size_t(s.position) < s.name.size())
@@ -767,12 +851,22 @@ void S1FrontView::BuildSelect(OverlayFrame& out, const FontAtlas& font, const Se
     if (s.screen == 3 || s.screen == 4)
     {
         // Keep the original insets from the real screen edges, including while a pressed arrow lights up.
-        if (s.left)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit < 0 ? "MENUH.SPR/2" : "MENUH.SPR/0"))
-                Sprite(out, *a, f.left + kLeftArrowInset, kArrowY, f);
-        if (s.right)
-            if (const FrontEndSprite* a = pack_->Sprite(s.lit > 0 ? "MENUH.SPR/3" : "MENUH.SPR/1"))
-                Sprite(out, *a, f.right - kRightArrowInset, kArrowY, f);
+        auto arrow = [&](const char* key, float x, MenuAction action) {
+            if (const FrontEndSprite* a = pack_->Sprite(key))
+            {
+                Sprite(out, *a, x, kArrowY, f);
+                if (pointer) pointer->Add(f.X(x), f.Y(kArrowY), f.X(x + float(a->w)), f.Y(kArrowY + float(a->h)), action);
+            }
+        };
+        if (s.left) arrow(s.lit < 0 ? "MENUH.SPR/2" : "MENUH.SPR/0", f.left + kLeftArrowInset, MenuAction::Left);
+        if (s.right) arrow(s.lit > 0 ? "MENUH.SPR/3" : "MENUH.SPR/1", f.right - kRightArrowInset, MenuAction::Right);
+        const FrontEndFont* face = s.screen == 3 ? menuFont_ : smallFont_;
+        if (pointer && face)
+        {
+            const float half = 0.5f * Width(*face, s.screen == 3 ? s.trackName : s.carName);
+            const float top = s.screen == 3 ? kTrackNameY : kCarNameY;
+            pointer->Add(f.X(320.0f - half), f.Y(top), f.X(320.0f + half), f.Y(top + float(face->height)), MenuAction::Accept);
+        }
     }
     Hint(out, font, hint, width, height);
 }

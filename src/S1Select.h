@@ -142,6 +142,7 @@ struct S1NameEntry
     bool Up();                       // false: the position did not move (the first)
     bool Down();                     // false: the last
     void Turn(int d);                // LEFT -1, RIGHT +1
+    bool Pick(int letter);           // click a projected letter cube
     void Advance(double dt);
 };
 

@@ -13,6 +13,7 @@
 #include "S1Records.h"
 #include "S1Championship.h"
 #include "S1RaceView.h"
+#include "S1Stereo.h"
 
 #include <algorithm>
 #include <string>
@@ -33,8 +34,10 @@ struct S1Profile
     // A / B / C / E: s1difficulty below); laps 3, 5, 10, 25. Their effects (increment 3b) on the S1 sessions started from
     // the S1 pages: Frontend::S1SessionArgs and the namespaces below.
     int detail = 2;
+    static constexpr int kOverdrive = 4; // optional remaster step after the earned choice
     int difficulty = 1;
     int laps = 3;
+    S1Levels stereo = {75, 75, 75};
     bool speech = true;
     bool music = true;
     S1RaceView raceView;
@@ -43,7 +46,8 @@ struct S1Profile
     void NextDetail() { detail = (detail + 1) % 3; }
     void NextDifficulty()
     {
-        difficulty = difficulty == 3 ? 0 : (difficulty + 1) % (HasExtraDifficulty() && (!shortcutDifficulty_ || offeredBonuses_) ? 4 : 3);
+        const int choices = HasOverdrive() ? 5 : HasExtraDifficulty() && (!shortcutDifficulty_ || offeredBonuses_) ? 4 : 3;
+        difficulty = difficulty >= choices - 1 ? 0 : difficulty + 1;
         if (shortcutDifficulty_) extraDifficulty_ = shortcutDifficulty_ = false;
     }
     void SelectExtraDifficulty()
@@ -97,6 +101,14 @@ struct S1Profile
     bool HasReverseTracks() const { return reverseTracks_ || offeredTracks_ == kLayouts || unlockAllForSession_; }
     bool HasSpecialCar() const { return specialCar_ || offeredBonuses_ || unlockAllForSession_; }
     bool HasExtraDifficulty() const { return extraDifficulty_ || offeredBonuses_ || unlockAllForSession_; }
+    bool HasOverdrive() const { return overdrive_ || unlockAllForSession_; }
+    void CheckOverdriveWin(const S1RaceResult& result)
+    {
+        // A temporary shortcut or test session must never turn into a permanent award.
+        if (difficulty == 3 && extraDifficulty_ && !shortcutDifficulty_ && !unlockAllForSession_ &&
+            result.racedRivals && result.finished && !result.timeOver && result.position == 1)
+            overdrive_ = true;
+    }
     int UnlockedTracks() const { return HasReverseTracks() ? kLayouts : std::clamp(std::max(tracks, offeredTracks_), 1, kTracks); }
     // The last NORMAL GAME race (S1-072 increment 4b; the original keeps the last car): the car (the user's CARDAT.TXT
     // entry, 0.., a fresh profile the first: measured, a fresh copy's car row opens on it) and the track (1..12; 0 = none
@@ -133,6 +145,7 @@ private:
     bool reverseTracks_ = false;
     bool specialCar_ = false;
     bool extraDifficulty_ = false;
+    bool overdrive_ = false;
     bool unlockAllForSession_ = false;
     bool Apply(const class Json& j, bool* unknownDifficulty);
 };
@@ -161,11 +174,10 @@ inline bool ShowsScenery(int detail, float depth)
 }
 } // namespace s1detail
 
-// DIFFICULTY: the track's difficulty file, A / B / C for the OPTIONS' three values in their order (the unlockable one,
-// file E, stays locked); the race takes the letter (--difficulty), and the profile's file keeps it.
+// The remaster's additional setting uses the same file E for clocks, the grid and old profile readers.
 namespace s1difficulty
 {
-inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : d == 3 ? 'E' : 'C'; }
+inline char File(int d) { return d <= 0 ? 'A' : d == 1 ? 'B' : d >= 3 ? 'E' : 'C'; }
 } // namespace s1difficulty
 
 // The original layout number of an index track: 1..6 for MAPn, 7..12 for MAPnI, else 0.

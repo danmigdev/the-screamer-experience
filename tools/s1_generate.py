@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v102.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v103.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v104.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v105.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v102'
-PROFILES = {RECIPE_ID: ('102', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v103': ('103', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v104'
+PROFILES = {RECIPE_ID: ('104', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v105': ('105', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -147,6 +147,7 @@ PROFILES = {RECIPE_ID: ('102', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v103': ('
 # v98 / CPU v99 keep the flanking controls clear of the instrument surround.
 # v100 / CPU v101 keep the turn markings on both faces of chevron boards.
 # v102 / CPU v103 include the race and scenery sound tables in local front-end packs.
+# v104 / CPU v105 add the stereo panel, speech tables and optional bend observations.
 COCKPIT_MODELS = tuple(range(7))
 ORDINARY_MODELS = COCKPIT_MODELS[:-1]
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,
@@ -727,7 +728,8 @@ def frontend_record(directory, reports, recipe, upscaler_identity=None):
         for member in reports[archive]['members']:
             sources.append({'file': INPUT_LAYOUT[archive]+'/'+member['path'], 'sha256': member['sha256'], 'archive': archive})
     sounds = tuple(row['source'] for row in manifest['tables'] if row.get('source') in s1_frontend.RACE_SOUND_TABLES)
-    for name in ('GEN/MENU.DTR', 'MAP1H/MAP1.COL') + sounds + (tuple(s1_frontend.RACE_REQUIRED) if methods.get('race_screen') else ()):
+    panel = ('GAME/CDFRONTH.PKC',) if any(s['name'] == 'CDFRONTH.PKC' for s in manifest['sprites']) else ()
+    for name in ('GEN/MENU.DTR', 'MAP1H/MAP1.COL') + sounds + panel + (tuple(s1_frontend.RACE_REQUIRED) if methods.get('race_screen') else ()):
         archive = archive_of[name.split('/', 1)[0]]
         match = [m for m in reports[archive]['members'] if INPUT_LAYOUT[archive]+'/'+m['path'] == name]
         if len(match) != 1:

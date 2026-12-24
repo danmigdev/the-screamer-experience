@@ -62,9 +62,9 @@ void S1RaceEnd::Advance(double dt)
     if (active_ && dt > 0.0) time_ += dt;
 }
 
-bool S1RaceEnd::AskDue() const
+bool S1RaceEnd::AskDue(bool commentaryPending) const
 {
-    return active_ && time_ >= kEndHold - 1e-9;
+    return active_ && !commentaryPending && time_ >= kEndHold - 1e-9;
 }
 
 void S1PlayAgain::Open()

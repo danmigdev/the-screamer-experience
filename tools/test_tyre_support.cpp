@@ -721,6 +721,19 @@ void CheckSlidingVerge()
     roll = 0.0f;
     FitBankedBody(diagonal, rest, x, z, 0.0f, 0.0f, .22f, .10f, heave, pitch, roll);
     Expect(std::fabs(heave - .39f) < 1e-6f, "a twisted road still supports the two high corners");
+    float sampled[4] = {.89f, .4f, .4f, .89f};
+    FitRivalTravel(sampled, rest, x, z, .22f, .10f, heave, pitch, roll);
+    Expect(std::fabs(heave - .22f) < 1e-6f && sampled[1] == .4f && sampled[2] == .4f,
+           "rival: bound opposing unreachable probes and keep unloaded corners");
+    for (int i = 0; i < 4; ++i)
+        Expect(sampled[i] - rest[i] - heave - pitch * z[i] - roll * x[i] <= .100001f,
+               "rival: the final plane respects the stop at each corner");
+    float slope[4] = {.4f, .84f, .4f, .84f};
+    heave = .34f;
+    FitRivalTravel(slope, rest, x, z, .22f, .10f, heave, pitch, roll);
+    Expect(slope[1] == .84f && slope[3] == .84f && std::fabs(roll - .12f) < 1e-6f,
+           "rival: a bank is followed without cutting reachable tyre heights");
+    roll = 0.0f;
     heave = .14f;
     FitBankedBody(rest, rest, x, z, .03f, .06f, .22f, .10f, heave, pitch, roll);
     Expect(heave == .14f && roll == 0.0f && pitch == 0.0f, "ordinary body motion follows its springs");

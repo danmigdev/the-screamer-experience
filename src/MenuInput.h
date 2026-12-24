@@ -8,6 +8,7 @@
 #include "Frontend.h"
 
 class MenuView;
+class MenuPointer;
 
 // What the window procedure collected since the last frame (main.cpp fills it).
 struct MenuRawInput
@@ -22,6 +23,7 @@ struct MenuRawInput
     std::vector<Character> chars; // WM_CHAR
     bool moved = false;
     float mouseX = 0.0f, mouseY = 0.0f;
+    float clickX = 0.0f, clickY = 0.0f;
     int clicks = 0, rightClicks = 0, wheel = 0; // wheel in notches, + = up
     void Clear()
     {
@@ -39,9 +41,11 @@ public:
     // inRace: Esc / pad Start open the pause menu when no menu is shown; lobby: pad Start is the
     // host's countdown key there (no pause).
     std::vector<MenuEvent> Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                bool lobby, double dt, int sceneRow = -1, bool binding = false, bool match = false);
+                                bool lobby, double dt, const MenuPointer* pointer = nullptr, bool binding = false, bool match = false);
+    bool Pointing() const { return pointing_; }
 
 private:
+    bool pointing_ = false;
     int pad_ = -1;
     double padProbe_ = 0.0;
     WORD lastButtons_ = 0;

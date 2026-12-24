@@ -9,8 +9,11 @@
 // Binary: "PTRC", u32 version, u32 cars, u32 fields, u32 nameBytes, names ('\0'-separated),
 // then per frame: f32 time, cars x fields f32.
 #include "ScreamerScene.h"
+#include "FrameStalls.h"
+#include "TraceBuffer.h"
 
 #include <cmath>
+#include <new>
 
 using namespace DirectX;
 
@@ -40,19 +43,20 @@ const char* const kFields[] = {
 };
 constexpr uint32_t kFieldCount = sizeof(kFields) / sizeof(kFields[0]);
 
-struct V2
-{
-    float x, z;
-};
+using Outline = std::vector<XMFLOAT3>;
 
 // Convex hull in x / z (Andrew's monotone chain), counter-clockwise; y rides along.
-std::vector<XMFLOAT3> Hull(std::vector<XMFLOAT3> p)
+void Hull(Outline& p, Outline& h)
 {
     std::sort(p.begin(), p.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.x < b.x || (a.x == b.x && a.z < b.z); });
     p.erase(std::unique(p.begin(), p.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) { return a.x == b.x && a.z == b.z; }),
             p.end());
-    if (p.size() < 3) return p;
-    std::vector<XMFLOAT3> h(2 * p.size());
+    if (p.size() < 3)
+    {
+        h.assign(p.begin(), p.end());
+        return;
+    }
+    h.resize(2 * p.size());
     auto cross = [](const XMFLOAT3& o, const XMFLOAT3& a, const XMFLOAT3& b) {
         return (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
     };
@@ -68,26 +72,25 @@ std::vector<XMFLOAT3> Hull(std::vector<XMFLOAT3> p)
         h[k++] = p[i - 1];
     }
     h.resize(k - 1);
-    return h;
 }
 
 // Overlap depth of two convex polygons (SAT, smallest overlap over all edge normals); <= 0: apart.
-float PolyOverlap(const std::vector<V2>& a, const std::vector<V2>& b)
+float PolyOverlap(const Outline& a, const Outline& b)
 {
     float depth = 1e30f;
-    for (const std::vector<V2>* q : {&a, &b})
+    for (const Outline* q : {&a, &b})
     {
         const size_t n = q->size();
         for (size_t e = 0; e < n; ++e)
         {
-            const V2 p0 = (*q)[e], p1 = (*q)[(e + 1) % n];
+            const XMFLOAT3 p0 = (*q)[e], p1 = (*q)[(e + 1) % n];
             float ax = p1.z - p0.z, az = -(p1.x - p0.x);
             const float l = std::sqrt(ax * ax + az * az);
             if (l < 1e-6f) continue;
             ax /= l, az /= l;
             float alo = 1e30f, ahi = -1e30f, blo = 1e30f, bhi = -1e30f;
-            for (const V2& v : a) alo = std::min(alo, v.x * ax + v.z * az), ahi = std::max(ahi, v.x * ax + v.z * az);
-            for (const V2& v : b) blo = std::min(blo, v.x * ax + v.z * az), bhi = std::max(bhi, v.x * ax + v.z * az);
+            for (const XMFLOAT3& v : a) alo = std::min(alo, v.x * ax + v.z * az), ahi = std::max(ahi, v.x * ax + v.z * az);
+            for (const XMFLOAT3& v : b) blo = std::min(blo, v.x * ax + v.z * az), bhi = std::max(bhi, v.x * ax + v.z * az);
             const float o = std::min(ahi - blo, bhi - alo);
             if (o <= 0.0f) return o;
             depth = std::min(depth, o);
@@ -97,10 +100,12 @@ float PolyOverlap(const std::vector<V2>& a, const std::vector<V2>& b)
 }
 } // namespace
 
-void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels)
+void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels, int renderFrames)
 {
     traceDisplayWheels_ = displayWheels;
-    if (trace_) std::fclose(trace_);
+    if (trace_ && std::fclose(trace_) != 0) LogError("Failed to finish the physics trace");
+    trace_ = nullptr;
+    traceScratch_.reset();
     if (_wfopen_s(&trace_, path.c_str(), L"wb") != 0 || !trace_)
     {
         LogError("Cannot write the physics trace %s", WideToUtf8(path).c_str());
@@ -109,14 +114,33 @@ void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels)
     std::string names;
     for (const char* n : kFields) names += std::string(n) + '\0';
     const uint32_t head[5] = {0x43525450u /* "PTRC" */, 1u, uint32_t(cars_.size()), kFieldCount, uint32_t(names.size())};
+    traceScratch_ = std::make_unique<TraceScratch>();
+    auto& scratch = *traceScratch_;
+    // Never block a timed frame on a disk flush when the entire capture fits.
+    // Allocate and touch the pages before the first write, during loading.
+    const size_t recordBytes = sizeof(float) * (1 + cars_.size() * kFieldCount);
+    if (const size_t bytes = TraceBufferBytes(renderFrames, sizeof(head) + names.size(), recordBytes))
+    {
+        scratch.fileBuffer.reset(new (std::nothrow) char[bytes]());
+        if (!scratch.fileBuffer || std::setvbuf(trace_, scratch.fileBuffer.get(), _IOFBF, bytes) != 0)
+        {
+            scratch.fileBuffer.reset();
+            LogWarn("Physics trace will stream during rendering");
+        }
+    }
     std::fwrite(head, sizeof(head), 1, trace_);
     std::fwrite(names.data(), 1, names.size(), trace_);
 
     // Keep wheels separate: steering, spin and suspension do not use the body's matrix.
     // The full 3D shell positions are already retained by BuildCollision (no light beams).
-    traceModels_.assign(models_.size(), {});
+    scratch.models.resize(models_.size());
+    scratch.drawn.resize(cars_.size());
+    scratch.boxes.resize(cars_.size());
+    scratch.record.resize(1 + cars_.size() * kFieldCount);
+    size_t maxPoints = 0;
     for (size_t k = 0; k < models_.size(); ++k)
     {
+        size_t points = models_[k].collisionPoints.size();
         for (const Wheel& w : models_[k].wheels)
         {
             std::vector<XMFLOAT3> pts;
@@ -169,17 +193,36 @@ void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels)
             pts.erase(std::unique(pts.begin(), pts.end(), [](const XMFLOAT3& a, const XMFLOAT3& b) {
                 return a.x == b.x && a.y == b.y && a.z == b.z;
             }), pts.end());
-            traceModels_[k].wheels.push_back(std::move(pts));
+            points += pts.size();
+            scratch.models[k].wheels.push_back(std::move(pts));
         }
+        for (size_t i = k; i < cars_.size(); i += models_.size()) scratch.drawn[i].reserve(points);
+        maxPoints = std::max(maxPoints, points);
     }
+    scratch.projected.reserve(maxPoints);
+    scratch.hullA.reserve(2 * maxPoints);
+    scratch.hullB.reserve(2 * maxPoints);
+    // A convex outline has at most one corner per input point. The wall grid
+    // returns each face at most once, even when it spans several cells.
+    scratch.local.reserve(maxPoints);
+    scratch.candidates.reserve(world_.GetStats().wallFaces);
     LogInfo("Physics trace: %s, %u fields per car", WideToUtf8(path).c_str(), kFieldCount);
+}
+
+SceneCounters ScreamerScene::TimingCounters() const
+{
+    return {physicsTicks_, traceScratch_ ? traceScratch_->measureTicks : 0, traceScratch_ ? traceScratch_->writeTicks : 0};
 }
 
 void ScreamerScene::TraceFrame()
 {
     if (!trace_) return;
+    LARGE_INTEGER start, measured, written;
+    QueryPerformanceCounter(&start);
     const size_t n = cars_.size();
-    std::vector<float> rec(1 + n * kFieldCount, 0.0f);
+    auto& scratch = *traceScratch_;
+    auto& rec = scratch.record;
+    rec.assign(1 + n * kFieldCount, 0.0f);
     rec[0] = float(simTime_);
 
     // --wheel-view-trace uses the same PTRC format to audit the final
@@ -192,10 +235,13 @@ void ScreamerScene::TraceFrame()
 
     // Outlines as drawn (world) and the footprint boxes. Two cars are compared in the plane
     // across their mean road normal (on a banked road their bodies lean over the road).
-    std::vector<std::vector<XMFLOAT3>> drawn(n);
-    std::vector<CollisionWorld::Box> boxes(n);
+    auto& drawn = scratch.drawn;
+    auto& boxes = scratch.boxes;
+    drawn.resize(n);
+    boxes.resize(n);
     for (size_t k = 0; k < n; ++k)
     {
+        drawn[k].clear();
         const XMMATRIX B = XMLoadFloat4x4(&draws_[carDrawStart_[k]].world);
         for (const XMFLOAT3& p : models_[k % models_.size()].collisionPoints)
         {
@@ -203,7 +249,7 @@ void ScreamerScene::TraceFrame()
             XMStoreFloat3(&w, XMVector3TransformCoord(XMLoadFloat3(&p), B));
             drawn[k].push_back(w);
         }
-        const TraceModel& tm = traceModels_[k % traceModels_.size()];
+        const TraceModel& tm = scratch.models[k % scratch.models.size()];
         for (size_t wheel = 0; wheel < tm.wheels.size(); ++wheel)
         {
             const XMMATRIX W = wheelPose(carDrawStart_[k] + 1 + wheel);
@@ -216,25 +262,24 @@ void ScreamerScene::TraceFrame()
         }
         boxes[k] = CarBox(k);
     }
-    auto planar = [&](size_t k, XMVECTOR u, XMVECTOR v) {
-        std::vector<XMFLOAT3> projected;
+    auto& projected = scratch.projected;
+    auto planar = [&](size_t k, XMVECTOR u, XMVECTOR v, Outline& out) {
+        projected.clear();
         for (const XMFLOAT3& p : drawn[k])
             projected.push_back({XMVectorGetX(XMVector3Dot(XMLoadFloat3(&p), u)), 0.0f,
                                  XMVectorGetX(XMVector3Dot(XMLoadFloat3(&p), v))});
-        std::vector<V2> out;
-        for (const XMFLOAT3& p : Hull(std::move(projected))) out.push_back({p.x, p.z});
-        return out;
+        Hull(projected, out);
     };
 
-    std::vector<uint32_t> candidates;
+    auto& candidates = scratch.candidates;
     for (size_t k = 0; k < n; ++k)
     {
         const CarState& c = cars_[k];
         const CarModel& m = models_[k % models_.size()];
         float* r = &rec[1 + k * kFieldCount];
-        const Path& p = paths_[c.path];
+        const Path& path = paths_[c.path];
         const float vals[] = {float(c.path), c.s, c.lateral, c.v, c.latVel, c.yawOfs, c.yawRate, c.slip, c.roll,
-                              c.pitch, c.steer, SamplePath(p, c.s).bank, c.pos.x, c.pos.y, c.pos.z, c.fwd.x,
+                              c.pitch, c.steer, SamplePath(path, c.s).bank, c.pos.x, c.pos.y, c.pos.z, c.fwd.x,
                               c.fwd.y, c.fwd.z, c.right.x, c.right.y, c.right.z, c.up.x, c.up.y, c.up.z};
         size_t f = 0;
         for (float v : vals) r[f++] = v;
@@ -299,7 +344,9 @@ void ScreamerScene::TraceFrame()
             const XMVECTOR up = XMVector3Normalize(XMLoadFloat3(&c.up) + XMLoadFloat3(&cars_[j].up));
             const XMVECTOR u = XMVector3Normalize(XMVector3Cross(up, XMLoadFloat3(&c.fwd)));
             const XMVECTOR v = XMVector3Cross(u, up);
-            const float d = PolyOverlap(planar(k, u, v), planar(j, u, v)); // the outlines' projections
+            planar(k, u, v, scratch.hullA);
+            planar(j, u, v, scratch.hullB);
+            const float d = PolyOverlap(scratch.hullA, scratch.hullB);
             if (d > carPen) carPen = d, with = int(j);
             boxPen = std::max(boxPen, -FootprintGap(boxes[k], boxes[j]));
         }
@@ -310,15 +357,17 @@ void ScreamerScene::TraceFrame()
         // Walls: project the actual drawn body/wheel poses into the chassis frame.
         CollisionWorld::Box chassis = boxes[k];
         chassis.base = c.pos;
-        std::vector<XMFLOAT3> projected;
+        projected.clear();
         for (const XMFLOAT3& p : drawn[k])
         {
             const XMVECTOR d = XMLoadFloat3(&p) - XMLoadFloat3(&c.pos);
             projected.push_back({XMVectorGetX(XMVector3Dot(d, XMLoadFloat3(&c.right))), 0.0f,
                                  XMVectorGetX(XMVector3Dot(d, XMLoadFloat3(&c.fwd)))});
         }
-        std::vector<XMFLOAT2> local;
-        for (const XMFLOAT3& q : Hull(std::move(projected))) local.push_back({q.x, q.z});
+        Hull(projected, scratch.hullA);
+        auto& local = scratch.local;
+        local.clear();
+        for (const XMFLOAT3& q : scratch.hullA) local.push_back({q.x, q.z});
         world_.GatherWalls(boxes[k], 0.5f, candidates);
         r[f++] = world_.OutlineWallDepth(chassis, local, candidates);
         CollisionWorld::WallContact wc;
@@ -331,11 +380,15 @@ void ScreamerScene::TraceFrame()
         r[f++] = float(events);
         r[f++] = closing;
         r[f++] = float(traceSubsteps_);
-        const PathFrame lf = SamplePath(p, c.s);
+        const PathFrame lf = SamplePath(path, c.s);
         r[f++] = lf.pos.y - c.lateral * std::sin(lf.bank);
         r[f++] = CarInWorld(k) ? 1.0f : 0.0f;
     }
     traceSubsteps_ = 0;
+    QueryPerformanceCounter(&measured);
     std::fwrite(rec.data(), sizeof(float), rec.size(), trace_);
+    QueryPerformanceCounter(&written);
+    scratch.measureTicks += measured.QuadPart - start.QuadPart;
+    scratch.writeTicks += written.QuadPart - measured.QuadPart;
 }
 

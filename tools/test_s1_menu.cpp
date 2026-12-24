@@ -29,6 +29,7 @@
 #include "S1Records.h"
 #include "S1Select.h"
 #include "S1MenuScene.h"
+#include "MenuPointer.h"
 
 #include <algorithm>
 #include <chrono>
@@ -74,6 +75,48 @@ S1MenuModel Settled(const std::vector<std::string>& lines, int chosen, bool outs
     m.Open(lines, chosen, outside, entry);
     for (int i = 0; i < 300; ++i) m.Advance(0.01); // 3 s: fly-in over, fade-in over
     return m;
+}
+
+void Pointer()
+{
+    for (unsigned w : {960u, 1280u, 1680u})
+    {
+        MenuPointer p;
+        p.Begin(ScreenId::S1Options, w, 720);
+        auto page = Settled(kOptions, 0);
+        const float y = 360 - S1MenuModel::RowY(3, 6) * 360 * s1scene::kFocalRows / (s1scene::kEyeZ + s1scene::kEyeBack);
+        Check(!p.Matches(ScreenId::S1Options, w, 720), "input gated until page has settled");
+        p.Enable(&page);
+        Check(!p.Matches(ScreenId::S1Options, w + 1, 720), "discard previous size on resize");
+        Check(!p.Matches(ScreenId::S1Main, w, 720), "discard previous screen on entry");
+        const MenuEvent hit = p.Hit(float(w) * 0.5f, y);
+        Check(hit.row == 3 && hit.action == MenuAction::Click, "projected option row hit");
+        Check(MenuPointer::Action(hit, false, false, false).action == MenuAction::None, "still cursor leaves keys in control");
+        Check(MenuPointer::Action(hit, true, false, false).action == MenuAction::Point, "motion alone changes focus");
+        Check(MenuPointer::Action(hit, false, true, false).action == MenuAction::Click, "click without motion");
+        Check(MenuPointer::Action(hit, true, true, false).action == MenuAction::Click, "motion plus press is one click");
+        Check(MenuPointer::Action({}, false, false, true).action == MenuAction::Back, "right button on empty space goes back");
+        p.Begin(ScreenId::S1Track, w, 720);
+        p.Enable();
+        p.Add(12, 640, 100, 704, MenuAction::Back);
+        p.Add(float(w) - 155, 360, float(w) - 10, 455, MenuAction::Right);
+        Check(p.Hit(12, 640).action == MenuAction::Back, "left click on Back");
+        Check(p.Hit(100, 640).action == MenuAction::None, "empty margin beside Back");
+        Check(p.Hit(float(w) - 50, 406).action == MenuAction::Right, "arrow follows right edge");
+        Check(p.Hit(50, 406).action == MenuAction::None, "no invisible left arrow");
+        Check(p.Hit(float(w) * 0.5f, y).action == MenuAction::None, "no old page target");
+        p.Begin(ScreenId::S1Loading, w, 720);
+        Check(p.Hit(32, 650).action == MenuAction::None, "no navigation while loading");
+    }
+
+    S1NameEntry n;
+    n.Open("ZED");
+    Check(!n.Pick(-1) && !n.Pick(26), "only visible ring indices are legal");
+    Check(n.Pick(1) && n.name == "BED" && n.target == 27, "click across the wrap takes the short route");
+    Check(!n.Pick(9), "ignore another letter during the camera walk");
+    n.Advance(0.5);
+    n.Down();
+    Check(n.Pick(25) && n.name == "BZD" && n.target == 25, "click affects the edited initial only");
 }
 
 void Layout()
@@ -1544,8 +1587,98 @@ void TrackGrants()
     Check(p.HasExtraDifficulty(), "shortcut does not remove a league award");
 }
 
+void Overdrive()
+{
+    S1RaceResult win;
+    win.finished = win.racedRivals = true;
+    win.position = 1;
+    win.laps = 3;
+    win.total = 121.5;
+    S1Profile p;
+    p.CheckOverdriveWin(win);
+    Check(!p.HasOverdrive() && p.ToJson().find("overdrive") == std::string::npos, "a regular win keeps the old save format");
+    p.SelectExtraDifficulty();
+    p.CheckOverdriveWin(win);
+    Check(!p.HasOverdrive(), "temporary shortcut access cannot earn the remaster level");
+    p.AwardLeague(4);
+    p.Records(1).EnterLap(45.75, "ABC");
+    Check(!p.HasOverdrive() && p.difficulty == 3, "the league award alone cannot unlock the remaster level");
+    for (int reason = 0; reason < 4; ++reason)
+    {
+        S1RaceResult other = win;
+        if (reason == 0) other.position = 2;
+        if (reason == 1) other.timeOver = true;
+        if (reason == 2) other.finished = false;
+        if (reason == 3) other.racedRivals = false;
+        p.CheckOverdriveWin(other);
+        Check(!p.HasOverdrive(), "only a first-place finish against rivals qualifies");
+    }
+    p.CheckOverdriveWin(win);
+    Check(p.HasOverdrive() && p.difficulty == 3, "winning awards the extra choice without auto-selecting it");
+    p.NextDifficulty();
+    Check(p.difficulty == S1Profile::kOverdrive && s1difficulty::File(p.difficulty) == 'E', "new choice follows the bonus");
+    S1Profile saved;
+    Check(saved.FromJson(p.ToJson()) && saved.HasOverdrive() && saved.difficulty == S1Profile::kOverdrive &&
+              saved.Records(1).LapRecord() == 45.75 && saved.UnlockedTracks() == 12 && saved.HasSpecialCar(),
+          "selection, records and existing rewards survive restart");
+    saved.NextDifficulty();
+    Check(saved.difficulty == 0 && saved.HasOverdrive() && saved.ToJson().find("overdrive_selected") == std::string::npos,
+          "stepping past Overdrive restores A and preserves access");
+    Check(saved.FromJson(R"({"format":"tse-s1-profile","difficulty":"E","extra_difficulty":true,"overdrive_selected":true})") &&
+              !saved.HasOverdrive() && saved.difficulty == 3, "a stale selection alone never grants access");
+    S1Profile test;
+    test.UnlockAllForSession();
+    test.difficulty = 3;
+    test.CheckOverdriveWin(win);
+    test.NextDifficulty();
+    Check(test.difficulty == S1Profile::kOverdrive && saved.FromJson(test.ToJson()) && !saved.HasOverdrive() &&
+              !saved.HasExtraDifficulty(), "the developer override grants access for one session only");
+}
+
+void TestStereo()
+{
+    S1Stereo box;
+    box.open = true;
+    box.Step(-1);
+    Check(box.selected == 0 && box.numbers.empty(), "empty disc does not advance");
+    box.numbers = {3, 5, 9};
+    box.focus = S1Stereo::Eject;
+    box.Activate();
+    Check(box.open && box.ejected, "eject keeps the panel open");
+    box.focus = S1Stereo::Previous;
+    box.Activate();
+    Check(box.selected == 2 && !box.ejected, "previous wraps to last available song");
+    box.Move(1);
+    box.Activate();
+    Check(box.selected == 0, "next wraps to first available song");
+    box.focus = S1Stereo::Play;
+    box.Move(-1);
+    box.Activate();
+    box.Adjust(10);
+    Check(box.levels == S1Levels{75, 100, 75}, "effects and voice share a bounded control");
+    box.Activate();
+    box.Adjust(-20);
+    box.Activate();
+    box.Adjust(-2);
+    Check(box.levels == S1Levels{65, 100, 0}, "FM and CD controls are independent");
+    box.Move(1);
+    box.Activate();
+    Check(!box.open && !box.ejected, "play resumes the race");
+    Check(S1Stereo::Hit(0, 0) < 0 && S1Stereo::Hit(140, 230) < 0, "outside the player");
+    for (int k = 0; k < S1Stereo::Count; ++k)
+        Check(S1Stereo::Hit(float(S1Stereo::x[k]), 210) == k, "each button selects its action");
+    S1Profile p, q;
+    p.stereo = box.levels;
+    Check(q.FromJson(p.ToJson()) && q.stereo == p.stereo, "three stereo levels round trip");
+    Check(q.FromJson(R"({"format":"tse-s1-profile"})") && q.stereo == S1Levels{75, 75, 75}, "legacy profile gets default levels");
+    Check(q.FromJson(R"({"format":"tse-s1-profile","cd_volume":-2,"effects_volume":12,"fm_volume":110})") &&
+          q.stereo == S1Levels{75, 12, 75}, "invalid levels are repaired independently");
+}
+
 int main()
 {
+    TestStereo();
+    Pointer();
     TypedWords();
     Layout();
     Ripple();
@@ -1588,6 +1721,7 @@ int main()
     RecordTables();
     ProfileRecords();
     ProfileDifficulty();
+    Overdrive();
     std::printf("S1 menu model: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

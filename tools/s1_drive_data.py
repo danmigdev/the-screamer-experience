@@ -101,6 +101,7 @@ MARKER = struct.Struct("<iiffiiii")
 TRACK_NAME = re.compile(r"^MAP([1-6])(I?)$")
 # Version 3.
 TYRE_FLAG = 0x1              # a car model's tyre part (scr3d mesh flags)
+BEND_FLAG = 0x4              # approach announcement for the local driver
 CHECKPOINT_FLAG = 0x2        # a marker that refills the checkpoint clock (marker 0: the line)
 DIFFICULTY_FILES = "ABCDE"   # MAPnA..E.DTR, one per difficulty
 MAX_DRIVERS = 64
@@ -323,6 +324,7 @@ def parse_markers(data, path="MAP.MRK"):
             "k": float(k),
             "tunnel": kind == 1,
             "checkpoint": bool(flags & CHECKPOINT_FLAG),
+            "bend": bool(flags & BEND_FLAG),
         })
     return zones
 

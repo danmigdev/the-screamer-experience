@@ -217,6 +217,133 @@ bool Session::StartClient(const std::string& hostAndPort, uint32_t trackHash)
     return true;
 }
 
+// A TCP connection to the rendezvous service carries complete race datagrams.
+// Each peer has a room-local number. The relay never supplies an IP to forward to.
+bool Session::StartMatch(const std::string& server, uint32_t trackHash, int carCount, int laps)
+{
+    const size_t slash = server.find('/');
+    const std::string address = server.substr(0, slash);
+    const std::string room = slash == std::string::npos ? "" : server.substr(slash + 1);
+    const size_t colon = address.rfind(':');
+    if (colon == std::string::npos || !colon || colon + 1 == address.size() || room.size() > 24 ||
+        room.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != std::string::npos ||
+        address.find_first_not_of("0123456789", colon + 1) != std::string::npos ||
+        carCount < 2 || carCount > kMaxSlots || laps < 1 || laps > 20 || !Startup())
+    {
+        LogError("[match] expected server:port[/room] and a multiplayer grid");
+        return false;
+    }
+    const std::string port = address.substr(colon + 1);
+    if (port.size() > 5 || std::atoi(port.c_str()) < 1 || std::atoi(port.c_str()) > 65535) return false;
+    addrinfo hints = {}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(address.substr(0, colon).c_str(), port.c_str(), &hints, &res) != 0 || !res) return false;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    u_long flag = 1;
+    const bool created = s != INVALID_SOCKET && ioctlsocket(s, FIONBIO, &flag) == 0;
+    bool ok = created && connect(s, res->ai_addr, int(res->ai_addrlen)) == 0;
+    const int error = WSAGetLastError();
+    freeaddrinfo(res);
+    if (!ok && created && error == WSAEWOULDBLOCK)
+    {
+        fd_set writable, failed;
+        FD_ZERO(&writable); FD_SET(s, &writable);
+        failed = writable;
+        timeval timeout = {3, 0};
+        ok = select(0, nullptr, &writable, &failed, &timeout) > 0 && FD_ISSET(s, &writable) && !FD_ISSET(s, &failed);
+    }
+    // Fixed size, little-endian registration. No names or game content travel in it.
+    uint8_t hello[36] = {'T', 'S', 'E', 1};
+    std::memcpy(hello + 4, &trackHash, 4);
+    hello[8] = uint8_t(carCount);
+    hello[9] = uint8_t(laps);
+    hello[10] = kVersion;
+    hello[11] = uint8_t(room.size());
+    std::memcpy(hello + 12, room.data(), room.size());
+    uint8_t id = 255;
+    if (ok)
+    {
+        BOOL fast = TRUE;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&fast), sizeof(fast));
+        fd_set readable;
+        FD_ZERO(&readable); FD_SET(s, &readable);
+        timeval timeout = {3, 0};
+        ok = send(s, reinterpret_cast<const char*>(hello), sizeof(hello), 0) == sizeof(hello) &&
+             select(0, &readable, nullptr, nullptr, &timeout) > 0 &&
+             recv(s, reinterpret_cast<char*>(&id), 1, 0) == 1 && id < std::min(kMaxPlayers, carCount);
+    }
+    if (!ok)
+    {
+        if (s != INVALID_SOCKET) closesocket(s);
+        LogError("[match] lobby unavailable or full at %s", address.c_str());
+        return false;
+    }
+    sock_ = uintptr_t(s);
+    trackHash_ = trackHash;
+    carCount_ = carCount;
+    laps_ = laps;
+    online_ = true;
+    disconnected_ = false;
+    role_ = id == 0 ? Role::Host : Role::Client;
+    host_ = {htonl(INADDR_LOOPBACK), htons(1)};
+    nonce_ = GetTickCount() ^ GetCurrentProcessId();
+    StartReceiver();
+    LogInfo("[match] %s on %s, peer %u, track %08X, %d laps", id ? "joining" : "hosting", address.c_str(), id, trackHash, laps);
+    return true;
+}
+
+void Session::FlushRelay()
+{
+    while (!pending_.empty() && !disconnected_)
+    {
+        const int n = send(Sock(sock_), reinterpret_cast<const char*>(pending_.data()), int(pending_.size()), 0);
+        if (n > 0) pending_.erase(pending_.begin(), pending_.begin() + n);
+        else if (n == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) break;
+        else disconnected_ = true;
+    }
+}
+
+void Session::RelayReceiver()
+{
+    std::vector<uint8_t> batch;
+    uint8_t bytes[4096];
+    while (!rxStop_ && !disconnected_)
+    {
+        fd_set set;
+        FD_ZERO(&set); FD_SET(Sock(sock_), &set);
+        timeval timeout = {0, 20000};
+        const int ready = select(0, &set, nullptr, nullptr, &timeout);
+        if (ready == 0) continue;
+        if (ready < 0) break;
+        const int n = recv(Sock(sock_), reinterpret_cast<char*>(bytes), sizeof(bytes), 0);
+        if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) continue;
+        if (n <= 0) break;
+        batch.insert(batch.end(), bytes, bytes + n);
+        size_t used = 0;
+        while (batch.size() - used >= 3)
+        {
+            const unsigned id = batch[used];
+            const size_t size = batch[used + 1] + 256u * batch[used + 2];
+            if (id >= kMaxPlayers || (id == 0) != (role_ == Role::Client) || size < sizeof(Header) || size > 1024)
+            {
+                disconnected_ = true;
+                return;
+            }
+            if (batch.size() - used < 3 + size) break;
+            RxPacket p;
+            p.from = {htonl(INADDR_LOOPBACK), htons(static_cast<uint16_t>(id + 1))};
+            p.time = QpcSeconds();
+            p.data.assign(batch.begin() + used + 3, batch.begin() + used + 3 + size);
+            used += 3 + size;
+            std::lock_guard<std::mutex> lock(rxMutex_);
+            if (rxQueue_.size() < 512) rxQueue_.push_back(std::move(p));
+        }
+        batch.erase(batch.begin(), batch.begin() + used);
+    }
+    disconnected_ = true;
+}
+
 void Session::SetSimulation(float lagMs, float lossPercent)
 {
     lagMs_ = std::max(0.0f, lagMs);
@@ -235,7 +362,7 @@ void Session::Shutdown()
     }
     ByeMsg bye = {};
     if (silentExit_ && role_ != Role::None) LogInfo("[net] leaving without a goodbye (test)");
-    for (int repeat = 0; repeat < (silentExit_ ? 0 : 3); ++repeat)
+    for (int repeat = 0; repeat < (silentExit_ || online_ ? 0 : 3); ++repeat)
     {
         if (role_ == Role::Client && slot_ >= 0 && !hostLost_)
         {
@@ -266,8 +393,11 @@ void Session::Shutdown()
     }
     if (role_ != Role::None) LogInfo("[net] session closed");
     rxStop_ = true;
+    if (online_) shutdown(Sock(sock_), SD_BOTH);
     if (rxThread_.joinable()) rxThread_.join();
     closesocket(Sock(sock_));
+    pending_.clear();
+    online_ = false;
     sock_ = kNoSocket;
     if (wsa_) WSACleanup();
     wsa_ = false;
@@ -285,6 +415,20 @@ void Session::SendRaw(const Endpoint& to, const void* data, size_t size)
             ++simDropped_;
             return;
         }
+    }
+    if (online_)
+    {
+        if (disconnected_ || !to.port || size > 1024) return;
+        if (pending_.size() + size + 3 > 65536) { disconnected_ = true; return; }
+        pending_.push_back(uint8_t(ntohs(to.port) - 1));
+        pending_.push_back(uint8_t(size));
+        pending_.push_back(uint8_t(size >> 8));
+        auto first = static_cast<const uint8_t*>(data);
+        pending_.insert(pending_.end(), first, first + size);
+        ++txPackets_;
+        txBytes_ += uint32_t(size);
+        FlushRelay();
+        return;
     }
     sockaddr_in a = {};
     a.sin_family = AF_INET;
@@ -305,6 +449,7 @@ void Session::StartReceiver()
 {
     rxStop_ = false;
     rxThread_ = std::thread([this] {
+        if (online_) return RelayReceiver();
         std::vector<uint8_t> buf(2048);
         while (!rxStop_)
         {
@@ -337,7 +482,7 @@ void Session::StartReceiver()
                 p.from.port = from.sin_port;
                 p.data.assign(buf.begin(), buf.begin() + n);
                 std::lock_guard<std::mutex> lock(rxMutex_);
-                rxQueue_.push_back(std::move(p));
+                if (rxQueue_.size() < 512) rxQueue_.push_back(std::move(p));
             }
         }
     });
@@ -421,6 +566,15 @@ bool Session::Sample(int slot, double t, CarSample& out) const
 void Session::Poll(double now)
 {
     if (sock_ == kNoSocket) return;
+    if (online_)
+    {
+        FlushRelay();
+        if (disconnected_ && !hostLost_)
+        {
+            hostLost_ = true;
+            LogWarn("[match] lobby connection closed");
+        }
+    }
     if (statsStart_ < 0.0) statsStart_ = now;
 
     if (role_ == Role::Client && slot_ < 0 && !rejected_)
@@ -592,7 +746,8 @@ void Session::HandleClient(const Endpoint& from, const uint8_t* data, size_t siz
     {
         WelcomeMsg m;
         std::memcpy(&m, data, sizeof(m));
-        if (m.nonce != nonce_ || slot_ >= 0) return;
+        if (m.nonce != nonce_ || slot_ >= 0 || m.trackHash != trackHash_ || !m.slot || m.slot >= kMaxPlayers ||
+            m.carCount > kMaxSlots || m.slot >= m.carCount || m.laps == 0) return;
         slot_ = m.slot;
         carCount_ = m.carCount;
         laps_ = m.laps;
@@ -616,7 +771,8 @@ void Session::HandleClient(const Endpoint& from, const uint8_t* data, size_t siz
     {
         SnapshotHead s;
         std::memcpy(&s, data, sizeof(s));
-        if (size < sizeof(SnapshotHead) + size_t(s.carCount) * sizeof(CarRecord) || slot_ < 0) return;
+        if (size < sizeof(SnapshotHead) + size_t(s.carCount) * sizeof(CarRecord) || slot_ < 0 ||
+            s.carCount != carCount_ || s.carCount > kMaxSlots || s.phase > kRace || !std::isfinite(s.raceTime)) return;
         hostLastRecv_ = now;
         CountSeq(s.h.seq, snapSeq_, snapSeqValid_);
         const uint8_t prevPhase = phase_;

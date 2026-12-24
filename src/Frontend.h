@@ -35,6 +35,7 @@ enum class MenuAction
     Accept,   // Enter, pad A, click
     Back,     // Esc / Backspace (when not typing), pad B, right click
     Pause,    // Esc in a race, pad Start
+    Settings, // physical Pause/Break, separate from the race's P shortcut
     CockpitPause, // pad Back, only in a live race with a fitted cockpit
     PagePrev, // pad LB, Page Up
     PageNext, // pad RB, Page Down
@@ -43,6 +44,7 @@ enum class MenuAction
     Erase,    // Backspace on a text row
     Point,    // mouse moved onto row `row`
     Click,    // mouse click on row `row` (part: -1 left arrow, 1 right arrow, 0 the row)
+    RingLetter, // a visible letter cube in the name ring
 };
 
 struct MenuEvent
@@ -200,6 +202,7 @@ public:
 
     // The menu is drawn (and takes the input) while this is true.
     bool Active() const { return !stack_.empty(); }
+    bool CanGoBack() const;
     bool InRace() const { return inRace_; }
     // Backdrop of the menu session (3D orbit of a car on a track, or the static backdrop; inside
     // Screamer 1 the static scene under its main page, with the menu song).
@@ -357,6 +360,7 @@ public:
     void SetS1AttackKept(bool kept) { s1AttackKept_ = kept; }
     // Screamer 1's own profile (s1_profile.json next to the settings): the attract rotation.
     const S1Profile& S1Prof() const { return s1Profile_; }
+    void SaveStereo(const S1Levels& levels);
     void SaveS1RaceView(S1RaceView view);
     std::wstring S1ProfilePath() const { return s1ProfilePath_; }
     const ContentIndex* Index() const { return index_; }
@@ -410,6 +414,7 @@ private:
         ScreenId id;
         int focus = 0;
         std::string picker; // Picker: "track" | "car"
+        double returnAge = 0.0; // screen clock suspended by shared settings
     };
 
     void Push(ScreenId id, const std::string& picker = std::string());
@@ -486,6 +491,7 @@ private:
     std::vector<Frame> stack_;
     std::vector<FrontendCommand> commands_;
     Draft draft_;
+    std::string lobbyAddress_ = "127.0.0.1:27601";
     int lastDestructionTime_ = 0; // previous match's lighting, kept out of the saved settings
     std::string page_;
     LaunchRequest launch_, launched_;
@@ -601,4 +607,4 @@ int RunMenuTest(const std::wstring& script, const std::wstring& indexPath, const
                 bool unlockS1 = false, const s1championship::TestResults& forced = {});
 // --menu-preview DIR: CPU previews of every screen at width x height (src/FrontendTest.cpp).
 int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, unsigned width, unsigned height,
-                   const std::wstring& backdrop, const std::wstring& records);
+                   const std::wstring& backdrop, const std::wstring& records, bool forceRaster = false, bool noStreamline = false);

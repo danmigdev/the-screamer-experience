@@ -105,6 +105,10 @@ static bool Test(const fs::path& dir)
 {
     const auto settings = (dir / "settings.json").wstring();
     FrontendSettings options, readOptions;
+    FrontendSettings legacy;
+    CHECK(legacy.FromJson(R"({"audio":{"music":"new","music_volume":37}})"));
+    CHECK(legacy.music == "off" && legacy.musicVolume == 37);
+    CHECK(legacy.FromJson(R"({"audio":{"music":"original"}})") && legacy.music == "original");
     const auto cockpitFile = (dir / "cockpit.json").wstring();
     options.cockpit[17].steps = {1, -2, 3, -4, 5, -6, 7, -8};
     options.cockpit[23].steps[CockpitAdjustment::Height] = -1;

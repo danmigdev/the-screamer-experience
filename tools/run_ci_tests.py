@@ -14,9 +14,9 @@ MODULES = [
     'test_repair_shadow', 'test_repair_tiger', 'test_repair_hammer', 'test_repair_rising_sun',
     'test_car_contacts', 'test_s1_bodies', 'test_repair_panther', 'test_repair_yankee', 'test_repair_bullet', 'test_shadow_bonnet', 'test_shadow_glazing', 'test_s1_sky',
     'test_wheel_backs', 'test_fitted_cabin', 'test_fitted_mirrors', 'test_measured_details',
-    'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_surfaces',
+    'test_shadow_interior', 'test_shadow_mirrors', 'test_mirror_optics', 'test_check_s1_races', 'test_check_s1_candidate', 'test_surfaces',
     'test_terrain_contract', 'test_flipbook', 'test_animation_integration', 'test_s1_scenery', 'test_s1_props', 'test_s1_poses', 'test_s1_paint', 'test_s1_reverse', 'test_s1_drive_data', 'test_s1_frontend',
-    'test_s1_front_flow', 'test_first_run_setup', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
+    'test_race_lobby', 'test_s1_pacing', 'test_s1_front_flow', 'test_first_run_setup', 'test_s1_cameras', 'test_s1_attract', 'test_s1_sound', 'test_s1_race_end', 'test_hud_assets',
     'test_s1_replay', 'test_s1_attack', 'test_s1_challenges', 'test_props_rules', 'test_plants_rules',
     'test_cockpit_gauges', 'test_materials_rules',
     'test_car_checks',
@@ -30,6 +30,21 @@ MODULES = [
 
 def main():
     sys.dont_write_bytecode = True
+    # Keep background validation from competing with a live race. Numerical
+    # libraries read these defaults on import. Respect explicit developer overrides.
+    for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+        os.environ.setdefault(key, '1')
+    if sys.platform == 'win32':
+        import ctypes
+        import subprocess
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        process = kernel.GetCurrentProcess()
+        if kernel.GetPriorityClass(process) == subprocess.NORMAL_PRIORITY_CLASS:
+            if not kernel.SetPriorityClass(process, subprocess.BELOW_NORMAL_PRIORITY_CLASS):
+                print('Could not lower test priority. Continuing at the existing priority.', file=sys.stderr)
     os.chdir(TOOLS)
     sys.path.insert(0, str(TOOLS))
     suite = unittest.defaultTestLoader.loadTestsFromNames(MODULES)

@@ -361,7 +361,7 @@ The classic S1 driving model is the normal way Screamer 1 races are played; its 
 | S1 content without driving data (older version) | arcade, unchanged | `[race] driving model: arcade (this content has no classic S1 driving data (generated before it existed): ...)` |
 | `--driving arcade` (development override) | arcade | `[race] driving model: arcade (explicit --driving arcade)` |
 | `--driving classic` | classic; refuses to start without `--driving-data` | |
-| Other tracks, network races (multiplayer is frozen) | arcade | the reason in the same line |
+| Other tracks, network races | arcade | the reason in the same line |
 
 - The menus pass the index set's driving data (`--driving-data`) to quick races and time trials. A direct race with a content index and no explicit `--driving-data` uses the driving data listed for the track and logs `[race] classic driving data of the track from the content index: <path>`. The installed launcher always passes its version's `--content-index`. Development runs without a content index keep the arcade model unless `--driving-data` is given. The launcher logs either `Installation: version <id> plays S1 races with the classic driving model (data content/MAP1_drive.json)` or `Installation: version <id> has no classic S1 driving data (older content): its S1 races use the arcade model`.
 - No silent fallback: driving data that is listed but fails validation stops staging, activation, the installed check and the launch; a race whose chosen classic data does not load, belongs to another track or has no automatic-gearbox record for the car does not start. Content without driving data is not a failure: it keeps the arcade model, and the line above says so. To get the classic model, regenerate the content with the current recipe and stage a new version.
@@ -404,7 +404,8 @@ for every music slot. Setup checks the track positions and reads a sector of eac
 required song. It stores only the location and leaves the audio on your drive.
 Missing or damaged media never blocks installation. Without a CD image linked
 or found, Screamer's **Original** music option plays the FM songs and instrument
-banks in your generated front-end pack. You can still select **New Songs** or **Off**.
+banks in your generated front-end pack. Select **Off** for silence.
+Profiles that used the earlier folder source open with music off and keep their volume.
 
 For an existing installation, reopen the downloaded `bin\tse.exe`, open **More options** and choose
 **Set installed music CD**. Choose the CUE at its new location. **Linked** confirms

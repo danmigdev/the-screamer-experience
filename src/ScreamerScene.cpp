@@ -708,9 +708,9 @@ bool ScreamerScene::TryS1RivalGrid(size_t playerSlot, size_t playerModel, char d
     return true;
 }
 
-bool ScreamerScene::SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot)
+bool ScreamerScene::SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot, bool overdrive)
 {
-    if (!rivalPace_.Configure(data, difficulty, cars_.size(), playerSlot)) return false;
+    if (!rivalPace_.Configure(data, difficulty, cars_.size(), playerSlot, overdrive)) return false;
     if (cars_[playerSlot].external)
     {
         rivalPlayer_ = playerSlot;

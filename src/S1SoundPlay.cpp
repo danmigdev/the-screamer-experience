@@ -3,6 +3,8 @@
 #include "Common.h"
 #include "FrontEndPack.h"
 #include "ScreamerScene.h"
+#include "Race.h"
+#include "DestructionDamage.h"
 
 #include <cctype>
 
@@ -35,7 +37,7 @@ bool LoadS1MenuSounds(const FrontEndPack& pack, MusicPlayer& player, std::vector
     return true;
 }
 
-bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player)
+bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player, unsigned seed)
 {
     auto upper = [](std::string name) {
         for (auto& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
@@ -49,11 +51,12 @@ bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, Musi
     };
     std::vector<s1audio::Sample> samples;
     size_t bytes = 0;
-    auto append = [&](const std::vector<S1SoundRow>& rows) {
+    auto append = [&](const std::vector<S1SoundRow>& rows, s1audio::Call line = s1audio::Call::None) {
         for (const auto& row : rows)
         {
             s1audio::Sample sample;
             sample.row = row;
+            sample.line = line;
             const auto* member = pack.Sound(upper(row.name) + ".RAW");
             std::vector<uint8_t> pcm;
             if (member && bytes < (32u << 20) && FrontEndPack::ReadMember(*member, pcm, 8u << 20))
@@ -82,6 +85,64 @@ bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, Musi
         for (auto& source : sources_) source.sample += samples.size();
         append(rows);
     }
+    // Older packs contain all the RAW members without the optional voice
+    // tables. Use their native rate, centre pan and unity gain in that case.
+    std::vector<S1SoundRow> speech;
+    for (const char* name : {"SPFXBASE.DTR", "SPFXFULL.DTR"})
+    {
+        const auto bytesRead = table(name);
+        if (ParseSoundFxTable(std::string(bytesRead.begin(), bytesRead.end()), rows) && rows.size() <= 256)
+            speech.insert(speech.end(), rows.begin(), rows.end());
+    }
+    using s1audio::Call;
+    auto group = [&](Call call, std::initializer_list<const char*> names) {
+        rows.clear();
+        for (const char* member : names)
+        {
+            if (!pack.Sound(member)) continue;
+            const auto found = std::find_if(speech.begin(), speech.end(), [&](const auto& r) {
+                return upper(r.name) + ".RAW" == member;
+            });
+            if (found != speech.end()) rows.push_back(*found);
+            else
+            {
+                std::string file = member;
+                rows.push_back({file.substr(0, file.size() - 4), 0x7fff});
+            }
+        }
+        // Captured sequences start on different takes, then advance cyclically.
+        if (rows.size() > 1)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            std::rotate(rows.begin(), rows.begin() + seed % rows.size(), rows.end());
+        }
+        append(rows, call);
+    };
+    group(Call::Three, {"THREE.RAW"});
+    group(Call::Two, {"TWO.RAW"});
+    group(Call::One, {"ONE.RAW"});
+    group(Call::Go, {"GO.RAW"});
+    group(Call::Checkpoint, {"CHECK0.RAW", "CHECK1.RAW", "CHECK2.RAW"});
+    group(Call::Lap, {"LAP0.RAW", "LAP1.RAW"});
+    group(Call::LastLap, {"LAP2.RAW"});
+    group(Call::Record, {"NEWLAP0.RAW", "NEWLAP1.RAW", "NEWLAP2.RAW"});
+    group(Call::Crash, {"CRASH0.RAW", "CRASH1.RAW", "CRASH2.RAW"});
+    group(Call::Skid, {"SKID0.RAW", "SKID1.RAW"});
+    group(Call::HitCar, {"HITCAR0.RAW", "HITCAR1.RAW"});
+    group(Call::WrongWay, {"BACK0.RAW", "BACK1.RAW"});
+    group(Call::Stopped, {"STOP0.RAW", "STOP1.RAW"});
+    group(Call::Bend, {"BEND0.RAW", "BEND1.RAW", "BEND2.RAW"});
+    group(Call::Lead, {"LEAD0.RAW", "LEAD1.RAW", "LEAD2.RAW"});
+    group(Call::LostLead, {"LOSLEA0.RAW", "LOSLEA1.RAW", "LOSLEA2.RAW"});
+    group(Call::Pressure, {"WELL0.RAW", "WELL1.RAW"});
+    group(Call::Hurry, {"HURRY0.RAW", "HURRY1.RAW", "HURRY2.RAW"});
+    group(Call::Lapped, {"LAPPED0.RAW"});
+    group(Call::LastPlace, {"BAD0.RAW", "BAD1.RAW", "BAD2.RAW"});
+    group(Call::Win, {"WIN0.RAW", "WIN1.RAW", "WIN2.RAW"});
+    group(Call::Lose, {"LOSE0.RAW", "LOSE1.RAW", "LOSE2.RAW"});
+    group(Call::TimeOver, {"NOTIME0.RAW", "NOTIME1.RAW"});
+    group(Call::Cones, {"CONES0.RAW", "CONES1.RAW", "CONES2.RAW"});
+    group(Call::Perfect, {"ALL0.RAW", "ALL1.RAW", "ALL2.RAW"});
     const auto loaded = std::count_if(samples.begin(), samples.end(), [](const auto& s) { return !s.pcm.empty(); });
     LogInfo("[s1-race] %zu of %zu sounds, %zu spatial scenery sources", size_t(loaded), samples.size(), sources_.size());
     player.LoadRaceSounds(std::move(samples));
@@ -91,7 +152,7 @@ bool S1RaceAudio::Load(const FrontEndPack& pack, const std::wstring& track, Musi
 
 void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double time, float dt,
                          const std::vector<ContactEvent>& contacts, size_t driver, float rpm, unsigned props,
-                         unsigned gates, bool running, bool cut)
+                         unsigned gates, bool running, bool cut, const S1AudioContext& context)
 {
     using namespace DirectX;
     if (!running)
@@ -114,12 +175,22 @@ void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double
     listener.position = camera.eye;
     listening_ = true;
     frame_.driver = driver;
+    frame_.enhanced = context.enhanced;
+    frame_.interior = context.interior;
+    frame_.resultOnly = false;
+    auto& voice = frame_.speech;
+    voice = {};
+    if (context.replay && context.speech)
+    {
+        voice.enabled = voice.replay = true;
+        voice.clock = context.replayClock;
+    }
     frame_.rpm = rpm;
     frame_.props = props;
     frame_.gates = gates;
     const auto& positions = scene.CarPositions();
     const auto& velocities = scene.CarVelocities();
-    frame_.cars.assign(std::min(positions.size(), velocities.size()), {});
+    frame_.cars.assign(std::min({positions.size(), velocities.size(), scene.CarCount()}), {});
     for (size_t i = 0; i < frame_.cars.size(); ++i)
     {
         auto& car = frame_.cars[i];
@@ -127,6 +198,17 @@ void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double
         car.tunnel = scene.CarInTunnel(i);
         car.position = positions[i];
         car.velocity = velocities[i];
+        if (context.enhanced)
+        {
+            car.model = scene.OriginalModel(i);
+            car.load = i == driver && context.race ? context.race->EngineLoad() : scene.CarLoad(i);
+            if (context.damage)
+            {
+                const auto& state = context.damage->Get(i);
+                car.damage = state.damage;
+                car.disabled = state.disabled;
+            }
+        }
     }
     for (const auto& jet : scene.Thrusters())
         if (jet.car < frame_.cars.size()) frame_.cars[jet.car].jet = true;
@@ -153,12 +235,56 @@ void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double
         }
         frame_.scenery.push_back(sound);
     }
-    if (driver != SIZE_MAX && !scene.ClassicImpacts().empty())
+    const bool classic = driver != SIZE_MAX && !scene.ClassicImpacts().empty();
+    if (classic) s1audio::CollectImpacts(contacts, scene.ClassicImpacts(), impacts_);
+    const auto& hits = classic ? impacts_ : contacts;
+    if (context.race && driver < frame_.cars.size())
     {
-        s1audio::CollectImpacts(contacts, scene.ClassicImpacts(), impacts_);
-        player.RaceSounds(frame_, impacts_, true);
+        const auto& race = *context.race;
+        const auto& clocks = race.S1Clocks();
+        const auto info = race.HudInfo();
+        frame_.resultOnly = info.finished || info.timeOver;
+        voice.enabled = context.speech && race.S1ClocksOn();
+        voice.clock = race.Clock();
+        voice.started = clocks.Started();
+        voice.finished = info.finished;
+        voice.timeOver = info.timeOver;
+        voice.attackLost = context.attackLost;
+        voice.perfect = race.Challenge().Perfect();
+        voice.cones = context.carnage && voice.started;
+        voice.target = clocks.LapToBeat();
+        voice.refills = race.CheckpointRefills();
+        voice.bend = race.BendMarker();
+        voice.progress = race.Progress();
+        auto tel = scene.Telemetry();
+        race.S1Hud(tel);
+        voice.position = info.finished ? info.finishPosition : tel.position;
+        voice.cars = tel.cars;
+        voice.lap = tel.lap;
+        voice.laps = tel.laps;
+        voice.remaining = tel.checkpointClock;
+        voice.speed = XMVectorGetX(XMVector3Length(XMLoadFloat3(&frame_.cars[driver].velocity)));
+        voice.skidding = frame_.cars[driver].slip > 6;
+        for (size_t i = 0; i < frame_.cars.size(); ++i)
+        {
+            if (i == driver || !frame_.cars[i].active) continue;
+            const float lead = voice.progress - scene.CarProgress(i);
+            if (lead >= 1) ++voice.lapped;
+            if (lead > 0 && lead < 1)
+            {
+                const auto d = XMVectorSubtract(XMLoadFloat3(&positions[driver]), XMLoadFloat3(&positions[i]));
+                if (XMVectorGetX(XMVector3LengthSq(d)) < 100) voice.closeRival = true;
+            }
+        }
+        for (const auto& hit : hits)
+        {
+            if (hit.carA != driver && hit.carB != driver) continue;
+            const float impact = std::max(hit.relSpeed, hit.impulse);
+            if (hit.carB == UINT32_MAX && hit.type == 1 && impact >= 6) voice.crash = true;
+            if (hit.carB != UINT32_MAX && hit.type == 0 && impact >= 3) voice.hitCar = true;
+        }
     }
-    else player.RaceSounds(frame_, contacts, true);
+    player.RaceSounds(frame_, hits, true);
 }
 
 bool LoadS1EngineSound(const FrontEndPack& pack, MusicPlayer& player, std::string* error)
@@ -277,8 +403,8 @@ int RunS1SoundTest(const MusicOptions& given, const std::wstring& manifest)
                 LogError("S1 sound test: cannot write the stand-in song");
                 return 1;
             }
-            o.source = MusicOptions::Source::New;
-            o.dir = standIn;
+            o.source = MusicOptions::Source::SoundTest;
+            o.soundTestInput = standIn + L"\\menu_stand_in.wav";
             LogInfo("S1 sound test: no CD image: a synthetic full-scale stand-in song");
         }
         probe.Shutdown();

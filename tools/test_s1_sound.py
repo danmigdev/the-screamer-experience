@@ -7,8 +7,7 @@ music (louder than -40 dBFS), the silent one adds nothing, each effect sits at i
 centred), nothing clips and the song goes on under them. The test checks the run and the WAV from the outside too.
 
 The generated content is the user's own and stays local: set TSE_S1_CONTENT to a content folder holding
-frontend/S1_frontend.json (the local generation's output), and TSE_INSTALL_TEST_EXE to the candidate tse.exe; otherwise
-skipped.
+frontend/S1_frontend.json (the local generation's output), and TSE_INSTALL_TEST_EXE to the candidate tse.exe. TSE_S1_MUSIC_CUE optionally points to the user's CUE when running from a separate checkout.
 """
 import os
 from pathlib import Path
@@ -31,7 +30,10 @@ class MenuSoundRunTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='tse-s1-sound-test-')
         cls.wav = Path(cls.temp.name)/'sounds.wav'
-        cls.proc = subprocess.run([str(EXE), '--s1-sound-test', str(cls.wav), '--s1-front', str(MANIFEST)], cwd=REPO,
+        args = [str(EXE), '--s1-sound-test', str(cls.wav), '--s1-front', str(MANIFEST)]
+        if os.environ.get('TSE_S1_MUSIC_CUE'):
+            args.extend(('--music-cue', os.environ['TSE_S1_MUSIC_CUE']))
+        cls.proc = subprocess.run(args, cwd=REPO,
                                   capture_output=True, text=True, timeout=600,
                                   creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
         cls.text = cls.proc.stdout + cls.proc.stderr

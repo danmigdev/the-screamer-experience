@@ -688,6 +688,7 @@ bool LoadClassicDriveData(const std::wstring& path, ClassicDriveData& out, std::
             return false;
         }
         zone.checkpoint = z["checkpoint"].Bool();
+        zone.bend = z["bend"].Bool();
         if (!number(z, "x", where, -1e6f, 1e6f, zone.x) || !number(z, "z", where, -1e6f, 1e6f, zone.z) ||
             !number(z, "radius_m", where, 1e-3f, 1e4f, zone.radius) || !number(z, "k", where, 0.0f, 10.0f, zone.k))
             return false;
@@ -920,6 +921,15 @@ void ClassicCore::SetSpeed(float speed)
 {
     speed_ = moveSpeed_ = std::max(0.0f, speed);
     AutoGear();
+}
+
+int ClassicCore::AutopilotShift(const DriveInput& input) const
+{
+    if (car_.automatic || input.startHold || launch_ || tumble_) return 0;
+    if (gear_ == 0) return input.throttle > 0.0f ? 1 : 0;
+    if (gear_ < car_.gears && rpm_ > kShiftUpRpm + float(gear_)) return 1;
+    if (gear_ > 1 && rpm_ < kShiftDownRpm - float(gear_)) return -1;
+    return 0;
 }
 
 // Moving: the gear an automatic box would hold at this speed, and its revs.

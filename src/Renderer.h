@@ -35,7 +35,10 @@ class Renderer
 public:
     // Optional before Init. The effects own their pipelines and upload buffers.
     void InitEffects(Device& device, EffectsRenderer& effects);
-    void Init(Device& device, StreamlineDlss& dlss, const IScene& scene);
+    void Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
+              const VegetationData* vegetation, bool grass);
+    // Prepare the race after loading the scene and choosing the output mode.
+    void PrepareRace(const IScene& scene, const EnvironmentParams& light, float time);
     // Overlay drawn after upscaling at display resolution (smoke, HUD).
     void InitOverlay(const FontAtlas& font);
     void SetOverlay(const OverlayFrame* frame) { overlay_ = frame; }
@@ -117,9 +120,8 @@ public:
     bool HdAvailable() const { return hdAvailable_; }
 
     // Realistic vegetation (src/RendererVegetation.cpp): instanced procedural trees and GPU grass
-    // from the scene's VEG1 data (tools/veg_export.py). Call after Init; the data must outlive
+    // from the scene's VEG1 data (tools/veg_export.py). The data must outlive
     // the renderer. wind is driven by the weather (feat/lighting-weather) or the V key.
-    void InitVegetation(const VegetationData& veg, const IScene& scene, bool grass);
     bool VegetationAvailable() const { return veg_ != nullptr; }
     WindParams wind;
     bool vegetationEnabled = true; // realistic trees (when InitVegetation ran)
@@ -139,6 +141,7 @@ public:
     PostFx postFx;
 
 private:
+    void RecordFrame(const IScene& scene, float time, const MirrorInset* inset, UINT slot, bool preparing);
     void CreatePipelines();
     void CreateGeometry(const IScene& scene);
     void CreateAtlas(const IScene& scene);
@@ -150,13 +153,20 @@ private:
     void DrawBeamShadows(const IScene& scene);
     void CreateTargets(UINT renderW, UINT renderH, bool withUpscaleOutput);
     void ReleaseTargets();
+    void ClearSceneTargets(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE (&rtvs)[2],
+                           D3D12_CPU_DESCRIPTOR_HANDLE dsv);
+    void FinishSceneTargets(ID3D12GraphicsCommandList* cmd);
 
     // Realistic vegetation (src/RendererVegetation.cpp).
+    void InitVegetation(const VegetationData& veg, const IScene& scene, bool grass);
+    void BindVegetationAtlas();
+    void CreateVegetationRaytracing();
     struct VegetationGpu;
     std::shared_ptr<VegetationGpu> veg_;
     void ReleaseVegetation();
     void RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* cmd, UINT slot,
-                          D3D12_GPU_VIRTUAL_ADDRESS frameCb, const DirectX::XMMATRIX& viewProj, bool rtActive, float time);
+                          D3D12_GPU_VIRTUAL_ADDRESS frameCb, const DirectX::XMMATRIX& viewProj, bool rtActive, float time,
+                          bool preparing);
     UINT AppendVegetationTlas(D3D12_RAYTRACING_INSTANCE_DESC* inst, UINT n); // TLAS: one instance per plant
 
     // Environment damage (src/RendererEnvDamage.cpp, feat/env-damage): the scene's edits of the
@@ -188,8 +198,6 @@ private:
     ComPtr<ID3D12PipelineState> glassPso_, glassPsoRT_; // car glass blended over the cockpits
     ComPtr<ID3D12PipelineState> beamPso_;
     ComPtr<ID3D12Resource> beamDepth_; // raster headlight shadows, 4 by 4 depth tiles
-    ComPtr<ID3D12Resource> beamVertices_, beamIndices_;
-    uint64_t beamEditSerial_ = 0;
 
     // Ray tracing: one BLAS per mesh (keyed by its first index), a TLAS per frame slot.
     bool rtSupported_ = false;
@@ -239,6 +247,7 @@ private:
 
     ComPtr<ID3D12Resource> vertexBuffer_;
     ComPtr<ID3D12Resource> indexBuffer_;
+    ComPtr<ID3D12Resource> localVertices_, localIndices_;
     D3D12_VERTEX_BUFFER_VIEW vbView_ = {};
     D3D12_INDEX_BUFFER_VIEW ibView_ = {};
 

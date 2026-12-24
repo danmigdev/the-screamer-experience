@@ -585,7 +585,7 @@ bool S1ReplayRun::Advance(double dt)
     {
     case Phase::FadeOut:
         fade_ += dt;
-        if (fade_ >= s1replay::kFadeOut - 1e-9) // (1/60 s steps add up to a hair under 0.5 s)
+        if (fade_ >= s1replay::kPlaybackDelay - 1e-9)
         {
             phase_ = Phase::Playing;
             clock_ = first_;
@@ -622,7 +622,9 @@ float S1ReplayRun::Level() const
 {
     switch (phase_)
     {
-    case Phase::FadeOut: return float(std::clamp(1.0 - fade_ / s1replay::kFadeOut, 0.0, 1.0));
+    case Phase::FadeOut:
+        if (fade_ >= s1replay::kFadeOut - 1e-9) return 0.0f;
+        return float(1.0 - fade_ / s1replay::kFadeOut);
     case Phase::Playing:
     case Phase::Over: return float(std::clamp(time_ / s1replay::kFadeIn, 0.0, 1.0));
     case Phase::Leaving:
@@ -636,10 +638,10 @@ float S1ReplayRun::Level() const
     }
 }
 
-bool S1ReplayRun::MarkLit() const
+bool S1ReplayRun::MarkLit(double appSeconds) const
 {
     if (!Shows()) return false;
-    return std::fmod(time_, 2.0 * s1replay::kBlinkHalf) < s1replay::kBlinkHalf;
+    return std::fmod(appSeconds, 2.0 * s1replay::kBlinkHalf) < s1replay::kBlinkHalf;
 }
 
 // ---- the kept replays ----------------------------------------------------------------------------------------------

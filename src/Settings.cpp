@@ -253,6 +253,7 @@ std::string FrontendSettings::ToJson() const
     }
     j.Set("controls", ctl);
     Json au = Json::MakeObject();
+    au.Set("enhanced_audio", enhancedAudio);
     au.Set("music", music);
     au.Set("music_volume", musicVolume);
     j.Set("audio", au);
@@ -345,7 +346,10 @@ void FrontendSettings::Apply(const Json& j)
         next.pad[i] = int(std::find(std::begin(pads), std::end(pads), binding["pad"].String()) - std::begin(pads));
     }
     bindings = next.Valid() ? next : DrivingBindings{};
-    Pick(music, j["audio"]["music"], {"original", "new", "off"});
+    PickBool(enhancedAudio, j["audio"]["enhanced_audio"]);
+    // A profile using the retired folder source must not start a different soundtrack.
+    if (j["audio"]["music"].String() == "new") music = "off";
+    else Pick(music, j["audio"]["music"], {"original", "off"});
     PickInt(musicVolume, j["audio"]["music_volume"], 0, 100);
     Pick(backdrop, j["menu"]["backdrop"], {"track", "static"});
     PickText(backdropTrack, j["menu"]["backdrop_track"], 64);

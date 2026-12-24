@@ -160,6 +160,15 @@ void S1NameEntry::Turn(int d)
     name[size_t(position)] = char('A' + Ring());
 }
 
+bool S1NameEntry::Pick(int letter)
+{
+    if (!Arrived() || letter < 0 || letter >= s1ring::kLetters) return false;
+    const int half = s1ring::kLetters / 2;
+    target += s1ring::Wrap(letter - Ring() + half) - half;
+    name[size_t(position)] = char('A' + letter);
+    return true;
+}
+
 void S1NameEntry::Advance(double dt)
 {
     // The camera walks on at its rate; a kept key is taken as it arrives and the walk goes on with the rest of the step

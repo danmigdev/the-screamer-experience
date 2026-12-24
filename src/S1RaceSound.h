@@ -4,6 +4,7 @@
 // Steady sources keep a phase per car or animation across changes of camera and pitch.
 #include "Contacts.h"
 #include "S1Sound.h"
+#include "S1Speech.h"
 
 namespace s1audio
 {
@@ -16,6 +17,7 @@ struct Sample
 {
     S1SoundRow row;
     std::vector<float> pcm;
+    Call line = Call::None;
 };
 
 struct Source
@@ -27,6 +29,9 @@ struct Car : Source
 {
     bool active = false, tunnel = false, jet = false;
     float slip = 0;
+    size_t model = 0;
+    float load = 0, damage = 0;
+    bool disabled = false;
 };
 
 struct Ambient : Source
@@ -43,6 +48,8 @@ struct Frame
     size_t driver = SIZE_MAX; // no local driver in the attract race or a replay
     float rpm = 0;
     unsigned props = 0, gates = 0;
+    bool enhanced = false, interior = false, resultOnly = false;
+    SpeechFrame speech;
 };
 
 struct Animation
@@ -68,6 +75,7 @@ public:
     void Update(const Frame& frame, const std::vector<ContactEvent>& contacts);
     void Mix(float* lr, size_t frames, float volume);
     void Reset();
+    bool SpeechPending() const { return speech_.sample != SIZE_MAX || commentary_.Pending(); }
 
 private:
     struct Voice
@@ -76,6 +84,15 @@ private:
         double phase = 0, step = 0;
         float left = 0, right = 0;
     };
+    struct Layer
+    {
+        Voice target;
+        float left = 0, right = 0, low = 0, filter = 1, roughness = 0;
+        double step = 0;
+    };
+    void Engine(const Frame& frame, size_t car, float gain, float pitch, float pan);
+    void RenderLayer(Layer& layer, float* lr, size_t frames, float volume);
+    void Speak(float* lr, size_t frames, float volume);
     struct Impact
     {
         uint32_t first, second;
@@ -88,6 +105,12 @@ private:
     int rate_;
     std::vector<Sample> samples_;
     std::vector<Voice> loops_, cues_;
+    std::vector<std::array<Layer, 5>> layers_;
+    Commentary commentary_;
+    Voice speech_;
+    size_t gap_ = 0;
+    std::array<std::vector<size_t>, size_t(Call::Count)> takes_;
+    std::array<size_t, size_t(Call::Count)> choice_{};
     std::vector<Impact> impacts_;
 };
 } // namespace s1audio

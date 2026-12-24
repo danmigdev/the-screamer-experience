@@ -154,6 +154,7 @@ public:
     // local tests: no firewall prompt).
     bool StartHost(const std::string& address, uint32_t trackHash, int carCount, int laps);
     // A client of a loopback host binds to the loopback interface too.
+    bool StartMatch(const std::string& server, uint32_t trackHash, int carCount, int laps);
     bool StartClient(const std::string& hostAndPort, uint32_t trackHash);
     // Optional network simulation for tests: random loss on send, added delay on receive.
     void SetSimulation(float lagMs, float lossPercent);
@@ -241,6 +242,11 @@ private:
     Role role_ = Role::None;
     uintptr_t sock_ = ~uintptr_t(0);
     bool wsa_ = false;
+    bool online_ = false;
+    std::atomic<bool> disconnected_{false};
+    std::vector<uint8_t> pending_;
+    void FlushRelay();
+    void RelayReceiver();
     uint32_t trackHash_ = 0;
     uint16_t snapshotSeqOut_ = 0, stateSeqOut_ = 0;
     bool silentHostWarned_ = false, silentExit_ = false;

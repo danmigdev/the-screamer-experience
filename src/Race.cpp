@@ -79,11 +79,14 @@ bool ParseRaceArg(int argc, wchar_t** argv, int& i, RaceOptions& o)
         return true;
     };
     if (a == L"--player") o.player = true;
+    else if (a == L"--overdrive") o.overdrive = true;
     else if (a == L"--s1-manual") o.manual = true;
     else if (a == L"--autopilot") o.player = o.autopilot = true;
+    else if (a == L"--autopilot-shifts") o.autopilotShifts = true;
     else if (a == L"--input-script" && value()) { o.inputScript = v; o.player = true; }
     else if (a == L"--host" && value()) { o.host = WideToUtf8(v); o.player = true; }
     else if (a == L"--join" && value()) { o.join = WideToUtf8(v); o.player = true; }
+    else if (a == L"--match" && value()) { o.join = WideToUtf8(v); o.player = o.matchmaking = true; }
     else if (a == L"--autostart" && value()) o.autostart = _wtoi(v.c_str());
     else if (a == L"--countdown" && value()) o.countdown = std::max(0.0f, float(_wtof(v.c_str())));
     else if (a == L"--net-sim" && value())
@@ -124,9 +127,12 @@ const char* RaceUsage()
            "  --host [IP:]PORT         host a multiplayer race on UDP PORT (implies --player); IP binds one\n"
            "                           interface only (127.0.0.1: local tests without a firewall prompt)\n"
            "  --join IP:PORT           join a hosted race (implies --player)\n"
+           "  --match HOST:PORT[/ROOM] connect to the online lobby and match by track and laps\n"
+           "  --split-screen           two local drivers on one display (arrows and WASD or a gamepad)\n"
            "  --autostart N            host: start the countdown once N players are in (default: Enter)\n"
            "  --countdown S            countdown length (default 3)\n"
            "  --autopilot              the player car drives itself (tests)\n"
+           "  --autopilot-shifts       with --autopilot and --s1-manual, press the gear keys (tests)\n"
            "  --input-script FILE      timed 'time throttle brake steer [reset] [handbrake]' lines (tests)\n"
            "  --net-sim LOSS,MS        simulate LOSS % packet loss and MS ms one-way delay on send (tests)\n"
            "  --net-no-bye             quit without telling the others, as if crashed (tests)\n"
@@ -138,7 +144,8 @@ const char* RaceUsage()
            "  --driving-data FILE      classic model data (MAPn_drive.json of the local generation, or\n"
            "                           tools/s1_drive_data.py); the installed tse.exe and its menus add it\n"
            "  --difficulty A..E        the original's difficulty file of a classic race (default B; the S1\n"
-           "                           OPTIONS' three values are A, B, C): the checkpoint bonus and the opponents' pace\n"
+           "                           OPTIONS use A, B, C and the earned E): checkpoint bonus and opponents' pace\n"
+           "  --overdrive              remaster rival pace with --difficulty E on an S1 normal race\n"
            "  --classic-camera near|far|engine  chase view with --driving classic: the original's near (default)\n"
            "                           or far chase view, or the race's own chase camera; key C: near -> far -> next\n"
            "  --test-driver follower|taps  with --driving classic: the original's automatic test driver (tests);\n"
@@ -172,6 +179,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
 {
     scene_ = &scene;
     opt_ = opt;
+    input_.SetSplitSeat(opt.splitSeat);
     QueryPerformanceFrequency(&freq_);
 
     std::vector<std::vector<XMFLOAT3>> lines;
@@ -269,7 +277,12 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
                 FormatLapTime(previousRecord_).c_str(), keepRecords_ ? "" : ", not kept (autopilot / script)");
     }
 
-    if (!opt.host.empty())
+    if (opt.matchmaking)
+    {
+        if (!opt.host.empty() || !net_.StartMatch(opt.join, hash, int(cars), laps_)) return false;
+        if (!opt_.autostart) opt_.autostart = 2;
+    }
+    else if (!opt.host.empty())
     {
         if (!net_.StartHost(opt.host, hash, int(cars), laps_)) return false;
     }
@@ -277,6 +290,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     {
         if (!net_.StartClient(opt.join, hash)) return false;
     }
+    scene.networkRace_ = net_.GetRole() != net::Session::Role::None;
     net_.SetSimulation(opt.netLagMs, opt.netLossPercent);
     net_.SetSilentExit(opt.netSilentExit);
     if (!opt.trace.empty())
@@ -308,7 +322,10 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
         SetLocalSlot(opt_.playerSlot);
     else if (net_.GetRole() != net::Session::Role::Client) SetLocalSlot(0);
     // The difficulty file's pace on the AI cars of a classic single-player race (the default file B: untouched).
-    const bool individual = s1ClocksOn_ && scene.SetS1Pace(*classicData_, size_t(opt_.difficulty), size_t(localSlot_));
+    const bool overdrive = opt_.overdrive && s1ClocksOn_ && ClassicDifficultyLetter(size_t(opt_.difficulty)) == 'E' &&
+                           opt_.challenge == S1Challenge::None && !opt_.timeTrial && cars > 1;
+    if (overdrive) LogInfo("[s1] Overdrive: rival target speed x%.3f", S1RivalPace::kOverdriveSpeed);
+    const bool individual = s1ClocksOn_ && scene.SetS1Pace(*classicData_, size_t(opt_.difficulty), size_t(localSlot_), overdrive);
     if (!individual && classicData_ && net_.GetRole() == net::Session::Role::None && opt_.difficulty != int(ClassicDriveData::kDefaultFile))
     {
         // The acceleration only downwards: the remaster's AI already launches harder (12.5 m/s2, its own) than the
@@ -319,6 +336,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
             if (int(k) != localSlot_)
             {
                 scene.cars_[k].topSpeed *= pace.speed;
+                if (overdrive) scene.cars_[k].topSpeed *= S1RivalPace::kOverdriveSpeed;
                 scene.cars_[k].pace = accel;
             }
         if (classicData_->opponents.empty())
@@ -453,6 +471,12 @@ void RaceSession::SetLocalSlot(int slot)
             if (testDriver_) LogTestStep();
         };
         if (testDriver_) classic_->inputHook = [this](const DriveInput& given) { return TestDriverInput(given); };
+        else if (opt_.autopilot && opt_.autopilotShifts && opt_.manual)
+            classic_->inputHook = [this](const DriveInput& given) {
+                // Decide once per simulation step. Several rendered frames can precede one shift.
+                classic_->QueueShift(classic_->Core().AutopilotShift(given));
+                return given;
+            };
         classicCamReady_ = false;
         scene_->onTelemetry = [this](size_t car, CarTelemetry& t) {
             if (!classic_ || int(car) != localSlot_) return;
@@ -947,6 +971,8 @@ S1RaceResult RaceSession::S1Result() const
     r.lapToBeat = s1Clocks_.LapToBeat();
     r.position = finishPosition_;
     r.timeOver = classicTimeOver_;
+    r.racedRivals = r.finished && lines_.size() > 1 && !opt_.autopilot && !input_.HasScript() && !testDriver_ &&
+                    !opt_.timeTrial && !opt_.effects.stopClock && opt_.challenge == S1Challenge::None;
     return r;
 }
 
@@ -1272,6 +1298,15 @@ double RaceSession::Advance(double frameDt, bool paused)
     net_.Poll(now);
     const uint8_t phaseBefore = phase_;
 
+    if (role == Role::Host && net_.HostLost() && !offline_)
+    {
+        offline_ = true;
+        hostLostAt_ = now;
+        for (size_t k = 0; k < remote_.size(); ++k)
+            if (remote_[k]) { remote_[k] = false; MakeAi(int(k)); }
+        if (phase_ == net::kLobby) phase_ = net::kCountdown;
+        LogWarn("[race] relay unavailable: continuing offline with the AI");
+    }
     if (role == Role::Host)
     {
         for (int k : net_.TakeJoined())
@@ -1309,6 +1344,7 @@ double RaceSession::Advance(double frameDt, bool paused)
         }
         if (net_.HostLost() && !offline_)
         {
+            if (localSlot_ < 0) SetLocalSlot(0);
             offline_ = true;
             hostLostAt_ = now;
             for (size_t k = 0; k < remote_.size(); ++k)

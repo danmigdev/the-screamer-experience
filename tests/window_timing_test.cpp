@@ -1,11 +1,24 @@
 #include "WindowTiming.h"
 #include "FrameStalls.h"
+#include "TraceBuffer.h"
 
 #include <cassert>
+#include <climits>
 #include <cstdio>
 
 int main()
 {
+    constexpr size_t limit = 64 * 1024 * 1024;
+    static_assert(TraceBufferBytes(0, 7, 16) == 0);
+    static_assert(TraceBufferBytes(-1, 7, 16) == 0);
+    static_assert(TraceBufferBytes(1, 7, 16) == 56);
+    static_assert(TraceBufferBytes(7800, 12, 4096) == 12 + 7802 * 4096);
+    static_assert(TraceBufferBytes(1, limit - 48, 16) == limit);
+    static_assert(TraceBufferBytes(1, limit - 47, 16) == 0);
+    static_assert(TraceBufferBytes(INT_MAX, 12, 4096) == 0);
+    static_assert(TraceBufferBytes(2, 1, size_t(-1)) == 0);
+    static_assert(TraceBufferBytes(1, size_t(-1), 0) == 0);
+
     WindowTiming window;
     assert(!window.Minimized());
     assert(window.Elapsed(0, 16, 1000) == 0.016);
@@ -36,10 +49,29 @@ int main()
     for (size_t i = 1; i <= 16; ++i) stalls.Tick(2 + i, 0.02, 9100 + 20 * i, 1000);
     assert(stalls.samples.empty());
     // A later stall must survive even after the first twelve hitches.
-    stalls.ends = {9422, 9423, 9427, 9430, 9431, 10431, 10432, 0};
+    stalls.ends = {9420, 9421, 9422, 9422, 9423, 9427, 9430, 9431, 10431, 10432, 0};
     stalls.Tick(19, 1.015, 10435, 1000);
     assert(stalls.samples.size() == 1 && stalls.samples[0].frame == 19);
-    const std::array<double, FrameStalls::Count> expected{2, 1, 4, 3, 1, 1000, 1, 3};
+    const std::array<double, FrameStalls::Count> expected{0, 1, 1, 0, 1, 4, 3, 1, 1000, 1, 3};
     assert(stalls.samples[0].ms == expected);
+    // A long scene update has a different signature from a presentation stall.
+    stalls.SceneDelta({100, 200, 300}, {103, 205, 380});
+    stalls.ends = {10436, 10527, 10528, 10529, 10530, 10531, 10532, 10533, 10534, 10535, 0};
+    stalls.Tick(20, 0.110, 10545, 1000);
+    assert(stalls.samples.size() == 2);
+    assert(stalls.samples.back().physicsMs == 3 && stalls.samples.back().measureMs == 5 &&
+           stalls.samples.back().writeMs == 80);
+    const auto& ms = stalls.samples.back().ms;
+    assert(ms[FrameStalls::Scene] == 91 && ms[FrameStalls::Fence] == 1 && ms[FrameStalls::Events] == 10);
+    double sum = 0;
+    for (double t : ms) sum += t;
+    assert(sum == 110);
+    // Never attribute trace work from an earlier interval to a later stall.
+    stalls.SceneDelta({103, 205, 380}, {104, 207, 380});
+    stalls.Tick(21, 0.015, 10560, 1000);
+    stalls.ends.fill(10560);
+    stalls.Tick(22, 0.130, 10690, 1000);
+    assert(stalls.samples.size() == 3 && stalls.samples.back().physicsMs == 0 &&
+           stalls.samples.back().measureMs == 0 && stalls.samples.back().writeMs == 0);
     std::puts("Window timing tests passed");
 }

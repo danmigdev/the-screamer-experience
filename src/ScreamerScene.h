@@ -93,6 +93,8 @@ inline float SuspensionTravelBlend(const float (&current)[4], const float (&fitt
     return (before - stroke) / (before - after);
 }
 
+struct SceneCounters;
+
 class ScreamerScene : public IScene
 {
     friend class CourseScene; // staged course cars, driver poses and traffic geometry
@@ -270,7 +272,8 @@ public:
     const std::vector<ContactEvent>& Contacts() const { return contacts_; }
     // --physics-trace FILE: every Update() appends the poses as drawn and their measured contact
     // with the world (tyres vs road, bodies vs bodies and walls) to FILE (src/PhysicsTrace.cpp).
-    void OpenTrace(const std::wstring& path, bool displayWheels = false);
+    void OpenTrace(const std::wstring& path, bool displayWheels = false, int renderFrames = 0);
+    SceneCounters TimingCounters() const;
     // --physics-legacy (set before Load): the collision branch's first round, for before / after
     // comparisons: chassis on a rigid road plane with the wheels fixed to it, lateral moves without
     // heading, racing lines as exported.
@@ -328,6 +331,12 @@ public:
     float CarDistance(size_t car) const { return cars_[car].s; }
     void SetCarDistance(size_t car, float s) { cars_[car].s = s; }
     float CarSpeed(size_t car) const { return cars_[car].v; }
+    float CarLoad(size_t car) const { return cars_[car].throttle; }
+    float CarProgress(size_t car) const
+    {
+        const auto path = cars_[car].path;
+        return path < paths_.size() ? cars_[car].s / std::max(1.0f, paths_[path].length) : 0.0f;
+    }
     void SetCarSpeedCap(size_t car, float vMax) { cars_[car].cap = vMax; }
     void ApplyDriveState(size_t car, const ::DriveState& state, float s, float dt);
     size_t CarCount() const { return cars_.size(); }
@@ -418,7 +427,7 @@ public:
     // place i (models i and m swap). PutModelFirst(m) is PutModelAt(0, m).
     bool PutModelAt(size_t i, size_t m);
     bool TryS1RivalGrid(size_t playerSlot, size_t playerModel, char difficulty, bool manual = false);
-    bool SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot);
+    bool SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot, bool overdrive = false);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
     int CockpitMirrors(MirrorTargets* targets = nullptr) const;
@@ -780,7 +789,21 @@ private:
     {
         std::vector<std::vector<DirectX::XMFLOAT3>> wheels;
     };
-    std::vector<TraceModel> traceModels_;
+    // Allocated only for a trace. Both outlines must survive until the pair's
+    // overlap has been measured, but they can share the input projection.
+    struct TraceScratch
+    {
+        std::unique_ptr<char[]> fileBuffer; // owned until the stream closes
+        std::vector<TraceModel> models;
+        std::vector<float> record;
+        std::vector<std::vector<DirectX::XMFLOAT3>> drawn;
+        std::vector<CollisionWorld::Box> boxes;
+        std::vector<DirectX::XMFLOAT3> projected, hullA, hullB;
+        std::vector<DirectX::XMFLOAT2> local;
+        std::vector<uint32_t> candidates;
+        int64_t measureTicks = 0, writeTicks = 0;
+    };
+    std::unique_ptr<TraceScratch> traceScratch_;
     std::FILE* trace_ = nullptr;
     bool traceDisplayWheels_ = false;
     uint32_t traceSubsteps_ = 0; // substeps since the last traced frame
@@ -841,6 +864,7 @@ private:
     float RestHeave(size_t car) const;                  // body over the chassis frame at rest on a flat road (m)
     std::vector<float> leanScale_;
     BodyCheck bodyCheck_;
+    bool networkRace_ = false;
     void SteerToLateral(size_t k, const Manners& manners, float dt);
     Manners DriverManners(size_t k, const DirectX::XMFLOAT3* lineFwd, const DirectX::XMFLOAT3* lineRight, float dt);
     static void CleanRacingLines(std::vector<Path>& paths);

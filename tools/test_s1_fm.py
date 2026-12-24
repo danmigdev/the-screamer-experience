@@ -161,7 +161,8 @@ class FmTests(unittest.TestCase):
 
     def test_cd_precedence_override_and_disabled_sources(self):
         for slot, args in [('title', ('--music-cue', self.cue)), ('menu', ('--music-cue', 'absent.cue')),
-                           ('map1', ('--music', 'off')), ('map2', ('--music', 'new'))]:
+                           ('map1', ('--music', 'off')), ('map2', ('--music', 'new')),
+                           ('map2', ('--music-dir', 'unused'))]:
             with self.subTest(slot=slot):
                 self.check_run(slot, *args, ok=False)
         log, _ = self.check_run('map4', '--music-cue', self.cue, '--music-test-seconds', '1',

@@ -1,4 +1,5 @@
 #include "MenuView.h"
+#include "MenuPointer.h"
 
 #include "Records.h"
 #include "Renderer.h"
@@ -460,7 +461,7 @@ float RowHeight(const MenuRow& r, float s, bool big)
 } // namespace
 
 void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& fe, UINT width, UINT height,
-                     bool staticBackdrop) const
+                     bool staticBackdrop, RenderFallback fallback) const
 {
     boxes_.clear();
     if (!ready_ || !fe.Active() || font.extra.size() < body_.base + 95) return;
@@ -696,6 +697,23 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         p.Disc(pts[0], 8 * s, A(kAccent, in));
         p.Disc(pts[0], 3.5f * s, A(kText, in));
     };
+    // The title and graphics page share the same device status, including in fullscreen.
+    auto fallbackCard = [&](float topY) {
+        if (!fallback.lighting && !fallback.upscaling) return;
+        const float x0 = l.panelX0, x1 = l.panelX1, pad = 30 * s;
+        const int count = int(fallback.lighting != nullptr) + int(fallback.upscaling != nullptr);
+        card(x0, topY, x1, topY + (76.0f + count * 30.0f) * s);
+        p.Text(body_, "RENDERING STATUS", x0 + pad, topY + 18 * s, 20 * s, A(kAccent2, in), 0.0f, 0.14f);
+        float y = topY + 54 * s;
+        for (const char* notice : {fallback.lighting, fallback.upscaling})
+        {
+            if (!notice) continue;
+            float fs = 23 * s;
+            const auto text = p.Fit(body_, notice, fs, x1 - x0 - 2 * pad);
+            p.Text(body_, text, x0 + pad, y, fs, A(kText, in));
+            y += 30 * s;
+        }
+    };
     const ContentIndex* ix = fe.Index();
     auto trackCard = [&](const ContentTrack& t, bool withCar) {
         const float x0 = l.panelX0, x1 = l.panelX1, pad = 30 * s;
@@ -805,10 +823,11 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
     case ScreenId::Title:
     {
         const float x1 = l.W - l.L, yb = l.footerTop - 30 * s;
-        // No content counts on the title screen (owner, 2026-12-04); only the missing-content error.
+        // No content counts on the title screen (owner, 2026-12-04).
+        fallbackCard(yb - 226 * s);
         if (fe.NeedsSetup())
             p.Text(body_, "NO SCREAMER CONTENT INSTALLED", x1, yb - 52 * s, 20 * s, A(kDim, in), 1.0f, 0.1f);
-        p.Text(body_, "A FAN REMAKE RENDERER ON YOUR OWN GAME DATA", x1, yb - 26 * s, 18 * s, A(kFaint, in), 1.0f, 0.1f);
+        p.Text(body_, "UNOFFICIAL FAN PROJECT - NO AFFILIATION OR ENDORSEMENT", x1, yb - 26 * s, 18 * s, A(kFaint, in), 1.0f, 0.1f);
         break;
     }
     case ScreenId::Game:
@@ -1089,6 +1108,7 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
             yy += 28 * s;
         }
         p.Text(body_, "USED BY THE RACES STARTED FROM THE MENU", x0 + pad, y1 - 38 * s, 16 * s, A(kFaint, in), 0.0f, 0.06f);
+        fallbackCard(y1 + 20 * s);
         break;
     }
     case ScreenId::Results:
@@ -1189,6 +1209,54 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
             x -= kw + 34 * s;
         }
     }
+}
+
+void MenuView::BuildNavigation(OverlayFrame& out, const FontAtlas& font, const Frontend& fe, UINT width, UINT height,
+                               MenuPointer& pointer, float x, float y) const
+{
+    const ScreenId screen = fe.Screen();
+    if (!ready_ || !pointer.Matches(screen, width, height)) return;
+    MenuPainter p(out, font, *this);
+    const float s = MakeLayout(width, height).s;
+    p.s = s;
+    const bool scene = Frontend::IsS1Scene(screen) || screen == ScreenId::S1PlayAgain;
+    const float W = float(width), H = float(height);
+    // Keep the shared menu's title and footer clear. In the original scene use
+    // the lower corners, clear of the logo, selection arrows and record tables.
+    auto arrow = [&](MenuAction action, float cx, float cy, const char* text) {
+        const float h = 29 * s, w = (text ? 76 : 34) * s;
+        const bool left = action == MenuAction::Back || action == MenuAction::Left;
+        const float sign = left ? -1.0f : 1.0f;
+        const bool hot = x >= cx - w && x < cx + w && y >= cy - h && y < cy + h;
+        pointer.Add(cx - w, cy - h, cx + w, cy + h, action);
+        const XMFLOAT4 ink = hot ? kInk : kText;
+        p.Rect(cx - w, cy - h, cx + w, cy + h, hot ? kAccent2 : A(kInk, 0.9f));
+        p.Rect(cx - w, cy + h - 3 * s, cx + w, cy + h, kAccent2);
+        const float tx = cx + sign * (text ? 58 : 14) * s;
+        p.Line({tx, cy}, {tx - sign * 12 * s, cy - 12 * s}, 4 * s, ink);
+        p.Line({tx, cy}, {tx - sign * 12 * s, cy + 12 * s}, 4 * s, ink);
+        p.Line({tx, cy}, {tx - sign * 28 * s, cy}, 4 * s, ink);
+        if (text) p.TextC(body_, text, cx - sign * 22 * s, cy, 25 * s, ink, 0.5f, 0.05f);
+    };
+    if (fe.CanGoBack())
+    {
+        if (scene) arrow(MenuAction::Back, 96 * s, H - 50 * s, "BACK");
+        else arrow(MenuAction::Back, 51 * s, 91 * s, nullptr);
+    }
+    if (screen == ScreenId::S1Name || screen == ScreenId::S1Track ||
+        screen == ScreenId::S1Car || screen == ScreenId::S1Career)
+        arrow(MenuAction::Accept, W - 96 * s, H - 50 * s, screen == ScreenId::S1Car ? "START" : "NEXT");
+    if (screen == ScreenId::S1Name)
+    {
+        const float gap = std::max(215 * s, H * 0.23f);
+        arrow(MenuAction::Left, W * 0.5f - gap, H * 0.43f, nullptr);
+        arrow(MenuAction::Right, W * 0.5f + gap, H * 0.43f, nullptr);
+    }
+    const auto* hot = pointer.At(x, y);
+    if (hot && (hot->event.action == MenuAction::RingLetter ||
+                (screen == ScreenId::S1Name && hot->event.action == MenuAction::Click) ||
+                ((screen == ScreenId::S1Track || screen == ScreenId::S1Car) && hot->bottom < H - 90 * s)))
+        p.Frame(hot->left, hot->top, hot->right, hot->bottom, std::max(1.0f, 3 * s), kAccent2);
 }
 
 int MenuView::HitTest(float x, float y, int& part) const
@@ -1307,7 +1375,7 @@ void MenuView::Rasterise(const std::vector<OverlayVertex>& tri, const FontAtlas&
 }
 
 bool MenuView::PreviewPng(const Frontend& fe, UINT width, UINT height, const std::wstring& backdrop, const std::wstring& png,
-                          bool staticBackdrop)
+                          bool staticBackdrop, RenderFallback fallback)
 {
     static std::unique_ptr<FontAtlas> font;
     static std::unique_ptr<MenuView> view;
@@ -1354,7 +1422,7 @@ bool MenuView::PreviewPng(const Frontend& fe, UINT width, UINT height, const std
             }
     }
     OverlayFrame f;
-    view->Build(f, *font, fe, width, height, staticBackdrop || (backdrop.empty() && staticBackdrop));
+    view->Build(f, *font, fe, width, height, staticBackdrop, fallback);
     Rasterise(f.hud, *font, img, width, height);
     std::vector<uint8_t> rgba(size_t(width) * height * 4);
     for (size_t i = 0; i < size_t(width) * height; ++i)

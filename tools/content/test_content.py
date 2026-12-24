@@ -443,7 +443,7 @@ class BuilderChecks(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt" and os.environ.get("TSE_DXR_TEST_EXE"), "Set TSE_DXR_TEST_EXE for DXR validation")
 class DxrBuffers(unittest.TestCase):
-    def test_scratch_initial_states(self):
+    def render(self, *options):
         track = os.path.join(TMP, "dxr_track.scpk")
         car = os.path.join(TMP, "dxr_car.scpk")
         build_ok(self, track_dir(), track)
@@ -452,14 +452,27 @@ class DxrBuffers(unittest.TestCase):
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
         args = [os.path.abspath(os.environ["TSE_DXR_TEST_EXE"]), "--track-pack", track, "--car-pack", car,
-                "--debug-layer", "--mode", "off", "--no-streamline", "--frames", "8", "--width", "640",
+                "--debug-layer", *options, "--no-streamline", "--frames", "8", "--width", "640",
                 "--height", "480", "--music", "off", "--settings", os.path.join(TMP, "settings.json")]
         run = subprocess.run(args, cwd=TMP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", timeout=120, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertIn("D3D12 debug layer enabled", run.stdout)
-        self.assertRegex(run.stdout, r"Ray tracing: [1-9]\d* BLAS")
         self.assertIn("D3D12 debug layer: 0 warnings / errors in total", run.stdout)
+        return run.stdout
+
+    def test_scratch_initial_states(self):
+        self.assertRegex(self.render("--mode", "off"), r"Ray tracing: [1-9]\d* BLAS")
+
+    def test_forced_raster_without_streamline(self):
+        for mode in ("dlaa", "quality"):
+            with self.subTest(mode=mode):
+                log = self.render("--force-raster", "--mode", mode)
+                self.assertIn("disabled by --force-raster", log)
+                self.assertNotRegex(log, r"Ray tracing: \d+ BLAS")
+                self.assertIn("Rendering: Raster lighting (ray tracing disabled)", log)
+                self.assertIn("Rendering: Native resolution (Streamline disabled)", log)
+                self.assertIn("Rendered 8 frames, final mode Off, render 640x480", log)
 
 
 class ScpkFormat(unittest.TestCase):

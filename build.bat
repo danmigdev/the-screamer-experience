@@ -118,17 +118,12 @@ if /i "%CONFIG%"=="debug" (
 ) else (
     set CFLAGS=!CFLAGS! /O2 /MD /DNDEBUG
 )
-cl %CFLAGS% /I"%ROOT%src" /I"%OBJ%" /I"%SH%" /I"%ROOT%third_party\streamline\include" /I"%ROOT%third_party\ymfm\src" ^
-   /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "%ROOT%src\*.cpp" "%OBJ%\ymfm.lib" /Fe"%OUT%\bin\tse.exe" ^
-   /link /SUBSYSTEM:CONSOLE /DEBUG /OPT:REF ^
-   d3d12.lib dxgi.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib uuid.lib ws2_32.lib xinput.lib || exit /b 1
-
-rem The CPU progress window shares the installer and tool checks. Link only the modules it uses.
-(for %%f in ("%ROOT%src\*.cpp") do if /i not "%%~nf"=="main" echo "%OBJ%\%%~nf.obj") > "%OBJ%\setup-inputs.rsp"
-lib /nologo /out:"%OBJ%\setup.lib" @"%OBJ%\setup-inputs.rsp" || exit /b 1
-cl %CFLAGS% /I"%ROOT%src" /I"%OBJ%" /Fo"%OBJ%\\" /Fd"%OBJ%\setup.pdb" "%ROOT%setup\*.cpp" ^
-   "%OBJ%\setup.lib" "%OBJ%\ymfm.lib" /Fe"%OUT%\bin\tse-setup.exe" /link /SUBSYSTEM:WINDOWS /DEBUG /OPT:REF ^
-   user32.lib gdi32.lib ole32.lib shell32.lib windowscodecs.lib uuid.lib || exit /b 1
+rem Keep __FILE__ and the debug directory free of private workstation paths.
+pushd "%ROOT%" || exit /b 1
+call :compile
+set "COMPILE_RC=!errorlevel!"
+popd
+if not "!COMPILE_RC!"=="0" exit /b !COMPILE_RC!
 
 echo [3/3] Streamline runtime (%SLBIN%)
 if not exist "%OUT%\licenses\ymfm" mkdir "%OUT%\licenses\ymfm"
@@ -144,3 +139,19 @@ exit /b 0
 :shader
 "%DXC%" -nologo -T %2 -E %3 -O3 -Fh "%SH%\%4.h" -Vn %5 %6 "%ROOT%shaders\%1"
 exit /b %errorlevel%
+
+:compile
+rem Keep a parallel rebuild from starving an active race. Wait for the real compiler exit code.
+start "" /b /wait /belownormal cl.exe %CFLAGS% /I"src" /I"%OBJ%" /I"%SH%" /I"%ROOT%third_party\streamline\include" /I"%ROOT%third_party\ymfm\src" ^
+   /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "src\*.cpp" "%OBJ%\ymfm.lib" /Fe"%OUT%\bin\tse.exe" ^
+   /link /SUBSYSTEM:CONSOLE /DEBUG /PDBALTPATH:%%_PDB%% /OPT:REF ^
+   d3d12.lib dxgi.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib uuid.lib ws2_32.lib xinput.lib
+if errorlevel 1 exit /b 1
+
+rem The CPU progress window shares the installer and tool checks. Link only the modules it uses.
+(for %%f in ("src\*.cpp") do if /i not "%%~nf"=="main" echo "%OBJ%\%%~nf.obj") > "%OBJ%\setup-inputs.rsp"
+lib /nologo /out:"%OBJ%\setup.lib" @"%OBJ%\setup-inputs.rsp" || exit /b 1
+cl %CFLAGS% /I"src" /I"%OBJ%" /Fo"%OBJ%\\" /Fd"%OBJ%\setup.pdb" "setup\*.cpp" ^
+   "%OBJ%\setup.lib" "%OBJ%\ymfm.lib" /Fe"%OUT%\bin\tse-setup.exe" /link /SUBSYSTEM:WINDOWS /DEBUG /PDBALTPATH:%%_PDB%% /OPT:REF ^
+   user32.lib gdi32.lib ole32.lib shell32.lib windowscodecs.lib uuid.lib || exit /b 1
+exit /b 0

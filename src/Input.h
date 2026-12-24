@@ -39,6 +39,7 @@ public:
         deadzone_ = settings.padDeadzone;
         bindings_ = settings.bindings;
     }
+    void SetSplitSeat(int seat) { splitSeat_ = seat; }
     bool LoadScript(const std::wstring& path);
     bool HasScript() const { return !script_.empty(); }
     void RestartRace()
@@ -63,6 +64,7 @@ private:
     };
     InputFrame Script(double raceTime);
 
+    int splitSeat_ = 0;
     HWND hwnd_ = nullptr;
     std::vector<Line> script_;
     size_t scriptLine_ = SIZE_MAX;

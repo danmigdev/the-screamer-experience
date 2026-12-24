@@ -1,6 +1,7 @@
 #include "S1MenuScene.h"
 
 #include "Common.h"
+#include "MenuPointer.h"
 #include "S1Select.h" // s1car::kSpacing
 
 #include <algorithm>
@@ -298,6 +299,42 @@ bool S1MenuScene::AddCars(const S1RaceCars& cars, std::string* error)
             WideToUtf8(cars.track).c_str(), present, cars.vertices.size(), cars.indices.size() / 3, cars.atlasRows,
             cars.hd.rects.size() / 4, cars.hdTagged);
     return true;
+}
+
+void S1MenuScene::AddRingTargets(MenuPointer& pointer, unsigned width, unsigned height) const
+{
+    if (screen_ != 2 || !width || !height) return;
+    // Same view and pixel aspect as the renderer. Cover the actual projected
+    // vertices, including the drop and tilt of each moving cube.
+    const XMMATRIX view = XMMatrixLookAtLH(XMLoadFloat3(&camera_.eye), XMLoadFloat3(&camera_.target),
+                                          XMLoadFloat3(&camera_.up));
+    const float focal = 0.5f * float(height) / std::tan(0.5f * camera_.fovY);
+    struct Letter { float depth, x0, y0, x1, y1; int letter; };
+    std::vector<Letter> visible;
+    for (int n = 0; n < s1ring::kLetters; ++n)
+    {
+        if (!wasShown_[n]) continue;
+        const DrawItem& d = draws_[n];
+        const XMMATRIX transform = XMLoadFloat4x4(&d.world) * view;
+        Letter r{1e9f, float(width), float(height), 0.0f, 0.0f, n};
+        for (unsigned i = 0; i < d.mesh.indexCount; ++i)
+        {
+            const auto& v = objects_.vertices[objects_.indices[d.mesh.indexStart + i]];
+            XMFLOAT3 p;
+            XMStoreFloat3(&p, XMVector3TransformCoord(XMLoadFloat3(&v.pos), transform));
+            if (p.z <= 0.0f) continue;
+            const float x = 0.5f * float(width) + focal * p.x / (p.z * camera_.pixelAspect);
+            const float y = 0.5f * float(height) - focal * p.y / p.z;
+            r.depth = std::min(p.z, r.depth);
+            r.x0 = std::min(x, r.x0);
+            r.y0 = std::min(y, r.y0);
+            r.x1 = std::max(x, r.x1);
+            r.y1 = std::max(y, r.y1);
+        }
+        if (r.x0 < r.x1 && r.y0 < r.y1) visible.push_back(r);
+    }
+    std::sort(visible.begin(), visible.end(), [](const Letter& a, const Letter& b) { return a.depth > b.depth; });
+    for (const auto& r : visible) pointer.Add(r.x0, r.y0, r.x1, r.y1, MenuAction::RingLetter, r.letter);
 }
 
 void S1MenuScene::Apply(const S1MenuFrame& frame)

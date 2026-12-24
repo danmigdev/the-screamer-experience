@@ -200,10 +200,19 @@ void Renderer::ApplyEnvEdits(const IScene& scene)
     if (!view || !view->edits || !g.vbMapped || !g.ibMapped || view->editSerial <= g.editsApplied) return;
     const std::vector<Vertex>& vertices = scene.Vertices();
     const std::vector<uint32_t>& indices = scene.Indices();
+    bool vbChanged = false, ibChanged = false;
     auto copy = [&](uint8_t* dst, size_t dstBytes, const void* src, size_t srcBytes, size_t offset, size_t bytes) {
         if (offset >= dstBytes || offset >= srcBytes) return;
         bytes = std::min({bytes, dstBytes - offset, srcBytes - offset});
         std::memcpy(dst + offset, static_cast<const uint8_t*>(src) + offset, bytes);
+        if (localVertices_ && bytes)
+        {
+            const bool indicesChanged = dst == g.ibMapped;
+            ID3D12Resource* local = indicesChanged ? localIndices_.Get() : localVertices_.Get();
+            ID3D12Resource* upload = indicesChanged ? indexBuffer_.Get() : vertexBuffer_.Get();
+            dev_->Cmd()->CopyBufferRegion(local, offset, upload, offset, bytes);
+            (indicesChanged ? ibChanged : vbChanged) = true;
+        }
         ++g.rangesCopied;
         g.bytesCopied += bytes;
     };
@@ -227,6 +236,14 @@ void Renderer::ApplyEnvEdits(const IScene& scene)
                      size_t(e.count) * sizeof(Vertex));
         }
     }
+    // Only the edited buffers were promoted to COPY_DEST. Make all reads, including BLAS
+    // construction and ray queries, see these edits before drawing this frame.
+    auto finish = [&](ID3D12Resource* buffer) {
+        const auto ready = TransitionBarrier(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ);
+        dev_->Cmd()->ResourceBarrier(1, &ready);
+    };
+    if (vbChanged) finish(localVertices_.Get());
+    if (ibChanged) finish(localIndices_.Get());
     g.editsApplied = view->editSerial;
 }
 

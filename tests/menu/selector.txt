@@ -1,7 +1,6 @@
 # Front-end test: the game selector (S1-071, owner option B): Screamer, Screamer 2, Screamer Rally,
 # Screamer World and the shared settings. Screamer 2, Rally and Screamer World are frozen (greyed: the
-# focus skips them, #63); the multiplayer entry lives in Screamer World's menu (owner decision 8; the
-# selector has none), frozen with it; ESC on the selector focuses QUIT. Needs S1 tracks in the
+# focus skips them, #63). Multiplayer is separate. ESC focuses QUIT. Needs S1 tracks in the
 # content index.
 expect screen THE SCREAMER EXPERIENCE
 expect key s1
@@ -14,12 +13,14 @@ expect enabled s2 no
 expect enabled rally no
 expect enabled world no
 expect enabled settings yes
-expect no-key multi
+expect enabled multi yes
 expect no-key options
 down
 expect key destruction
 down
-expect key settings             # Screamer 2, Rally and Screamer World are skipped
+expect key multi                # Screamer 2, Rally and Screamer World are skipped
+down
+expect key settings
 accept
 expect screen SETTINGS
 accept                          # GRAPHICS: the shared modern options

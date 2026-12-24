@@ -7,9 +7,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from build_generation_payload import generation_files, generation_zip
+import check_release_upgrade as upgrade
 import package_release
 
 EXE = Path(os.environ.get('TSE_INSTALL_TEST_EXE', '')).resolve()
@@ -86,7 +88,97 @@ class GenerationPayloadTests(unittest.TestCase):
             engine.with_name('tse-setup.exe').write_bytes(b'old setup')
             with self.assertRaisesRegex(ValueError, 'generation payload'):
                 package_release.package('v0.0.1', output, engine)
+            payload = generation_zip(generation_files())
+            engine.with_name('tse-setup.exe').write_bytes(payload + payload)
+            with self.assertRaisesRegex(ValueError, 'generation payload'):
+                package_release.package('v0.0.1', output, engine)
             self.assertFalse(output.exists())
+
+    def test_incorrect_notices_are_rejected_before_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            engine = root / 'bin/tse.exe'
+            engine.parent.mkdir()
+            engine.write_bytes(b'engine')
+            engine.with_name('tse-setup.exe').write_bytes(generation_zip(generation_files()))
+            sdk = root / 'sdk'
+            files = {'bin/nvngx_dlss.license.txt': sdk / 'bin/x64/nvngx_dlss.license.txt',
+                     'licenses/nvidia-streamline/license.txt': sdk / 'license.txt',
+                     'licenses/nvidia-streamline/3rd-party-licenses.md': sdk / '3rd-party-licenses.md',
+                     'licenses/ymfm/LICENSE': root / 'licenses/ymfm/LICENSE'}
+            self.assertEqual(NOTICES, package_release.NOTICE_HASHES)
+            pins = {}
+            for name, path in files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+                pins[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(package_release, 'SDK', sdk), patch.object(package_release, 'NOTICE_HASHES', pins):
+                for name, path in files.items():
+                    with self.subTest(name=name):
+                        path.write_bytes(b'wrong notice')
+                        with self.assertRaisesRegex(ValueError, 'Incorrect release notice: ' + name):
+                            package_release.package('v0.0.1', root / 'dist', engine)
+                        self.assertFalse((root / 'dist').exists())
+                        path.write_bytes(name.encode())
+
+
+class ReleaseUpgradeTests(unittest.TestCase):
+    def test_rollback_requires_the_previous_receipt_and_generated_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            originals = root/'originals'
+            originals.mkdir()
+            (originals/'input.dat').write_bytes(b'invented input')
+
+            def record(path):
+                return dict(path=path.name, size=path.stat().st_size, sha256=upgrade.digest(path))
+
+            def prepare(name, data):
+                source = root/name
+                source.mkdir()
+                (source/'track.bin').write_bytes(data)
+                (source/'unlisted.bin').write_bytes(b'unrelated')
+                manifest = dict(recipe=dict(id=name), tracks=[{}], files=[record(source/'track.bin')],
+                                originals=[record(originals/'input.dat')])
+                (source/'content.json').write_text(json.dumps(manifest), encoding='utf-8')
+                return upgrade.prepare_content(source, originals, root, name + '-copy')
+
+            past = prepare('past', b'first')
+            latest = prepare('latest', b'later')
+            self.assertEqual((past.directory/'track.bin').read_bytes(), b'first')
+            self.assertEqual((latest.directory/'track.bin').read_bytes(), b'later')
+            self.assertFalse((past.directory/'unlisted.bin').exists())
+            version = root/'installed'
+            (version/'content').mkdir(parents=True)
+            (version/'content/track.bin').write_bytes(b'first')
+            (version/'content/_tse_index.json').write_bytes(b'{"tracks":[{}]}')
+            installed = dict(content_manifest_sha256=past.receipt, recipe=past.manifest['recipe'],
+                             originals=past.manifest['originals'],
+                             files=[dict(past.manifest['files'][0], path='content/track.bin')])
+            upgrade.verify_content('Rollback', version, installed, past)
+            with self.assertRaisesRegex(ValueError, 'wrong content receipt'):
+                upgrade.verify_content('Rollback', version, installed, latest)
+            crossed = dict(installed, files=[dict(latest.manifest['files'][0], path='content/track.bin')])
+            with self.assertRaisesRegex(ValueError, 'generated content inventory'):
+                upgrade.verify_content('Rollback', version, crossed, past)
+            (version/'content/extra.bin').write_bytes(b'new recipe only')
+            with self.assertRaisesRegex(ValueError, 'unexpected or missing'):
+                upgrade.verify_content('Rollback', version, installed, past)
+
+    def test_profile_comparison_includes_nested_files_and_backups(self):
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp)
+            (profile/'ghosts').mkdir()
+            (profile/'settings.json').write_bytes(b'{"audio":{"enhanced_audio":false}}')
+            expected = upgrade.seed_profile(profile)
+            for name in ('ghosts/test.bin', 's1_ghost_t1.s1gh.bak', 'settings.json'):
+                with self.subTest(name=name):
+                    path = profile/name
+                    saved = path.read_bytes()
+                    path.write_bytes(b'X' * len(saved))
+                    self.assertNotEqual(upgrade.profile_snapshot(profile), expected)
+                    path.write_bytes(saved)
+                    self.assertEqual(upgrade.profile_snapshot(profile), expected)
 
 
 @unittest.skipUnless(os.name == 'nt' and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to the native build')

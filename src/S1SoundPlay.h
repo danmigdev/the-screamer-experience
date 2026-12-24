@@ -10,15 +10,26 @@
 
 class FrontEndPack;
 class ScreamerScene;
+class RaceSession;
+class DestructionDamage;
+
+struct S1AudioContext
+{
+    const RaceSession* race = nullptr;
+    const DestructionDamage* damage = nullptr;
+    bool enhanced = false, interior = false, speech = false, attackLost = false;
+    bool replay = false, carnage = false;
+    double replayClock = 0;
+};
 
 // One bank per S1 track. The audio thread only sees copied source positions and samples.
 class S1RaceAudio
 {
 public:
-    bool Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player);
+    bool Load(const FrontEndPack& pack, const std::wstring& track, MusicPlayer& player, unsigned seed);
     void Update(MusicPlayer& player, const ScreamerScene& scene, double time, float dt,
                 const std::vector<ContactEvent>& contacts, size_t driver, float rpm, unsigned props,
-                unsigned gates, bool running, bool cut);
+                unsigned gates, bool running, bool cut, const S1AudioContext& context);
 
 private:
     s1audio::Frame frame_;
@@ -40,7 +51,7 @@ bool LoadS1EngineSound(const FrontEndPack& pack, MusicPlayer& player, std::strin
 
 // --s1-sound-test OUT.wav (no window, no GPU; COM initialised): every action's cue (S1Sfx) played in turn by the music
 // player's offline mix over the menu song at full volume (the user's CD image; without it a synthetic full-scale
-// stand-in decoded through the player's "new songs" path), next to the same mix without the cues. Written to OUT.wav
+// stand-in decoded from the test fixture), next to the same mix without the cues. Written to OUT.wav
 // and checked: each sounding action is heard (the difference correlates with its sample and is louder than -40 dBFS),
 // the silent ones add nothing, nothing clips (no flat tops beyond the music's own), the music goes on under the
 // effects (correlation of the two mixes during the effects). Returns the exit code.

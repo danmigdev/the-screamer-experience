@@ -26,7 +26,9 @@ public:
     {
         if (!device_) return work(); // direct command-line runs
         auto job = std::async(std::launch::async, [&] {
-            CHECK_HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+            // MSVC expands __FILE__ in this header to the workstation's absolute path.
+            const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (FAILED(init)) ThrowHr(init, "CoInitializeEx", "LoadingScreen.h", __LINE__);
             struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
             return work();
         });
