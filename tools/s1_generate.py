@@ -27,11 +27,11 @@ import s1_frontend
 import s1_props
 import s1_upscaler
 
-RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v104.json'
-CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v105.json'
+RECIPE_PATH = TOOLS/'recipes/s1_tracks_realesrgan_v106.json'
+CPU_RECIPE_PATH = TOOLS/'recipes/s1_tracks_cpu_v107.json'
 DEFAULT_UPSCALER_ROOT = TOOLS.parent/'work/toolchains/realesrgan'
-RECIPE_ID = 's1-tracks-shadow-realesrgan-v104'
-PROFILES = {RECIPE_ID: ('104', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v105': ('105', 'cpu-bicubic-x4')}
+RECIPE_ID = 's1-tracks-shadow-realesrgan-v106'
+PROFILES = {RECIPE_ID: ('106', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v107': ('107', 'cpu-bicubic-x4')}
 # v8 / CPU v9 (S1-072 increment 3b): the recipe names the letter cube's mark method explicitly (frontend_methods,
 # passed to tools/s1_frontend.py as --letter-marks and recorded in the pack manifest); every other output unchanged.
 # v9 / CPU v10 (S1-072 increment 5a): also the race screen's art (frontend_methods.race_screen = gameh, passed as
@@ -148,6 +148,7 @@ PROFILES = {RECIPE_ID: ('104', 'realesrgan-x4'), 's1-tracks-shadow-cpu-v105': ('
 # v100 / CPU v101 keep the turn markings on both faces of chevron boards.
 # v102 / CPU v103 include the race and scenery sound tables in local front-end packs.
 # v104 / CPU v105 add the stereo panel, speech tables and optional bend observations.
+# v106 / CPU v107 remove retired cockpit coordinates from the generator.
 COCKPIT_MODELS = tuple(range(7))
 ORDINARY_MODELS = COCKPIT_MODELS[:-1]
 FRONTEND_METHOD_KEYS = {'menu_letter_marks': s1_frontend.LETTER_MARK_METHODS,

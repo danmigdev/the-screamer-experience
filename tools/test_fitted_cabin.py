@@ -329,11 +329,48 @@ class CabinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'matching rebuilt'):
             cabin.FittedCabin(SimpleNamespace(car=car), {})
 
-    def test_original_export_keeps_existing_builder(self):
-        ck = SimpleNamespace(car=example(revision=0.))
-        with mock.patch.object(cabin.dash3d, 'DashKit') as original:
-            cabin.dashboard(ck, {})
-            original.assert_called_once_with(ck, {})
+    def test_designs_leave_picture_details_to_local_measurement(self):
+        measured = {'bolts', 'lamps', 'insets', 'vents', 'knobs', 'pods', 'hoses', 'blocks'}
+        for model, spec in cabin.dash3d.DASH.items():
+            with self.subTest(model=model):
+                self.assertFalse(measured.intersection(spec))
+                for dial in spec['dials']:
+                    self.assertIn(dial['name'], cabin.dash3d.GAUGE_KINDS)
+                    self.assertFalse({'c', 'r'}.intersection(dial))
+
+    def test_original_export_measures_controls_before_using_existing_builder(self):
+        art = SimpleNamespace(rgb=object(), mask=object(), measured_gauges=[])
+        ck = SimpleNamespace(car=example(revision=0.), art=art)
+        gauge = dict(name='speed', c=(30, 50), r=15)
+        clock = dict(name='clock', c=(91, 52), r=8)
+        spec = dict(cluster={}, dials=[gauge])
+        controls = dict(dials=[clock], lamps=[], knobs=[], pods=[], bolts=[(12, 19)])
+        boxes = dict(vents=[], insets=[dict(box=(23, 45, 28, 54))])
+        with mock.patch('measured_details.measure_details', return_value=controls) as details, \
+                mock.patch('measured_details.measure_boxes', return_value=boxes), \
+                mock.patch('measured_details.recover_edges'), \
+                mock.patch.object(cabin, 'fit_indicators') as indicators, \
+                mock.patch.object(cabin.dash3d, 'DashKit') as original:
+            self.assertIs(cabin.dashboard(ck, spec), original.return_value)
+            details.assert_called_once_with(art.rgb, art.mask, art.measured_gauges, spec['cluster'])
+            indicators.assert_not_called()
+            original.assert_called_once_with(ck, mock.ANY)
+            layout = original.call_args.args[1]
+            self.assertEqual(layout['dials'], [gauge, clock])
+            self.assertEqual(layout['bolts'], [(12, 19)])
+            self.assertEqual(layout['insets'], boxes['insets'])
+            self.assertEqual(spec['dials'], [gauge])
+
+    def test_fitted_cabin_uses_the_same_layout_for_indicators_and_builder(self):
+        ck = SimpleNamespace(car=example(), art=object())
+        spec, layout = object(), object()
+        with mock.patch('measured_details.layout', return_value=layout) as measure, \
+                mock.patch.object(cabin, 'fit_indicators') as indicators, \
+                mock.patch.object(cabin, 'FittedCabin') as fitted:
+            self.assertIs(cabin.dashboard(ck, spec), fitted.return_value)
+            measure.assert_called_once_with(ck.art, spec)
+            indicators.assert_called_once_with(ck.art, ck.car.model, layout)
+            fitted.assert_called_once_with(ck, layout)
 
     def test_windscreen_sides_and_centre_seat(self):
         for single in (True, False):
