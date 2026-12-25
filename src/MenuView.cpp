@@ -1219,43 +1219,24 @@ void MenuView::BuildNavigation(OverlayFrame& out, const FontAtlas& font, const F
     MenuPainter p(out, font, *this);
     const float s = MakeLayout(width, height).s;
     p.s = s;
-    const bool scene = Frontend::IsS1Scene(screen) || screen == ScreenId::S1PlayAgain;
-    const float W = float(width), H = float(height);
-    // Keep the shared menu's title and footer clear. In the original scene use
-    // the lower corners, clear of the logo, selection arrows and record tables.
-    auto arrow = [&](MenuAction action, float cx, float cy, const char* text) {
-        const float h = 29 * s, w = (text ? 76 : 34) * s;
+    pointer.AddNavigation(fe.CanGoBack(), s, [&](const MenuPointer::Region& region, float cx, float cy, const char* text) {
+        const auto action = region.event.action;
         const bool left = action == MenuAction::Back || action == MenuAction::Left;
         const float sign = left ? -1.0f : 1.0f;
-        const bool hot = x >= cx - w && x < cx + w && y >= cy - h && y < cy + h;
-        pointer.Add(cx - w, cy - h, cx + w, cy + h, action);
+        const bool hot = region.Contains(x, y);
         const XMFLOAT4 ink = hot ? kInk : kText;
-        p.Rect(cx - w, cy - h, cx + w, cy + h, hot ? kAccent2 : A(kInk, 0.9f));
-        p.Rect(cx - w, cy + h - 3 * s, cx + w, cy + h, kAccent2);
+        p.Rect(region.left, region.top, region.right, region.bottom, hot ? kAccent2 : A(kInk, 0.9f));
+        p.Rect(region.left, region.bottom - 3 * s, region.right, region.bottom, kAccent2);
         const float tx = cx + sign * (text ? 58 : 14) * s;
         p.Line({tx, cy}, {tx - sign * 12 * s, cy - 12 * s}, 4 * s, ink);
         p.Line({tx, cy}, {tx - sign * 12 * s, cy + 12 * s}, 4 * s, ink);
         p.Line({tx, cy}, {tx - sign * 28 * s, cy}, 4 * s, ink);
         if (text) p.TextC(body_, text, cx - sign * 22 * s, cy, 25 * s, ink, 0.5f, 0.05f);
-    };
-    if (fe.CanGoBack())
-    {
-        if (scene) arrow(MenuAction::Back, 96 * s, H - 50 * s, "BACK");
-        else arrow(MenuAction::Back, 51 * s, 91 * s, nullptr);
-    }
-    if (screen == ScreenId::S1Name || screen == ScreenId::S1Track ||
-        screen == ScreenId::S1Car || screen == ScreenId::S1Career)
-        arrow(MenuAction::Accept, W - 96 * s, H - 50 * s, screen == ScreenId::S1Car ? "START" : "NEXT");
-    if (screen == ScreenId::S1Name)
-    {
-        const float gap = std::max(215 * s, H * 0.23f);
-        arrow(MenuAction::Left, W * 0.5f - gap, H * 0.43f, nullptr);
-        arrow(MenuAction::Right, W * 0.5f + gap, H * 0.43f, nullptr);
-    }
+    });
     const auto* hot = pointer.At(x, y);
     if (hot && (hot->event.action == MenuAction::RingLetter ||
                 (screen == ScreenId::S1Name && hot->event.action == MenuAction::Click) ||
-                ((screen == ScreenId::S1Track || screen == ScreenId::S1Car) && hot->bottom < H - 90 * s)))
+                ((screen == ScreenId::S1Track || screen == ScreenId::S1Car) && hot->bottom < float(height) - 90 * s)))
         p.Frame(hot->left, hot->top, hot->right, hot->bottom, std::max(1.0f, 3 * s), kAccent2);
 }
 

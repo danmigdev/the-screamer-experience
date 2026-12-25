@@ -47,6 +47,13 @@ accept
 select difficulty
 accept
 expect focus TSE OVERDRIVE
+settings
+expect screen SETTINGS
+select graphics
+accept
+settings
+expect screen S1 OPTIONS PAGE
+expect focus TSE OVERDRIVE
 relaunch
 expect profile overdrive on
 accept
@@ -115,3 +122,6 @@ accept
 expect command launch
 expect arg --difficulty A
 expect no-arg --overdrive
+relaunch
+expect profile difficulty A
+expect profile overdrive on

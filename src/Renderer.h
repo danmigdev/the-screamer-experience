@@ -4,6 +4,7 @@
 #include "Device.h"
 #include "Environment.h"
 #include "PostFx.h"
+#include "RendererBeam.h"
 #include "Scene.h"
 #include "CockpitAdjustment.h"
 #include "StageGpu.h"
@@ -198,6 +199,9 @@ private:
     ComPtr<ID3D12PipelineState> glassPso_, glassPsoRT_; // car glass blended over the cockpits
     ComPtr<ID3D12PipelineState> beamPso_;
     ComPtr<ID3D12Resource> beamDepth_; // raster headlight shadows, 4 by 4 depth tiles
+    std::vector<beamShadow::Caster> beamCasters_;
+    beamShadow::Track beamTrack_;
+    bool beamStatsLogged_ = false;
 
     // Ray tracing: one BLAS per mesh (keyed by its first index), a TLAS per frame slot.
     bool rtSupported_ = false;

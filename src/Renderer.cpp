@@ -312,6 +312,9 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
 
 void Renderer::Shutdown()
 {
+    beamCasters_.clear();
+    beamTrack_.groups.clear();
+    beamStatsLogged_ = false;
     stages_.reset();
     postFx.Shutdown();
     ReleaseTargets();
@@ -1087,6 +1090,8 @@ void Renderer::InitEffects(Device& device, EffectsRenderer& effects)
 
 void Renderer::CreateGeometry(const IScene& scene)
 {
+    beamCasters_.clear();
+    beamTrack_.groups.clear();
     ID3D12Device* d = dev_->Get();
     const auto& v = scene.Vertices();
     const auto& i = scene.Indices();
@@ -1337,6 +1342,31 @@ void Renderer::OnDisplayResized()
 // Hidden cockpit bodywork still casts shadows. Ghosts never do.
 void Renderer::DrawBeamShadows(const IScene& scene)
 {
+    const auto& draws = scene.Draws();
+    beamCasters_.resize(draws.size());
+    size_t track = draws.size();
+    for (size_t i = 0; i < draws.size(); ++i)
+    {
+        const DrawItem& item = draws[i];
+        // Streamed slots are not in the static CPU arrays.
+        if (stages_ || (item.flags & (kDrawHidden | kDrawGhost)) ||
+            (item.deform != ~0u && !DeformDrawValid(scene, item)))
+        {
+            beamCasters_[i] = {};
+            continue;
+        }
+        if (track == draws.size() && (item.flags & kDrawGroundRelief) && item.deform == ~0u &&
+            item.mesh.indexCount > beamShadow::Track::kIndices &&
+            size_t(item.mesh.indexStart) + item.mesh.indexCount <= scene.Indices().size())
+        {
+            track = i;
+            beamTrack_.Update(item, scene.Indices(), scene.Vertices());
+            beamCasters_[i] = {};
+            continue;
+        }
+        beamCasters_[i].Update(item, scene.Indices(), scene.Vertices(), scene.Deformations());
+    }
+    uint64_t submitted = 0, skipped = 0;
     auto* cmd = dev_->Cmd();
     // The light and scene passes share the resident geometry bound by bindScene.
     auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
@@ -1357,9 +1387,16 @@ void Renderer::DrawBeamShadows(const IScene& scene)
         ObjectConstants oc{};
         oc.extra = lights_.posRange[k];
         oc.tint = lights_.dirCos[k];
-        for (const DrawItem& item : scene.Draws())
+        const beamShadow::Frustum beam(oc.extra, oc.tint);
+        for (size_t i = 0; i < draws.size(); ++i)
         {
+            const DrawItem& item = draws[i];
             if (!item.mesh.indexCount || (item.flags & (kDrawHidden | kDrawGhost))) continue;
+            if (beamCasters_[i].valid && beamCasters_[i].world.Outside(beam))
+            {
+                skipped += item.mesh.indexCount;
+                continue;
+            }
             oc.world = item.DisplayWorld();
             // The depth-only beam pass has no motion history. Keep lamp
             // parameters in extra and use two spare rows for the arch.
@@ -1367,8 +1404,25 @@ void Renderer::DrawBeamShadows(const IScene& scene)
             std::memcpy(&oc.prevWorld, &item.extra, sizeof(item.extra));
             cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
             SetDeformConstants(scene, item);
-            cmd->DrawIndexedInstanced(item.mesh.indexCount, 1, item.mesh.indexStart, 0, 0);
+            auto draw = [&](MeshRange mesh) { cmd->DrawIndexedInstanced(mesh.indexCount, 1, mesh.indexStart, 0, 0); };
+            if (i == track)
+            {
+                const uint32_t count = beamTrack_.Submit(beam, draw);
+                submitted += count;
+                skipped += item.mesh.indexCount - count;
+            }
+            else
+            {
+                draw(item.mesh);
+                submitted += item.mesh.indexCount;
+            }
         }
+    }
+    if (!beamStatsLogged_ && submitted + skipped)
+    {
+        LogInfo("Raster headlight shadows: %llu triangles submitted, %llu outside the lamp tiles",
+                submitted / 3, skipped / 3);
+        beamStatsLogged_ = true;
     }
     auto end = TransitionBarrier(beamDepth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kSrvState);
     cmd->ResourceBarrier(1, &end);

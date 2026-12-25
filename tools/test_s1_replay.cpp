@@ -552,6 +552,26 @@ void TestRun()
     Check(!esc.Leave(), "no way out during the race's fade-out");
     Check(!esc.Advance(0.57) && esc.Level() == 0.0f && !esc.Advance(0.0) && !esc.Shows(), "pause during black");
     Check(esc.Advance(0.03) && esc.Shows() && esc.Clock() == 0.0, "fractional steps end at the same playback boundary");
+
+    // Interrupt a kept recording halfway through the fade-in, before its final frame.
+    S1ReplayRun interrupted;
+    interrupted.Kept(-2.0, 18.0);
+    interrupted.Advance(s1replay::kFadeIn * 0.5);
+    const double heldClock = interrupted.Clock(), heldTime = interrupted.Time();
+    const float heldLevel = interrupted.Level();
+    Check(heldLevel == 0.5f && interrupted.Leave() && !interrupted.Leave(), "one exit during the fade-in");
+    interrupted.Advance(s1replay::kLeaveDelay);
+    Check(interrupted.Level() == heldLevel && interrupted.Clock() == heldClock && interrupted.Time() == heldTime,
+          "the leave delay keeps the partially lit frame and both playback clocks still");
+    interrupted.Advance(0.5 * s1replay::kLeaveFade);
+    Check(std::fabs(interrupted.Level() - 0.25f) < 1e-6f && interrupted.Clock() == heldClock,
+          "leaving fades from the interrupted level without flashing back to full brightness");
+    interrupted.Advance(0.5 * s1replay::kLeaveFade);
+    Check(interrupted.GetPhase() == S1ReplayRun::Phase::Left && interrupted.Level() == 0.0f,
+          "the interrupted recording leaves on time");
+    interrupted.Kept(2.0, 5.0);
+    Check(interrupted.Clock() == 2.0 && interrupted.Time() == 0.0 && interrupted.Level() == 0.0f &&
+          !interrupted.MarkLit(1.9) && interrupted.MarkLit(2.7), "a second kept recording resets only its local clocks");
 }
 
 void TestCamera()

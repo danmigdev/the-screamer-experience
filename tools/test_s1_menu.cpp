@@ -29,6 +29,7 @@
 #include "S1Records.h"
 #include "S1Select.h"
 #include "S1MenuScene.h"
+#include "MenuInput.h"
 #include "MenuPointer.h"
 
 #include <algorithm>
@@ -79,6 +80,35 @@ S1MenuModel Settled(const std::vector<std::string>& lines, int chosen, bool outs
 
 void Pointer()
 {
+    MenuRawInput raw;
+    raw.moved = true;
+    raw.wheel = 1;
+    raw.clicks = 1;
+    raw.clickX = 71;
+    raw.mouseX = 420;
+    raw.FilterPointer(false);
+    Check(!raw.moved && !raw.wheel && raw.clicks == 1 && raw.clickX == 71,
+          "background movement cannot steal focus but a window activation click keeps its own coordinates");
+    raw.Clear();
+    raw.moved = true;
+    raw.wheel = -1;
+    raw.FilterPointer(true);
+    Check(raw.moved && raw.wheel == -1 && !raw.clicks, "the next foreground move or wheel is live without repeating the click");
+
+    MenuPadState pad;
+    Check(pad.Update(1, false, true, false) == 1, "first activation is a press");
+    Check(!pad.Update(1, true, false, false) && !pad.Update(1, true, true, false) && pad.waitForCentre,
+          "reactivating with a button and direction held neither accepts again nor repeats the direction");
+    Check(!pad.Update(3, false, false, false) && !pad.Update(3, false, true, false) && !pad.waitForCentre,
+          "a button first held in another window stays quiet on return");
+    pad.Update(2, false, true, false);
+    Check(pad.Update(3, false, true, false) == 1, "only the released and re-pressed button has an edge");
+    pad.Update(0, true, true, true);
+    pad.Update(0, true, true, false);
+    Check(pad.waitForCentre, "a direction held through binding cannot edit the selected row");
+    pad.Update(0, false, true, false);
+    Check(!pad.waitForCentre, "centering restores directional input");
+
     for (unsigned w : {960u, 1280u, 1680u})
     {
         MenuPointer p;
@@ -96,17 +126,52 @@ void Pointer()
         Check(MenuPointer::Action(hit, false, true, false).action == MenuAction::Click, "click without motion");
         Check(MenuPointer::Action(hit, true, true, false).action == MenuAction::Click, "motion plus press is one click");
         Check(MenuPointer::Action({}, false, false, true).action == MenuAction::Back, "right button on empty space goes back");
-        p.Begin(ScreenId::S1Track, w, 720);
-        p.Enable();
-        p.Add(12, 640, 100, 704, MenuAction::Back);
+        const float scale = std::min(720.0f / 1080.0f, float(w) / 1600.0f);
+        const float backX = 96 * scale, backY = 720 - 50 * scale;
+        std::vector<MenuPointer::Region> painted;
+        auto paint = [&](const MenuPointer::Region& region, float, float, const char*) { painted.push_back(region); };
+        for (auto screen : {ScreenId::S1Main, ScreenId::S1Options, ScreenId::S1Champ, ScreenId::S1Career,
+                            ScreenId::S1RecordsList, ScreenId::S1Records, ScreenId::S1Special, ScreenId::S1Attack,
+                            ScreenId::S1PlayAgain, ScreenId::S1Name, ScreenId::S1Car, ScreenId::S1Track})
+        {
+            p.Begin(screen, w, 720);
+            painted.clear();
+            p.AddNavigation(true, scale, paint);
+            Check(painted.empty(), "no navigation while a new scene is settling");
+            p.Enable();
+            p.AddNavigation(true, scale, paint);
+            Check(!painted.empty() && painted[0].Contains(backX, backY) && painted[0].event.action == MenuAction::Back,
+                  "the visible Back arrow is in the lower left of every interactive scene");
+            const auto back = p.Hit(backX, backY);
+            Check(MenuPointer::Action(back, true, false, false).action == MenuAction::None &&
+                  MenuPointer::Action(back, false, true, false).action == MenuAction::Back,
+                  "hover alone never exits and a stationary click triggers Back");
+            for (const auto& region : painted)
+            {
+                const float cx = (region.left + region.right) * 0.5f, cy = (region.top + region.bottom) * 0.5f;
+                Check(region.left >= 0 && region.right <= float(w) && region.top >= 0 && region.bottom <= 720 &&
+                      p.Hit(cx, cy).action == region.event.action, "each visible control has its own reachable centre");
+            }
+        }
+        Check(p.Hit(173 * scale, backY).action == MenuAction::None, "empty margin beside Back");
+        Check(p.Hit(float(w) - backX, backY).action == MenuAction::Accept, "the opposite corner advances the track row");
         p.Add(float(w) - 155, 360, float(w) - 10, 455, MenuAction::Right);
-        Check(p.Hit(12, 640).action == MenuAction::Back, "left click on Back");
-        Check(p.Hit(100, 640).action == MenuAction::None, "empty margin beside Back");
         Check(p.Hit(float(w) - 50, 406).action == MenuAction::Right, "arrow follows right edge");
         Check(p.Hit(50, 406).action == MenuAction::None, "no invisible left arrow");
         Check(p.Hit(float(w) * 0.5f, y).action == MenuAction::None, "no old page target");
-        p.Begin(ScreenId::S1Loading, w, 720);
-        Check(p.Hit(32, 650).action == MenuAction::None, "no navigation while loading");
+        p.Begin(ScreenId::OptionsPage, w, 720);
+        p.Enable();
+        p.AddNavigation(true, scale, paint);
+        Check(p.Hit(51 * scale, 91 * scale).action == MenuAction::Back && !p.At(backX, backY),
+              "settings move Back to the title strip and remove the previous scene's control");
+        for (auto screen : {ScreenId::Title, ScreenId::S1PlayAgain, ScreenId::S1Loading, ScreenId::Loading})
+        {
+            p.Begin(screen, w, 720);
+            painted.clear();
+            p.Enable();
+            p.AddNavigation(screen == ScreenId::S1Loading || screen == ScreenId::Loading, scale, paint);
+            Check(painted.empty() && !p.At(backX, backY), "no invisible Back target during loading or when disabled");
+        }
     }
 
     S1NameEntry n;
@@ -142,16 +207,26 @@ void Layout()
         page.Open(lines, 0, true, 0);
         Check(page.HitTest(640, 360, 1280, 720) == -1, "no target during fly-in");
         for (int i = 0; i < 120; ++i) page.Advance(0.02);
+        // Project the resting plane with the scene's actual camera, independently
+        // of the inverse math in HitTest. World +x appears on the left.
+        using namespace DirectX;
+        const auto camera = S1MenuScene::CameraFor(page.At());
+        const auto view = XMMatrixLookAtLH(XMLoadFloat3(&camera.eye), XMLoadFloat3(&camera.target), XMLoadFloat3(&camera.up));
         for (float w : {960.0f, 1152.0f, 1280.0f, 1680.0f})
         {
-            const float scale = 360.0f * s1scene::kFocalRows / (4100.0f + 128.0f);
+            const auto lens = XMMatrixPerspectiveFovLH(camera.fovY, w / 720 * camera.pixelAspect, 0.1f, 1000.0f);
+            const auto units = XMMatrixScalingFromVector(XMVectorReplicate(1.0f / s1scene::kUnitsPerMetre));
             for (int i = 0; i < n; ++i)
             {
-                const float y = 360.0f - scale * S1MenuModel::RowY(i, n);
-                Check(page.HitTest(w / 2, y, w, 720) == i, "visible line centre selects its own row");
-                const float edge = w / 2 + 0.5f * scale * s1scene::kLetterPitch * float(lines[i].size()) / s1scene::kPixelAspect;
-                Check(page.HitTest(edge - 1, y, w, 720) == i, "last pixel inside the line target");
-                Check(page.HitTest(edge + 1, y, w, 720) == -1, "margin beside the word is inactive");
+                const float extent = S1MenuModel::LetterX(0, int(lines[i].size())) + 0.5f * s1scene::kLetterPitch;
+                const auto edge = XMVector3Project(XMVectorSet(extent, S1MenuModel::RowY(i, n), 0, 1),
+                                                   0, 0, w, 720, 0, 1, lens, view, units);
+                const float left = XMVectorGetX(edge), right = w - left, y = XMVectorGetY(edge);
+                Check(left < right && page.HitTest(w / 2, y, w, 720) == i, "visible line centre selects its own row");
+                Check(page.HitTest(left + 1, y, w, 720) == i && page.HitTest(right - 1, y, w, 720) == i,
+                      "last pixel inside both projected edges selects the visible word");
+                Check(page.HitTest(left - 1, y, w, 720) == -1 && page.HitTest(right + 1, y, w, 720) == -1,
+                      "both margins beside the word are inactive");
             }
         }
         Check(page.HitTest(640, 0, 1280, 720) == -1, "logo is inactive");
@@ -1016,6 +1091,14 @@ void EndScreen()
     Check(!e.AskDue(), "the end screen holds 5.02 s (not yet at 5.00 s)");
     e.Advance(0.02);
     Check(e.AskDue(), "the question due after 5.02 s (measured)");
+    Check(!e.AskDue(true), "an active commentary queue still owns the end screen at the boundary");
+    e.Advance(2.0);
+    Check(!e.AskDue(true) && e.AskDue(false), "the question is due immediately when the last commentary finishes");
+    e.Begin(false, 0, 0.0);
+    e.Advance(0.0);
+    Check(!e.Finished() && !e.AskDue() && e.Time() == 0.0, "a later time-out starts a new hold");
+    e.Advance(s1race::kEndHold);
+    Check(!e.AskDue(true) && e.AskDue(false), "a time-out uses the same hold and commentary gate");
 }
 
 void PlayAgain()
@@ -1615,6 +1698,12 @@ void Overdrive()
     }
     p.CheckOverdriveWin(win);
     Check(p.HasOverdrive() && p.difficulty == 3, "winning awards the extra choice without auto-selecting it");
+    p.detail = 1;
+    p.laps = 5;
+    p.stereo = {23, 45, 67};
+    p.speech = p.music = false;
+    p.raceView.key = 4;
+    p.raceView.radar = 2;
     p.NextDifficulty();
     Check(p.difficulty == S1Profile::kOverdrive && s1difficulty::File(p.difficulty) == 'E', "new choice follows the bonus");
     S1Profile saved;
@@ -1624,6 +1713,17 @@ void Overdrive()
     saved.NextDifficulty();
     Check(saved.difficulty == 0 && saved.HasOverdrive() && saved.ToJson().find("overdrive_selected") == std::string::npos,
           "stepping past Overdrive restores A and preserves access");
+    S1Profile lower;
+    Check(lower.FromJson(saved.ToJson()) && lower.HasOverdrive() && lower.difficulty == 0 &&
+          lower.detail == p.detail && lower.laps == p.laps && lower.stereo == p.stereo && !lower.speech && !lower.music &&
+          lower.raceView.key == 4 && lower.raceView.radar == 2 && lower.Records(1).LapRecord() == 45.75,
+          "switching back to A and restarting preserves the earned option, race view, audio and records");
+    Check(saved.FromJson(R"({"format":"tse-s1-profile","difficulty":"E","extra_difficulty":true,"selected_extra":true,"overdrive_unlocked":true,"overdrive_selected":true})") &&
+          !saved.HasOverdrive() && saved.difficulty == 3, "a shortcut save cannot restore a permanent Overdrive flag");
+    saved.CheckOverdriveWin(win);
+    saved.NextDifficulty();
+    Check(!saved.HasOverdrive() && !saved.HasExtraDifficulty() && saved.difficulty == 0,
+          "reloaded shortcut access is still temporary and a win cannot turn it into an award");
     Check(saved.FromJson(R"({"format":"tse-s1-profile","difficulty":"E","extra_difficulty":true,"overdrive_selected":true})") &&
               !saved.HasOverdrive() && saved.difficulty == 3, "a stale selection alone never grants access");
     S1Profile test;

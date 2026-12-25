@@ -6,11 +6,22 @@ struct RenderFallback
     const char* lighting = nullptr;
     const char* upscaling = nullptr;
 
-    static RenderFallback Detect(bool forceRaster, bool supportsDxr, bool noStreamline, bool dlssAvailable, bool modeFailed)
+    enum class Lighting { RayTracing, Disabled, Unavailable, SharedMemory };
+
+    static Lighting ChooseLighting(bool forceRaster, bool supportsDxr, bool uma, bool allowUmaDxr)
+    {
+        if (forceRaster) return Lighting::Disabled;
+        if (!supportsDxr) return Lighting::Unavailable;
+        if (uma && !allowUmaDxr) return Lighting::SharedMemory;
+        return Lighting::RayTracing;
+    }
+
+    static RenderFallback Detect(Lighting path, bool noStreamline, bool dlssAvailable, bool modeFailed)
     {
         RenderFallback status;
-        if (forceRaster) status.lighting = "Raster lighting (ray tracing disabled)";
-        else if (!supportsDxr) status.lighting = "Raster lighting (ray tracing unavailable)";
+        if (path == Lighting::Disabled) status.lighting = "Raster lighting (ray tracing disabled)";
+        else if (path == Lighting::Unavailable) status.lighting = "Raster lighting (ray tracing unavailable)";
+        else if (path == Lighting::SharedMemory) status.lighting = "Raster lighting (shared memory GPU)";
 
         if (noStreamline) status.upscaling = "Native resolution (Streamline disabled)";
         else if (!dlssAvailable) status.upscaling = "Native resolution (DLSS and DLAA unavailable)";

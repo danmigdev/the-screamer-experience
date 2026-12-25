@@ -1,5 +1,6 @@
 #include "Environment.h"
 #include "FrontLampPanel.h"
+#include "RendererBeam.h"
 
 #include <cstdio>
 
@@ -131,5 +132,83 @@ int main()
     }
     BuildLocalLights(lamps, {}, crowded, lights);
     check(lights.count == kMaxLocalLights - 1, "whole pairs stay within the local light budget");
+    using namespace DirectX;
+    const beamShadow::Frustum forward({0, 0, 0, 10}, {0, 0, 1, 0});
+    const beamShadow::Box origin{XMVectorZero(), XMVectorSet(1, 1, 1, 0)};
+    auto outside = [&](float x, float y, float z) {
+        XMFLOAT4X4 pose;
+        XMStoreFloat4x4(&pose, XMMatrixTranslation(x, y, z));
+        return origin.Transform(pose).Outside(forward);
+    };
+    check(outside(0, 0, -2) && !outside(0, 0, 0) && !outside(0, 0, 1000),
+          "behind the lamp is outside, the near plane and distant casters stay");
+    check(outside(10, 0, 10) && outside(-10, 0, 10) && outside(0, 10, 10) && outside(0, -10, 10),
+          "all four tile boundaries reject separated casters");
+    check(!outside(7, 0, 10) && !outside(-7, 0, 10) && !outside(0, 7, 10) && !outside(0, -7, 10),
+          "casters overlapping each edge of a square shadow tile stay");
+    const beamShadow::Frustum vertical({0, -5, 0, 10}, {0, 1, 0, 0});
+    check(!origin.Outside(vertical), "vertical lamps use the shader's alternate up axis");
+
+    std::vector<Vertex> vertices(3);
+    vertices[0].pos = {-1, -1, 0};
+    vertices[1].pos = {1, -1, 0};
+    vertices[2].pos = {0, 1, 0};
+    const std::vector<uint32_t> indices = {0, 1, 2};
+    DrawItem draw{};
+    draw.mesh = {0, 3};
+    XMStoreFloat4x4(&draw.world, XMMatrixRotationY(XM_PIDIV2) * XMMatrixTranslation(0, 0, -2));
+    beamShadow::Caster caster;
+    caster.Update(draw, indices, vertices, nullptr);
+    check(caster.valid && caster.world.Outside(forward), "a rotated mesh behind the lamp is culled");
+    draw.wheelShift.z = 2;
+    caster.Update(draw, indices, vertices, nullptr);
+    check(caster.valid && !caster.world.Outside(forward), "wheel presentation moves the cached box into the tile");
+    draw.wheelShift = {};
+    draw.deform = 0;
+    DeformSet damage;
+    damage.instances.resize(1);
+    damage.instances[0].vertexCount = 3;
+    damage.vertices.resize(3);
+    caster.Update(draw, indices, vertices, &damage);
+    check(caster.valid && caster.world.Outside(forward), "initial deform positions are outside");
+    damage.vertices[1].pos.x = -4;
+    ++damage.instances[0].version;
+    caster.Update(draw, indices, vertices, &damage);
+    check(caster.valid && !caster.world.Outside(forward), "changed records can move a caster into the beam");
+    damage.vertices[1].damage = 4u << 24;
+    ++damage.instances[0].version;
+    caster.Update(draw, indices, vertices, &damage);
+    check(!caster.valid, "a hidden clip-space vertex keeps the original draw");
+
+    // A nonzero start, two visible groups, a gap behind the lamp and a short tail.
+    constexpr uint32_t chunk = beamShadow::Track::kIndices;
+    draw.mesh = {3, 3 * chunk + 3};
+    draw.deform = ~0u;
+    XMStoreFloat4x4(&draw.world, XMMatrixIdentity());
+    vertices[0].pos = {0, 0, 5};
+    vertices[1].pos = {0, 0, -5};
+    std::vector<uint32_t> road(3 + draw.mesh.indexCount, 0);
+    std::fill_n(road.begin() + 3 + 2 * chunk, chunk, 1u);
+    beamShadow::Track track;
+    std::vector<MeshRange> runs;
+    auto submit = [&] {
+        track.Update(draw, road, vertices);
+        runs.clear();
+        return track.Submit(forward, [&](MeshRange mesh) { runs.push_back(mesh); });
+    };
+    check(submit() == 2 * chunk + 3 && runs.size() == 2 && runs[0].indexStart == 3 &&
+              runs[0].indexCount == 2 * chunk && runs[1].indexStart == 3 + 3 * chunk && runs[1].indexCount == 3,
+          "shadow ranges merge adjacent groups in index order and keep a partial tail");
+    const uint32_t changed = 3 + 2 * chunk;
+    road[changed] = 0;
+    for (auto& group : track.groups) group.Invalidate(true, changed, 1);
+    check(track.groups[1].valid && !track.groups[2].valid && track.groups[3].valid &&
+              submit() == draw.mesh.indexCount && runs.size() == 1,
+          "an edited first index refreshes only its own group and can restore the full draw");
+    vertices[0].pos.z = -5;
+    for (auto& group : track.groups) group.Invalidate(false, 0, 1);
+    check(submit() == 0 && runs.empty(), "editing a shared vertex refreshes all affected groups");
+    draw.world._43 = 10;
+    check(submit() == draw.mesh.indexCount && runs.size() == 1, "moving the track refreshes the world boxes");
     return failures ? 1 : 0;
 }

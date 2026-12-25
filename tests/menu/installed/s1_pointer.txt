@@ -19,6 +19,14 @@ tick 1
 expect key network
 click 4
 expect screen S1 OPTIONS PAGE
+point 1
+expect key difficulty
+settings
+select graphics
+accept
+settings
+expect screen S1 OPTIONS PAGE
+expect key difficulty
 click 0
 expect profile detail low
 click 5
@@ -64,6 +72,10 @@ back
 expect s1-track 2
 accept
 expect screen S1 CAR ROW
+settings
+expect screen SETTINGS
+back
+expect screen S1 CAR ROW
 back
 expect screen S1 TRACK ROW
 expect s1-track 2
@@ -87,6 +99,11 @@ expect active no
 pause
 tick 0.5
 point 1
+expect s1-choice no
+settings
+expect screen SETTINGS
+settings
+expect screen S1 PLAY AGAIN
 expect s1-choice no
 click 0
 expect s1-choice yes

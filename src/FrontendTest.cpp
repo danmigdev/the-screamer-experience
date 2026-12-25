@@ -848,7 +848,8 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
                    const std::wstring& backdrop, const std::wstring& records, bool forceRaster, bool noStreamline)
 {
     // A CPU preview can show the explicitly disabled paths without probing a GPU.
-    const auto fallback = RenderFallback::Detect(forceRaster, true, noStreamline, true, false);
+    const auto lighting = RenderFallback::ChooseLighting(forceRaster, true, false, false);
+    const auto fallback = RenderFallback::Detect(lighting, noStreamline, true, false);
     ContentIndex index;
     std::string err;
     const std::wstring ip = indexPath.empty() ? ContentIndex::FindDefault() : indexPath;

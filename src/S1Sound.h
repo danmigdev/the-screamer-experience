@@ -120,7 +120,8 @@ public:
     static constexpr size_t kLookAhead = 96; // 2 ms at 48 kHz
     static constexpr size_t kRelease = 2400; // 50 ms at 48 kHz
     explicit PeakLimiter(float ceiling = 1.0f, float target = 0.98f) : ceiling_(ceiling), target_(target) {}
-    void Process(float* lr, size_t frames);
+    // Offline diagnostics may also read the gain applied to each outgoing stereo frame.
+    void Process(float* lr, size_t frames, float* gains = nullptr);
     float MinGain() const { return minGain_; } // the lowest gain applied so far (1 = never engaged)
 
 private:
@@ -131,3 +132,8 @@ private:
     size_t pending_ = 0; // frames in the ring that need a gain below 1
     float gain_ = 1.0f, minGain_ = 1.0f;
 };
+
+// Music retained in a limited mix relative to an aligned music-only render.
+// The two gain arrays describe the mix and the effect-only render, one gain per stereo frame.
+double S1MusicRetention(const float* mix, const float* music, const float* effect,
+                        const float* mixGains, const float* effectGains, size_t frames);

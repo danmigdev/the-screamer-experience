@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include "RenderFallback.h"
 
 #include <functional>
 
@@ -27,6 +28,7 @@ struct DeviceCallbacks
     bool waitableSwapChain = false;
     // Test the same pipelines and allocations as an adapter without inline ray tracing.
     bool forceRaster = false;
+    bool allowUmaDxr = false;
 };
 
 // Owns the D3D12 device, direct queue, swap chain and per-frame command recording.
@@ -67,7 +69,8 @@ public:
 
     ID3D12Device* Get() const { return device_.Get(); }
     ID3D12Device5* Get5() const { return device5_.Get(); }
-    bool SupportsInlineRaytracing() const { return inlineRaytracing_; }
+    RenderFallback::Lighting LightingPath() const { return lighting_; }
+    bool SupportsInlineRaytracing() const { return lighting_ == RenderFallback::Lighting::RayTracing; }
     ID3D12CommandQueue* Queue() const { return queue_.Get(); }
     ID3D12GraphicsCommandList* Cmd() const { return cmd_.Get(); }
     ID3D12Resource* BackBuffer() const { return backBuffers_[backBufferIndex_].Get(); }
@@ -89,7 +92,7 @@ private:
     ComPtr<IDXGIAdapter1> dxgiAdapter_;
     ComPtr<ID3D12Device> device_;      // native device, used for everything not hooked
     ComPtr<ID3D12Device5> device5_;    // same device, DXR interface
-    bool inlineRaytracing_ = false;
+    RenderFallback::Lighting lighting_ = RenderFallback::Lighting::Unavailable;
     ComPtr<ID3D12Device> deviceProxy_; // Streamline proxy (only for CreateCommandQueue)
     ComPtr<ID3D12CommandQueue> queue_;
     ComPtr<IDXGISwapChain3> swapChain_;

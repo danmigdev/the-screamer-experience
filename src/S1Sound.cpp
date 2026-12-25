@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 
 namespace
@@ -216,7 +217,7 @@ void SfxMixer::Mix(float* lr, size_t frames, float master)
                   voices_.end());
 }
 
-void PeakLimiter::Process(float* lr, size_t frames)
+void PeakLimiter::Process(float* lr, size_t frames, float* gains)
 {
     // Ring of the last kLookAhead input frames; slot `head` holds the oldest, the one that leaves now.
     static_assert(kLookAhead > 0, "look-ahead");
@@ -236,6 +237,7 @@ void PeakLimiter::Process(float* lr, size_t frames)
                 if (q < 1.0f) allowed = std::min(allowed, q + (1.0f - q) * float(k) / float(kLookAhead));
             }
         gain_ = std::min(gain_ + 1.0f / float(kRelease), allowed);
+        if (gains) gains[i] = gain_;
         minGain_ = std::min(minGain_, gain_);
         const float outL = delay_[2 * head] * gain_, outR = delay_[2 * head + 1] * gain_;
         if (need_[head] < 1.0f) --pending_;
@@ -248,4 +250,27 @@ void PeakLimiter::Process(float* lr, size_t frames)
         lr[2 * i + 1] = std::clamp(outR, -ceiling_, ceiling_);
     }
     head_ = head;
+}
+
+double S1MusicRetention(const float* mix, const float* music, const float* effect,
+                        const float* mixGains, const float* effectGains, size_t frames)
+{
+    // A correlated cue can either mask attenuation or look like attenuation.
+    // Remove its contribution at the mix's gain before comparing with the reference.
+    constexpr double epsilon = std::numeric_limits<float>::epsilon();
+    if (!mix || !music || !effect || !mixGains || !effectGains) return 0.0;
+    double projection = 0.0, energy = 0.0;
+    for (size_t i = 0; i < frames; ++i)
+    {
+        const double gm = mixGains[i], ge = effectGains[i];
+        if (!(gm > epsilon && gm <= 1.0 && ge > epsilon && ge <= 1.0)) return 0.0;
+        for (size_t j = 2 * i; j < 2 * i + 2; ++j)
+        {
+            projection += (mix[j] - effect[j] * gm / ge) * music[j];
+            energy += double(music[j]) * music[j];
+        }
+    }
+    // A reference with RMS below full-scale float precision cannot establish a pass.
+    if (!std::isfinite(projection) || !std::isfinite(energy) || energy <= 2.0 * double(frames) * epsilon * epsilon) return 0.0;
+    return projection / energy;
 }

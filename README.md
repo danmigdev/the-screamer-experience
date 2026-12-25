@@ -816,6 +816,11 @@ without temporal anti-aliasing. Without DXR 1.1, the renderer uses raster lighti
 and sky reflections on glass. The remaster's title screen, **Settings > Graphics** and
 the window title explain the fallback. Your saved preferences remain in place.
 
+On GPUs with unified memory, the engine starts with raster lighting even when the
+driver reports DXR 1.1 support. Ray tracing caused long waits on the integrated GPU
+we tested. To try it on a capable shared-memory adapter, use `--allow-uma-dxr`.
+This switch leaves the saved settings unchanged. `--force-raster` takes precedence.
+
 Use `--force-raster` to skip ray-tracing pipelines and acceleration structures for the
 whole session, including races launched from the menu. The separate `--no-rt` and
 `--no-reflections` switches start with ray-traced shadows and reflections off,

@@ -121,14 +121,19 @@ void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceC
 
     // DXR 1.1 (inline ray queries) for the ray-traced effects.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
-    inlineRaytracing_ = false;
-    if (!callbacks.forceRaster && SUCCEEDED(device_.As(&device5_)) &&
-        SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))))
-    {
-        inlineRaytracing_ = o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
-    }
+    const bool dxr = !callbacks.forceRaster && SUCCEEDED(device_.As(&device5_)) &&
+                     SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))) &&
+                     o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+    // A shared-memory GPU can advertise DXR while spending hundreds of milliseconds on a frame.
+    D3D12_FEATURE_DATA_ARCHITECTURE arch = {};
+    const bool uma = dxr && SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) &&
+                     arch.UMA;
+    lighting_ = RenderFallback::ChooseLighting(callbacks.forceRaster, dxr, uma, callbacks.allowUmaDxr);
+    if (!SupportsInlineRaytracing()) device5_.Reset();
     LogInfo("DXR inline ray tracing (tier 1.1): %s",
-            callbacks.forceRaster ? "disabled by --force-raster" : inlineRaytracing_ ? "supported" : "not supported");
+            callbacks.forceRaster ? "disabled by --force-raster" :
+            lighting_ == RenderFallback::Lighting::SharedMemory ? "off on shared memory GPU (use --allow-uma-dxr to enable)" :
+            dxr ? "supported" : "not supported");
 
     // Streamline manual hooking: queue creation, swap chain creation and the swap chain
     // methods must go through proxies; all other calls use the native interfaces.

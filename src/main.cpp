@@ -116,6 +116,7 @@ struct Options
     bool flipCars = false;
     bool noRaytracing = false;
     bool forceRaster = false;
+    bool allowUmaDxr = false;
     bool noReflections = false;
     bool noGlass = false;
     float wetness = 0.0f; // rain 0..1 (test hook; the weather drives it): wet road reflections
@@ -397,6 +398,7 @@ void PrintUsage()
         "      Local S1 races use C to cycle views and M for radar. Esc pauses a live menu race.\n"
         "      Hold OEM 3 (grave on US keyboards) for the renderer shortcuts F1-F4 and music mute M.\n"
         "  --no-rt                  start with ray-traced shadows off\n"
+        "  --allow-uma-dxr          allow supported ray tracing on a shared memory GPU (can be slow)\n"
         "  --force-raster           disable DXR throughout the session, including ray-tracing resource creation\n"
         "  --no-reflections         start with ray-traced reflections off (F9 toggles)\n"
         "  --no-glass               start without the glass look (G toggles): car windows and building\n"
@@ -778,6 +780,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             }
         }
         else if (a == L"--no-rt") o.noRaytracing = true;
+        else if (a == L"--allow-uma-dxr") o.allowUmaDxr = true;
         else if (a == L"--force-raster") o.forceRaster = true;
         else if (a == L"--no-reflections") o.noReflections = true;
         else if (a == L"--no-glass") o.noGlass = true;
@@ -2873,6 +2876,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         DeviceCallbacks callbacks;
         callbacks.waitableSwapChain = opt.waitable;
         callbacks.forceRaster = opt.forceRaster;
+        callbacks.allowUmaDxr = opt.allowUmaDxr;
         if (sl.Initialized())
         {
             // slSetD3DDevice must run before any hooked call (queue / swap chain creation).
@@ -3056,7 +3060,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     UpscaleMode wanted = opt.modeGiven ? opt.mode : (dlss.Available() ? UpscaleMode::DLAA : UpscaleMode::Off);
     renderer.SetMode(wanted);
     auto renderFallback = [&] {
-        return RenderFallback::Detect(opt.forceRaster, device.SupportsInlineRaytracing(), opt.noStreamline,
+        return RenderFallback::Detect(device.LightingPath(), opt.noStreamline,
                                       dlss.Available(), wanted != renderer.Mode());
     };
     const RenderFallback initial = renderFallback();
@@ -3089,45 +3093,42 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     const bool raceEffects = match || s1Intro || s1ReplaySession || (s1RaceStart && race && !race->Networked());
     bool raceSounds = false;
     musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound || raceEffects) && s1ViewOk;
-    auto startMusic = [&](const std::wstring& track) {
-        if (music.Active())
+    const bool delayedAudio = race || s1ReplaySession;
+    const bool titleMusic = !delayedAudio && (s1Intro || (link && link->backdrop));
+    // Reading the tables and decoding a whole bank on the first countdown frame
+    // stalls the render thread. Prepare them now, but keep the race clock stopped.
+    music.Prepare(musicOptions, titleMusic ? std::wstring() : opt.track, musicScripted);
+    auto prepareEffects = [&] {
+        if (!musicOptions.effects) return;
+        std::string err;
+        if (raceEffects)
         {
-            music.RestartRace();
-            return;
+            raceSounds = raceAudio.Load(s1Pack, opt.track, music, opt.frames > 0 ? opt.seed : GetTickCount());
+            if (raceSounds && !match) return;
+            if (!raceSounds) LogInfo("[s1-race] no race sound tables, using the earlier pack's effects");
         }
-        if (audioOffline) music.StartOffline(musicOptions, track, musicScripted);
-        else music.Start(musicOptions, track, musicScripted);
-        if (musicOptions.effects && music.Active())
+        if (engineSound)
         {
-            std::string err;
-            if (raceEffects)
-            {
-                raceSounds = raceAudio.Load(s1Pack, opt.track, music, opt.frames > 0 ? opt.seed : GetTickCount());
-                if (raceSounds && !match) return;
-                if (!raceSounds) LogInfo("[s1-race] no race sound tables, using the earlier pack's effects");
-            }
-            if (engineSound)
-            {
-                engineReady = LoadS1EngineSound(s1Pack, music, &err);
-                if (!engineReady) LogWarn("[race] no engine sound: %s", err.c_str());
-            }
-            if (propSounds)
-            {
-                s1Sounds = LoadS1PropSounds(s1Pack, music, &err);
-                if (!s1Sounds) LogWarn("[race] no course object sounds: %s", err.c_str());
-            }
-            if (engineSound || propSounds || raceEffects) return;
-            s1Sounds = LoadS1MenuSounds(s1Pack, music, s1SoundTable, &err);
-            if (s1Sounds) LogInfo("[s1-menu] the original menu sounds: MENU1-9 and MENU.DTR's SOUND_FX (%zu rows)", s1SoundTable.size());
-            else LogWarn("[s1-menu] no menu sounds: %s", err.c_str());
+            engineReady = LoadS1EngineSound(s1Pack, music, &err);
+            if (!engineReady) LogWarn("[race] no engine sound: %s", err.c_str());
         }
+        if (propSounds)
+        {
+            s1Sounds = LoadS1PropSounds(s1Pack, music, &err);
+            if (!s1Sounds) LogWarn("[race] no course object sounds: %s", err.c_str());
+        }
+        if (engineSound || propSounds || raceEffects) return;
+        s1Sounds = LoadS1MenuSounds(s1Pack, music, s1SoundTable, &err);
+        if (s1Sounds) LogInfo("[s1-menu] the original menu sounds: MENU1-9 and MENU.DTR's SOUND_FX (%zu rows)", s1SoundTable.size());
+        else LogWarn("[s1-menu] no menu sounds: %s", err.c_str());
     };
-    if (!race && !s1ReplaySession) // a kept S1 replay starts its race's song with the replay (measured)
-    {
-        // The menu backdrop plays the title music (no track), a race its track's songs.
-        startMusic(s1Intro || (link && link->backdrop) ? std::wstring() : opt.track);
+    prepareEffects();
+    auto startMusic = [&] {
+        if (music.Active()) music.RestartRace();
+        else music.StartPrepared(audioOffline);
         musicStarted = true;
-    }
+    };
+    if (!delayedAudio) startMusic();
     if (opt.viewDistance > 0.0f)
     {
         renderer.SetViewDistance(opt.viewDistance);
@@ -3881,8 +3882,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         else if (s1Run.Active()) s1ReplayStarted = s1Run.Advance(menuPaused ? 0.0 : dt);
         if (s1ReplayStarted)
         {
-            startMusic(opt.track); // the race's song from its beginning (measured)
-            musicStarted = true;
+            startMusic(); // the race's song from its beginning (measured)
             LogInfo("[s1-replay] the replay starts (%zu frames, %.2f s)", s1Rec.Frames(), s1Rec.Length());
         }
         if (s1ReplayFailed && frame == sessionFirstFrame)
@@ -3905,8 +3905,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             const RaceHudInfo info = race->HudInfo();
             if (!musicStarted && !s1Held && (info.banner == RaceHudInfo::Banner::Countdown || info.raceClock >= 0.0f))
             {
-                startMusic(opt.track);
-                musicStarted = true;
+                startMusic();
             }
             // Screamer 1's NORMAL GAME race keeps its song through the end screen and PLAY AGAIN? (measured, increment 5a).
             if (musicStarted && info.finished && !s1RaceStart)
@@ -3965,16 +3964,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (timings && screamer) timings->SceneDelta(beforeScene, screamer->TimingCounters());
         if (timings) timings->Mark(FrameStalls::Scene);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(drawCamera, dt);
-        if (engineReady && match)
+        if (engineReady && music.Active() && match)
             music.SetEngine(screamer->Telemetry().rpm01, !(raceSounds && enhancedAudio) && !paused &&
                             !match->Round().Over() && !match->Damage().Get(0).disabled);
-        else if (engineReady)
+        else if (engineReady && music.Active())
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
-        if (propSounds && s1Sounds)
+        if (propSounds && s1Sounds && music.Active())
             for (auto count = screamer->TakePropCues(); count; --count)
                 music.PlayEffect(S1PropCue(false));
-        if (challenge && race && s1Sounds)
+        if (challenge && race && s1Sounds && music.Active())
             for (auto count = race->TakeGateCues(); count; --count)
                 music.PlayEffect(S1PropCue(true));
         bool audioCut = s1ReplayStarted;
@@ -4087,7 +4086,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                         shot.why, shot.car, s1Posts.attract[size_t(shot.post)].id, shot.closeIn ? ", closing in" : "");
             });
         }
-        if (raceSounds && screamer && (!paused || s1Asking))
+        if (raceSounds && music.Active() && screamer && (!paused || s1Asking))
         {
             const bool local = race && !s1ShowReplay;
             S1AudioContext context;
@@ -4998,6 +4997,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 {L"--gbv", 0},          {L"--debug", 0},     {L"--no-streamline", 0}, {L"--waitable", 0}, {L"--frame-log", 1},
                 {L"--seconds", 1},      {L"--no-vsync", 0},  {L"--screenshot", 1}, {L"--look", 1},      {L"--look-file", 1},
                 {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1}, {L"--force-raster", 0},
+                {L"--allow-uma-dxr", 0},
                 {L"--no-car-finish", 0}, {L"--car-finish", 0}, {L"--no-hd", 0},
                 {L"--no-waterfalls", 0}, {L"--waterfall-flow", 1}, {L"--waterfall-foam", 1},
                 {L"--waterfall-ripple", 1}, {L"--waterfall-mist", 1}, {L"--no-rainbow", 0},
