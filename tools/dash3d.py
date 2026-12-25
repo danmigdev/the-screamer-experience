@@ -34,10 +34,9 @@ Picture coordinates: 640 x 400 shown 4:3 (rows 1.2 times as tall as columns are 
 (the dials with needles: centre, face radius, scale) are measured on the user's own picture during
 the generation (measure_gauges), and so are the hood around them (measure_hood; round 1's binnacle)
 and the dash's shape (measure_cluster, measure_bands, measure_canopy: the cluster's outline, the lip,
-the material bands, the canopy). The other picture positions of the per-car tables below (boxes,
-details) were measured by hand with tools/dash_analyse.py (grids, colour classes) and are to be
-measured on the user's picture in the same way (issue #79); depths, materials, colours, tints and
-the dials' bezels and tubes are the remaster's design.
+the material bands, the canopy). The remaining controls, displays and trim are located by measured_details.layout
+during local generation. Depths, materials, colours, tints and the dials' bezels and tubes are the
+remaster's design.
 """
 
 import math
@@ -2846,7 +2845,7 @@ class DashKit:
         return self
 
 
-# ---- per-car layouts (picture pixels; depths in metres) -----------------------------------------
+# ---- dashboard design (depths in metres) ---------------------------------------------------------
 # A gauge dial ("speed", "rpm", "aux") names the measured gauge it sits on (with_gauges); its own
 # entries (bezel width, bezel material, tube depth, how proud) are the remaster's design. The dash's
 # shape in the picture is measured too (with_shape): the cluster's outline, closure and centre (and,
@@ -2856,8 +2855,6 @@ class DashKit:
 # no feature of the picture marks it), are the remaster's design.
 
 DASH = {
-    # 00: a rounded black pod with a dark grey rim, two dials and a small clock, a lamp strip, a row of
-    # gear lamps; tan leather lower dash, eyeball vents at both ends.
     0: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.05, wrap_from=110,
         colours={"rim": ((112, 112, 118), 1.0)},
@@ -2869,18 +2866,9 @@ DASH = {
             flare=[0.004, 0.004, 0.0, 0.0, 0.004, 0.004], back=[0.10, 0.12, 0.2, 0.2, 0.12, 0.10],
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="dark", tube=0.03),
-               dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03),
-               dict(name="clock", c=(320, 264), r=19, bezel=3, bezel_mat="dark", tube=0.02)],
-        bolts=[(179, 246), (286, 245), (349, 246), (452, 247), (161, 342), (474, 342)],
-        insets=[dict(box=(281, 336, 359, 349), radius=6, frame=2, glow=True, glow_tex="alpha", glow_cut=40)],
-        lamps=[dict(name="gear%d" % g, c=(181 + 46 * g - (1 if g > 3 else 0), 381), r=15, func=(LAMP_GEAR, g),
-                    emission=2.4) for g in range(7)],
-        vents=[dict(kind="oval", c=(570, 290), w=104, h=40, frame=6, slats=5, orient="h", proud=0.014),
-               dict(kind="oval", c=(4, 276), w=60, h=48, frame=7, slats=4, orient="v", proud=0.014, mirror=True)],
+               dict(name="rpm", bezel=3, bezel_mat="dark", tube=0.03)],
         door_upper="plastic", door_lower="leather",
     ),
-    # 01: a wide hooded binnacle in a light grey glossy dash, two silver-ringed dials, two amber lamps
-    # above, a row of red lamps below, slatted vents, tan leather.
     1: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=100,
         plastic_gloss=0.7, plastic_gain=0.8,
@@ -2895,23 +2883,8 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=3, bezel_mat="silver", tube=0.03),
                dict(name="rpm", bezel=3, bezel_mat="silver", tube=0.03)],
-        bolts=[(193, 280), (193, 366), (446, 279), (447, 365)],
-        lamps=[dict(name="headlamp_ind", c=(275, 257), r=8, func=(LAMP_HIGHBEAM, 0), emission=2.0),
-               dict(name="shift", c=(360, 256), r=8, func=(LAMP_SHIFT, 0), emission=2.4)] +
-              [dict(name="gear%d" % g, c=(224 + 32 * g, 387), r=12, func=(LAMP_GEAR, g), emission=2.4)
-               for g in range(7)],
-        insets=[dict(box=(0, 350, 122, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120),
-                dict(box=(553, 350, 640, 361), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=120)],
-        vents=[dict(kind="rect", c=(74, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
-               dict(kind="rect", c=(10, 328), w=36, h=33, frame=4, slats=5, orient="h", proud=0.012, mirror=True),
-               dict(kind="rect", c=(596, 328), w=88, h=33, frame=4, slats=5, orient="h", proud=0.012),
-               dict(kind="oval", c=(565, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014),
-               dict(kind="oval", c=(632, 405), w=52, h=44, frame=6, slats=3, orient="h", proud=0.014)],
         door_upper="plastic", door_lower="leather",
     ),
-    # 02: a burr walnut panel under a glossy brow, two chrome-ringed dials with thick black bezels, a
-    # column of lamps; a console tower with red displays, two knobs, an orange switch and a coiled
-    # cable.
     2: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=90, lip_radius=0.035,
         plastic_gloss=0.6,
@@ -2924,28 +2897,8 @@ DASH = {
             rim="rim", shell="plastic", panel="wood", wall="dark", panel_tex=True),
         dials=[dict(name="speed", bezel=6, bezel_mat="black", tube=0.028),
                dict(name="rpm", bezel=6, bezel_mat="black", tube=0.028)],
-        bolts=[(160, 285), (144, 353), (286, 258), (286, 353), (334, 258), (446, 252), (334, 353), (446, 353)],
-        insets=[dict(box=(300, 250, 320, 362), radius=1, frame=1.5, glow=True, glow_tex="alpha", glow_cut=30),
-                dict(box=(533, 243, 588, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display0"),
-                dict(box=(593, 243, 640, 257), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display1"),
-                dict(box=(533, 261, 588, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display2"),
-                dict(box=(593, 261, 640, 276), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.6,
-                     name="display3"),
-                dict(box=(513, 337, 552, 362), radius=2, frame=2, proud=0.008, glow=True),
-                dict(box=(485, 380, 625, 400), radius=1, frame=2, func=(LAMP_ALWAYS, 0), emission=1.2,
-                     name="radio")],
-        blocks=[dict(box=(505, 207, 648, 398), proud=0.03, mat="plastic")],
-        knobs=[dict(c=(560, 232), r=10, length=0.016), dict(c=(610, 232), r=10, length=0.016)],
-        hoses=[dict(pts=[(566, 286), (585, 312), (605, 335), (625, 352), (648, 362)], r=7, coil=True, turns=16,
-                    wire=0.0035, colours=[(30, 30, 32), (80, 80, 84)], lift=0.012)],
-        vents=[dict(kind="oval", c=(8, 312), w=80, h=50, frame=8, slats=4, orient="h", proud=0.016, mirror=True)],
         stack=False, glovebox_t=(0.25, 0.6),
     ),
-    # 03: a sweeping hood over the dials (printed on the black panel), a lamp column, two knobs at
-    # each end of the hood, a round pod with an orange display, light grey lower dash.
     3: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80,
         plastic_gloss=0.55, plastic_gain=1.3,
@@ -2959,17 +2912,7 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
-        bolts=[(152, 378), (267, 293), (267, 378), (327, 293), (327, 378), (450, 378)],
-        insets=[dict(box=(283, 283, 312, 387), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=45),
-                dict(box=(558, 333, 592, 348), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.4,
-                     name="display")],
-        knobs=[dict(c=(108, 345), r=8, length=0.014), dict(c=(113, 367), r=8, length=0.014),
-               dict(c=(488, 347), r=8, length=0.014), dict(c=(483, 368), r=8, length=0.014)],
-        pods=[dict(c=(575, 337), w=85, h=60, frame=8, proud=0.02)],
-        vents=[dict(kind="rect", c=(586, 392), w=108, h=22, frame=4, slats=3, orient="h", proud=0.012)],
     ),
-    # 04: a big rounded brow over a flat black instrument area, two dials with thick dark bezels and
-    # white ticks, a grey window between them, a slatted vent on the right.
     4: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.05,
         plastic_gloss=0.9,
@@ -2981,14 +2924,7 @@ DASH = {
             rim="plastic", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012),
                dict(name="rpm", bezel=8, bezel_mat="dark", tube=0.03, proud=0.012)],
-        bolts=[(177, 278), (258, 278), (149, 325), (289, 325), (177, 371), (258, 371),
-               (380, 278), (462, 278), (352, 325), (491, 325), (380, 371), (463, 371)],
-        insets=[dict(box=(302, 297, 337, 352), radius=3, frame=2, proud=0.006, glow=True, glow_tex="alpha",
-                     glow_cut=20)],
-        vents=[dict(kind="rect", c=(625, 335), w=60, h=50, frame=4, slats=4, orient="h", proud=0.012)],
     ),
-    # 05: long vertically slatted vents across the top, a hood over two dials and a grey bar, round
-    # knobs on a lower left panel, a switch panel and a green display on the right.
     5: dict(
         lip_depth=0.72, lean=0.03, drop=0.52, bulge=0.012, wrap=0.04, wrap_from=80, lip_radius=0.03,
         plastic_gloss=0.55,
@@ -3002,21 +2938,7 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=2, bezel_mat="black", tube=0.03, proud=0.003),
                dict(name="rpm", bezel=2, bezel_mat="black", tube=0.03, proud=0.003)],
-        bolts=[(295, 295), (178, 388), (295, 388), (343, 295), (343, 388), (460, 388)],
-        insets=[dict(box=(310, 293, 330, 385), radius=2, frame=1.5, glow=True, glow_tex="alpha", glow_cut=60),
-                dict(box=(492, 314, 575, 368), radius=2, frame=2, glow=True, glow_tex="alpha", glow_cut=150),
-                dict(box=(606, 372, 640, 392), radius=1, frame=1.5, func=(LAMP_ALWAYS, 0), emission=1.5,
-                     name="display")],
-        blocks=[dict(box=(0, 308, 142, 400), proud=0.02, mat="plastic"),
-                dict(box=(580, 308, 648, 400), proud=0.02, mat="plastic")],
-        knobs=[dict(c=(25, 348), r=12, length=0.016), dict(c=(52, 348), r=12, length=0.016),
-               dict(c=(78, 348), r=12, length=0.016)],
-        vents=[dict(kind="rect", c=(90, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012, mirror=True),
-               dict(kind="rect", c=(550, 285), w=180, h=34, frame=4, slats=10, orient="v", proud=0.012)],
     ),
-    # 06: a single seater: a cowl over the chrome-ringed speedometer and an auxiliary gauge, a red
-    # display, three lamps, braided hoses (blue, orange), switch panels in both lower corners; the
-    # canopy struts are the car's body.
     6: dict(
         lip_depth=0.72, lean=0.03, drop=0.50, bulge=0.012, wrap=0.0, half_width=0.62,
         plastic_gloss=0.4,
@@ -3028,26 +2950,6 @@ DASH = {
             rim="rim", shell="plastic", panel="panel", wall="panel"),
         dials=[dict(name="speed", bezel=4, bezel_mat="chrome", tube=0.03),
                dict(name="aux", bezel=4, bezel_mat="chrome", tube=0.025)],
-        bolts=[(202, 283), (313, 282), (202, 367), (313, 367), (360, 276), (436, 276), (360, 332), (436, 332)],
-        insets=[dict(box=(370, 362, 477, 383), radius=2, frame=2, func=(LAMP_ALWAYS, 0), emission=1.4,
-                     name="display"),
-                dict(box=(0, 338, 108, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha", glow_cut=80),
-                dict(box=(530, 338, 640, 400), radius=3, frame=3, proud=0.01, glow=True, glow_tex="alpha",
-                     glow_cut=80)],
-        blocks=[dict(box=(135, 386, 232, 412), proud=0.015, mat="dark")],
-        lamps=[dict(name="lamp_g0", c=(152, 397), r=10, func=(LAMP_HIGHBEAM, 0), emission=2.2),
-               dict(name="lamp_g1", c=(182, 397), r=10, func=(LAMP_INSTRUMENT, 0), emission=2.2),
-               dict(name="lamp_r", c=(213, 397), r=10, func=(LAMP_SHIFT, 0), emission=2.4)],
-        hoses=[dict(pts=[(152, 282), (112, 288), (82, 306), (76, 332), (95, 352), (110, 372)], r=5, lift=0.012,
-                    colours=[(40, 60, 190), (25, 35, 120)]),
-               dict(pts=[(152, 296), (126, 302), (102, 322), (106, 346), (117, 366)], r=5, lift=0.012,
-                    colours=[(50, 75, 200), (28, 40, 130)]),
-               dict(pts=[(488, 282), (528, 292), (558, 312), (574, 334)], r=5, lift=0.012,
-                    colours=[(40, 60, 190), (25, 35, 120)]),
-               dict(pts=[(518, 352), (528, 322), (553, 300), (584, 294), (602, 306)], r=5, lift=0.016,
-                    colours=[(170, 105, 45), (110, 60, 25)]),
-               dict(pts=[(538, 362), (553, 332), (574, 316), (600, 310), (616, 322)], r=5, lift=0.016,
-                    colours=[(170, 105, 45), (110, 60, 25)])],
         glovebox=False, stack=False, doors=False,
     ),
 }

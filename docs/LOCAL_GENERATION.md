@@ -4,10 +4,10 @@
 
 Users launch `bin\tse.exe`. [First-run setup](INSTALLATION.md#generate-and-install) prepares the pinned tools, runs the worker and installs the results. The commands below are for developer testing.
 
-The default recipe **`s1-tracks-shadow-realesrgan-v102`** builds all six
+The default recipe **`s1-tracks-shadow-realesrgan-v106`** builds all six
 circuits in both directions, seven fitted cars and the shared S1 front end.
 Missing resources or failed inference stop [Real-ESRGAN](REALESRGAN.md)
-generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v103`.
+generation. The explicit CPU option uses `s1-tracks-shadow-cpu-v107`.
 Both recipes generate the same twelve layout names and six shared HD packs.
 They also build one 4096 × 3072 sky per circuit from its own exported
 panorama. The `sky` stage uses the same CPU method with either recipe.

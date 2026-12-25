@@ -156,10 +156,12 @@ def inactive_marks(frames, original, alternate, opaque):
 
 
 def dashboard(ck, spec):
-    if not matches_body(ck.car):
-        return dash3d.DashKit(ck, spec)
     import measured_details
+    # Both builders place controls from the local picture. Only a fitted
+    # cabin can attach the live indicator bank to the measured controls.
     layout = measured_details.layout(ck.art, spec)
+    if not matches_body(ck.car):
+        return dash3d.DashKit(ck, layout)
     fit_indicators(ck.art, ck.car.model, layout)
     return FittedCabin(ck, layout)
 
