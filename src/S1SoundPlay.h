@@ -17,7 +17,7 @@ struct S1AudioContext
 {
     const RaceSession* race = nullptr;
     const DestructionDamage* damage = nullptr;
-    bool enhanced = false, interior = false, speech = false, attackLost = false;
+    bool enhanced = false, interior = false, trackside = false, speech = false, attackLost = false;
     bool replay = false, carnage = false;
     double replayClock = 0;
 };

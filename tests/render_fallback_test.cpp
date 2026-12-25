@@ -17,6 +17,10 @@ int main()
     assert(RenderFallback::ChooseLighting(false, true, true, true) == Lighting::RayTracing);
     const auto shared = RenderFallback::ChooseLighting(false, true, true, false);
     assert(shared == Lighting::SharedMemory);
+    assert(RenderFallback::LimitLampGroups(true, true, false));
+    assert(!RenderFallback::LimitLampGroups(true, true, true));
+    assert(!RenderFallback::LimitLampGroups(false, true, false));
+    assert(!RenderFallback::LimitLampGroups(true, false, false));
     const auto low = RenderFallback::Detect(shared, true, false, false);
     assert(std::strstr(low.lighting, "shared memory") && std::strstr(low.upscaling, "Streamline disabled"));
     const auto normal = RenderFallback::Detect(Lighting::RayTracing, false, true, false);

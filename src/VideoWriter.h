@@ -2,27 +2,30 @@
 
 #include "Common.h"
 
-// Streams raw RGBA frames into an ffmpeg process (stdin pipe) that encodes H.264 MP4.
+#include <memory>
+
+// Single producer. The encoder thread owns each queued RGBA frame until the pipe accepts it.
 class VideoWriter
 {
 public:
-    ~VideoWriter() { Finish(); }
+    VideoWriter();
+    ~VideoWriter();
 
     // ffmpeg: path to ffmpeg.exe, or empty to search PATH.
     bool Start(const std::wstring& ffmpeg, const std::wstring& outPath, UINT width, UINT height, UINT fps);
+    // Copies the frame before returning. Waits for space if the encoder falls behind.
     bool WriteFrame(const std::vector<uint8_t>& rgba);
-    // Closes the pipe and waits for the encoder. Returns true when ffmpeg exited with 0.
+    // Drains accepted frames and waits for ffmpeg. Also reports asynchronous write failures.
     bool Finish();
 
-    bool Started() const { return running_; }
+    bool Started() const { return recording_ != nullptr; }
     UINT Width() const { return width_; }
     UINT Height() const { return height_; }
     uint64_t Frames() const { return frames_; }
 
 private:
-    HANDLE pipeWrite_ = nullptr;
-    PROCESS_INFORMATION proc_ = {};
+    struct Recording;
+    std::unique_ptr<Recording> recording_;
     UINT width_ = 0, height_ = 0;
     uint64_t frames_ = 0;
-    bool running_ = false;
 };

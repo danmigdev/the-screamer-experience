@@ -4,11 +4,15 @@ Open **OPTIONS → SPEECH** in Screamer to switch the commentator on or off. The
 
 Open **SETTINGS → AUDIO → CAR AUDIO** in the shared settings to choose **ORIGINAL** or **ENHANCED**. Original is the default. The separate setting applies to Screamer races and Destruction. For a direct run, use `--enhanced-audio` to enable the layers or `--no-speech` to suppress the commentator.
 
+## Stereo controls
+
+In a single-player race launched from the menu, press **P** to pause and open the stereo. Left and Right select a button. Enter activates it. Use Mode to switch between CD, effects including commentary, and FM. Up and Down change the selected level. Holding Enter on a volume button repeats the adjustment. Eject, track changes and Mode act once per press. **Pause/Break** opens shared Settings over the panel and returns to it. Play, Esc or **P** closes the stereo and saves the levels.
+
 ## What changes
 
-In a race, the commentator follows the lights, lap and checkpoint clocks, track markers, position changes, challenges, driving events and result. The queue plays one recording at a time. The results keep their measured minimum hold of 5.02 seconds and wait for any remaining speech. The immediate replay can reuse the race's event timings in memory. Saved replays keep their existing file format and can reproduce the countdown only.
+In a race, the commentator follows the lights, lap and checkpoint clocks, track markers, position changes, challenges, driving events and result. The countdown and its calls use the same light step, including at uneven frame rates. The queue plays one recording at a time. The results keep their measured minimum hold of 5.02 seconds and wait for any remaining speech. The immediate replay can reuse the race's event timings in memory. Saved replays keep their existing file format and can reproduce the countdown only.
 
-Enhanced car audio uses the tachometer, power demand and road speed to change the balance of engine, intake, exhaust, transmission and road noise. A stable pitch variation follows each model through grid swaps. The cabin softens exterior sounds. Trackside passes use the relative velocities and positions of the camera and cars. A damaged Destruction engine runs unevenly and cuts out when the existing mechanical model disables it. The audio code reads the driving state and never changes it.
+Enhanced car audio uses the tachometer, power demand and road speed to change the balance of engine, intake, exhaust, transmission and road noise. A stable pitch variation follows each model through grid swaps. The cabin softens exterior sounds. In a live trackside view the enhanced player engine follows distance, stereo position and relative speed, just like passing rivals. A damaged Destruction engine runs unevenly and cuts out when the existing mechanical model disables it. The audio code reads the driving state and never changes it.
 
 ## Sources and rights
 

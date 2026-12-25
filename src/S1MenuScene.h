@@ -35,6 +35,9 @@ public:
     // The letter cube, the maquettes and the three pictures from the pack (after FrontEndPack::Load). The maquettes are
     // optional (a pack without them: TRACK SELECTION shows the names and arrows only).
     bool Load(const FrontEndPack& pack, std::string* error);
+    // Decode the car row and its next LOADING picture while waiting for the race models.
+    // Only Apply changes the visible picture or requests an upload.
+    void PrepareCarPictures(int loadingTrack);
     // Adds the race cars of a track's content (src/S1RaceCars.h) to the scene's geometry, atlas and HD pack; the renderer
     // then uploads the scene again (Renderer::ReloadScene). Cars added before (another track's) are replaced.
     bool AddCars(const S1RaceCars& cars, std::string* error);
@@ -106,6 +109,6 @@ private:
     std::wstring carsTrack_;
 
     bool LoadPicture(const FrontEndPack& pack, const char* name, ScreenBackdrop& out, std::string* error);
-    // The picture of a screen (the lazy ones decoded when they are first shown).
+    bool CachePicture(int screen, int loadingTrack);
     void ShowPicture(int screen, int loadingTrack);
 };

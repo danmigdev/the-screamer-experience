@@ -66,14 +66,17 @@ void Commentary::Observe(const SpeechFrame& now)
         return;
     }
 
-    auto light = [](double clock) {
-        return int(std::clamp((clock + s1race::kCountdown) / s1race::kLightStep, 0., 3.));
+    // Use the display's rounding at light changes even when accumulated
+    // frame steps fall just short. The live HUD stores a float race clock.
+    auto light = [](const SpeechFrame& f) {
+        return S1StartLight(f.replay ? f.clock : double(float(f.clock)));
     };
-    if ((first && t < s1race::kLightStep) || (!first && light(t) != light(before.clock)))
+    const int step = light(now);
+    if (step >= 0 && (first || step != light(before)))
     {
         constexpr Call start[] = {Call::Three, Call::Two, Call::One, Call::Go};
         count_ = 0;
-        Queue(start[light(t)]);
+        Queue(start[step]);
     }
     if (t < 0 || now.replay) return;
 

@@ -275,13 +275,19 @@ bool StreamlineDlss::SetOptions(UpscaleMode mode, UINT outW, UINT outH)
     return true;
 }
 
-bool StreamlineDlss::Evaluate(const DlssFrameInputs& in)
+bool StreamlineDlss::Evaluate(const DlssFrameInputs& in, bool allocateOnly)
 {
     if (!available_) return false;
 
+    // The allocator looks up frame zero without taking a frame token. After
+    // earlier menu or race frames, let the first evaluation use its own tags.
+    if (allocateOnly && nextToken_ != 0) return false;
+
     sl::FrameToken* token = nullptr;
-    const uint32_t frameIndex = in.frameIndex;
-    sl::Result r = As<PFun_slGetNewFrameToken>(slGetNewFrameToken_)(token, &frameIndex);
+    // Preparation and the first visible frame need separate constants.
+    // Start at zero for resource allocation and never consume a simulation frame.
+    const uint32_t tokenIndex = nextToken_++;
+    sl::Result r = As<PFun_slGetNewFrameToken>(slGetNewFrameToken_)(token, &tokenIndex);
     if (r != sl::Result::eOk || !token)
     {
         LogError("slGetNewFrameToken failed: %s", sl::getResultAsStr(r));
@@ -346,6 +352,16 @@ bool StreamlineDlss::Evaluate(const DlssFrameInputs& in)
     {
         LogError("slSetTagForFrame failed: %s", sl::getResultAsStr(r));
         return false;
+    }
+
+    if (allocateOnly)
+    {
+        auto* allocate = reinterpret_cast<PFun_slAllocateResources*>(GetProcAddress(module_, "slAllocateResources"));
+        if (!allocate) return false;
+        r = allocate(in.cmd, sl::kFeatureDLSS, viewport);
+        if (r != sl::Result::eOk)
+            LogWarn("DLSS resource preparation deferred to first use: %s", sl::getResultAsStr(r));
+        return r == sl::Result::eOk;
     }
 
     const sl::BaseStructure* inputs[] = {&viewport};

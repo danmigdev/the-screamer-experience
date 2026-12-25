@@ -6,6 +6,8 @@ and retains small text logs. A checkpoint timeout is a failed completion even
 when the engine correctly handled the loss and returned success. To test those
 entries separately, use --retry-timeouts with the original private directory
 and a new --out. This uses difficulty A (B if the original already used A).
+Add --retry-inputs DIR to keep each original tier and use local timed controls
+(<case>.txt) or automatic follower reference points (<case>.csv) instead.
 """
 import argparse
 import concurrent.futures
@@ -67,7 +69,7 @@ def validate(receipt, content, full):
         seen.add((model, auto))
 
 
-def finish(log):
+def finish(log, driver='autopilot'):
     """Check independent end-of-race evidence, including zero-exit incomplete runs."""
     failures = []
     laps = re.findall(r'\[race\] P10 lap (\d+)/3 at the line: (\d+\.\d+) s', log)
@@ -79,8 +81,9 @@ def finish(log):
     outcome = 'TIME_OVER' if '[race] P10 time over:' in log else 'FINISHED' if result else 'INCOMPLETE'
     if outcome != 'FINISHED':
         failures.append(outcome.lower())
-    elif ('[race] single player, 3 laps, 10 cars, autopilot' not in log or not crossing
-            or [n for n, _ in laps] != ['1', '2', '3'] or min(times) <= 0):
+    elif (not re.search(rf'\[race\] single player, 3 laps, 10 cars, {re.escape(driver)}\r?$', log, re.M)
+          or not crossing
+          or [n for n, _ in laps] != ['1', '2', '3'] or min(times) <= 0):
         failures.append('lap_sequence')
     # Each split, the race clock and the reported total round independently.
     elif (abs(sum(times) - float(total)) > 0.02001 or min(times) != float(best)
@@ -123,7 +126,7 @@ def finish(log):
     return failures, details
 
 
-def evaluate(case, data, code, full, trace=None):
+def evaluate(case, data, code, full, trace=None, driver='autopilot'):
     _, _, paint, level = case
     model, auto = paint['model'], paint['automatic']
     gear = 'automatic' if auto else 'manual'
@@ -142,7 +145,7 @@ def evaluate(case, data, code, full, trace=None):
         if (not re.search(rf'\[s1\] grid {file}: 9 rivals, player slot 9 drives model {model}\b', log)
                 or '[s1] individual pace for 9 opponents' not in log):
             failures.append('grid')
-        problems, details = finish(log)
+        problems, details = finish(log, driver)
         failures.extend(problems)
     elif not trace or not trace.is_file() or not trace.stat().st_size:
         failures.append('trace')
@@ -150,7 +153,7 @@ def evaluate(case, data, code, full, trace=None):
     return row + details + (code, ','.join(failures)) if full else row
 
 
-def timeout_cases(source, identity, checks):
+def timeout_cases(source, identity, checks, keep_tier=False):
     """Replay only clean checkpoint losses from a complete, matching first run."""
     if json.loads((source / 'identity.json').read_bytes()) != identity:
         raise ValueError('The engine, content, run parameters or gearbox selection differ')
@@ -170,13 +173,27 @@ def timeout_cases(source, identity, checks):
         data = (case_folder(source, case) / 'run.log').read_bytes()
         if list(row.values()) != list(map(str, evaluate(case, data, 0, True))):
             raise ValueError('The reported timeout does not match its original log')
-        retries.append(case[:3] + ('B' if case[3] == 'A' else 'A',))
+        retries.append(case if keep_tier else case[:3] + ('B' if case[3] == 'A' else 'A',))
     if not retries:
         raise ValueError('No isolated checkpoint timeout to retry')
     return retries
 
 
-def simulate(exe, content, output, case, full=False):
+def retry_inputs(root, checks):
+    inputs = {}
+    for case in checks:
+        stem = case_folder(root, case)
+        choices = [stem.with_suffix(suffix) for suffix in ('.txt', '.csv')]
+        files = [path for path in choices if path.is_file()]
+        if len(files) != 1 or not files[0].stat().st_size:
+            raise ValueError(f'Provide one nonempty input file for {stem.name}')
+        if files[0].suffix == '.csv' and not case[2]['automatic']:
+            raise ValueError(f'Manual shifts require timed controls for {stem.name}')
+        inputs[stem.name] = files[0].resolve()
+    return inputs
+
+
+def simulate(exe, content, output, case, full=False, controls=None):
     number, track, paint, level = case
     model, auto = paint['model'], paint['automatic']
     folder = case_folder(output, case)
@@ -187,6 +204,15 @@ def simulate(exe, content, output, case, full=False):
                '--music', 'off', '--countdown', '6', '--sim-only', str(FULL_SECONDS if full else 16),
                '--settings', folder / 'settings.json', '--records', folder / 'records.json',
                '--ghost-dir', folder / 'ghosts', '--difficulty', 'E' if level == '+' else level]
+    driver = 'autopilot'
+    if controls:
+        command.remove('--autopilot')
+        if controls.suffix == '.csv':
+            command.extend(['--test-driver', 'follower', '--test-ref-points', controls])
+            driver = 'test driver'
+        else:
+            command.extend(['--input-script', controls])
+            driver = 'input script'
     if full:
         command.extend(['--laps', '3', '--opponents', '9', '--player-slot', '9'])
     else:
@@ -195,7 +221,7 @@ def simulate(exe, content, output, case, full=False):
         command.append('--overdrive')
     if not auto:
         command.append('--s1-manual')
-        if full:
+        if full and not controls:
             command.append('--autopilot-shifts')
     try:
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
@@ -206,7 +232,7 @@ def simulate(exe, content, output, case, full=False):
         data, code = (exc.stdout or b'') + b'\nTimed out\n', None
     if data:
         (folder / 'run.log').write_bytes(data)
-    return evaluate(case, data, code, full, trace)
+    return evaluate(case, data, code, full, trace, driver)
 
 
 def main():
@@ -218,8 +244,12 @@ def main():
     parser.add_argument('--full', action='store_true', help='Require a three-lap finish and a complete replay')
     parser.add_argument('--retry-timeouts', type=Path, metavar='DIR',
                         help='Repeat only genuine checkpoint losses from this full run on A or B (implies --full)')
+    parser.add_argument('--retry-inputs', type=Path, metavar='DIR',
+                        help='Use local controls on the original tiers with --retry-timeouts')
     parser.add_argument('--gearbox', choices=('all', 'auto', 'manual'), default='all')
     args = parser.parse_args()
+    if args.retry_inputs and not args.retry_timeouts:
+        parser.error('--retry-inputs requires --retry-timeouts')
     if args.retry_timeouts:
         args.full = True
     exe, content, output = (p.resolve() for p in (args.exe, args.content, args.out))
@@ -236,21 +266,30 @@ def main():
     ids = {'engine': digest(exe), 'receipt': digest(receipt), 'recipe': recipe,
            'run': 'finish' if args.full else 'smoke', 'gearbox': args.gearbox,
            'seconds': FULL_SECONDS if args.full else 16}
+    inputs = {}
     if args.retry_timeouts:
         try:
-            checks = timeout_cases(args.retry_timeouts, ids, checks)
+            checks = timeout_cases(args.retry_timeouts, ids, checks, keep_tier=bool(args.retry_inputs))
+            if args.retry_inputs:
+                inputs = retry_inputs(args.retry_inputs, checks)
+                ids['retry_inputs'] = {path.name: digest(path) for path in inputs.values()}
             ids['retry_matrix_sha256'] = digest(args.retry_timeouts / 'matrix.csv')
         except (OSError, ValueError, csv.Error) as exc:
             parser.error(f'Cannot retry timeouts: {exc}')
     output.mkdir(parents=True)
     (output / 'identity.json').write_text(json.dumps(ids, indent=2) + '\n', encoding='utf-8')
+
+    def run(case):
+        controls = inputs.get(case_folder(output, case).name)
+        return simulate(exe, content, output, case, args.full, controls)
+
     failures = 0
     with (output / 'matrix.csv').open('w', encoding='utf-8', newline='') as stream:
         report = csv.writer(stream)
         report.writerow(COLUMNS + DETAILS if args.full else COLUMNS)
         stream.flush()
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for i, row in enumerate(pool.map(lambda case: simulate(exe, content, output, case, args.full), checks), 1):
+            for i, row in enumerate(pool.map(run, checks), 1):
                 report.writerow(row)
                 stream.flush()
                 if row[4] != 'PASS':
@@ -258,6 +297,9 @@ def main():
                     print('Failed', *row[:4], row[-1], flush=True)
                 if i % 12 == 0:
                     print(f'{i}/{len(checks)} complete', flush=True)
+    if any(not path.is_file() or ids['retry_inputs'][path.name] != digest(path) for path in inputs.values()):
+        print('A retry input changed during the run')
+        return 1
     if ids['engine'] != digest(exe) or ids['receipt'] != digest(receipt):
         print('The executable or receipt changed during the run')
         return 1

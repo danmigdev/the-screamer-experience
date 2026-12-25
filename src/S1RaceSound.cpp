@@ -164,6 +164,9 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         cues_.clear();
         return;
     }
+    // A trackside listener hears the driver pass too. Keep the driver's
+    // tachometer and model, but spatialise the sound from the camera.
+    const bool trackside = frame.enhanced && frame.trackside;
     layers_.resize(frame.enhanced ? frame.cars.size() : 0);
     loops_.resize(2 * frame.cars.size() + frame.scenery.size());
     size_t i = 0;
@@ -180,13 +183,14 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         }
         const bool local = k == frame.driver;
         const Spatial p(frame, car, 15);
-        const float pan = local ? 0 : p.pan;
+        const bool centred = local && !trackside;
+        const float pan = centred ? 0 : p.pan;
         // The local tachometer includes gear changes. Remote poses and replay files supply velocity.
         const float rpm = local ? frame.rpm : Speed(car.velocity) / 80;
         size_t row = local ? Motor : Rival;
         if (car.jet && Has(Jet)) row = car.tunnel && Has(JetTunnel) ? JetTunnel : Jet;
         else if (local && car.tunnel && Has(Tunnel)) row = Tunnel;
-        const float pitch = float(S1EnginePitch(rpm)) * (local ? 1 : p.pitch);
+        const float pitch = float(S1EnginePitch(rpm)) * (centred ? 1 : p.pitch);
         if (frame.enhanced)
         {
             motor = {};
@@ -195,7 +199,7 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         else Set(motor, row, local ? .7f : .22f * p.gain, pitch, pan);
         // Same dry slip range as the skid marks. One voice per car, even with four locked wheels.
         const float slip = std::clamp((car.slip - 2) / 5.5f, 0.f, 1.f);
-        Set(skid, Skid, slip * (local ? 1 : .45f * p.gain), local ? 1 : p.pitch, pan);
+        Set(skid, Skid, slip * (centred ? 1 : .45f * p.gain), centred ? 1 : p.pitch, pan);
     }
     for (const auto& source : frame.scenery)
     {
@@ -207,7 +211,7 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         if (hit.type > 2 || hit.carA >= frame.cars.size()) continue;
         const auto a = std::min(hit.carA, hit.carB), b = std::max(hit.carA, hit.carB);
         const bool wall = b == UINT32_MAX;
-        const bool local = frame.driver == a || (!wall && frame.driver == b);
+        const bool local = !trackside && (frame.driver == a || (!wall && frame.driver == b));
         const Spatial p(frame, {hit.position, {}}, 18);
         const float strength = std::max(hit.relSpeed, hit.impulse);
         const float gain = std::clamp(strength / 8, .15f, 1.f) * (local ? 1 : p.gain);

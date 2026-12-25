@@ -154,6 +154,7 @@ struct LookParams
     OSR_LOOK_PARAMS(OSR_LOOK_FIELD)
 #undef OSR_LOOK_FIELD
 
+    bool lightCarsGiven = false; // an explicit --look or --look-file takes precedence over Low
     bool Set(const std::string& name, float value);
     // "a=1,b=2" (also accepts ';' or whitespace between pairs).
     bool Parse(const std::string& list, std::string& error);

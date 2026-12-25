@@ -177,17 +177,19 @@ class S1ReplayRunTests(unittest.TestCase):
         self.assertRegex(line, r'\(0 car places off\)')
 
         def poses(path, phase):
-            rows = {}
             with path.open(encoding='utf-8') as f:
-                for r in csv.DictReader(f):
-                    if r['phase'] == phase:
-                        rows[(r['clock'], r['car'])] = tuple(v for k, v in r.items() if k not in ('phase', 'clock', 'car'))
-            return rows
+                return [tuple(v for k, v in r.items() if k != 'phase')
+                        for r in csv.DictReader(f) if r['phase'] == phase]
+
+        # A solo fixed-step replay must compare every sample once, including
+        # the opening pose held behind LOADING before playback starts.
         race = poses(self.dir/'end_poses.csv', 'race')
         kept = poses(self.dir/'kept_poses.csv', 'replay')
-        common = set(race) & set(kept)
-        self.assertGreater(len(common), 0.99 * len(race))
-        self.assertEqual([k for k in common if race[k] != kept[k]], [])
+        self.assertGreater(len(race), 1)
+        self.assertEqual(len(kept), len(race))
+        self.assertIn(f'LOADING: {len(race)} recorded frames drawn and compared', line)
+        for i, (actual, expected) in enumerate(zip(kept, race)):
+            self.assertEqual(actual, expected, f'kept replay sample {i}')
 
     def test_kept_replay_left_with_esc(self):
         line = self.line('kept_esc', '[s1-replay] played')

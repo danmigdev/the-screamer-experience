@@ -48,7 +48,7 @@ struct Frame
     size_t driver = SIZE_MAX; // no local driver in the attract race or a replay
     float rpm = 0;
     unsigned props = 0, gates = 0;
-    bool enhanced = false, interior = false, resultOnly = false;
+    bool enhanced = false, interior = false, trackside = false, resultOnly = false;
     SpeechFrame speech;
 };
 
