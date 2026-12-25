@@ -49,6 +49,7 @@ void LoadingScreen::Complete()
     if (submitted_ && view_ != View::Black)
     {
         progress_.Completed(Step::Ready);
+        Wait(); // always submit the final progress state
         Update();
     }
     Reset();
@@ -65,6 +66,7 @@ void LoadingScreen::Update()
     }
     const auto now = Clock::now();
     next_ = now + std::chrono::milliseconds(15);
+    if (!device_) return; // process events without drawing during startup and teardown
     progress_.Advance(std::chrono::duration<float>(now - last_).count());
     last_ = now;
     Draw();
@@ -83,7 +85,9 @@ void LoadingScreen::Draw()
     }
     else
     {
-        Wait();
+        // An upload can still be ahead of us on the queue. Keep servicing
+        // messages with the last picture visible until the allocator is free.
+        if (submitted_ && fence_->GetCompletedValue() < submitted_) return;
         CHECK_HR(allocator_->Reset());
         CHECK_HR(list_->Reset(allocator_.Get(), nullptr));
     }

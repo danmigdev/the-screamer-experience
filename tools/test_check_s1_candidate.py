@@ -98,6 +98,7 @@ class CandidateTests(unittest.TestCase):
                     report.writerow(check.evaluate(case, log, 0, True))
             self.assertEqual(check.timeout_cases(root, identity, cases),
                              [cases[1][:3] + ('A',), cases[4][:3] + ('B',)])
+            self.assertEqual(check.timeout_cases(root, identity, cases, keep_tier=True), [cases[1], cases[4]])
             for ids, entries in [(dict(identity, **{key: 'changed'}), cases) for key in identity] + [
                     (identity, cases[:-1]), (identity, cases[::-1])]:
                 with self.assertRaises(ValueError):
@@ -124,6 +125,49 @@ class CandidateTests(unittest.TestCase):
                     row = check.simulate(root / 'engine.exe', root, root, CASE, full)
                 self.assertEqual(row[4], 'PASS')
                 self.assertEqual(len(row[5]), 0 if full else 64)
+
+    def test_original_tier_retry_requires_one_compatible_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stem = check.case_folder(root, CASE)
+            with self.assertRaises(ValueError):
+                check.retry_inputs(root, [CASE])
+            stem.with_suffix('.csv').write_bytes(b'invented points')
+            with self.assertRaises(ValueError):
+                check.retry_inputs(root, [CASE])
+            auto = CASE[:2] + (dict(CASE[2], automatic=True), '+')
+            points = check.case_folder(root, auto).with_suffix('.csv')
+            points.write_bytes(b'invented points')
+            self.assertEqual(check.retry_inputs(root, [auto])[points.stem], points.resolve())
+            points.with_suffix('.txt').write_bytes(b'controls')
+            with self.assertRaises(ValueError):
+                check.retry_inputs(root, [auto])
+
+    def test_original_tier_driver_and_replay_are_checked(self):
+        for suffix, driver, flag in [('.txt', b'input script', '--input-script'),
+                                     ('.csv', b'test driver', '--test-ref-points')]:
+            with self.subTest(driver=driver), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                auto = suffix == '.csv'
+                case = CASE[:2] + (dict(CASE[2], automatic=auto), '+')
+                path = check.case_folder(root, case).with_suffix(suffix)
+                path.write_bytes(b'private controls')
+                log = LOG.replace(b'autopilot', driver)
+                if auto:
+                    log = log.replace(b'manual,', b'automatic,')
+                result = subprocess.CompletedProcess([], 0, log)
+                with mock.patch.object(check.subprocess, 'run', return_value=result) as process:
+                    row = check.simulate(root / 'engine.exe', root, root, case, True, path)
+                cmd = process.call_args.args[0]
+                self.assertEqual(cmd[cmd.index(flag) + 1], path)
+                self.assertIn('--overdrive', cmd)
+                self.assertNotIn('--autopilot', cmd)
+                self.assertNotIn('--autopilot-shifts', cmd)
+                self.assertEqual('--s1-manual' in cmd, not auto)
+                self.assertEqual(row[4], 'PASS')
+                self.assertEqual(check.evaluate(case, log, 0, True)[4], 'FAIL')
+                bad = log.replace(b'8177 recorded', b'8176 recorded')
+                self.assertEqual(check.evaluate(case, bad, 0, True, driver=driver.decode())[-1], 'replay')
 
     def test_matrix_requires_distinct_inputs_and_preserves_level_order(self):
         with tempfile.TemporaryDirectory() as temp:

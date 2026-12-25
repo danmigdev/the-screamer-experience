@@ -24,8 +24,6 @@ struct DeviceCallbacks
     // Replaces a native DXGI/D3D12 interface pointer with a proxy. The proxy takes ownership
     // of the reference passed in. Returns false to keep the native interface.
     std::function<bool(void** iface)> upgradeInterface;
-    // Pace frames with the swap chain's latency waitable object (max latency 1).
-    bool waitableSwapChain = false;
     // Test the same pipelines and allocations as an adapter without inline ray tracing.
     bool forceRaster = false;
     bool allowUmaDxr = false;
@@ -42,7 +40,9 @@ public:
     // adapterOverride: index in high-performance order, or -1 for automatic (prefers NVIDIA).
     // Queue creation, swap chain creation and Present go through the proxies returned by
     // callbacks.upgradeInterface when provided (Streamline manual hooking).
-    void Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceCallbacks& callbacks);
+    void InitAdapter(int adapterOverride, bool debugLayer, const DeviceCallbacks& callbacks);
+    // Must run on the window thread once the adapter and command queue are ready.
+    void InitDisplay(HWND hwnd, bool waitableSwapChain);
     void Shutdown();
 
     // Desktop rectangle of the first monitor driven by the adapter Init would pick. Returns
@@ -70,6 +70,7 @@ public:
     ID3D12Device* Get() const { return device_.Get(); }
     ID3D12Device5* Get5() const { return device5_.Get(); }
     RenderFallback::Lighting LightingPath() const { return lighting_; }
+    bool SharedMemory() const { return sharedMemory_; }
     bool SupportsInlineRaytracing() const { return lighting_ == RenderFallback::Lighting::RayTracing; }
     ID3D12CommandQueue* Queue() const { return queue_.Get(); }
     ID3D12GraphicsCommandList* Cmd() const { return cmd_.Get(); }
@@ -111,6 +112,7 @@ private:
     UINT height_ = 0;
     UINT backBufferIndex_ = 0;
     uint64_t frameNumber_ = 0;
+    bool sharedMemory_ = false;
     bool tearingSupported_ = false;
     UINT swapFlags_ = 0;
     HANDLE latencyWaitable_ = nullptr;

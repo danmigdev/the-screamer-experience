@@ -194,6 +194,7 @@ bool LookParams::Parse(const std::string& list, std::string& error)
             error = "bad value in '" + item + "'";
             return false;
         }
+        if (name == "lightCars") lightCarsGiven = true;
         if (!Set(name, v))
         {
             error = "unknown look parameter '" + name + "' (--look-list prints them)";

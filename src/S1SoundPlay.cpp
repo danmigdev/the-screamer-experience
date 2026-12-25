@@ -177,6 +177,7 @@ void S1RaceAudio::Update(MusicPlayer& player, const ScreamerScene& scene, double
     frame_.driver = driver;
     frame_.enhanced = context.enhanced;
     frame_.interior = context.interior;
+    frame_.trackside = context.trackside;
     frame_.resultOnly = false;
     auto& voice = frame_.speech;
     voice = {};

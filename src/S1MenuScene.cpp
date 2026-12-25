@@ -102,7 +102,7 @@ bool S1MenuScene::Load(const FrontEndPack& pack, std::string* error)
             }
     }
     // The screens' pictures: the pages' is required, the name ring's and the track row's fall back to it; the car row's
-    // and LOADING's are decoded when first shown (ShowPicture).
+    // and LOADING's are decoded as the cars load or on first use.
     pack_ = &pack;
     if (!LoadPicture(pack, kPictures[0], pictures_[0], error)) return false;
     pictureNames_[0] = kPictures[0];
@@ -195,9 +195,8 @@ XMFLOAT4X4 S1MenuScene::CarWorld(const S1MenuCarPlace& c)
     return w;
 }
 
-void S1MenuScene::ShowPicture(int screen, int loadingTrack)
+bool S1MenuScene::CachePicture(int screen, int loadingTrack)
 {
-    screen = std::clamp(screen, 1, kScreens);
     std::string name;
     if (screen == 4) name = kPictures[3];
     else if (screen == 5) name = "LOAD" + std::to_string(std::clamp(loadingTrack, 1, kTracks)) + "H.PCX";
@@ -213,9 +212,22 @@ void S1MenuScene::ShowPicture(int screen, int loadingTrack)
             pictures_[screen - 1] = pictures_[0];
         }
         pictureNames_[screen - 1] = name;
-        if (screen_ == screen) ++version_; // the same screen with another picture: upload it again
+        return true;
     }
-    if (screen != screen_)
+    return false;
+}
+
+void S1MenuScene::PrepareCarPictures(int loadingTrack)
+{
+    if (screen_ != 4) CachePicture(4, loadingTrack);
+    if (screen_ != 5) CachePicture(5, loadingTrack);
+}
+
+void S1MenuScene::ShowPicture(int screen, int loadingTrack)
+{
+    screen = std::clamp(screen, 1, kScreens);
+    const bool changed = CachePicture(screen, loadingTrack);
+    if (changed || screen != screen_)
     {
         screen_ = screen;
         ++version_;

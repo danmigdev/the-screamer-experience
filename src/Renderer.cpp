@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <future>
 #include <cstring>
 #include <stdexcept>
 
@@ -354,6 +355,7 @@ void Renderer::Shutdown()
     glassPso_.Reset();
     glassPsoRT_.Reset();
     beamPso_.Reset();
+    beamOpaquePso_.Reset();
     beamDepth_.Reset();
     localVertices_.Reset();
     localIndices_.Reset();
@@ -512,21 +514,34 @@ void Renderer::CreatePipelines()
         beam.NumRenderTargets = 0;
         beam.RTVFormats[0] = beam.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
         CHECK_HR(d->CreateGraphicsPipelineState(&beam, IID_PPV_ARGS(&beamPso_)));
+        if (dev_->SharedMemory())
+        {
+            // PSBeam only tests wheel clearance and atlas alpha. When neither
+            // can discard a surface, write the same depth without running it.
+            beam.PS = {};
+            if (FAILED(d->CreateGraphicsPipelineState(&beam, IID_PPV_ARGS(&beamOpaquePso_))))
+                LogWarn("Using the regular headlight pipeline for opaque geometry");
+        }
+        // The driver can take seconds to compile the inline ray queries on
+        // first launch. Build both windings together while the calling thread
+        // prepares the independent raster, glass and sky pipelines.
+        std::future<void> rayScene;
+        if (dev_->SupportsInlineRaytracing())
+        {
+            rayScene = std::async([this, d, rt = pd]() mutable {
+                rt.PS = Bytecode(g_SceneRTPS, sizeof(g_SceneRTPS));
+                rt.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                CHECK_HR(d->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&scenePsoCullRT_)));
+                rt.RasterizerState.FrontCounterClockwise = TRUE;
+                CHECK_HR(d->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&interiorPsoRT_)));
+            });
+        }
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePso_)));
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK; // clockwise = front (D3D default)
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCull_)));
         pd.RasterizerState.FrontCounterClockwise = TRUE;
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&interiorPso_)));
         pd.RasterizerState.FrontCounterClockwise = FALSE;
-        if (dev_->SupportsInlineRaytracing())
-        {
-            pd.PS = Bytecode(g_SceneRTPS, sizeof(g_SceneRTPS)); // SM 6.5, inline ray queries
-            CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCullRT_)));
-            pd.RasterizerState.FrontCounterClockwise = TRUE;
-            CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&interiorPsoRT_)));
-            pd.RasterizerState.FrontCounterClockwise = FALSE;
-            pd.PS = Bytecode(g_ScenePS, sizeof(g_ScenePS));
-        }
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
 
         // Car glass over the cockpit: both sides (seen from inside too), depth-tested but not
@@ -567,6 +582,7 @@ void Renderer::CreatePipelines()
         pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL; // only where depth is still cleared
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&skyPso_)));
+        if (rayScene.valid()) rayScene.get(); // the input layout remains in scope
     }
 
     {
@@ -1143,8 +1159,7 @@ void Renderer::PrepareRace(const IScene& scene, const EnvironmentParams& light, 
 {
     if (stages_ || !vertexBuffer_ || !indexBuffer_ || localVertices_) return;
     ID3D12Device* d = dev_->Get();
-    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
-    if (SUCCEEDED(d->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) && arch.UMA) return;
+    if (dev_->SharedMemory()) return;
 
     const UINT64 bytes = UINT64(vbView_.SizeInBytes) + ibView_.SizeInBytes;
     if (!dev_->HasLocalBudget(bytes)) return;
@@ -1185,12 +1200,11 @@ void Renderer::PrepareRace(const IScene& scene, const EnvironmentParams& light, 
     vbView_.BufferLocation = localVertices_->GetGPUVirtualAddress();
     ibView_.BufferLocation = localIndices_->GetGPUVirtualAddress();
     LogInfo("Race geometry in local video memory: %.1f MiB", double(bytes) / 1048576.0);
-    if (dlssActive_ || debugView != DebugView::Color || UINT64(renderW_) * renderH_ <= 2560u * 1440u) return;
+    if (debugView != DebugView::Color || (!dlssActive_ && UINT64(renderW_) * renderH_ <= 2560u * 1440u)) return;
 
-    // At native high resolutions a cold adapter can still be building the first
-    // scene when a frame slot is reused. Each slot has its own deformation data,
-    // acceleration structures and vegetation uploads. Prepare them with the loaded
-    // view, leaving the swap chain, frame number and temporal histories alone.
+    // Warm both per-slot upload sets at high native resolutions. DLSS needs
+    // one view with constants and tagged inputs for resource allocation. No
+    // evaluation, presentation, jitter advance or history update happens here.
     LARGE_INTEGER start, end, frequency;
     QueryPerformanceFrequency(&frequency);
     QueryPerformanceCounter(&start);
@@ -1201,7 +1215,8 @@ void Renderer::PrepareRace(const IScene& scene, const EnvironmentParams& light, 
     // Use the normal command list so the DXR interface records into the same list.
     // Each submission completes before reusing the allocator and the shared targets.
     lists[0] = dev_->Cmd();
-    for (UINT slot = 0; slot < Device::kFramesInFlight; ++slot)
+    const UINT slots = dlssActive_ ? 1u : Device::kFramesInFlight;
+    for (UINT slot = 0; slot < slots; ++slot)
     {
         CHECK_HR(alloc->Reset());
         CHECK_HR(dev_->Cmd()->Reset(alloc.Get(), nullptr));
@@ -1212,7 +1227,7 @@ void Renderer::PrepareRace(const IScene& scene, const EnvironmentParams& light, 
     }
     ClearEnvironment();
     QueryPerformanceCounter(&end);
-    LogInfo("Prepared native race view at %ux%u in %.3f ms", renderW_, renderH_,
+    LogInfo("Prepared %s race view at %ux%u in %.3f ms", dlssActive_ ? "DLSS" : "native", renderW_, renderH_,
             1000.0 * double(end.QuadPart - start.QuadPart) / double(frequency.QuadPart));
 }
 
@@ -1338,9 +1353,7 @@ void Renderer::OnDisplayResized()
     SetMode(mode_);
 }
 
-// Without DXR, capture the same casters from each working headlight.
-// Hidden cockpit bodywork still casts shadows. Ghosts never do.
-void Renderer::DrawBeamShadows(const IScene& scene)
+size_t Renderer::PrepareCasters(const IScene& scene)
 {
     const auto& draws = scene.Draws();
     beamCasters_.resize(draws.size());
@@ -1366,7 +1379,15 @@ void Renderer::DrawBeamShadows(const IScene& scene)
         }
         beamCasters_[i].Update(item, scene.Indices(), scene.Vertices(), scene.Deformations());
     }
-    uint64_t submitted = 0, skipped = 0;
+    return track;
+}
+
+// Without DXR, capture the same casters from each working headlight.
+// Hidden cockpit bodywork still casts shadows. Ghosts never do.
+void Renderer::DrawBeamShadows(const IScene& scene, size_t track)
+{
+    const auto& draws = scene.Draws();
+    uint64_t submitted = 0, skipped = 0, depthOnly = 0;
     auto* cmd = dev_->Cmd();
     // The light and scene passes share the resident geometry bound by bindScene.
     auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
@@ -1376,6 +1397,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
     cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
     cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
     cmd->SetPipelineState(beamPso_.Get());
+    bool solidBound = false;
     for (UINT k = 0; k < lights_.count; ++k)
     {
         if (lights_.params[k].z != 0.0f) continue;
@@ -1392,7 +1414,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
         {
             const DrawItem& item = draws[i];
             if (!item.mesh.indexCount || (item.flags & (kDrawHidden | kDrawGhost))) continue;
-            if (beamCasters_[i].valid && beamCasters_[i].world.Outside(beam))
+            if (beamCasters_[i].Outside(beam))
             {
                 skipped += item.mesh.indexCount;
                 continue;
@@ -1404,16 +1426,25 @@ void Renderer::DrawBeamShadows(const IScene& scene)
             std::memcpy(&oc.prevWorld, &item.extra, sizeof(item.extra));
             cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
             SetDeformConstants(scene, item);
-            auto draw = [&](MeshRange mesh) { cmd->DrawIndexedInstanced(mesh.indexCount, 1, mesh.indexStart, 0, 0); };
+            const bool simple = beamOpaquePso_ && !carFinish::ArchWheel(item.extra.x);
+            auto draw = [&](MeshRange mesh, bool solid) {
+                if (solid != solidBound)
+                {
+                    cmd->SetPipelineState(solid ? beamOpaquePso_.Get() : beamPso_.Get());
+                    solidBound = solid;
+                }
+                if (solid) depthOnly += mesh.indexCount;
+                cmd->DrawIndexedInstanced(mesh.indexCount, 1, mesh.indexStart, 0, 0);
+            };
             if (i == track)
             {
-                const uint32_t count = beamTrack_.Submit(beam, draw);
+                const uint32_t count = beamTrack_.Submit(beam, draw, simple);
                 submitted += count;
                 skipped += item.mesh.indexCount - count;
             }
             else
             {
-                draw(item.mesh);
+                draw(item.mesh, simple && beamCasters_[i].Opaque());
                 submitted += item.mesh.indexCount;
             }
         }
@@ -1422,6 +1453,7 @@ void Renderer::DrawBeamShadows(const IScene& scene)
     {
         LogInfo("Raster headlight shadows: %llu triangles submitted, %llu outside the lamp tiles",
                 submitted / 3, skipped / 3);
+        if (beamOpaquePso_) LogInfo("Opaque headlight depth pass: %llu triangles", depthOnly / 3);
         beamStatsLogged_ = true;
     }
     auto end = TransitionBarrier(beamDepth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kSrvState);
@@ -1460,7 +1492,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         const uint32_t idx = (jitterIndex_ % phases) + 1;
         jx = Halton(idx, 2) - 0.5f;
         jy = Halton(idx, 3) - 0.5f;
-        ++jitterIndex_;
+        if (!preparing) ++jitterIndex_;
     }
 
     FrameConstants fc = {};
@@ -1695,9 +1727,15 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         cmd->IASetIndexBuffer(&ibView_);
     };
     bindScene(true);
-    if (hasEnv_ && fc.rtShadows == 0.0f && lights_.highBeam.x > 0.0f && lights_.count)
+    const bool beams = hasEnv_ && fc.rtShadows == 0.0f && lights_.highBeam.x > 0.0f && lights_.count;
+    const bool cameraCull = beamOpaquePso_ && !rtActive && !dlssActive_ && !ownView && !stages_ &&
+                            scene.BackfaceCulling();
+    const auto& draws = scene.Draws();
+    const size_t track = beams || cameraCull ? PrepareCasters(scene) : draws.size();
+    const beamShadow::Frustum cameraView(cam.eye, viewProj);
+    if (beams)
     {
-        DrawBeamShadows(scene);
+        DrawBeamShadows(scene, track);
         cmd->OMSetRenderTargets(2, rtvs, FALSE, &dsv);
         cmd->RSSetViewports(1, &vp);
         cmd->RSSetScissorRects(1, &sc);
@@ -1715,6 +1753,8 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     };
     auto drawItem = [&](const DrawItem& item, bool opaque = false, bool glassInset = false) {
         if (hideCameraCar && (item.flags & kDrawCameraCar)) return;
+        const size_t i = size_t(&item - draws.data());
+        if (cameraCull && beamCasters_[i].Outside(cameraView)) return;
         if (ownView && !glassInset) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.DisplayWorld();
@@ -1729,7 +1769,12 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         if (item.flags & kDrawGroundRelief) oc.extra.x = -2.0f;
         cmd->SetGraphicsRoot32BitConstants(1, sizeof(oc) / 4, &oc, 0);
         SetDeformConstants(scene, item); // b3: the draw's deformed vertices, if any
-        cmd->DrawIndexedInstanced(item.mesh.indexCount, 1, item.mesh.indexStart, 0, 0);
+        if (cameraCull && i == track)
+            beamTrack_.Submit(cameraView, [&](MeshRange mesh, bool) {
+                cmd->DrawIndexedInstanced(mesh.indexCount, 1, mesh.indexStart, 0, 0);
+            });
+        else
+            cmd->DrawIndexedInstanced(item.mesh.indexCount, 1, item.mesh.indexStart, 0, 0);
     };
     // Opaque draws: the kDrawFirst ones (the interior view's own cockpit) before the rest, so the
     // track behind the dashboard fails the depth test before it is shaded.
@@ -1802,7 +1847,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         }
     }
     FinishSceneTargets(cmd);
-    if (preparing) return;
+    if (preparing && !dlssActive_) return;
 
     // ---- DLSS ----------------------------------------------------------------------------
     uint32_t colorSource = 0;
@@ -1818,7 +1863,6 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
 
         DlssFrameInputs in;
         in.cmd = cmd;
-        in.frameIndex = static_cast<uint32_t>(dev_->FrameNumber());
         in.color = sceneColor_.Get();
         in.colorState = kSrvState;
         in.depth = depth_.Get();
@@ -1847,10 +1891,11 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         in.jitterY = jy * jitterSignDlss;
         in.reset = resetHistory_;
 
-        const bool ok = dlss_->Evaluate(in);
+        const bool ok = dlss_->Evaluate(in, preparing);
 
         D3D12_RESOURCE_BARRIER toSrv = TransitionBarrier(upscaled_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kSrvState);
         cmd->ResourceBarrier(1, &toSrv);
+        if (preparing) return;
         if (ok) colorSource = 1;
         else fallbackRequested_ = true;
     }

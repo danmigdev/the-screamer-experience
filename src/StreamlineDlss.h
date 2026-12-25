@@ -19,7 +19,6 @@ bool ParseUpscaleMode(const std::string& s, UpscaleMode& out);
 struct DlssFrameInputs
 {
     ID3D12GraphicsCommandList* cmd = nullptr;
-    uint32_t frameIndex = 0;
 
     // Resources and the state each one is in when Evaluate() records the DLSS dispatch.
     ID3D12Resource* color = nullptr;
@@ -64,7 +63,8 @@ public:
 
     bool GetRenderSize(UpscaleMode mode, UINT outW, UINT outH, UINT& renderW, UINT& renderH);
     bool SetOptions(UpscaleMode mode, UINT outW, UINT outH);
-    bool Evaluate(const DlssFrameInputs& in);
+    // Allocation needs a tagged view and constants, but must not evaluate temporal history.
+    bool Evaluate(const DlssFrameInputs& in, bool allocateOnly);
 
     // GPU must be idle (no pending Evaluate) when calling these.
     void FreeResources();
@@ -76,6 +76,7 @@ public:
 private:
     void* Proc(const char* name);
 
+    uint32_t nextToken_ = 0;
     HMODULE module_ = nullptr;
     bool initialized_ = false;
     bool deviceAttached_ = false;

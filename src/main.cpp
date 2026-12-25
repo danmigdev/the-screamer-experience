@@ -1669,7 +1669,8 @@ int RunS1ReplayHeadless(const Options& opt, ScreamerScene& s)
             }
             S1PoseRows(poses, "replay", clock, s);
         }
-        lastClock = clock;
+        // Loading already points at the first pose. Count it once playback starts.
+        if (run.Shows()) lastClock = clock;
         if (run.GetPhase() == S1ReplayRun::Phase::Left)
         {
             leftFrame = i;
@@ -2237,6 +2238,9 @@ bool ParseArgList(const std::vector<std::wstring>& args, Options& o);
 
 int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, destruction::Playoffs* testDraw = nullptr)
 {
+    // Separate session loading from steady frame intervals and encoder shutdown.
+    LARGE_INTEGER sessionStart{}, firstPresent{};
+    if (!opt.frameLog.empty()) QueryPerformanceCounter(&sessionStart);
     auto* bracket = opt.playoffs ? (link ? &link->bracket : testDraw) : nullptr;
     if (opt.playoffs)
     {
@@ -2872,20 +2876,24 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
 
         // Streamline must be initialized before the device is created.
         StreamlineDlss& sl = platform->dlss;
-        if (!opt.noStreamline) sl.Initialize(GetExecutableDir(), opt.verbose);
+        // The driver can take hundreds of milliseconds to open. Service the window
+        // during setup, keeping swap-chain creation on the thread that owns the HWND.
+        loading.Prepare([&] {
+            if (!opt.noStreamline) sl.Initialize(GetExecutableDir(), opt.verbose);
 
-        DeviceCallbacks callbacks;
-        callbacks.waitableSwapChain = opt.waitable;
-        callbacks.forceRaster = opt.forceRaster;
-        callbacks.allowUmaDxr = opt.allowUmaDxr;
-        if (sl.Initialized())
-        {
-            // slSetD3DDevice must run before any hooked call (queue / swap chain creation).
-            callbacks.onDeviceCreated = [&sl](ID3D12Device* d, const GpuAdapterInfo& a) { sl.AttachDevice(d, a.luid); };
-            callbacks.upgradeInterface = [&sl](void** iface) { return sl.UpgradeInterface(iface); };
-        }
-        platform->device.gpuBasedValidation = opt.gpuValidation;
-        platform->device.Init(platform->hwnd, opt.adapter, opt.debugLayer, callbacks);
+            DeviceCallbacks callbacks;
+            callbacks.forceRaster = opt.forceRaster;
+            callbacks.allowUmaDxr = opt.allowUmaDxr;
+            if (sl.Initialized())
+            {
+                // slSetD3DDevice must run before any hooked call (queue / swap chain creation).
+                callbacks.onDeviceCreated = [&sl](ID3D12Device* d, const GpuAdapterInfo& a) { sl.AttachDevice(d, a.luid); };
+                callbacks.upgradeInterface = [&sl](void** iface) { return sl.UpgradeInterface(iface); };
+            }
+            platform->device.gpuBasedValidation = opt.gpuValidation;
+            platform->device.InitAdapter(opt.adapter, opt.debugLayer, callbacks);
+        }, link != nullptr);
+        platform->device.InitDisplay(platform->hwnd, opt.waitable);
         LogInfo("DLSS status: %s", opt.noStreamline ? "disabled by --no-streamline" : sl.Status().c_str());
         platform->ready = true;
         if (link) loading.Begin(platform->device, LoadingScreen::View::Start);
@@ -2910,6 +2918,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
 
     // Time of day and weather: lighting, sky, fog, car lamps, rain (EnvironmentTools.cpp).
     EnvironmentFrame lighting;
+    const bool lowEffects = opt.effectsQuality == EffectsQuality::Low;
+    if (screamer && RenderFallback::LimitLampGroups(device.SharedMemory(), lowEffects, opt.env.look.lightCarsGiven))
+    {
+        opt.env.look.lightCars = 2.0f;
+        LogInfo("Low effects on shared memory: two nearest light groups (--look lightCars=5 for full lighting)");
+    }
     loading.Completed(LoadStep::Art);
     CameraMode cameraMode = opt.camera;
     loading.Prepare([&] {
@@ -3187,7 +3201,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         g_menuRaw.Clear();
         if (link->fe->Active()) renderer.ResetHistory();
     }
-    std::vector<uint8_t> capturePixels;
+    std::vector<uint8_t> capturePixels, videoPixels;
     bool screenshotSaved = false;
     FrameStalls stalls;
     FrameStalls* timings = opt.frameLog.empty() ? nullptr : &stalls;
@@ -3435,7 +3449,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         const bool canOpen = s1Keys && s1RaceStart && s1ViewOk && !s1Intro && !s1ReplaySession &&
                              !s1Run.Active() && !s1Flow.end.Active() && (!s1Start.Active() || s1Start.RaceRuns()) &&
                              (!link || (!link->fe->Active() && link->fe->InRace())) && !paused;
-        if (stereo.open || (panelKey && canOpen))
+        // Shared Settings temporarily covers the stereo. Keep its selection and
+        // unsaved levels until Play or Back actually dismisses the panel.
+        if ((stereo.open && !(link && link->fe->Active())) || (panelKey && canOpen))
         {
             if (!stereo.open)
             {
@@ -3447,6 +3463,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             {
                 stereo.elapsed += menuDt;
                 const auto f = S1Frame::For(device.Width(), device.Height());
+                g_menuRaw.FilterPointer(hwnd && GetForegroundWindow() == hwnd);
                 if (g_menuRaw.rightClicks) stereo.open = false;
                 else if (g_menuRaw.moved || g_menuRaw.clicks)
                 {
@@ -3464,19 +3481,29 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 for (const MenuEvent& e : in.Poll(g_menuRaw, hwnd, nullptr, true, false, false, menuDt))
                 {
                     if (!stereo.open) break;
+                    if (e.action == MenuAction::Settings && link)
+                    {
+                        link->fe->Handle(e);
+                        if (link->fe->Active())
+                        {
+                            menuPaused = true;
+                            LogInfo("[stereo] settings at race clock %.3f", race->Clock());
+                            break;
+                        }
+                    }
                     switch (e.action)
                     {
                     case MenuAction::Left: stereo.Move(-1); break;
                     case MenuAction::Right: stereo.Move(1); break;
                     case MenuAction::Up: stereo.Adjust(1); break;
                     case MenuAction::Down: stereo.Adjust(-1); break;
-                    case MenuAction::Accept: stereo.Activate(); break;
+                    case MenuAction::Accept: stereo.Activate(e.repeat); break;
                     case MenuAction::Back:
                     case MenuAction::Pause: stereo.open = false; break;
                     default: break;
                     }
                 }
-                if (panelKey) stereo.open = false;
+                if (panelKey && !menuPaused) stereo.open = false;
                 if (!stereo.open)
                 {
                     music.CloseStereo(stereo);
@@ -3604,9 +3631,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             if (pauseMenu != menuPaused)
             {
                 menuPaused = pauseMenu;
-                if (!(race && race->Networked())) paused = pauseMenu;
+                if (!(race && race->Networked())) paused = pauseMenu || stereo.open;
             }
-            if (race) race->SetInputBlocked(fe.Active());
+            if (race) race->SetInputBlocked(fe.Active() || stereo.open);
             // A kept S1 replay (increment 6): ESC leaves it (the picture stops, then the fade).
             if (s1ReplaySession && fe.TakeS1ReplayLeave()) s1Run.Leave();
         }
@@ -4094,6 +4121,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             context.race = local ? race.get() : nullptr;
             context.damage = match ? &match->Damage() : nullptr;
             context.interior = drawCamera == CameraMode::Interior && !s1ShowReplay && !endCamera;
+            context.trackside = drawCamera == CameraMode::Static;
             context.enhanced = enhancedAudio && !s1Intro;
             context.speech = !opt.noSpeech && (!link || link->fe->S1Prof().speech);
             context.attackLost = s1Attack.on && s1Attack.decided && !s1Attack.beaten;
@@ -4203,7 +4231,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                                                                          s1Flow.end.Total()),
                                           device.Width(), device.Height());
                 if (s1Asked) s1View.BuildPlayAgain(overlay, font, s1GameText, link->fe->S1Question(), device.Width(), device.Height(), &pointer);
-                if (stereo.open) s1View.BuildStereo(overlay, font, stereo, device.Width(), device.Height());
+                if (stereo.open && !menuPaused) s1View.BuildStereo(overlay, font, stereo, device.Width(), device.Height());
             }
             renderer.SetOverlay(&overlay);
         }
@@ -4442,9 +4470,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                         LARGE_INTEGER w0, w1;
                         QueryPerformanceCounter(&w0);
                         loading.Begin(device, LoadingScreen::View::Start);
+                        const int loadingTrack = S1ForwardTrack(S1TrackNumber(*t));
                         S1CarsResult r = loading.Prepare([&] {
                             // A previous prediction may still be reading a different layout.
                             startCarsJob(track);
+                            s1MenuScene->PrepareCarPictures(loadingTrack);
                             return s1CarsJob.get();
                         });
                         loading.Completed(LoadStep::Grid);
@@ -4777,6 +4807,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                                 : page == ScreenId::S1Loading ? View::Picture : View::Black);
         }
         device.EndFrame(vsync, timings);
+        if (timings && frame == sessionFirstFrame) QueryPerformanceCounter(&firstPresent);
         ++frame;
         ++framesSinceTitle;
         if (audioOffline) // this frame's 1/60 s of the session's sound (silence when the session has none)
@@ -4826,26 +4857,26 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 }
                 if (recording)
                 {
-                    if (!video.Started())
+                    const bool ready = video.Started() || video.Start(opt.ffmpeg, opt.record, cw & ~1u, ch & ~1u, 60);
+                    const auto* pixels = &capturePixels;
+                    if (ready && (cw != video.Width() || ch != video.Height()))
                     {
-                        if (!video.Start(opt.ffmpeg, opt.record, cw & ~1u, ch & ~1u, 60))
-                        {
-                            exitCode = 1;
-                            running = false;
-                        }
+                        // The encoder size stays fixed across window resizes and menu sessions.
+                        // Preserve the top-left crop and pad uncovered rows or columns with black.
+                        const size_t stride = size_t(video.Width()) * 4;
+                        const size_t copy = size_t(std::min(cw, video.Width())) * 4;
+                        videoPixels.assign(stride * video.Height(), 0);
+                        for (UINT y = 0; y < std::min(ch, video.Height()); ++y)
+                            std::memcpy(videoPixels.data() + size_t(y) * stride,
+                                        capturePixels.data() + size_t(y) * cw * 4, copy);
+                        pixels = &videoPixels;
                     }
-                    if (video.Started() && (cw != video.Width() || ch != video.Height()))
+                    if (!ready || !video.WriteFrame(*pixels))
                     {
-                        // ffmpeg needs even dimensions: crop to the encoder size.
-                        std::vector<uint8_t> cropped(size_t(video.Width()) * video.Height() * 4);
-                        for (UINT y = 0; y < video.Height(); ++y)
-                            std::memcpy(cropped.data() + size_t(y) * video.Width() * 4,
-                                        capturePixels.data() + size_t(y) * cw * 4, size_t(video.Width()) * 4);
-                        video.WriteFrame(cropped);
-                    }
-                    else if (video.Started())
-                    {
-                        video.WriteFrame(capturePixels);
+                        LogError("Recording stopped at frame %d", frame);
+                        exitCode = 1;
+                        if (link) link->end = SessionLink::End::Quit;
+                        break;
                     }
                 }
                 if (wantScreenshot && !Renderer::WritePng(opt.screenshot, capturePixels, cw, ch)) exitCode = 1;
@@ -4856,6 +4887,13 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                     LogInfo("Screenshot camera: eye %.3f %.3f %.3f target %.3f %.3f %.3f fovY %.4f", c.eye.x, c.eye.y,
                             c.eye.z, c.target.x, c.target.y, c.target.z, c.fovY);
                 }
+            }
+            else if (recording)
+            {
+                LogError("Missing video capture at frame %d", frame);
+                exitCode = 1;
+                if (link) link->end = SessionLink::End::Quit;
+                break;
             }
         }
 
@@ -4909,6 +4947,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         LogError("No screenshot was captured");
         exitCode = 1;
     }
+    if (firstPresent.QuadPart)
+        LogInfo("Session start to first present (frame %d): %.3f ms", sessionFirstFrame,
+                1000.0 * double(firstPresent.QuadPart - sessionStart.QuadPart) / double(freq.QuadPart));
     LogInfo("Rendered %d frames, final mode %s, render %ux%u", frame, UpscaleModeName(renderer.Mode()),
             renderer.RenderWidth(), renderer.RenderHeight());
     if (screamer) screamer->FinishDamage(); // damage cost statistics (and dumps with --damage-dump)
@@ -4973,8 +5014,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
 
     if (race) race->Shutdown(); // says goodbye to the other players
     if (effects.settings.log && effects.Stats().frames) effects.LogSummary();
-    effectsRenderer.Shutdown();
-    renderer.Shutdown();
+    // The device is idle. Free the session's resources while the window
+    // thread keeps processing events, including at the menu-to-race handoff.
+    loading.Prepare([&] {
+        effectsRenderer.Shutdown();
+        renderer.Shutdown();
+    }, link && IsWindow(hwnd));
     if (ownPlatform)
     {
         dlss.Shutdown();  // slShutdown before the device and DXGI objects are destroyed
@@ -5183,7 +5228,7 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
                     WideToUtf8(cli.audioCapture).c_str());
         else rc = 1;
     }
-    if (platform.ready)
+    if (platform.hwnd) // also release a partially created adapter on close during startup
     {
         platform.dlss.Shutdown();
         platform.device.Shutdown();

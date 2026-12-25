@@ -22,9 +22,10 @@ public:
     void Completed(Step step) { progress_.Completed(step); }
 
     template<class Work>
-    auto Prepare(Work work) -> decltype(work())
+    auto Prepare(Work work, bool pumpWithoutDisplay = false) -> decltype(work())
     {
-        if (!device_) return work(); // direct command-line runs
+        if (!device_ && !pumpWithoutDisplay) return work(); // direct command-line runs
+        if (!device_) next_ = Clock::now();
         auto job = std::async(std::launch::async, [&] {
             // MSVC expands __FILE__ in this header to the workstation's absolute path.
             const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

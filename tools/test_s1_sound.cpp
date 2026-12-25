@@ -444,6 +444,35 @@ void RaceVoices(const std::wstring& directory)
     mix.Mix(quiet.data(), frames, 0);
     Check(Peak(quiet, 0) == 0, "silent at zero gain");
 }
+void SpeechLights()
+{
+    using namespace s1audio;
+    constexpr Call calls[] = {Call::Three, Call::Two, Call::One, Call::Go};
+    for (bool replay : {false, true})
+        for (int hz : {30, 60, 90, 120, 144, 240})
+        {
+            Commentary queue;
+            SpeechFrame f;
+            f.enabled = true;
+            f.replay = replay;
+            f.clock = -s1race::kCountdown;
+            f.speed = 20;
+            int last = -1, seen = 0;
+            bool matched = true;
+            // Accumulate real frame steps. The double can be just below a whole second.
+            for (; f.clock < s1race::kLightStep + 0.1; f.clock += 1.0 / hz)
+            {
+                const int light = S1StartLight(replay ? f.clock : double(float(f.clock)));
+                const Call expected = light >= 0 && light != last ? calls[light] : Call::None;
+                queue.Observe(f);
+                if (queue.Next() != expected || queue.Pending()) matched = false;
+                if (expected != Call::None) ++seen;
+                last = light;
+            }
+            Check(matched && seen == 4, "one voice trigger on each displayed light, none when it vanishes");
+        }
+}
+
 void SpeechEvents()
 {
     using namespace s1audio;
@@ -631,6 +660,49 @@ void SpeechAudio()
     Check(Peak(block(100), 0) == 0 && !mixer.SpeechPending(), "missing clips do not delay the race");
 }
 
+void TracksideDriver()
+{
+    using namespace s1audio;
+    s1audio::Mixer mixer;
+    std::vector<Sample> bank(Motor + 1);
+    bank[Motor].row.volume = 0x7fff;
+    bank[Motor].pcm = Sine(200, 1, .6);
+    mixer.Load(std::move(bank));
+    Frame f;
+    f.driver = 0;
+    f.enhanced = f.trackside = true;
+    f.rpm = .5f;
+    f.right = {1, 0, 0};
+    f.cars.resize(1);
+    f.cars[0].active = true;
+    f.cars[0].load = .8f;
+    constexpr size_t frames = kMusicRate / 5;
+    auto pass = [&](float x, float z, float speed) {
+        mixer.Reset();
+        f.cars[0].position = {x, 0, z};
+        f.cars[0].velocity.z = speed;
+        mixer.Update(f, {});
+        std::vector<float> lr(2 * frames);
+        mixer.Mix(lr.data(), frames, 1);
+        return lr;
+    };
+    const auto approaching = pass(0, 10, -30);
+    const auto leaving = pass(0, 10, 30);
+    auto hz = [&](const auto& lr) { return ZeroCrossingHz(lr, 0, 0, frames, kMusicRate); };
+    Check(hz(approaching) > hz(leaving), "live driver's Doppler shift heard from trackside");
+    Check(Peak(pass(0, 90, -30), 0) < .1 * Peak(approaching, 0), "driver fades with distance");
+    const auto left = pass(-10, 0, 0);
+    Check(Peak(left, 0) > .01 && Peak(left, 1) == 0, "driver panned to the left of the camera");
+    f.rpm = .8f;
+    Check(hz(pass(0, 10, -30)) > hz(approaching), "trackside still uses the driver's tachometer");
+    f.trackside = false;
+    Check(pass(0, 10, -30) == pass(0, 90, 30), "driver stays centred with the chase camera");
+    f.enhanced = false;
+    auto original = pass(0, 10, -30);
+    f.trackside = true;
+    Check(pass(0, 90, 30) == original, "original driver mix is unchanged at trackside");
+}
+
 void EnhancedCars()
 {
     using namespace s1audio;
@@ -720,8 +792,10 @@ int wmain(int argc, wchar_t** argv)
     Decode();
     Mixer();
     EngineLoop();
+    SpeechLights();
     SpeechEvents();
     SpeechAudio();
+    TracksideDriver();
     EnhancedCars();
     RaceVoices(argc > 1 ? argv[1] : L"");
     Limiter();

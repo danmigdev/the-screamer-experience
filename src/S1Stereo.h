@@ -28,8 +28,10 @@ struct S1Stereo
     {
         levels[channel] = std::clamp(levels[channel] + 5 * delta, 0, 100);
     }
-    void Activate()
+    void Activate(bool repeat = false)
     {
+        // Holding Enter adjusts levels but cannot cycle modes, eject or skip twice.
+        if (repeat && focus != Quieter && focus != Louder) return;
         switch (focus)
         {
         case Play: ejected = false; open = false; break;

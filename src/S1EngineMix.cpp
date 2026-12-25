@@ -21,7 +21,8 @@ void Mixer::Engine(const Frame& frame, size_t k, float gain, float pitch, float 
     // Keep a remote grid's combined level below the driver's. A trackside
     // listener has no close, centred driver's voice to protect.
     const float crowd = std::sqrt(float(std::max(size_t(1), frame.cars.size())) / 4);
-    gain = local ? 1 : gain * (frame.driver == SIZE_MAX ? .52f : frame.interior ? .19f : .30f) / std::max(1.f, crowd);
+    const bool trackside = frame.trackside || frame.driver == SIZE_MAX;
+    gain = local && !trackside ? 1 : gain * (trackside ? .52f : frame.interior ? .19f : .30f) / std::max(1.f, crowd);
     const float throttle = (1 - limiter * .35f) * load;
     const float note = pitch * (.86f + .29f * voice) * (1 - .09f * wear);
     auto layer = [&](size_t n, size_t row, float level, float rate, float filter) {

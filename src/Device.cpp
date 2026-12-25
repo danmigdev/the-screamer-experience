@@ -70,7 +70,7 @@ bool Device::FindRenderOutput(int adapterOverride, RECT& desktopRect, std::wstri
     return true;
 }
 
-void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceCallbacks& callbacks)
+void Device::InitAdapter(int adapterOverride, bool debugLayer, const DeviceCallbacks& callbacks)
 {
     const auto& upgrade = callbacks.upgradeInterface;
     UINT factoryFlags = 0;
@@ -126,9 +126,8 @@ void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceC
                      o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
     // A shared-memory GPU can advertise DXR while spending hundreds of milliseconds on a frame.
     D3D12_FEATURE_DATA_ARCHITECTURE arch = {};
-    const bool uma = dxr && SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) &&
-                     arch.UMA;
-    lighting_ = RenderFallback::ChooseLighting(callbacks.forceRaster, dxr, uma, callbacks.allowUmaDxr);
+    sharedMemory_ = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) && arch.UMA;
+    lighting_ = RenderFallback::ChooseLighting(callbacks.forceRaster, dxr, sharedMemory_, callbacks.allowUmaDxr);
     if (!SupportsInlineRaytracing()) device5_.Reset();
     LogInfo("DXR inline ray tracing (tier 1.1): %s",
             callbacks.forceRaster ? "disabled by --force-raster" :
@@ -160,7 +159,10 @@ void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceC
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     ID3D12Device* queueCreator = deviceProxy_ ? deviceProxy_.Get() : device_.Get();
     CHECK_HR(queueCreator->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)));
+}
 
+void Device::InitDisplay(HWND hwnd, bool waitableSwapChain)
+{
     RECT rc;
     GetClientRect(hwnd, &rc);
     width_ = std::max<UINT>(1, static_cast<UINT>(rc.right - rc.left));
@@ -176,14 +178,14 @@ void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceC
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     // Waitable swap chain: each frame starts when this swap chain can take a new image,
     // so pacing follows the presentation queue rather than CPU/GPU fences alone.
-    swapFlags_ = (callbacks.waitableSwapChain ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0u) |
+    swapFlags_ = (waitableSwapChain ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0u) |
                  (tearingSupported_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u);
     sd.Flags = swapFlags_;
     ComPtr<IDXGISwapChain1> sc1;
     CHECK_HR(factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1));
     CHECK_HR(sc1.As(&swapChain_));
     factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-    if (callbacks.waitableSwapChain)
+    if (waitableSwapChain)
     {
         CHECK_HR(swapChain_->SetMaximumFrameLatency(1));
         latencyWaitable_ = swapChain_->GetFrameLatencyWaitableObject();

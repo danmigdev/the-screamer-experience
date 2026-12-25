@@ -16,6 +16,13 @@ struct RenderFallback
         return Lighting::RayTracing;
     }
 
+    // Keep the existing distance ranking and fade. Limit how many groups
+    // illuminate surfaces and mist on the shared-memory Low preset.
+    static bool LimitLampGroups(bool sharedMemory, bool lowEffects, bool customCount)
+    {
+        return sharedMemory && lowEffects && !customCount;
+    }
+
     static RenderFallback Detect(Lighting path, bool noStreamline, bool dlssAvailable, bool modeFailed)
     {
         RenderFallback status;

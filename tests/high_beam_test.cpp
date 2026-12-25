@@ -12,6 +12,13 @@ int main()
         if (!ok) ++failures;
     };
 
+    LookParams custom;
+    std::string error;
+    check(custom.Parse("lampDay=0.3", error) && !custom.lightCarsGiven,
+          "unrelated light options preserve the automatic budget");
+    check(custom.Parse("lightCars=5", error) && custom.lightCarsGiven && custom.lightCars == 5,
+          "explicit full lighting takes precedence even at the default count");
+
     struct Spot
     {
         DirectX::XMFLOAT3 pos;
@@ -194,7 +201,7 @@ int main()
     auto submit = [&] {
         track.Update(draw, road, vertices);
         runs.clear();
-        return track.Submit(forward, [&](MeshRange mesh) { runs.push_back(mesh); });
+        return track.Submit(forward, [&](MeshRange mesh, bool) { runs.push_back(mesh); });
     };
     check(submit() == 2 * chunk + 3 && runs.size() == 2 && runs[0].indexStart == 3 &&
               runs[0].indexCount == 2 * chunk && runs[1].indexStart == 3 + 3 * chunk && runs[1].indexCount == 3,
@@ -210,5 +217,33 @@ int main()
     check(submit() == 0 && runs.empty(), "editing a shared vertex refreshes all affected groups");
     draw.world._43 = 10;
     check(submit() == draw.mesh.indexCount && runs.size() == 1, "moving the track refreshes the world boxes");
+
+    // Camera projection has a wider horizontal field of view than the lamp.
+    const XMFLOAT3 eye(2, 1, -3);
+    const auto camera = XMMatrixLookToLH(XMLoadFloat3(&eye), g_XMIdentityR0, g_XMIdentityR1) *
+                        XMMatrixPerspectiveFovLH(XM_PIDIV2, 2, 100, 0.1f);
+    const beamShadow::Frustum view(eye, camera);
+    auto cameraOutside = [&](float x, float y, float z) {
+        XMFLOAT4X4 pose;
+        XMStoreFloat4x4(&pose, XMMatrixTranslation(eye.x + x, eye.y + y, eye.z + z));
+        return origin.Transform(pose).Outside(view);
+    };
+    check(!cameraOutside(10, 0, 20) && cameraOutside(10, 0, 25) && cameraOutside(10, 14, 0) &&
+              !cameraOutside(10, 10, 0) && cameraOutside(-5, 0, 0),
+          "camera culling uses actual projection, aspect and eye, preserving edge cases");
+    vertices[1].pattern = kPatternAtlasAlpha | (1u << 16);
+    for (auto& group : track.groups) group.Invalidate(false, 1, 1);
+    track.Update(draw, road, vertices);
+    std::vector<bool> opaque;
+    const auto count = track.Submit(forward, [&](MeshRange, bool solid) { opaque.push_back(solid); }, true);
+    check(count == draw.mesh.indexCount && opaque == std::vector<bool>{true, false, true},
+          "one cutout keeps the complete mixed group on the alpha-tested depth path");
+    vertices[0].pattern = kPatternCrowd;
+    draw.world._41 = -100;
+    for (auto& group : track.groups) group.Invalidate(false, 0, 1);
+    track.Update(draw, road, vertices);
+    check(track.groups[0].world.Outside(view) && !track.groups[0].Outside(view),
+          "animated spectators cannot be rejected from their rest pose");
+    check(!beamShadow::Caster{}.Opaque(), "unknown geometry keeps the regular beam shader");
     return failures ? 1 : 0;
 }

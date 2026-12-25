@@ -1175,12 +1175,19 @@ float3 LampScatter(float3 o, float3 dir, float tMax, float2 pixel)
         // samples stay where the light is (fewer, finer noise patterns in the haze).
         const float tb = min(min(t0 + halfChord, tMax), 6.0 / max(medium, 1e-4));
         if (tb <= ta) continue;
+        // The beam axis projection is linear along the ray. If even its
+        // larger endpoint is below the cone cutoff at the closest point,
+        // every scatter sample is dark. Keep a margin for roundoff.
+        const float4 dirCos = g_lightDirCos[k];
+        const float cosInner = g_lightColorCos[k].w;
+        const float along = dot(dir, dirCos.xyz);
+        const float axialMax = max(ta * along, tb * along) - dot(lo, dirCos.xyz);
+        const float3 closest = dir * clamp(t0, ta, tb) - lo;
+        if (dirCos.w >= 0.0 && cosInner > dirCos.w && axialMax + 0.02 < dirCos.w * length(closest)) continue;
         // 1 / (1 + k (d / R)^2) = d0^2 / (d0^2 + d^2): equi-angular in H = sqrt(d0^2 + h^2).
         const float d02 = range2 / max(g_lampLook.x, 1e-3);
         const float H = sqrt(d02 + h2);
         const float thA = atan((ta - t0) / H), thB = atan((tb - t0) / H);
-        const float4 dirCos = g_lightDirCos[k];
-        const float cosInner = g_lightColorCos[k].w;
         // Headlights are low beams in the air too (as on surfaces, LocalLights): little light
         // above the cut-off, so fog in front of the car is lit below the horizon, not as a wall.
         const float lowBeam = g_lightParams[k].z < 0.5 ? 0.7 : 0.0;

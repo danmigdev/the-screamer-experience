@@ -151,7 +151,8 @@ private:
     ComPtr<ID3D12Resource> UploadTexture(const uint8_t* rgba, UINT w, UINT h, UINT srvSlot, const wchar_t* name);
     void CreateRaytracing(const IScene& scene);
     void BuildTlas(const IScene& scene, UINT slot, wheelArch::Table& arches);
-    void DrawBeamShadows(const IScene& scene);
+    size_t PrepareCasters(const IScene& scene);
+    void DrawBeamShadows(const IScene& scene, size_t track);
     void CreateTargets(UINT renderW, UINT renderH, bool withUpscaleOutput);
     void ReleaseTargets();
     void ClearSceneTargets(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE (&rtvs)[2],
@@ -197,7 +198,7 @@ private:
     ComPtr<ID3D12PipelineState> scenePsoCull_; // back-face culling (original content)
     ComPtr<ID3D12PipelineState> scenePsoCullRT_; // same + ray-traced sun shadows (DXR 1.1)
     ComPtr<ID3D12PipelineState> glassPso_, glassPsoRT_; // car glass blended over the cockpits
-    ComPtr<ID3D12PipelineState> beamPso_;
+    ComPtr<ID3D12PipelineState> beamPso_, beamOpaquePso_;
     ComPtr<ID3D12Resource> beamDepth_; // raster headlight shadows, 4 by 4 depth tiles
     std::vector<beamShadow::Caster> beamCasters_;
     beamShadow::Track beamTrack_;
