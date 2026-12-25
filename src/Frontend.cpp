@@ -1137,6 +1137,7 @@ const std::vector<std::string>& Frontend::S1MenuWords() const
         if (!index_->frontEnd.empty() && pack.Load(index_->frontEnd, &err))
         {
             s1Words_ = pack.TextLines("MENU.TXT");
+            s1Cars_ = S1CarStatsFrom(pack.TextLines("CARDAT.TXT"));
             // Typed input also works with the sound device disabled.
             const auto* menu = pack.Table("MENU.DTR");
             std::vector<uint8_t> data;
@@ -1250,14 +1251,7 @@ void Frontend::S1TrackEnter()
 
 const std::vector<S1CarStats>& Frontend::S1Cars() const
 {
-    if (!s1CarsLoaded_)
-    {
-        s1CarsLoaded_ = true;
-        FrontEndPack pack;
-        std::string err;
-        if (!index_->frontEnd.empty() && pack.Load(index_->frontEnd, &err)) s1Cars_ = S1CarStatsFrom(pack.TextLines("CARDAT.TXT"));
-        else LogWarn("Front end: no S1 car data (%s)", err.c_str());
-    }
+    S1MenuWords();
     return s1Cars_;
 }
 
@@ -1266,27 +1260,65 @@ const ContentTrack* Frontend::S1CarTrack() const
     return s1CarTrack_ >= 0 && size_t(s1CarTrack_) < index_->tracks.size() ? &index_->tracks[size_t(s1CarTrack_)] : nullptr;
 }
 
-const ContentTrack* Frontend::S1LikelyCarTrack() const
+int Frontend::S1InitialTrack() const
 {
-    if (s1Profile_.track >= 1)
-        if (const ContentTrack* t = S1InstalledTrack(s1Profile_.track)) return t;
-    for (int n : S1RowTracks())
-        if (const ContentTrack* t = S1InstalledTrack(n)) return t;
-    return nullptr;
+    if (s1Profile_.track >= 1 && s1Profile_.track <= S1Profile::kLayouts) return s1Profile_.track;
+    if (const ContentTrack* t = index_->Track(settings_->lastTrack[SettingsSection("s1")]))
+        if (S1TrackNumber(*t) > 0) return S1TrackNumber(*t);
+    return 1;
 }
 
-// CAR SELECTION shows drivable CARDAT entries in order. The car award
-// extends the installed player list by the final automatic entry.
+const ContentTrack* Frontend::S1LikelyCarTrack() const
+{
+    if (Screen() == ScreenId::S1Track) return S1InstalledTrack(s1Track_.Track());
+    const auto row = S1RowTracks(s1Game_ == "cones" || s1Game_ == "slalom");
+    if (row.empty()) return nullptr;
+    const int first = S1InitialTrack();
+    return S1InstalledTrack(std::find(row.begin(), row.end(), first) == row.end() ? row.front() : first);
+}
+
+// All entries on one row use the same track. Read each sidecar once, including
+// failed reads. A subsequent visit or launch validates the files afresh.
+struct Frontend::S1CarFiles
+{
+    ClassicDriveData driving;
+    S1Paint paint;
+    std::optional<bool> haveDriving, havePaint;
+
+    bool HasDrive(const std::wstring& path, int model, bool automatic)
+    {
+        if (!haveDriving.has_value())
+        {
+            std::string error;
+            haveDriving = LoadClassicDriveData(path, driving, error);
+        }
+        return *haveDriving && driving.Find(model, automatic);
+    }
+
+    bool HasPaint(const std::wstring& track, int model)
+    {
+        if (!havePaint.has_value()) havePaint = paint.Load(track);
+        return *havePaint && paint.HasCockpit(size_t(model));
+    }
+};
+
 std::vector<int> Frontend::S1RowCars() const
 {
     const int cars = std::min(int(S1Cars().size()), s1car::kFreshCars + (s1Profile_.HasSpecialCar() ? 1 : 0));
     std::vector<int> row;
+    S1CarFiles files;
     for (int k = 0; k < cars; ++k)
-        if (S1CarDrivable(k)) row.push_back(k);
+        if (S1CarDrivable(k, files, nullptr)) row.push_back(k);
     return row;
 }
 
 bool Frontend::S1CarDrivable(int entry, std::string* why) const
+{
+    S1CarFiles files;
+    return S1CarDrivable(entry, files, why);
+}
+
+bool Frontend::S1CarDrivable(int entry, S1CarFiles& files, std::string* why) const
 {
     auto no = [&](const char* reason) {
         if (why) *why = reason;
@@ -1302,9 +1334,7 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
             return no("locked");
         if (cars[size_t(entry)].manual) return no("a manual gearbox");
         if (set.s1SpecialCar.empty()) return no("its race model is not installed");
-        ClassicDriveData data;
-        std::string error;
-        if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(s1car::kSpecialModel, true))
+        if (!files.HasDrive(set.drivingData, s1car::kSpecialModel, true))
             return no("the track has no automatic driving data for this model");
         return true;
     }
@@ -1317,14 +1347,8 @@ bool Frontend::S1CarDrivable(int entry, std::string* why) const
     if (!installed) return no("its HD race model is not installed");
     if (set.drivingData.empty()) return no("the track has no classic driving data");
     const bool manual = cars[size_t(entry)].manual;
-    if (manual)
-    {
-        S1Paint paint;
-        if (!paint.Load(set.file) || !paint.HasCockpit(size_t(model))) return no("its second paint is not installed");
-    }
-    ClassicDriveData data;
-    std::string error;
-    if (!LoadClassicDriveData(set.drivingData, data, error) || !data.Find(model, !manual))
+    if (manual && !files.HasPaint(set.file, model)) return no("its second paint is not installed");
+    if (!files.HasDrive(set.drivingData, model, !manual))
         return no(manual ? "the track has no manual driving data for this model"
                          : "the track has no automatic driving data for this model");
     return true;
@@ -2817,11 +2841,7 @@ void Frontend::Activate(const MenuRow& row)
             BeginCareer();
             return;
         }
-        int last = 1; // the profile's last NORMAL GAME track (increment 4b), else the settings' last S1 track (4a)
-        if (s1Profile_.track >= 1 && s1Profile_.track <= S1Profile::kLayouts) last = s1Profile_.track;
-        else if (const ContentTrack* t = index_->Track(settings_->lastTrack[SettingsSection("s1")]))
-            if (S1TrackNumber(*t) > 0) last = S1TrackNumber(*t);
-        OpenS1Track(last);
+        OpenS1Track(S1InitialTrack());
         Push(ScreenId::S1Track);
         return;
     }

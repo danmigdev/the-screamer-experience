@@ -212,6 +212,12 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             const int steps = int(std::lround(std::atof(l.arg.c_str()) * 60.0));
             for (int i = 0; i < steps; ++i) fe.Tick(1.0 / 60.0);
         }
+        else if (l.verb == "s1-settings-track" && w.size() == 1)
+        {
+            const auto* t = fe.S1InstalledTrack(std::atoi(w.front().c_str()));
+            if (!t) fail(l, "layout unavailable");
+            else settings.lastTrack[SettingsSection("s1")] = t->id;
+        }
         else if (l.verb == "s1-profile-unlocked" && l.arg.empty())
         {
             // Seed only the harness's temporary profile. The next relaunch reads it through the normal save loader.
@@ -655,6 +661,11 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                                         std::to_string(table.Total());
                 if (l.arg != "standings " + got || fe.Screen() != ScreenId::S1Career ||
                     fe.CareerPage() != s1championship::Page::Standings) fail(l, "standing is " + got);
+            }
+            else if (what == "s1-prefetch")
+            {
+                const auto* t = fe.S1InstalledTrack(std::atoi(w.size() > 1 ? w[1].c_str() : "0"));
+                if (!t || fe.S1LikelyCarTrack() != t) fail(l, "wrong layout for car prefetch");
             }
             else if (what == "s1-track") // expect s1-track N: TRACK SELECTION's current layout (1..12)
             {

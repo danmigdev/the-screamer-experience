@@ -285,12 +285,9 @@ public:
     const std::vector<S1CarStats>& S1Cars() const;
     // The track of the car row (its content: the race cars shown, the race started), null outside it.
     const ContentTrack* S1CarTrack() const;
-    // The track whose race cars CAR SELECTION most likely shows next: the profile's last NORMAL GAME track when it is
-    // installed, else the first installed track of the row (the menu session reads its cars in the background).
+    // Background prefetch follows the current row or the same initial choice as the name ring.
     const ContentTrack* S1LikelyCarTrack() const;
-    // Whether a car can be driven now, so that CAR SELECTION shows it (owner decision 9: only those are shown): unlocked, its
-    // HD race model in the track's installed content, the track's classic driving data installed, an automatic (the manual
-    // gearbox is not in the classic model yet). why: the reason it cannot (logs, tests).
+    // Check installed models, the selected gearbox, its paint and the profile unlocks.
     bool S1CarDrivable(int entry, std::string* why = nullptr) const;
     // The LOADING screen's layout (1..12; 0: none).
     int S1LoadingTrack() const { return Screen() == ScreenId::S1Loading ? launch_.s1Track : 0; }
@@ -451,10 +448,13 @@ private:
     std::vector<MenuRow> S1TrackRows() const;
     // TRACK SELECTION's row (the original numbers of the tracks it shows) and where it starts.
     std::vector<int> S1RowTracks(bool requireProps = false) const;
+    int S1InitialTrack() const;
     void OpenS1Track(int current);
     // ENTER on the track row: CAR SELECTION on the chosen track's cars (increment 4b), or refused (not installed).
     void S1TrackEnter();
     // CAR SELECTION's row (the user's CARDAT entries the profile's unlock level offers) and where it starts.
+    struct S1CarFiles;
+    bool S1CarDrivable(int entry, S1CarFiles& files, std::string* why) const;
     std::vector<int> S1RowCars() const;
     std::vector<MenuRow> S1CarRows() const;
     // ENTER on the car row: the NORMAL GAME race (LOADING first), or refused with the remaster's line.
@@ -546,7 +546,6 @@ private:
     S1TrackChoice s1Track_;
     S1CarChoice s1Car_;
     int s1CarTrack_ = -1;        // the car row's track (index into ContentIndex::tracks)
-    mutable bool s1CarsLoaded_ = false;
     mutable std::vector<S1CarStats> s1Cars_;
     mutable bool s1TrackNamesLoaded_ = false;
     mutable std::vector<std::string> s1TrackNames_;

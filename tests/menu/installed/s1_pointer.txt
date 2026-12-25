@@ -62,11 +62,20 @@ settings
 expect screen SETTINGS
 settings
 expect key letter3
+# A fresh profile falls back to the last layout in shared settings.
+s1-settings-track 2
+expect s1-prefetch 2
 accept
 expect screen S1 TRACK ROW
+expect s1-track 2
+left
+tick 1.1
+expect s1-track 1
+expect s1-prefetch 1
 right
 tick 1.1
 expect s1-track 2
+expect s1-prefetch 2
 settings
 back
 expect s1-track 2

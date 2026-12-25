@@ -52,6 +52,7 @@
 
 #include <cwchar>
 #include <exception>
+#include <chrono>
 #include <future>
 #include <memory>
 #include <stdexcept>
@@ -4431,18 +4432,21 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                     // one takes them (waiting for the worker if it is still reading).
                     if (!s1CarsPending)
                     {
-                        startCarsJob(track);
+                        if (!s1CarsJob.valid()) startCarsJob(track);
                         s1CarsPending = true;
                         black = true;
                     }
                     else
                     {
                         s1CarsPending = false;
-                        startCarsJob(track);
                         LARGE_INTEGER w0, w1;
                         QueryPerformanceCounter(&w0);
                         loading.Begin(device, LoadingScreen::View::Start);
-                        S1CarsResult r = loading.Prepare([&] { return s1CarsJob.get(); });
+                        S1CarsResult r = loading.Prepare([&] {
+                            // A previous prediction may still be reading a different layout.
+                            startCarsJob(track);
+                            return s1CarsJob.get();
+                        });
                         loading.Completed(LoadStep::Grid);
                         QueryPerformanceCounter(&w1);
                         std::string err;
@@ -4535,8 +4539,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         }
         else if (s1MenuScene && s1ViewOk && (s1PageNow || !link) && (s1Screen == ScreenId::S1Name || s1Screen == ScreenId::S1Track))
         {
-            // NORMAL GAME has begun: the car row's race cars are read meanwhile (the likely track's: the last race's).
-            if (link && link->fe->S1Original() && !s1CarsJob.valid())
+            // Predict the initial row as the name ring opens. Follow a changed selection
+            // only after the slide and the previous read finish. Never wait during a slide.
+            if (link && link->fe->S1Original() && (!s1CarsJob.valid() ||
+                (s1Screen == ScreenId::S1Track && link->fe->S1TrackState().Ready() &&
+                 s1CarsJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)))
                 if (const ContentTrack* t = link->fe->S1LikelyCarTrack(); t && !t->sets.empty() &&
                                                                            s1MenuScene->CarsTrack() != t->sets[0].file &&
                                                                            s1CarsFailed != t->sets[0].file)
