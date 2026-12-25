@@ -130,7 +130,7 @@ class S1FrontFlowTests(unittest.TestCase):
         self.menu_test(REPO/'tests/menu/controls.txt', self.index)
 
     def test_installed_preview_reaches_the_original_pages(self):
-        target = self.root/'preview'
+        target = self.root/'installed-preview'
         result = run('--menu-preview', target, '--content-index', self.full, '--width', 960, '--height', 720,
                      '--force-raster', '--no-streamline', '--music', 'off')
         log = result.stdout + result.stderr
