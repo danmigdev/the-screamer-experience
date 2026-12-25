@@ -462,12 +462,12 @@ class DxrBuffers(unittest.TestCase):
         return run.stdout
 
     def test_scratch_initial_states(self):
-        self.assertRegex(self.render("--mode", "off"), r"Ray tracing: [1-9]\d* BLAS")
+        self.assertRegex(self.render("--allow-uma-dxr", "--mode", "off"), r"Ray tracing: [1-9]\d* BLAS")
 
     def test_forced_raster_without_streamline(self):
         for mode in ("dlaa", "quality"):
             with self.subTest(mode=mode):
-                log = self.render("--force-raster", "--mode", mode)
+                log = self.render("--force-raster", "--allow-uma-dxr", "--mode", mode)
                 self.assertIn("disabled by --force-raster", log)
                 self.assertNotRegex(log, r"Ray tracing: \d+ BLAS")
                 self.assertIn("Rendering: Raster lighting (ray tracing disabled)", log)

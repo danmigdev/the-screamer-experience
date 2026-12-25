@@ -444,6 +444,7 @@ int RunS1SoundTest(const MusicOptions& given, const std::wstring& manifest)
     const size_t total = t + size_t(0.5 * kMusicRate);
     const size_t block = 480; // the live player's 10 ms blocks
     std::vector<float> a(total * 2), b(total * 2), e(total * 2);
+    std::vector<float> mixGains(total), effectGains(total);
     size_t next = 0;
     for (size_t at = 0; at < total; at += block)
     {
@@ -455,9 +456,9 @@ int RunS1SoundTest(const MusicOptions& given, const std::wstring& manifest)
             ++next;
         }
         const size_t n = std::min(block, total - at);
-        mix.RenderOffline(a.data() + 2 * at, n);
+        mix.RenderOffline(a.data() + 2 * at, n, mixGains.data() + at);
         ref.RenderOffline(b.data() + 2 * at, n);
-        fx.RenderOffline(e.data() + 2 * at, n);
+        fx.RenderOffline(e.data() + 2 * at, n, effectGains.data() + at);
     }
     const float minGain = mix.MinLimiterGain();
     mix.Shutdown();
@@ -488,14 +489,8 @@ int RunS1SoundTest(const MusicOptions& given, const std::wstring& manifest)
         std::vector<float> diff((a1 - a0) * 2);
         for (size_t i = 0; i < diff.size(); ++i) diff[i] = a[2 * a0 + i] - b[2 * a0 + i];
         const double eff = Rms(diff, 0, a1 - a0), music = Rms(b, a0, a1);
-        // The music under the effect: the mix projected on the song alone (1 = the song at its full level).
-        double ab = 0.0, bb = 0.0;
-        for (size_t i = 2 * a0; i < 2 * a1; ++i)
-        {
-            ab += double(a[i]) * b[i];
-            bb += double(b[i]) * b[i];
-        }
-        const double under = bb > 0.0 ? ab / bb : 0.0;
+        const double under = S1MusicRetention(a.data() + 2 * a0, b.data() + 2 * a0, e.data() + 2 * a0,
+                                              mixGains.data() + a0, effectGains.data() + a0, a1 - a0);
         // The left channel's share of the effect's energy (rendered alone: the limiter's work on the music does not
         // enter) against its table row's pan (the user's menu rows are centred, as measured on the original: 0.5).
         double el = 0.0, er = 0.0;

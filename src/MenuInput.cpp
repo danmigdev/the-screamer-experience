@@ -15,11 +15,10 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         out.push_back(MenuEvent{a, 0, -1, 0, repeat});
     };
     const bool focus = hwnd && GetForegroundWindow() == hwnd;
-    if (!menuActive || !raw.keys.empty()) pointing_ = false;
+    raw.FilterPointer(focus);
+    if (!focus || !menuActive || !raw.keys.empty()) pointing_ = false;
     const float x = raw.clicks ? raw.clickX : raw.mouseX, y = raw.clicks ? raw.clickY : raw.mouseY;
     MenuEvent hit;
-    // A client-area press can itself activate the window. Only polled devices
-    // require a foreground check. Mouse messages are addressed to the window.
     if (menuActive && pointer && (raw.moved || raw.clicks || raw.wheel))
     {
         hit = pointer->Hit(x, y);
@@ -120,26 +119,25 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     if (XInputGetState(DWORD(pad_), &s) != ERROR_SUCCESS)
     {
         pad_ = -1;
-        waitForCentre_ = false;
+        padState_ = {};
+        heldDir_ = 0;
         lastControls_ = 0;
-        lastButtons_ = 0;
         return out;
     }
     const XINPUT_GAMEPAD& g = s.Gamepad;
-    const WORD b = focus ? g.wButtons : 0;
-    const WORD pressed = WORD(b & ~lastButtons_);
-    lastButtons_ = b;
+    const WORD b = g.wButtons;
+    const bool directional = (b & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
+                                   XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0 ||
+                             std::abs(int(g.sThumbLX)) > dz || std::abs(int(g.sThumbLY)) > dz;
+    const WORD pressed = padState_.Update(b, directional, focus, binding);
     // A held activation button cannot be captured until it is released and pressed again.
     const uint32_t controls = DrivingPad(g, 0.5f).Pressed();
     const uint32_t fresh = controls & ~lastControls_;
     lastControls_ = controls;
+    if (!focus || binding) heldDir_ = 0;
     if (!focus) return out;
     if (binding)
     {
-        heldDir_ = 0;
-        waitForCentre_ = (b & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
-                               XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0 ||
-                         std::abs(int(g.sThumbLX)) > dz || std::abs(int(g.sThumbLY)) > dz;
         if (out.empty() && (pressed & XINPUT_GAMEPAD_BACK)) push(MenuAction::Back);
         for (int i = 0; out.empty() && i < DrivingBindings::PadCount; ++i)
             if (fresh & (1u << i))
@@ -176,12 +174,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     else if ((b & XINPUT_GAMEPAD_DPAD_DOWN) || g.sThumbLY < -dz) dir = 2;
     else if ((b & XINPUT_GAMEPAD_DPAD_LEFT) || g.sThumbLX < -dz) dir = 3;
     else if ((b & XINPUT_GAMEPAD_DPAD_RIGHT) || g.sThumbLX > dz) dir = 4;
-    // A direction just assigned to driving must not move or edit a menu row.
-    if (waitForCentre_)
-    {
-        if (dir) return out;
-        waitForCentre_ = false;
-    }
+    if (padState_.waitForCentre) return out;
     const MenuAction acts[] = {MenuAction::None, MenuAction::Up, MenuAction::Down, MenuAction::Left, MenuAction::Right};
     if (dir != heldDir_)
     {

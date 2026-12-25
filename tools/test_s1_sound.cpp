@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -282,6 +283,51 @@ void Limiter()
         Check(after < 1e-6, "the gain is back to 1 after the effect (release)", after, 0.0);
     }
 }
+
+void MusicRetention()
+{
+    // Invented stereo impulses. Render an isolated cue and the sum through
+    // separate limiters, with the input and its delayed output in different blocks.
+    const auto measure = [](float musicLevel, float cueLevel) {
+        constexpr size_t delay = PeakLimiter::kLookAhead;
+        const float ref[] = {0.5f, -0.25f};
+        std::vector<float> mix(2 * (delay + 1)), fx(mix.size());
+        std::vector<float> gm(delay + 1), ge(delay + 1);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            fx[i] = cueLevel * ref[i];
+            mix[i] = musicLevel * ref[i] + fx[i];
+        }
+        PeakLimiter live, sum, cue;
+        auto plain = mix;
+        live.Process(plain.data(), delay + 1);
+        sum.Process(mix.data(), 1, gm.data());
+        sum.Process(mix.data() + 2, delay, gm.data() + 1);
+        cue.Process(fx.data(), delay + 1, ge.data());
+        Check(plain == mix, "observing the gain leaves every output sample unchanged");
+        return S1MusicRetention(&mix[2 * delay], ref, &fx[2 * delay], &gm[delay], &ge[delay], 1);
+    };
+    Near(measure(1.0f, -0.5f), 1.0, 1e-6, "an opposing cue does not count as lost music");
+    Near(measure(1.0f, -2.5f), 1.0, 1e-6, "compensate for limiting in the isolated cue");
+    Near(measure(0.5f, 1.0f), 0.5, 1e-6, "an aligned cue cannot hide a real drop in the source");
+    const double limited = measure(1.0f, 2.0f);
+    Near(limited, 0.98 / 1.5, 1e-6, "retention follows the gain of the outgoing frame");
+    Check(limited < 0.8, "a loud aligned cue cannot mask excessive limiting");
+
+    // Independent left and right impulses with unequal energy, exactly at the exclusive limit.
+    const float ref[] = {0.5f, 0, 0, 0.25f}, mix[] = {0.375f, 0, 0, 0.25f};
+    const float silent[4] = {}, unity[] = {1, 1};
+    const double boundary = S1MusicRetention(mix, ref, silent, unity, unity, 2);
+    Check(boundary == 0.8, "weight stereo frames by music energy", boundary, 0.8);
+    for (float x : {0.0f, 1e-10f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+    {
+        const float invalid[] = {x, x};
+        Check(S1MusicRetention(ref, invalid, silent, unity, unity, 1) == 0.0, "reject unusable music reference");
+        Check(S1MusicRetention(ref, ref, silent, invalid, unity, 1) == 0.0, "reject unusable mix gain");
+        Check(S1MusicRetention(ref, ref, silent, unity, invalid, 1) == 0.0, "reject unusable cue gain");
+    }
+}
+
 void RaceVoices(const std::wstring& directory)
 {
     using namespace s1audio;
@@ -679,6 +725,7 @@ int wmain(int argc, wchar_t** argv)
     EnhancedCars();
     RaceVoices(argc > 1 ? argv[1] : L"");
     Limiter();
+    MusicRetention();
     std::printf("S1 menu and race sounds: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

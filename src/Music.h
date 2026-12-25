@@ -86,6 +86,10 @@ public:
     // track: the .scrm being raced (MAPn picks the playlist); empty = test scene (title music).
     // scriptedRun: --frames / --seconds runs, where the default is no music.
     bool Start(const MusicOptions& o, const std::wstring& track, bool scriptedRun);
+    // Load the playlist while the loading screen is visible. No device, playback or
+    // offline clock until StartPrepared at the countdown or the start of the replay.
+    void Prepare(const MusicOptions& o, const std::wstring& track, bool scriptedRun);
+    bool StartPrepared(bool offline);
     void Update(bool paused); // the music pauses with the game
     void OnKey(UINT vk);
     void RestartRace(); // replay or retry on the same course, with the current audio device
@@ -111,7 +115,8 @@ public:
     // Offline: no audio device; the caller pulls the mix (--audio-capture recordings, the sound test). Same options and
     // mix as Start.
     bool StartOffline(const MusicOptions& o, const std::wstring& track, bool scriptedRun);
-    void RenderOffline(float* lr, size_t frames);
+    // Optional diagnostic output: the applied limiter gain for each stereo output frame.
+    void RenderOffline(float* lr, size_t frames, float* limiterGains = nullptr);
     float MinLimiterGain();  // the limiter's lowest gain so far (1 = it never engaged)
     bool HasMusic() const { return music_; } // after Start / StartOffline: the deck has music to play
     size_t SfxSampleLength(int number);      // frames of an effect sample (11025 Hz), 0 = none
@@ -119,7 +124,8 @@ public:
 private:
     void ThreadMain();
     void ApplyControls();                     // under mutex_: volume, mute, pause, next song, the race's finish
-    void RenderMix(float* lr, size_t frames); // under mutex_: the deck, then the effects and the limiter
+    // Under mutex_: the deck, then the effects and the limiter.
+    void RenderMix(float* lr, size_t frames, float* limiterGains = nullptr);
 
     std::unique_ptr<MusicDeck> deck_;
     std::thread thread_;

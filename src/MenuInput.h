@@ -25,6 +25,16 @@ struct MenuRawInput
     float mouseX = 0.0f, mouseY = 0.0f;
     float clickX = 0.0f, clickY = 0.0f;
     int clicks = 0, rightClicks = 0, wheel = 0; // wheel in notches, + = up
+
+    // Windows can send passive movement and wheel messages to a background
+    // window. A button press can itself bring this window to the foreground.
+    void FilterPointer(bool foreground)
+    {
+        if (foreground) return;
+        moved = false;
+        wheel = 0;
+    }
+
     void Clear()
     {
         keys.clear();
@@ -32,6 +42,23 @@ struct MenuRawInput
         chars.clear();
         moved = false;
         clicks = rightClicks = wheel = 0;
+    }
+};
+
+// Sample actual buttons even when inactive. Losing focus is not a physical
+// release, and a held direction must settle before menu repeat starts again.
+struct MenuPadState
+{
+    WORD lastButtons = 0;
+    bool waitForCentre = false;
+
+    WORD Update(WORD buttons, bool directional, bool foreground, bool binding)
+    {
+        const WORD pressed = WORD(buttons & ~lastButtons);
+        lastButtons = buttons;
+        if (!directional) waitForCentre = false;
+        else if (!foreground || binding) waitForCentre = true;
+        return foreground ? pressed : 0;
     }
 };
 
@@ -48,9 +75,8 @@ private:
     bool pointing_ = false;
     int pad_ = -1;
     double padProbe_ = 0.0;
-    WORD lastButtons_ = 0;
+    MenuPadState padState_;
     uint32_t lastControls_ = 0;
-    bool waitForCentre_ = false;
     UINT boundKey_ = 0;
     int heldDir_ = 0;      // 1 up, 2 down, 3 left, 4 right
     double heldTime_ = 0.0, repeatAt_ = 0.0;

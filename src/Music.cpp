@@ -699,6 +699,7 @@ public:
     const std::string& Slot() const { return slot_; }
     double FromEnd() const { return opt_.fromEnd; }
     bool HasFm() const { return fmOk_; }
+    bool IsFixture() const { return mode_ == MusicOptions::Source::SoundTest; }
 
     bool TestFm(const std::wstring& wav)
     {
@@ -1084,33 +1085,47 @@ MusicPlayer::MusicPlayer() = default;
 
 MusicPlayer::~MusicPlayer() { Shutdown(); }
 
-bool MusicPlayer::Start(const MusicOptions& o, const std::wstring& track, bool scriptedRun)
+void MusicPlayer::Prepare(const MusicOptions& o, const std::wstring& track, bool scriptedRun)
 {
+    if (Active()) return;
     deck_ = std::make_unique<MusicDeck>();
     music_ = deck_->Init(o, track, scriptedRun);
     effects_ = o.effects;
+    volume_ = o.volume;
+}
+
+bool MusicPlayer::StartPrepared(bool offline)
+{
+    if (!deck_ || Active()) return false;
+    if (offline)
+    {
+        // Only the offline diagnostic's external fixture uses a Windows decoder.
+        if (deck_->IsFixture()) mf_ = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        offline_ = true;
+        if (music_) deck_->PlaySlot(deck_->Slot(), 0.1, deck_->FromEnd());
+        return music_ || effects_;
+    }
     if (!music_ && !effects_) // no music and no effects: no player
     {
         deck_.reset();
         return false;
     }
-    volume_ = o.volume;
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     quit_ = false;
     thread_ = std::thread([this] { ThreadMain(); });
     return true;
 }
 
+bool MusicPlayer::Start(const MusicOptions& o, const std::wstring& track, bool scriptedRun)
+{
+    Prepare(o, track, scriptedRun);
+    return StartPrepared(false);
+}
+
 bool MusicPlayer::StartOffline(const MusicOptions& o, const std::wstring& track, bool scriptedRun)
 {
-    mf_ = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE)); // Media Foundation decodes the offline test fixture
-    deck_ = std::make_unique<MusicDeck>();
-    music_ = deck_->Init(o, track, scriptedRun);
-    effects_ = o.effects;
-    volume_ = o.volume;
-    offline_ = true;
-    if (music_) deck_->PlaySlot(deck_->Slot(), 0.1, deck_->FromEnd());
-    return music_ || effects_;
+    Prepare(o, track, scriptedRun);
+    return StartPrepared(true);
 }
 
 void MusicPlayer::RestartRace()
@@ -1168,28 +1183,33 @@ void MusicPlayer::ApplyControls()
     next_ = finish_ = false;
 }
 
-void MusicPlayer::RenderMix(float* lr, size_t frames)
+void MusicPlayer::RenderMix(float* lr, size_t frames, float* limiterGains)
 {
     deck_->Render(lr, frames); // silence when the deck has no music
-    if (!effects_) return;     // a session without effects: the music exactly as before
+    if (!effects_)
+    {
+        if (limiterGains) std::fill_n(limiterGains, frames, 1.0f);
+        return;
+    }
     soundTick_ = GetTickCount64();
     // The effects at the music's master level (the shared volume, squared like the music's), whatever its fades.
     const float effectsGain = volume_ * (levels_[1] / 100.0f);
     sfx_.Mix(lr, frames, effectsGain * effectsGain);
     if (!paused_) raceMix_.Mix(lr, frames, effectsGain * effectsGain * fade_);
-    limiter_.Process(lr, frames);
+    limiter_.Process(lr, frames, limiterGains);
 }
 
-void MusicPlayer::RenderOffline(float* lr, size_t frames)
+void MusicPlayer::RenderOffline(float* lr, size_t frames, float* limiterGains)
 {
     if (!offline_ || !deck_)
     {
         std::fill(lr, lr + frames * 2, 0.0f);
+        if (limiterGains) std::fill_n(limiterGains, frames, 0.0f);
         return;
     }
     std::lock_guard<std::mutex> lock(mutex_);
     ApplyControls();
-    RenderMix(lr, frames);
+    RenderMix(lr, frames, limiterGains);
 }
 
 void MusicPlayer::SetEffectSample(int number, std::vector<float> mono)
@@ -1325,14 +1345,14 @@ void MusicPlayer::ThreadMain()
 
 void MusicPlayer::Update(bool paused)
 {
-    if (!deck_) return;
+    if (!Active()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     paused_ = paused;
 }
 
 void MusicPlayer::OnKey(UINT vk)
 {
-    if (!deck_) return;
+    if (!Active()) return;
     std::lock_guard<std::mutex> lock(mutex_);
     switch (vk)
     {

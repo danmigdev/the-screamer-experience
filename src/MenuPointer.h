@@ -2,6 +2,8 @@
 
 #include "Frontend.h"
 
+#include <algorithm>
+
 // Targets belong to the last displayed frame. A screen change or resize invalidates
 // the whole set, even when two pages have the same number of rows.
 class MenuPointer
@@ -11,6 +13,11 @@ public:
     {
         float left, top, right, bottom;
         MenuEvent event;
+
+        bool Contains(float x, float y) const
+        {
+            return x >= left && x < right && y >= top && y < bottom;
+        }
     };
 
     void Begin(ScreenId screen, unsigned width, unsigned height)
@@ -39,12 +46,41 @@ public:
         regions_.push_back({left, top, right, bottom, {action, 0, row}});
     }
 
+    // The painter receives the actual hit region. Shared settings leave space for
+    // the title, while scene pages keep their central controls and logos clear.
+    template<class Paint>
+    void AddNavigation(bool canGoBack, float scale, Paint paint)
+    {
+        if (!enabled_ || !width_ || !height_ || screen_ == ScreenId::Loading || screen_ == ScreenId::S1Loading) return;
+        const float W = float(width_), H = float(height_), s = scale;
+        auto arrow = [&](MenuAction action, float cx, float cy, const char* text) {
+            const float h = 29 * s, w = (text ? 76 : 34) * s;
+            Add(cx - w, cy - h, cx + w, cy + h, action);
+            paint(regions_.back(), cx, cy, text);
+        };
+        if (canGoBack)
+        {
+            if (Frontend::IsS1Scene(screen_) || screen_ == ScreenId::S1PlayAgain)
+                arrow(MenuAction::Back, 96 * s, H - 50 * s, "BACK");
+            else arrow(MenuAction::Back, 51 * s, 91 * s, nullptr);
+        }
+        if (screen_ == ScreenId::S1Name || screen_ == ScreenId::S1Track ||
+            screen_ == ScreenId::S1Car || screen_ == ScreenId::S1Career)
+            arrow(MenuAction::Accept, W - 96 * s, H - 50 * s, screen_ == ScreenId::S1Car ? "START" : "NEXT");
+        if (screen_ == ScreenId::S1Name)
+        {
+            const float gap = std::max(215 * s, H * 0.23f);
+            arrow(MenuAction::Left, W * 0.5f - gap, H * 0.43f, nullptr);
+            arrow(MenuAction::Right, W * 0.5f + gap, H * 0.43f, nullptr);
+        }
+    }
+
     const Region* At(float x, float y) const
     {
         if (!enabled_ || x < 0 || y < 0 || x >= float(width_) || y >= float(height_)) return nullptr;
         // Controls drawn on top take precedence over the underlying scene.
         for (auto i = regions_.rbegin(); i != regions_.rend(); ++i)
-            if (x >= i->left && x < i->right && y >= i->top && y < i->bottom) return &*i;
+            if (i->Contains(x, y)) return &*i;
         return nullptr;
     }
 

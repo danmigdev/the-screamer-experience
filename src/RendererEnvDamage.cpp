@@ -222,12 +222,17 @@ void Renderer::ApplyEnvEdits(const IScene& scene)
         copy(g.vbMapped, g.vbBytes, vertices.data(), vertices.size() * sizeof(Vertex), 0, vertices.size() * sizeof(Vertex));
         copy(g.ibMapped, g.ibBytes, indices.data(), indices.size() * sizeof(uint32_t), 0, indices.size() * sizeof(uint32_t));
         ++g.fullCopies;
+        beamCasters_.clear();
+        beamTrack_.groups.clear();
     }
     else
     {
         for (const EnvBufferEdit& e : *view->edits)
         {
             if (e.serial <= g.editsApplied) continue;
+            // Recompute only boxes whose source data may have changed.
+            for (auto& caster : beamCasters_) caster.Invalidate(e.indexBuffer != 0, e.first, e.count);
+            for (auto& group : beamTrack_.groups) group.Invalidate(e.indexBuffer != 0, e.first, e.count);
             if (e.indexBuffer)
                 copy(g.ibMapped, g.ibBytes, indices.data(), indices.size() * sizeof(uint32_t), size_t(e.first) * sizeof(uint32_t),
                      size_t(e.count) * sizeof(uint32_t));
