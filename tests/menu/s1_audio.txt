@@ -1,0 +1,22 @@
+# The optional mix survives a restart and does not change the original speech option.
+select settings
+accept
+select audio
+accept
+expect screen AUDIO
+expect row CAR AUDIO = ORIGINAL
+select engines
+right
+expect row CAR AUDIO = ENHANCED
+back
+roundtrip
+expect setting audio.enhanced_audio true
+select audio
+accept
+expect row CAR AUDIO = ENHANCED
+select engines
+left
+expect row CAR AUDIO = ORIGINAL
+back
+roundtrip
+expect setting audio.enhanced_audio false

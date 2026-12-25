@@ -1,0 +1,94 @@
+# Full installation. Row numbers are zero-based, words are addressed by key.
+expect key s1
+settings
+expect screen SETTINGS
+select graphics
+accept
+settings
+expect key s1
+accept
+expect command launch
+race
+menu
+tick 2
+point 4
+expect key options
+up
+expect key network
+tick 1
+expect key network
+click 4
+expect screen S1 OPTIONS PAGE
+click 0
+expect profile detail low
+click 5
+expect screen S1 RECORDS LIST
+click 0
+tick 0.55
+tick 0.55
+expect screen S1 RECORDS
+point 3
+expect s1-records-row 4
+click 1
+expect s1-records-row 2
+click 6
+expect s1-records-row 2
+settings
+expect screen SETTINGS
+back
+expect s1-records-row 2
+back
+expect screen S1 RECORDS LIST
+back
+expect screen S1 OPTIONS PAGE
+back
+expect screen S1 MAIN PAGE
+click 0
+settings
+expect s1-leaving game
+tick 0.55
+expect screen S1 NAME RING
+click 2
+expect key letter3
+settings
+expect screen SETTINGS
+settings
+expect key letter3
+accept
+expect screen S1 TRACK ROW
+right
+tick 1.1
+expect s1-track 2
+settings
+back
+expect s1-track 2
+accept
+expect screen S1 CAR ROW
+back
+expect screen S1 TRACK ROW
+expect s1-track 2
+accept
+accept
+expect command launch
+loading
+settings
+expect screen S1 LOADING
+race
+settings
+expect active yes
+expect screen SETTINGS
+select audio
+accept
+back
+expect screen SETTINGS
+back
+expect command resume
+expect active no
+pause
+tick 0.5
+point 1
+expect s1-choice no
+click 0
+expect s1-choice yes
+tick 0.55
+expect command launch

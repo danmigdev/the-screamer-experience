@@ -24,9 +24,11 @@ class KnockProps;
 namespace s1replay
 {
 // After a finished race the end screen's kEndHold (S1RaceEnd) ends with the race stopped, the picture and the music fade
-// out over kFadeOut, then the replay starts from the race's own start (the lights on the grid) and fades in over kFadeIn
+// out over kFadeOut and stay black for kBlack. The replay begins with the lights on the grid and fades in over kFadeIn
 // (measured: the DAC's linear 0.5 s out, about 0.1 s black, 0.5 s in).
 constexpr double kFadeOut = 0.5;
+constexpr double kBlack = 0.1;
+constexpr double kPlaybackDelay = kFadeOut + kBlack;
 constexpr double kFadeIn = 0.5;
 // What it shows (measured): the whole race again from its first frame (the start lights on the grid at their steps), the
 // player's car filmed from the replay posts (S1ReplayCamera), no instruments, clocks, laps, position or radar; from the
@@ -34,7 +36,7 @@ constexpr double kFadeIn = 0.5;
 // ENTER does nothing, ESC opens PLAY AGAIN?; at its last frame it stops and PLAY AGAIN? follows as after ESC (the question
 // s1race::kAskDelay later). A race out of time or left with ESC has no replay.
 // The R (measured: GAMEH.FNT face kMarkFace's R through ramp kMarkRamp of the race palette, its cell at (kMarkX, kMarkY) of
-// the 640 x 400 frame, the glyph one unit right of it; lit kBlinkHalf, off kBlinkHalf, lit first). It sits in the bottom
+// the 640 x 400 frame, the glyph one unit right of it; lit kBlinkHalf, off kBlinkHalf, variable phase). It sits in the bottom
 // left corner: anchored to the left screen edge on wide screens (owner decision 2, as the HUD's corner groups).
 constexpr float kMarkX = 16.0f, kMarkY = 340.0f;
 constexpr int kMarkFace = 0, kMarkRamp = 6;
@@ -221,14 +223,14 @@ private:
 
 // The replay's timeline in a session: after a finished race (the end screen's end: the race stopped, the fade-out, then the
 // replay fading in), or a kept replay (black until the scene is ready, then the fade-in). Its clock is the race's clock of
-// the recording (from the first frame's); the R blinks on a clock of its own from the replay's first frame, lit first.
+// the recording (from the first frame's). The R blinks on the application's independent clock.
 class S1ReplayRun
 {
 public:
     enum class Phase
     {
         None,
-        FadeOut, // the race's picture fades out (after a race)
+        FadeOut, // the race's picture fades out and stays black briefly
         Playing, // the replay (fading in over its first kFadeIn)
         Over,    // the last frame has been shown (what follows: the caller's)
         Leaving, // a kept replay left with ESC: stopped, then the fade-out
@@ -248,8 +250,8 @@ public:
     double Time() const { return time_; }     // s since the replay started
     // The picture's and the music's level: the race's fade-out, the replay's fade-in, the way out's fade-out.
     float Level() const;
-    // The R lit now.
-    bool MarkLit() const;
+    // The R's phase carries across replays, independent of the recorded clock.
+    bool MarkLit(double appSeconds) const;
 
 private:
     Phase phase_ = Phase::None;

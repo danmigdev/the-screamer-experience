@@ -70,10 +70,19 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
 
     InputFrame f;
     if (!hwnd_) return f; // headless (--sim-only): no keyboard, no pad
-    const bool focus = hwnd_ && GetForegroundWindow() == hwnd_;
+    const bool focus = GetForegroundWindow() == (splitSeat_ ? GetAncestor(hwnd_, GA_ROOT) : hwnd_);
     bool reset = false, start = false;
     std::array<bool, DrivingBindings::Count> keys{};
-    if (focus)
+    if (focus && splitSeat_)
+    {
+        const bool first = splitSeat_ == 1;
+        keys[DrivingBindings::Left] = Down(first ? VK_LEFT : 'A');
+        keys[DrivingBindings::Right] = Down(first ? VK_RIGHT : 'D');
+        keys[DrivingBindings::Throttle] = Down(first ? VK_UP : 'W');
+        keys[DrivingBindings::Brake] = Down(first ? VK_DOWN : 'S');
+        reset = Down(first ? VK_DELETE : 'R');
+    }
+    else if (focus)
     {
         for (int i = 0; i < DrivingBindings::Count; ++i)
             keys[i] = bindings_.Held(i, Down);
@@ -104,9 +113,9 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
         pad_ = -1;
         padSteers_ = false;
     }
-    const XINPUT_GAMEPAD g = focus && pad_ >= 0 ? state.Gamepad : XINPUT_GAMEPAD{};
+    const XINPUT_GAMEPAD g = focus && splitSeat_ != 1 && pad_ >= 0 ? state.Gamepad : XINPUT_GAMEPAD{};
     f = Map(keys, g, dt);
-    f.drive.handbrake = f.raw.handbrake = (focus && Down(VK_SPACE)) || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
+    f.drive.handbrake = f.raw.handbrake = (focus && Down(splitSeat_ == 2 ? VK_LSHIFT : VK_SPACE)) || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
     reset = reset || (g.wButtons & (XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_BACK)) != 0;
     start = start || (g.wButtons & XINPUT_GAMEPAD_START) != 0;
     f.reset = reset && !resetHeld_;

@@ -147,6 +147,7 @@ struct ClassicZone
     bool tunnel = false;
     bool checkpoint = false;  // refills the checkpoint clock (marker 0: the line)
     float pace = 1.0f;         // opponent speed factor (version 5), independent of the slide factor
+    bool bend = false;         // optional commentary marker, independent of the checkpoint
 };
 
 // One face of a road block in plan view (x, z in m), rough ground or not [1.1, 6.8], and the
@@ -472,6 +473,7 @@ public:
     bool Launching() const { return launch_; }         // wheelspin launch from standstill [6.2]
     float WheelspinSpeed() const;                      // launch: tread speed over the road speed (m/s)
     int Gear() const { return gear_; }                 // 0 = neutral
+    int AutopilotShift(const DriveInput& input) const; // opt-in manual test driver
     float Rpm() const { return rpm_; }
     const ClassicCarSpec& Car() const { return car_; }
 

@@ -18,7 +18,7 @@ namespace s1race
 constexpr float kCountdown = 6.0f;
 constexpr float kLightStep = 2.0f;
 constexpr int kLightSprites = 4;
-// The end screen: up from the frame the race is over for the car (finished or out of time) for kEndHold, ENTER cannot
+// The end screen: up from the frame the race is over for the car (finished or out of time) for at least kEndHold, ENTER cannot
 // cut it short; the race runs on behind it (measured: the race's clock stopped 5.02 s after that frame in both races).
 constexpr double kEndHold = 5.02;
 // PLAY AGAIN?: the race stops at once (ESC, or the end screen's end); kAskDelay later the question is up over the race's
@@ -72,7 +72,7 @@ public:
     double Total() const { return total_; }
     double Time() const { return time_; }
     // The end screen's hold is over: PLAY AGAIN? is due (asked once).
-    bool AskDue() const;
+    bool AskDue(bool commentaryPending = false) const;
 
 private:
     bool active_ = false, finished_ = false;

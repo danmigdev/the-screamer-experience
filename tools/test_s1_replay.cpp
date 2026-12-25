@@ -490,7 +490,7 @@ void TestLayoutProps()
 
 void TestRun()
 {
-    // After a race: the race's fade-out, then the replay from the first frame fading in, the end.
+    // The fade and black hold precede the replay only after a race.
     S1ReplayRun run;
     Check(!run.Active() && run.Level() == 1.0f, "no replay at first");
     run.AfterRace(-6.0, 4.0);
@@ -502,29 +502,35 @@ void TestRun()
         started = run.Advance(1.0 / 60.0);
         ++frames;
         if (frames == 15) Check(std::fabs(run.Level() - 0.5f) < 0.02f, "half way through the fade-out");
+        if (frames >= 30 && frames < 36)
+            Check(run.Active() && !run.Shows() && run.Level() == 0.0f && run.Time() == 0.0 &&
+                  run.Clock() == -6.0 && !run.MarkLit(0.0) && !run.Leave(), "stopped at black before the replay");
     }
-    Check(started && frames == 30, "the replay starts after 0.5 s", std::to_string(frames));
+    Check(started && frames == 36, "the replay starts after the fade and 0.1 s of black", std::to_string(frames));
     Check(run.Shows() && run.Clock() == -6.0 && run.Level() == 0.0f, "from the race's first frame, black");
     for (int i = 0; i < 15; ++i) run.Advance(1.0 / 60.0);
     Check(std::fabs(run.Level() - 0.5f) < 0.02f, "fading in over 0.5 s");
     Check(std::fabs(run.Clock() - (-6.0 + 15.0 / 60.0)) < 1e-9, "its clock runs on the race's");
-    // The R: lit from the first frame for 1.28 s, then off for 1.28 s.
+    // The R blinks independently of the recording, including when a kept replay starts in the dark half.
     S1ReplayRun mark;
     mark.Kept(0.0, 100.0);
     int changes = 0;
-    bool lit = mark.MarkLit();
-    Check(lit, "the R lit at first");
+    bool lit = mark.MarkLit(0.0);
+    Check(mark.Shows() && lit && !mark.MarkLit(1.28) && mark.MarkLit(2.56), "the R follows application time");
+    mark.Kept(-6.0, 100.0);
+    Check(!mark.MarkLit(1.9) && mark.Time() == 0.0 && mark.Clock() == -6.0, "starting playback keeps the blink phase");
     double lastChange = 0.0;
     double halves = 0.0;
     for (int i = 1; i <= 60 * 20; ++i)
     {
         mark.Advance(1.0 / 60.0);
-        if (mark.MarkLit() != lit)
+        const bool current = mark.MarkLit(i / 60.0);
+        if (current != lit)
         {
             ++changes;
             halves = mark.Time() - lastChange;
             lastChange = mark.Time();
-            lit = mark.MarkLit();
+            lit = current;
         }
     }
     Check(changes == 15 && std::fabs(halves - 1.28) < 0.02, "the R blinks every 1.28 s", std::to_string(changes));
@@ -544,6 +550,8 @@ void TestRun()
     S1ReplayRun esc;
     esc.AfterRace(0.0, 10.0);
     Check(!esc.Leave(), "no way out during the race's fade-out");
+    Check(!esc.Advance(0.57) && esc.Level() == 0.0f && !esc.Advance(0.0) && !esc.Shows(), "pause during black");
+    Check(esc.Advance(0.03) && esc.Shows() && esc.Clock() == 0.0, "fractional steps end at the same playback boundary");
 }
 
 void TestCamera()

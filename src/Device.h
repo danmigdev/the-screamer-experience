@@ -25,6 +25,8 @@ struct DeviceCallbacks
     std::function<bool(void** iface)> upgradeInterface;
     // Pace frames with the swap chain's latency waitable object (max latency 1).
     bool waitableSwapChain = false;
+    // Test the same pipelines and allocations as an adapter without inline ray tracing.
+    bool forceRaster = false;
 };
 
 // Owns the D3D12 device, direct queue, swap chain and per-frame command recording.
@@ -76,6 +78,7 @@ public:
     UINT FrameSlot() const { return static_cast<UINT>(frameNumber_ % kFramesInFlight); }
     uint64_t FrameNumber() const { return frameNumber_; }
     const GpuAdapterInfo& Adapter() const { return adapter_; }
+    bool HasLocalBudget(UINT64 bytes) const;
     bool TearingSupported() const { return tearingSupported_; }
 
 private:

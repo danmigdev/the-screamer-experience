@@ -98,8 +98,13 @@ std::string S1Profile::ToJson() const
     j.Set("version", kVersion);
     j.Set("attract_track", attractTrack);
     j.Set("detail", kDetail[std::clamp(detail, 0, 2)]);
-    j.Set("difficulty", std::string(1, s1difficulty::File(difficulty == 3 && !extraDifficulty_ ? 0 : difficulty)));
+    j.Set("difficulty", std::string(1, s1difficulty::File(difficulty >= 3 && !extraDifficulty_ ? 0 : difficulty)));
+    if (overdrive_) j.Set("overdrive_unlocked", true);
+    if (overdrive_ && difficulty == kOverdrive) j.Set("overdrive_selected", true);
     j.Set("laps", kLaps[LapIndex()]);
+    j.Set("cd_volume", stereo[0]);
+    j.Set("effects_volume", stereo[1]);
+    j.Set("fm_volume", stereo[2]);
     j.Set("speech", speech);
     j.Set("music", music);
     if (raceView.key >= 1 && raceView.key <= 4 && raceView.key != S1RaceView{}.key) j.Set("race_view", raceView.key);
@@ -188,6 +193,8 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     if (d < 0 && j.Has("difficulty") && unknownDifficulty) *unknownDifficulty = true;
     laps = j["laps"].Int(defaults.laps);
     laps = kLaps[LapIndex()];
+    stereo = {j["cd_volume"].Int(75), j["effects_volume"].Int(75), j["fm_volume"].Int(75)};
+    for (int& v : stereo) if (v < 0 || v > 100) v = 75;
     speech = j["speech"].IsBool() ? j["speech"].Bool() : defaults.speech;
     music = j["music"].IsBool() ? j["music"].Bool() : defaults.music;
     const double view = j["race_view"].Number(-1), radar = j["radar"].Number(-1);
@@ -200,13 +207,16 @@ bool S1Profile::Apply(const Json& j, bool* unknownDifficulty)
     const double level = j["tracks"].Number();
     bool intact = !j.Has("tracks") || (level >= 1 && level <= kTracks && int(level) == level);
     tracks = intact && j.Has("tracks") ? int(level) : defaults.tracks;
-    for (const char* key : {"reverse_tracks", "special_car", "extra_difficulty", "track_notice", "selected_extra"})
+    for (const char* key : {"reverse_tracks", "special_car", "extra_difficulty", "track_notice", "selected_extra",
+                            "overdrive_unlocked", "overdrive_selected"})
         if (j.Has(key) && !j[key].IsBool()) intact = false;
     reverseTracks_ = tracks == kTracks && j["reverse_tracks"].Bool();
     if (j["reverse_tracks"].Bool() && !reverseTracks_) intact = false;
     specialCar_ = j["special_car"].Bool();
     extraDifficulty_ = j["extra_difficulty"].Bool();
     shortcutDifficulty_ = j["selected_extra"].Bool() && extraDifficulty_ && difficulty == 3;
+    overdrive_ = j["overdrive_unlocked"].Bool() && extraDifficulty_ && !shortcutDifficulty_;
+    if (overdrive_ && difficulty == 3 && j["overdrive_selected"].Bool()) difficulty = kOverdrive;
     trackNotice_ = j["track_notice"].Bool() && tracks > kFreshTracks;
     // Increment 4b's fields (optional: an older file keeps the first car and no last track).
     const int c = j["car"].Int(defaults.car);

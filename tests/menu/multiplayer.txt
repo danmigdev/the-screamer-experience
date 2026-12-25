@@ -1,0 +1,66 @@
+# The separate selector route keeps the original network message intact.
+select multi
+accept                          # MULTIPLAYER
+expect screen MULTIPLAYER
+accept                          # HOST A RACE
+expect screen HOST A RACE
+expect row PORT = 27600
+down 3
+expect focus PORT
+erase 5
+type 27700
+expect row PORT = 27700
+down 3                          # time, weather, start
+expect focus HOST THE RACE
+accept
+expect command launch
+expect kind host
+expect arg --host 27700
+expect arg --track
+expect no-arg --opponents
+launch
+back
+down
+accept                          # JOIN A RACE
+expect screen JOIN A RACE
+down 2
+expect focus HOST ADDRESS
+erase 30
+type 10.0.0.5:27600
+expect row HOST ADDRESS = 10.0.0.5:27600
+down 3
+expect focus JOIN THE RACE
+accept
+expect command launch
+expect kind join
+expect arg --join 10.0.0.5:27600
+launch
+
+back
+select online
+accept
+expect screen ONLINE RACE
+select address
+erase 48
+type 127.0.0.1:27601/test-room
+expect row LOBBY SERVER = 127.0.0.1:27601/test-room
+select start
+accept
+expect command launch
+expect kind online
+expect arg --match 127.0.0.1:27601/test-room
+expect no-arg --host
+launch
+back
+select split
+accept
+expect screen SPLIT SCREEN
+select start
+accept
+expect command launch
+expect kind split
+expect arg --split-screen
+expect no-arg --match
+expect no-arg --host
+expect no-arg --join
+launch

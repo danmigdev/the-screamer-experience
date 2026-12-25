@@ -173,6 +173,20 @@ inline void FitBankedBody(const float (&need)[4], const float (&rest)[4], const 
         heave = std::max(heave, need[i] - rest[i] - pitch * z[i] - roll * x[i] - bump);
 }
 
+// Opposite corners on a twisted bank can demand incompatible body heights.
+// Fit their common bank first, then bound only the unreachable part of each
+// probe, as on a sliding verge. Preserve the spring pose inside its stroke.
+inline void FitRivalTravel(float (&need)[4], const float (&rest)[4], const float (&x)[4], const float (&z)[4],
+                           float limit, float bump, float& heave, float& pitch, float& roll)
+{
+    if (heave <= limit) return;
+    const bool all[4] = {true, true, true, true};
+    float plane[3];
+    SuspensionPlane(need, rest, x, z, all, plane);
+    LimitVergeTravel(need, rest, x, z, plane, limit, bump);
+    FitBankedBody(need, rest, x, z, plane[1], plane[2], limit, bump, heave, pitch, roll);
+}
+
 // The lip can be higher than the surface used for spring integration.
 // Take up the compression first, then fit the tilt to the new contacts.
 inline void FitLedgeBody(const float (&need)[4], const float (&rest)[4], const float (&x)[4], const float (&z)[4],

@@ -2,7 +2,7 @@
 
 The native runtime runs the classic race the S1 pages start (--s1-race-start 1 --countdown 6) without window or GPU
 (--sim-only S), records it frame by frame as drawn, and after a finished race's end screen shows it again through the same
-flow as the window: the 0.5 s fade-out, the whole race on the replay posts (every post change a cut and a history reset),
+flow as the window: the 0.5 s fade-out and 0.1 s black hold, the whole race on the replay posts (every post change a cut and a history reset),
 the blinking R, the end screen's lines from the race's end; ENTER in it does nothing, ESC and its last frame open PLAY
 AGAIN?. It compares the replay with the race at every recorded frame (the cars' places, their drawn bodies, every car's drawn
 pose) and checks the rest itself (an [s1-replay] line and the race's [PASS] line). A kept replay (--s1-replay FILE) plays in a
@@ -39,7 +39,7 @@ def ready():
 class S1ReplayRunTests(unittest.TestCase):
     RACES = {
         # From the back of the grid, one lap: ENTER in the replay (nothing), ESC (PLAY AGAIN?), NO.
-        # (session time: LOADING's 1 s, the race's clock -6 s at 1 s; the replay 0.5 s after the end screen's 5 s)
+        # (session time: LOADING's 1 s, the race's clock -6 s at 1 s; the replay 0.6 s after the end screen's 5 s)
         'esc': ['--autopilot', '--opponents', '9', '--player-slot', '9', '--sim-only', '80', '--s1-race-keys',
                 '62:accept,70:pause,72:down,73:accept'],
         # Alone from the pole, one lap: the whole replay to its end, PLAY AGAIN? after it, NO; its file kept for the next runs.
@@ -118,19 +118,34 @@ class S1ReplayRunTests(unittest.TestCase):
         replay = [i for i, r in enumerate(rows) if r['replay'] in ('2', '3')]   # Playing, Over
         self.assertTrue(replay)
         fade = [i for i, r in enumerate(rows) if r['replay'] == '1']          # the race's fade-out
-        self.assertAlmostEqual(len(fade) * STEP, 0.5, delta=2 * STEP)
+        black = [i for i in fade if float(rows[i]['replay_level']) == 0.0]
+        self.assertAlmostEqual((len(fade) - len(black)) * STEP, 0.5, delta=2 * STEP)
+        self.assertEqual(black, list(range(replay[0] - 6, replay[0])))
+        self.assertAlmostEqual(len(black) * STEP, 0.1, places=6)
         first = rows[replay[0]]
         self.assertAlmostEqual(float(first['replay_clock']), -6.0 + STEP, delta=2 * STEP)  # from the race's first frame
         self.assertAlmostEqual(float(first['replay_level']), 0.0, delta=0.05)
-        # The race stopped meanwhile; the R blinks every 1.28 s from the first frame, lit first.
+        # The mark follows the session clock, including the time before playback.
         clocks = {r['race_clock'] for r in (rows[i] for i in replay)}
         self.assertEqual(len(clocks), 1)
-        lit = [rows[i]['mark_lit'] for i in replay if rows[i]['question'] == '']
-        self.assertEqual(lit[0], '1')
+        # The final exit row clears the prompt text while playback is still paused.
+        # Measure a contiguous playback span so the prompt cannot shorten a blink.
+        visible = []
+        for i in replay:
+            if rows[i]['question']:
+                break
+            visible.append(rows[i])
+        lit = [row['mark_lit'] for row in visible]
+        # The CSV rounds the clock. Ignore exact transition boundaries.
+        for row in visible:
+            half = float(row['session_s']) / 1.28
+            if abs(half - round(half)) > 0.0001:
+                self.assertEqual(row['mark_lit'], '1' if int(half) % 2 == 0 else '0')
         edges = [k for k in range(1, len(lit)) if lit[k] != lit[k - 1]]
+        self.assertGreater(len(edges), 2)
         self.assertTrue(all(abs((b - a) * STEP - 1.28) < 2 * STEP for a, b in zip(edges, edges[1:])), edges[:6])
         # The end screen's lines on its last 5 s; at its end PLAY AGAIN?.
-        lines = [i for i in replay if rows[i]['end_lines'] == '1' and rows[i]['question'] == '']
+        lines = [row for row in visible if row['end_lines'] == '1']
         self.assertAlmostEqual(len(lines) * STEP, 5.02, delta=3 * STEP)
         line = self.line('end', '[s1-replay] recorded')
         m = re.search(r'camera (\d+) cuts \((\d+) post changes\), (\d+) history resets', line)

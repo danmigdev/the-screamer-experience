@@ -86,7 +86,7 @@ float S1MenuModel::LetterX(int k, int length) { return kLetterPitch * (0.5f * fl
 
 int S1MenuModel::HitTest(float x, float y, float width, float height) const
 {
-    if (!open_ || leaveTime_ >= 0.0 || pageTime_ < (behind_ ? kBehindTime : kFrontTime)) return -1;
+    if (!CanPoint()) return -1;
     if (x < 0 || y < 0 || x >= width || y >= height) return -1;
     // Invert the menu camera at the resting plane. The ripple and the turning faces must not move the targets.
     const float scale = 0.5f * height * kFocalRows / (kEyeZ + kEyeBack);

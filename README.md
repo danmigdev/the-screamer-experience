@@ -28,11 +28,17 @@ replays, browse VIEW RECORDS and race in TIME ATTACK.
 
 Freshly generated content gives each of the six standard cars an automatic and a manual
 entry with different paint. Win the final championship league to unlock the Bullet.
-Race sounds, commentary and the CD player screen are still pending. The
+Race effects and commentary use your locally generated samples. SPEECH turns the
+commentator on or off. Press **P** during a single-player race to pause and open the
+stereo. Select with Left and Right, activate with Enter, and adjust levels with Up
+and Down. MODE cycles between CD, effects with speech, and FM. Esc or P resumes.
+The three levels are saved in the Screamer profile. The original engine mix is the
+default. See [race audio](docs/S1_RACE_AUDIO.md) for the optional enhanced mix and
+the remaining differences. The
 [Screamer 1 flow inventory](docs/S1_ORIGINAL_FLOW_INVENTORY.md) lists every screen and mode of the
 original with its status here.
 
-**Frozen:** Screamer 2, Screamer Rally, SCREAMER WORLD and all multiplayer (LAN and online) wait
+**Frozen:** Screamer 2, Screamer Rally and SCREAMER WORLD wait
 until Screamer (1995) is complete. Their code is kept, but they are not being developed, and the
 game selector shows them greyed out (see [frozen work](#frozen-work)).
 
@@ -88,7 +94,7 @@ steering the car. A strike by loose debris cannot earn a second knockout.
 
 `tse.exe` opens the game selector over a slow orbit of a car racing on a track (or a static
 backdrop) with SCREAMER (1995), DESTRUCTION, SCREAMER 2 (1996), SCREAMER RALLY (1997), SCREAMER WORLD (2027),
-SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: they are shown greyed
+MULTIPLAYER, SETTINGS and QUIT. Screamer 2, Screamer Rally and Screamer World are frozen: they are shown greyed
 and cannot be selected. SETTINGS covers graphics (quality preset, upscaling with DLSS, vsync,
 display), HUD and camera, time of day and weather, assists, controls, audio and the menu backdrop.
 
@@ -98,6 +104,15 @@ a stick past halfway. Esc cancels. Reusing a primary input swaps the two assignm
 Reserved shortcuts and conflicts with a second key or button are rejected. Replacing a
 default input removes its alternative on that device. **Restore defaults** resets all
 six actions and the pad dead zone. The menus keep their usual controls.
+
+Press **Pause/Break** to open shared **Settings** from a menu or race. Press it
+again to return. A single-player race waits while Settings is open. An online race
+continues for everyone.
+
+In the Screamer menus, point and click to select a row or cycle a setting. Click
+an initial, then a letter on the ring or a turn arrow. Use the side arrows to
+choose a track and car, then **Next** or **Start**. The **Back** arrow and a
+right click both go back one step.
 
 **Pad deadzone** ignores movement near the centre of either stick. Classic driving then
 checks its own dead band on the remaining raw positions. Arcade driving rescales the
@@ -138,17 +153,24 @@ the engine in HD and widescreen:
   In CONE CARNAGE, hit cones to earn more time. In SLALOM, drive through the gates.
   Neither mode saves a ghost.
 - **OPTIONS.** DETAIL controls draw distance and moving scenery. The other options are
-  DIFFICULTY, LAP NUMBER, SPEECH (there is no commentary yet), MUSIC and VIEW RECORDS.
+  DIFFICULTY, LAP NUMBER, SPEECH, MUSIC and VIEW RECORDS.
   The records list covers the forward circuits. Enter on a total marked R plays its replay.
 - **CHAMPIONSHIP** lets you start a career or resume a saved league.
-  **NETWORK GAME** blinks NETWORK NOT FOUND, as the original does without a network: network play is
-  frozen.
+  **NETWORK GAME** blinks NETWORK NOT FOUND, as the original does without a network.
+  Use MULTIPLAYER on the game selector to race other drivers.
 
 Setup generates **12 layouts**. A new profile offers the first three forward circuits.
 The first three league awards open one more forward circuit each, and the final award
 opens all six reverse layouts and adds the prize car to the selection screen.
 Each direction keeps separate records, replays and TIME ATTACK ghosts. The intro cycles
 through the forward circuits.
+
+The final league award also opens AFTERBURNER in **OPTIONS > DIFFICULTY**.
+Win a **NORMAL GAME** race against rivals on that earned setting and answer
+**PLAY AGAIN?** to unlock **TSE OVERDRIVE**. This optional remaster setting
+raises rival speed targets in normal races. The game remembers your choice.
+Shortcut access, developer unlocks, stopped clocks and automated runs do not
+count toward the unlock.
 
 In **CAR SELECTION**, choose the second entry of a standard car for the manual
 gearbox and its alternate paint. It starts in neutral. Hold Accelerate and **Left Alt**
@@ -555,11 +577,11 @@ You can also set the location from the installation directory with
 `tse.exe --install-music-cue "path\to\disc.cue"`.
 `--music-cue FILE` overrides the location for one run. A development checkout still looks
 for `game\Screamer\cd\Screamer.cue` by default. See [installation](docs/INSTALLATION.md#cd-music).
-`--music original|new|off` chooses the source and `--music-volume V` the level. With
+`--music original|off` chooses the source and `--music-volume V` the level. With
 `original` and no CD selected or found, Screamer plays your local HMP songs through
 an emulated OPL3 using the instrument banks in the generated front-end pack.
 It reads the title, menu and race order from the pack and repeats the current song.
-Use `new` with `--music-dir DIR` for songs from your own folder.
+Profiles saved with the former folder source switch to `off` until you select Original.
 
 To check a local FM song without a CD image, run
 `tse.exe --fm-test out.wav --s1-front S1_frontend.json --music-slot title`
@@ -788,8 +810,17 @@ tse.exe --track work\MAP1.scrm --sim-only 135 --physics-trace map1.trc [--physic
 tse.exe --help
 ```
 
-DLSS needs an NVIDIA RTX GPU. Without one (or without the Streamline DLLs) the renderer runs
-at native resolution with no temporal anti-aliasing.
+DLSS and DLAA need a compatible NVIDIA RTX GPU and the optional Streamline runtime.
+If either is unavailable or the requested mode fails, the renderer uses native resolution
+without temporal anti-aliasing. Without DXR 1.1, the renderer uses raster lighting
+and sky reflections on glass. The remaster's title screen, **Settings > Graphics** and
+the window title explain the fallback. Your saved preferences remain in place.
+
+Use `--force-raster` to skip ray-tracing pipelines and acceleration structures for the
+whole session, including races launched from the menu. The separate `--no-rt` and
+`--no-reflections` switches start with ray-traced shadows and reflections off,
+respectively. To check both fallbacks together on a compatible GPU, run
+`tse.exe --menu --force-raster --no-streamline`.
 
 ### Ray-traced reflections and glass
 
@@ -938,8 +969,7 @@ them); `--track` with `--track-pack` drives the original cars on a contributed t
                           jet flame (`src/EffectsRenderer.*`, `src/SmokeFlipbook.*`,
                           `shaders/Effects.hlsl`: their passes); `src/TyreContact.h`
 - `src/Race.*`            the player's race: countdown, laps, clocks, reset, chase camera, the
-                          player's contact response (and the network cars of the frozen
-                          multiplayer); `src/RaceHud.*` its HUD information (data)
+                          player's contact response (and the network cars in multiplayer); `src/RaceHud.*` its HUD information (data)
 - `src/DrivingChoice.*`   which driving model a race uses (classic S1 or arcade) and why
 - `src/ClassicDriving.*`  the classic S1 driving model; `src/ClassicCamera.*` its chase views;
                           `src/ClassicTestDriver.*` the scripted test driver
@@ -973,7 +1003,7 @@ them); `--track` with `--track-pack` drives the original cars on a contributed t
 - `src/Waterfalls.*`      waterfalls found in the mesh (patterns 10 / 11, tools/waterfalls.py) for the
                           effects' mist and spray; `shaders/Water.hlsli` draws the falls and pools
 - `src/Flipbook.*`        animated textures' frame tables (tools/flipbook.py), --original-anim
-- `src/Net.*`             UDP protocol, host / client session, interpolation, clock sync (frozen)
+- `src/Net.*`             UDP protocol, host / client session, interpolation, clock sync and relay
 - `src/Course.*`          coast-to-coast course logic: legs, forks, clock, checkpoints (frozen)
 - `src/CourseScene.*`     the course as a scene: cars on rolling racing lines, legs in stage slots (frozen)
 - `src/Staged.h`, `src/StageGpu.*` the course's streamed content: arenas, paged atlas, HD regions,
@@ -992,13 +1022,42 @@ them); `--track` with `--track-pack` drives the original cars on a contributed t
 - `game/`                 original game files (user supplied, not part of the project)
 - `work/`                 extracted and exported game data (generated, not part of the project)
 
+## Multiplayer
+
+Choose **MULTIPLAYER** on the game selector. These races use the arcade driving
+model and do not unlock championship progress. Use the same build and track.
+
+- **Split screen** runs two views of one local race. Player one uses the arrow
+  keys. Player two uses WASD or a gamepad. Esc leaves both views together. Two
+  renderer instances need more memory and GPU time than a single race.
+- **Host a race** opens a UDP lobby. **Join a race** takes the host's address
+  and port. The host presses Enter or gamepad Start to begin. Up to seven
+  players can race, with AI driving the other cars.
+- **Online match** takes a relay address such as `127.0.0.1:27601` or
+  `127.0.0.1:27601/team` for a named room. Replace the loopback address with
+  the operator's reachable server for remote play. The relay groups compatible
+  tracks, grid sizes and laps. The first player hosts the simulation. The
+  countdown starts with two players by default.
+
+The optional relay is available from the source checkout. Start it with
+`python tools/race_lobby.py` for local tests. Use `--bind` to choose a trusted
+network interface. The protocol is unauthenticated and unencrypted. Use a
+private network or VPN, and treat room names as public. No hosted service or
+account is included. The relay receives race state, with no game assets.
+
+```text
+tse.exe --track work\MAP1.scrm --split-screen
+tse.exe --track work\MAP1.scrm --host 27600
+tse.exe --track work\MAP1.scrm --join 192.168.1.10:27600
+tse.exe --track work\MAP1.scrm --match 127.0.0.1:27601/team
+```
+
 ## Frozen work
 
-Screamer 2, Screamer Rally, SCREAMER WORLD and all multiplayer (LAN and online) are **frozen** until
+Screamer 2, Screamer Rally and SCREAMER WORLD are **frozen** until
 Screamer (1995) is complete (issues
 [#60](https://github.com/danmigdev/the-screamer-experience/issues/60),
-[#61](https://github.com/danmigdev/the-screamer-experience/issues/61) and
-[#62](https://github.com/danmigdev/the-screamer-experience/issues/62), labelled *frozen*). Their
+[#61](https://github.com/danmigdev/the-screamer-experience/issues/61)). Their
 code and their documentation are kept and still build with the engine, but they are not developed
 or fixed unless an issue says so, and the game selector shows them greyed out. What follows
 describes them as they were left; none of it is part of the product path.
@@ -1024,25 +1083,6 @@ roads of Screamer 1, Screamer 2 and Screamer Rally, dressed by the regional scen
 (legs into `work\agent_routes\africa\legs\`), `tools\route_map.py africa`, `tools\route_map.py
 world`; then `tse.exe --route-set africa` (`usa`, `europe`, `asia`, `samerica`), or
 `--route-set select` for the selection screen (Left / Right, Enter).
-
-### Multiplayer (frozen)
-
-Screamer 1's NETWORK GAME only shows the original's NETWORK NOT FOUND. The remaster's own
-multiplayer is kept in the code: `--host [IP:]PORT` hosts a race for up to 7 players over UDP (the
-AI drives the free cars on the host), `--join IP:PORT` joins it with the same track. Enter (pad:
-Start) on the host starts the countdown, or `--autostart N` once N players are in. Every player
-simulates their own car; the host owns the race clock and the AI and relays the players; remote
-cars are shown about 100 ms in the past, interpolated. A player who joins a running race takes over
-the AI car of their slot; a player who leaves or times out (5 s) hands it back to the AI. Network
-races use the arcade model; dents and jet scorch are local to each machine.
-
-```
-tse.exe --track work\MAP1.scrm --host 27600            (all interfaces)
-tse.exe --track work\MAP1.scrm --join 192.168.1.10:27600
-python tools\net_test.py pair|three|lossy        (local multiplayer tests on 127.0.0.1)
-```
-
-Test options: `--net-sim LOSS,MS`, `--net-no-bye`. Plan: `docs/plans/20261129_002750_player_multiplayer.md`.
 
 ### Screamer 2 tracks and cars (frozen)
 

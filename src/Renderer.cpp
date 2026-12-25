@@ -231,7 +231,8 @@ const char* DebugViewName(DebugView v)
     }
 }
 
-void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
+void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
+                    const VegetationData* vegetation, bool grass)
 {
     dev_ = &device;
     dlss_ = &dlss;
@@ -277,6 +278,9 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
         view.Texture2D.MipLevels = 1;
         d->CreateShaderResourceView(beamDepth_.Get(), &view, srv);
     }
+    // Bake grass tiles and impostors before uploading the world. The long CPU-only bake
+    // otherwise lets the device return to its idle clocks just before the first full draw.
+    if (vegetation) InitVegetation(*vegetation, scene, grass);
     if (IStagedContent* staged = scene.Staged())
     {
         // Streamed content (coast-to-coast course): arenas, paged atlas and HD regions.
@@ -294,6 +298,7 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
     }
     CreateSkyHd(scene); // t8: HD sky panorama, or a null descriptor
     if (dev_->SupportsInlineRaytracing() && scene.Unlit()) CreateRaytracing(scene);
+    if (rtSupported_ && veg_) CreateVegetationRaytracing();
     CreateDeform(scene); // car damage: vertex records, BLAS of deformed cars (RendererDamage.cpp)
     InitEnvDamage(scene); // environment damage: buffer edits, decals, trample map (RendererEnvDamage.cpp)
 
@@ -303,10 +308,6 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene)
     CHECK_HR(frameCb_->Map(0, &none, reinterpret_cast<void**>(&frameCbMapped_)));
     lightCb_ = CreateUploadBuffer(d, nullptr, kLightCbStride * Device::kFramesInFlight);
     CHECK_HR(lightCb_->Map(0, &none, reinterpret_cast<void**>(&lightCbMapped_)));
-
-    CreateTargets(dev_->Width(), dev_->Height(), false);
-    renderW_ = dev_->Width();
-    renderH_ = dev_->Height();
 }
 
 void Renderer::Shutdown()
@@ -351,8 +352,8 @@ void Renderer::Shutdown()
     glassPsoRT_.Reset();
     beamPso_.Reset();
     beamDepth_.Reset();
-    beamVertices_.Reset();
-    beamIndices_.Reset();
+    localVertices_.Reset();
+    localIndices_.Reset();
     if (frameCb_ && frameCbMapped_) frameCb_->Unmap(0, nullptr);
     frameCbMapped_ = nullptr;
     frameCb_.Reset();
@@ -767,6 +768,7 @@ void Renderer::CreateAtlas(const IScene& scene)
         atlas_ = UploadTexture(pixels->data(), w, h, kAtlasSrvSlot, L"Atlas");
         LogInfo("Atlas uploaded: %ux%u", w, h);
     }
+    if (veg_) BindVegetationAtlas();
     CreateHdTextures(scene);
     CreatePackTextures(scene);
 }
@@ -987,7 +989,8 @@ ComPtr<ID3D12Resource> Renderer::UploadTexture(const uint8_t* rgba, UINT w, UINT
     src.PlacedFootprint = fp;
     list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     D3D12_RESOURCE_BARRIER b =
-        TransitionBarrier(tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        TransitionBarrier(tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                          srvSlot == kAtlasSrvSlot && veg_ ? kSrvState : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     list->ResourceBarrier(1, &b);
     CHECK_HR(list->Close());
     ID3D12CommandList* lists[] = {list.Get()};
@@ -1089,8 +1092,8 @@ void Renderer::CreateGeometry(const IScene& scene)
     const auto& i = scene.Indices();
     // Keep these CPU-visible for ApplyEnvEdits. Invalidate the optional
     // GPU-local copies on reload, even when the mesh sizes match.
-    beamVertices_.Reset();
-    beamIndices_.Reset();
+    localVertices_.Reset();
+    localIndices_.Reset();
     vertexBuffer_ = CreateUploadBuffer(d, v.data(), v.size() * sizeof(Vertex));
     indexBuffer_ = CreateUploadBuffer(d, i.data(), i.size() * sizeof(uint32_t));
     vbView_.BufferLocation = vertexBuffer_->GetGPUVirtualAddress();
@@ -1099,6 +1102,113 @@ void Renderer::CreateGeometry(const IScene& scene)
     ibView_.BufferLocation = indexBuffer_->GetGPUVirtualAddress();
     ibView_.SizeInBytes = static_cast<UINT>(i.size() * sizeof(uint32_t));
     ibView_.Format = DXGI_FORMAT_R32_UINT;
+}
+
+void Renderer::ClearSceneTargets(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE (&rtvs)[2],
+                                 D3D12_CPU_DESCRIPTOR_HANDLE dsv)
+{
+    D3D12_RESOURCE_BARRIER b[3] = {
+        TransitionBarrier(sceneColor_.Get(), kSrvState, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        TransitionBarrier(motion_.Get(), kSrvState, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        TransitionBarrier(depth_.Get(), kSrvState, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+    };
+    cmd->ResourceBarrier(3, b);
+
+    rtvs[0] = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
+    rtvs[1] = rtvs[0];
+    rtvs[1].ptr += rtvStride_;
+    const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float clearMotion[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    cmd->ClearRenderTargetView(rtvs[0], clearColor, 0, nullptr);
+    cmd->ClearRenderTargetView(rtvs[1], clearMotion, 0, nullptr);
+    cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+}
+
+void Renderer::FinishSceneTargets(ID3D12GraphicsCommandList* cmd)
+{
+    D3D12_RESOURCE_BARRIER b[3] = {
+        TransitionBarrier(sceneColor_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState),
+        TransitionBarrier(motion_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState),
+        TransitionBarrier(depth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kSrvState),
+    };
+    cmd->ResourceBarrier(3, b);
+}
+
+void Renderer::PrepareRace(const IScene& scene, const EnvironmentParams& light, float time)
+{
+    if (stages_ || !vertexBuffer_ || !indexBuffer_ || localVertices_) return;
+    ID3D12Device* d = dev_->Get();
+    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+    if (SUCCEEDED(d->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) && arch.UMA) return;
+
+    const UINT64 bytes = UINT64(vbView_.SizeInBytes) + ibView_.SizeInBytes;
+    if (!dev_->HasLocalBudget(bytes)) return;
+    const auto heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
+    auto allocate = [&](ID3D12Resource* src, ComPtr<ID3D12Resource>& dst) {
+        const auto desc = src->GetDesc();
+        return d->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                          nullptr, IID_PPV_ARGS(&dst));
+    };
+    ComPtr<ID3D12Resource> vb, ib;
+    if (FAILED(allocate(vertexBuffer_.Get(), vb)) || FAILED(allocate(indexBuffer_.Get(), ib))) return;
+
+    // Upload once before the race clock starts, without consuming a frame slot.
+    // These buffers decay to COMMON between submissions, including after this copy.
+    ComPtr<ID3D12CommandAllocator> alloc;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    CHECK_HR(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)));
+    CHECK_HR(d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list)));
+    list->CopyResource(vb.Get(), vertexBuffer_.Get());
+    list->CopyResource(ib.Get(), indexBuffer_.Get());
+    if (!dlssActive_ && postFx.Active() && (postFx.BlurOn() || postFx.BloomOn()))
+    {
+        // Prepare the actual motion, depth and bloom working set before a frame slot can wait
+        // on its first use. Never evaluate DLSS, present, or advance camera or simulation time.
+        D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2];
+        ClearSceneTargets(list.Get(), rtvs, dsvHeap_->GetCPUDescriptorHandleForHeapStart());
+        FinishSceneTargets(list.Get());
+        PostFxFrame first{};
+        first.cmd = list.Get();
+        postFx.Record(first);
+    }
+    CHECK_HR(list->Close());
+    ID3D12CommandList* lists[] = {list.Get()};
+    dev_->Queue()->ExecuteCommandLists(1, lists);
+    dev_->WaitIdle();
+    localVertices_ = std::move(vb);
+    localIndices_ = std::move(ib);
+    vbView_.BufferLocation = localVertices_->GetGPUVirtualAddress();
+    ibView_.BufferLocation = localIndices_->GetGPUVirtualAddress();
+    LogInfo("Race geometry in local video memory: %.1f MiB", double(bytes) / 1048576.0);
+    if (dlssActive_ || debugView != DebugView::Color || UINT64(renderW_) * renderH_ <= 2560u * 1440u) return;
+
+    // At native high resolutions a cold adapter can still be building the first
+    // scene when a frame slot is reused. Each slot has its own deformation data,
+    // acceleration structures and vegetation uploads. Prepare them with the loaded
+    // view, leaving the swap chain, frame number and temporal histories alone.
+    LARGE_INTEGER start, end, frequency;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    LocalLightConstants lights{};
+    if (scene.Lamps()) BuildLocalLights(*scene.Lamps(), scene.Camera().eye, light, lights);
+    FillFogBanks(light, scene.Camera().eye, lights);
+    SetEnvironment(light, lights);
+    // Use the normal command list so the DXR interface records into the same list.
+    // Each submission completes before reusing the allocator and the shared targets.
+    lists[0] = dev_->Cmd();
+    for (UINT slot = 0; slot < Device::kFramesInFlight; ++slot)
+    {
+        CHECK_HR(alloc->Reset());
+        CHECK_HR(dev_->Cmd()->Reset(alloc.Get(), nullptr));
+        RecordFrame(scene, time, nullptr, slot, true);
+        CHECK_HR(dev_->Cmd()->Close());
+        dev_->Queue()->ExecuteCommandLists(1, lists);
+        dev_->WaitIdle();
+    }
+    ClearEnvironment();
+    QueryPerformanceCounter(&end);
+    LogInfo("Prepared native race view at %ux%u in %.3f ms", renderW_, renderH_,
+            1000.0 * double(end.QuadPart - start.QuadPart) / double(frequency.QuadPart));
 }
 
 void Renderer::ReleaseTargets()
@@ -1228,38 +1338,7 @@ void Renderer::OnDisplayResized()
 void Renderer::DrawBeamShadows(const IScene& scene)
 {
     auto* cmd = dev_->Cmd();
-    // A separate read of the upload heap for every lamp saturates the bus.
-    // Reuse device-local buffers for every depth view and the main pass.
-    // Moving draws and deformed vertices are still bound per instance.
-    if (!stages_)
-    {
-        const auto* damage = scene.EnvDamage();
-        const uint64_t serial = damage ? damage->editSerial : 0;
-        auto cache = [&](ComPtr<ID3D12Resource>& dst, ID3D12Resource* src) {
-            if (!dst || serial != beamEditSerial_)
-            {
-                if (!dst)
-                {
-                    const auto heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
-                    const auto desc = src->GetDesc();
-                    CHECK_HR(dev_->Get()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&dst)));
-                }
-                // Buffers decay to COMMON between command list submissions.
-                cmd->CopyResource(dst.Get(), src);
-                auto ready = TransitionBarrier(dst.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ);
-                cmd->ResourceBarrier(1, &ready);
-            }
-            return dst->GetGPUVirtualAddress();
-        };
-        auto vb = vbView_;
-        auto ib = ibView_;
-        vb.BufferLocation = cache(beamVertices_, vertexBuffer_.Get());
-        ib.BufferLocation = cache(beamIndices_, indexBuffer_.Get());
-        beamEditSerial_ = serial;
-        cmd->IASetVertexBuffers(0, 1, &vb);
-        cmd->IASetIndexBuffer(&ib);
-    }
+    // The light and scene passes share the resident geometry bound by bindScene.
     auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
     dsv.ptr += dev_->Get()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     auto begin = TransitionBarrier(beamDepth_.Get(), kSrvState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -1297,8 +1376,12 @@ void Renderer::DrawBeamShadows(const IScene& scene)
 
 void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
 {
+    RecordFrame(scene, time, inset, dev_->FrameSlot(), false);
+}
+
+void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* inset, UINT slot, bool preparing)
+{
     ID3D12GraphicsCommandList* cmd = dev_->Cmd();
-    const UINT slot = dev_->FrameSlot();
     const UINT W = dev_->Width(), H = dev_->Height();
     if (stages_) stages_->Update(cmd, cmd4_.Get(), dev_->FrameNumber()); // streamed slots, BLAS (Staged.h)
 
@@ -1433,10 +1516,13 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
             fc.crowdPrevCars[j] = XMFLOAT4(q.x, q.y, q.z, 1.0f);
         }
         fc.crowd.z = static_cast<float>(n);
-        crowdLastCars_ = *cars;
+        if (!preparing) crowdLastCars_ = *cars;
     }
-    crowdLastTime_ = time;
-    hasCrowdLast_ = true;
+    if (!preparing)
+    {
+        crowdLastTime_ = time;
+        hasCrowdLast_ = true;
+    }
     fc.water = XMFLOAT4(waterfalls.enabled ? 1.0f : 0.0f, waterfalls.flow, waterfalls.foam, waterfalls.ripple);
     // y: the sky pass draws the scene's screen backdrop (z, w: the u range of its 4:3 core) instead of the sky.
     fc.anim = XMFLOAT4(animateTextures ? 1.0f : 0.0f, backdrop_ ? 1.0f : 0.0f, backdropCore0_, backdropCore1_);
@@ -1445,7 +1531,7 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
                       interpolateTextures ? FlipbookPhaseAt(animationTime) : -1.0f, 0.0f);
     // Apply edits before tracing. Capture this frame's wheel poses before
     // copying the constants to the regular and cockpit views.
-    ApplyEnvEdits(scene);
+    if (!preparing) ApplyEnvEdits(scene);
     if (rtActive) BuildTlas(scene, slot, fc.arches);
     static_assert(sizeof(fc) <= kFrameCbStride, "FrameConstants upload stride too small");
     std::memcpy(frameCbMapped_ + slot * kFrameCbStride, &fc, sizeof(fc));
@@ -1523,25 +1609,9 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
     }
 
     // ---- Scene pass ----------------------------------------------------------------------
-    {
-        D3D12_RESOURCE_BARRIER b[3] = {
-            TransitionBarrier(sceneColor_.Get(), kSrvState, D3D12_RESOURCE_STATE_RENDER_TARGET),
-            TransitionBarrier(motion_.Get(), kSrvState, D3D12_RESOURCE_STATE_RENDER_TARGET),
-            TransitionBarrier(depth_.Get(), kSrvState, D3D12_RESOURCE_STATE_DEPTH_WRITE),
-        };
-        cmd->ResourceBarrier(3, b);
-    }
-
     D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2];
-    rtvs[0] = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
-    rtvs[1] = rtvs[0];
-    rtvs[1].ptr += rtvStride_;
-    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
-    const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    const float clearMotion[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cmd->ClearRenderTargetView(rtvs[0], clearColor, 0, nullptr);
-    cmd->ClearRenderTargetView(rtvs[1], clearMotion, 0, nullptr);
-    cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+    const auto dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
+    ClearSceneTargets(cmd, rtvs, dsv);
     cmd->OMSetRenderTargets(2, rtvs, FALSE, &dsv);
 
     D3D12_VIEWPORT vp = {0.0f, 0.0f, float(renderW_), float(renderH_), 0.0f, 1.0f};
@@ -1621,12 +1691,12 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
     setCabin(false, true);
     // Realistic trees and grass: same targets, own root signatures; the scene root signature,
     // b0 and the atlas table are bound again for the sky (RendererVegetation.cpp).
-    RenderVegetation(scene, cmd, slot, cbAddr, viewProj, rtActive, time);
+    RenderVegetation(scene, cmd, slot, cbAddr, viewProj, rtActive, time, preparing);
     cmd->SetPipelineState(skyPso_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
-    if (effects_) effects_->RecordScene(fx); // skid marks on the road
+    if (effects_ && !preparing) effects_->RecordScene(fx); // skid marks on the road
     // Marks on walls and mud tracks, projected on what is drawn so far (RendererEnvDamage.cpp).
-    RecordEnvDecals(scene, cmd, slot, viewProj, cam.eye, fc.fogColor, fc.fogDensity, fc.jitterClip, time);
+    if (!preparing) RecordEnvDecals(scene, cmd, slot, viewProj, cam.eye, fc.fogColor, fc.fogDensity, fc.jitterClip, time);
     // The scene's state again for the car glass and the camera-car mask below, which draw scene
     // meshes: the trees / grass leave their vertex and index buffers bound, the skid marks their
     // root signature and a strip topology; a root-signature change unbinds t7 (without this: index
@@ -1677,14 +1747,8 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
             postFx.EndMask(cmd);
         }
     }
-    {
-        D3D12_RESOURCE_BARRIER b[3] = {
-            TransitionBarrier(sceneColor_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState),
-            TransitionBarrier(motion_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kSrvState),
-            TransitionBarrier(depth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kSrvState),
-        };
-        cmd->ResourceBarrier(3, b);
-    }
+    FinishSceneTargets(cmd);
+    if (preparing) return;
 
     // ---- DLSS ----------------------------------------------------------------------------
     uint32_t colorSource = 0;

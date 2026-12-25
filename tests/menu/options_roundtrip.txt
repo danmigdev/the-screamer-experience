@@ -25,7 +25,11 @@ down 3
 accept                          # AUDIO
 expect screen AUDIO
 right
-expect row MUSIC = NEW SONGS
+expect row MUSIC = OFF
+right
+expect row MUSIC = ORIGINAL
+left
+expect row MUSIC = OFF
 down
 left 3
 expect row MUSIC VOLUME = 50
@@ -35,23 +39,35 @@ expect setting graphics.preset ultra
 expect setting graphics.vsync false
 expect setting weather_time.time_of_day night
 expect setting weather_time.s1_day_minutes 36
-expect setting audio.music new
+expect setting audio.music off
 expect setting audio.music_volume 50
 drain
 back
 expect screen THE SCREAMER EXPERIENCE
 select s1                       # from SETTINGS to SCREAMER
 accept
-accept                          # Screamer quick race
-expect row TIME OF DAY = NIGHT
-down 6
+expect command launch
+expect kind s1intro
+expect arg --music off
+race
+menu
+expect screen S1 MAIN PAGE
+expect key normal
+accept
+tick 0.55
+expect screen S1 NAME RING
+accept
+expect screen S1 TRACK ROW
+accept
+expect screen S1 CAR ROW
 accept
 expect command launch
+expect kind quick
 expect arg --mode dlaa
 expect arg --motion-blur-samples 16
 expect arg --no-vsync
 expect arg --time-of-day 23
 expect arg --day-cycle 36
-expect arg --music new
+expect arg --music off
 expect arg --music-volume 50
-launch
+race

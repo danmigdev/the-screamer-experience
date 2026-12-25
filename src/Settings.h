@@ -69,8 +69,9 @@ struct FrontendSettings
     // Driving controls.
     DrivingBindings bindings;
     float padDeadzone = 0.24f;
-    // Audio (placeholder: the music source and volume are wired).
-    std::string music = "original"; // original | new | off
+    // Audio.
+    bool enhancedAudio = false;     // opt-in layers from the local race recordings
+    std::string music = "original"; // original | off
     int musicVolume = 80;           // 0..100
     // Menu.
     std::string backdrop = "track"; // track (3D orbit) | static

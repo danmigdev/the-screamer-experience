@@ -1,0 +1,246 @@
+"""Exercise two trusted local Windows release packages without touching a player's installation.
+
+Pass the previous and candidate directories containing a release ZIP and SHA256SUMS.txt.
+A sibling package/ extraction, if present, must match the archive. Keep the two input
+packages, generated content and original files separate from the disposable QA workspace.
+Use --previous-content to install an older recipe first, then upgrade to --content.
+The two receipts must refer to inputs available under --originals.
+"""
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+from build_generation_payload import generation_files, generation_zip
+from package_release import NOTICE_HASHES, ROOT
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def release(folder, scratch, *, current):
+    archives = list(folder.glob('*.zip'))
+    require(len(archives) == 1, 'Expected one Windows ZIP in each release folder')
+    archive = archives[0]
+    sha = digest(archive)
+    require((folder/'SHA256SUMS.txt').read_text('ascii').split() == [sha, archive.name],
+            'The ZIP and SHA256SUMS.txt disagree')
+    expected = {'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md',
+                'bin/tse.exe', 'bin/tse-setup.exe', 'Install-DLSS.ps1', *NOTICE_HASHES}
+    with ZipFile(archive) as z:
+        require(len(z.namelist()) == len(expected) and set(z.namelist()) == expected,
+                'Unexpected, duplicated or missing package member')
+        require(not z.comment and all(i.file_size and not i.comment and not i.extra for i in z.infolist()),
+                'Empty package member or unexpected archive metadata')
+        # Reading every member verifies its CRC. Extract only this exact, fixed list.
+        files = {name: z.read(name) for name in expected}
+    if current:
+        for name, pin in NOTICE_HASHES.items():
+            require(hashlib.sha256(files[name]).hexdigest() == pin, f'Wrong notice for {name}')
+        for name in ('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md'):
+            require(files[name] == (ROOT/name).read_bytes(), f'Stale package file {name}')
+        require(files['Install-DLSS.ps1'] == (ROOT/'tools/install-dlss.ps1').read_bytes(), 'Stale DLSS installer')
+        require(files['bin/tse-setup.exe'].count(generation_zip(generation_files())) == 1,
+                'Wrong embedded generation payload')
+    package = folder/'package'
+    if package.exists():
+        require({p.relative_to(package).as_posix() for p in package.rglob('*') if p.is_file()} == expected,
+                'Unexpected or missing extracted file')
+        for name, data in files.items():
+            require((package/name).read_bytes() == data, f'Extracted {name} differs from archive')
+    # Run only disposable copies, even if a package has already been extracted.
+    package = scratch/('candidate' if current else 'previous')
+    for name, data in files.items():
+        target = package/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('xb') as stream:
+            stream.write(data)
+    print(f'{archive.name}  sha256={sha}  files={len(files)}', flush=True)
+    return package
+
+
+def copy_inputs(source, target, records):
+    # Windows TEMP can spell the parent with an 8.3 alias. Compare canonical paths.
+    source = source.resolve(strict=True)
+    for entry in records:
+        name = Path(entry['path'])
+        require(not name.anchor and '..' not in name.parts and ':' not in str(name), 'Invalid receipt path')
+        src, dst = source/name, target/name
+        require(src.resolve(strict=True).is_relative_to(source) and src.is_file(), 'Invalid receipt source')
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with src.open('rb') as original, dst.open('xb') as copy:
+            shutil.copyfileobj(original, copy, length=1024 * 1024)
+
+
+@dataclass(frozen=True)
+class LocalContent:
+    directory: Path
+    originals: Path
+    manifest: dict
+    receipt: str
+
+
+def prepare_content(source, originals, scratch, name):
+    # Setup stages beside its content input. Give each recipe a separate private
+    # copy of exactly the generated files and original inputs in its own receipt.
+    directory, inputs = scratch/name, scratch/(name + '-inputs')
+    directory.mkdir()
+    raw = (source/'content.json').read_bytes()
+    manifest = json.loads(raw)
+    copy_inputs(source, directory, manifest['files'])
+    (directory/'content.json').write_bytes(raw)
+    copy_inputs(originals, inputs, manifest['originals'])
+    receipt = hashlib.sha256(raw).hexdigest()
+    print(f"{name} {manifest['recipe']['id']}, layouts={len(manifest['tracks'])}, "
+          f"files={len(manifest['files'])}, inputs={len(manifest['originals'])}, sha256={receipt}", flush=True)
+    return LocalContent(directory, inputs, manifest, receipt)
+
+
+def verify_content(label, version, installed, content):
+    # The native --install-check has hashed the active files. Match its inventory
+    # against the expected source, including files added or retired by this recipe.
+    manifest = content.manifest
+    require(installed['content_manifest_sha256'] == content.receipt, f'{label} wrong content receipt')
+    for key in ('recipe', 'originals', 'ready_cars'):
+        require(installed.get(key) == manifest.get(key), f'{label} changed {key}')
+    index_name = 'content/_tse_index.json'
+    expected = {'content/' + f['path']: (f['size'], f['sha256']) for f in manifest['files']}
+    actual = {f['path']: (f['size'], f['sha256']) for f in installed['files']
+              if f['path'].startswith('content/') and f['path'] != index_name}
+    require(actual == expected, f'{label} changed the generated content inventory')
+    require({p.relative_to(version).as_posix() for p in (version/'content').rglob('*') if p.is_file()}
+            == set(expected) | {index_name}, f'{label} unexpected or missing installed content')
+    index = json.loads((version/index_name).read_bytes())
+    require(len(index['tracks']) == len(manifest['tracks']), f'{label} lost a layout')
+
+
+def profile_snapshot(profile):
+    return {p.relative_to(profile).as_posix(): digest(p) for p in profile.rglob('*') if p.is_file()}
+
+
+def seed_profile(profile):
+    # The previous executable wrote the settings through its own save path.
+    # Recordings are opaque fixtures. This verifies preservation, not playback.
+    require(json.loads((profile/'settings.json').read_bytes())['audio']['enhanced_audio'] is False,
+            'Previous executable did not save its settings')
+    (profile/'s1_profile.json').write_bytes(b'{"format":"tse-s1-profile","version":1,"name":"QA","tracks":4}')
+    (profile/'records.json').write_bytes(b'{"format":"openscreamer-records","version":1,"records":{}}')
+    for name in ('s1_ghost_t1.s1gh', 's1_ghost_t1.s1gh.bak', 's1_replay_t1_1.s1rp', 'ghosts/test.bin'):
+        (profile/name).write_bytes(b'Installation QA fixture ' + name.encode('ascii'))
+    return profile_snapshot(profile)
+
+
+def exercise(args, scratch):
+    candidate = release(args.candidate, scratch, current=True)
+    previous = release(args.previous, scratch, current=False)
+    require(digest(candidate/'bin/tse.exe') != digest(previous/'bin/tse.exe'),
+            'Choose different engines to exercise launcher replacement')
+    content = prepare_content(args.content, args.originals, scratch, 'content')
+    prior = (prepare_content(args.previous_content, args.originals, scratch, 'previous-content')
+             if args.previous_content else content)
+    env = os.environ.copy()
+    for key in ('APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE'):
+        (scratch/key).mkdir()
+        env[key] = str(scratch/key)
+
+    def call(engine, *options):
+        proc = subprocess.run([engine, *options], cwd=scratch, env=env, capture_output=True,
+                              text=True, errors='replace', timeout=600,
+                              creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        require(proc.returncode == 0, f'{options[0]} failed: {proc.stdout[-600:]} {proc.stderr[-600:]}')
+        return proc.stdout
+
+    def install(package, root, inputs):
+        return json.loads(call(package/'bin/tse.exe', '--install-generated', '--local-content', inputs.directory,
+                               '--originals', inputs.originals, '--install-root', root))
+
+    def verify(label, root, package, launcher, state, inputs, *, save_settings=False):
+        active = state['current']
+        require(json.loads((root/'current.json').read_bytes()) == state, f'{label} state not published')
+        check = json.loads(call(root/'tse.exe', '--install-check'))
+        require(check['current'] == active and check.get('previous') == state.get('previous'),
+                f'{label} selection mismatch')
+        require(digest(root/'tse.exe') == digest(launcher/'bin/tse.exe'), f'{label} launcher mismatch')
+        version = root/'versions'/active['id']
+        require(digest(version/'version.json') == active['sha256'], f'{label} version hash mismatch')
+        installed = json.loads((version/'version.json').read_bytes())
+        verify_content(label, version, installed, inputs)
+        require(check.get('ready_cars') == inputs.manifest.get('ready_cars')
+                and len(check.get('tracks', [])) == len(inputs.manifest['tracks']),
+                f'{label} installed car or track report differs from the selected content')
+        runtime = version/'runtime'
+        files = {'bin/tse.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', *NOTICE_HASHES}
+        require({p.relative_to(runtime).as_posix() for p in runtime.rglob('*') if p.is_file()} == files,
+                f'{label} wrong installed files')
+        for name in files:
+            require(digest(runtime/name) == digest(package/name), f'{label} changed {name}')
+        # --menu-test intentionally isolates profile writes unless a settings
+        # path is passed. Only the baseline should write our test settings.
+        options = ('--settings', root/'profiles/default/settings.json') if save_settings else ()
+        output = call(root/'tse.exe', '--menu-test', ROOT/'tests/menu/s1_audio.txt', *options)
+        require(re.search(r'\b[1-9]\d* checks, 0 failed\b', output), f'{label} installed menu script failed')
+        require('Menu test: content index ' in output
+                and f'{version.name}/content/_tse_index.json' in output.replace('\\', '/'),
+                f'{label} menu did not load the selected version index')
+        print(f"{label} passed, {installed['recipe']['id']}, runtime sha256={digest(runtime/'bin/tse.exe')}",
+              flush=True)
+
+    fresh = scratch/'clean install'
+    clean = install(candidate, fresh, content)
+    require(not clean.get('previous'), 'Fresh install unexpectedly has a predecessor')
+    verify('Clean candidate', fresh, candidate, candidate, clean, content)
+
+    root = scratch/'upgrade test'
+    baseline = install(previous, root, prior)
+    verify('Previous release', root, previous, previous, baseline, prior, save_settings=True)
+    profile = root/'profiles/default'
+    saved = seed_profile(profile)
+    updated = install(candidate, root, content)
+    require(updated['previous'] == baseline['current'], 'Upgrade lost rollback selection')
+    verify('Upgrade', root, candidate, candidate, updated, content)
+    require(profile_snapshot(profile) == saved, 'Upgrade changed the player profile')
+    rolled = json.loads(call(root/'tse.exe', '--install-rollback'))
+    require(rolled['current'] == baseline['current'] and rolled['previous'] == updated['current'],
+            'Rollback did not exchange active and previous releases')
+    verify('Rollback', root, previous, candidate, rolled, prior)
+    require(profile_snapshot(profile) == saved, 'Rollback changed the player profile')
+    restored = json.loads(call(root/'tse.exe', '--install-activate', updated['current']['id']))
+    require(restored == updated, 'Reactivation did not restore the upgrade selection')
+    verify('Reactivation', root, candidate, candidate, restored, content)
+    require(profile_snapshot(profile) == saved, 'Reactivation changed the player profile')
+    print(f'{len(saved)} profile files unchanged across upgrade, rollback and reactivation', flush=True)
+    require(not list(scratch.glob('.tse-setup-*')), 'Setup left unpublished staging files')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('candidate', 'previous', 'content', 'originals'):
+        parser.add_argument('--' + key, type=lambda s: Path(s).resolve(strict=True), required=True)
+    parser.add_argument('--previous-content', type=lambda s: Path(s).resolve(strict=True),
+                        help='Generated content for the previous release and rollback. Defaults to --content.')
+    args = parser.parse_args()
+    base = ROOT/'work/rc-install'
+    require(base.resolve() == base, 'The release QA directory must not redirect outside this checkout')
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='qa-', dir=base) as run:
+        scratch = Path(run).resolve(strict=True)
+        require(scratch.parent == base, 'Unexpected QA workspace')
+        exercise(args, scratch)
+
+
+if __name__ == '__main__':
+    main()

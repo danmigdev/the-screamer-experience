@@ -1,0 +1,117 @@
+# A permanent bonus award enables the original file E. Only a normal win on E unlocks Overdrive.
+s1-award-league 4
+relaunch
+expect profile extra-difficulty on
+expect profile overdrive off
+accept
+expect command launch
+race
+menu
+select options
+accept
+select difficulty
+accept
+accept
+expect profile difficulty E
+back
+select normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect kind quick
+expect arg --difficulty E
+expect no-arg --overdrive
+race
+s1-result finished 3 127.5 40 180 2
+play-again
+tick 0.35
+accept
+tick 0.55
+expect command launch
+expect profile overdrive off
+race
+s1-result finished 3 123 39 40 1
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+expect profile overdrive on
+select options
+accept
+select difficulty
+accept
+expect focus TSE OVERDRIVE
+relaunch
+expect profile overdrive on
+accept
+expect command launch
+race
+menu
+select options
+accept
+select difficulty
+expect focus TSE OVERDRIVE
+back
+select normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --difficulty E
+expect arg --overdrive
+race
+play-again
+tick 0.35
+accept
+tick 0.55
+expect command launch
+expect arg --overdrive
+race
+play-again
+tick 0.35
+down
+accept
+tick 0.55
+expect command menu
+menu
+select championship
+accept
+select new
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect kind s1championship
+expect arg --difficulty A
+expect no-arg --overdrive
+relaunch
+accept
+expect command launch
+race
+menu
+select options
+accept
+select difficulty
+expect focus TSE OVERDRIVE
+accept
+expect profile difficulty A
+back
+select normal
+accept
+tick 0.55
+accept
+accept
+accept
+expect command launch
+expect arg --difficulty A
+expect no-arg --overdrive

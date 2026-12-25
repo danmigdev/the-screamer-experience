@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+class MenuPointer;
+
 class S1MenuScene : public IScene
 {
 public:
@@ -42,6 +44,7 @@ public:
     // Places the cubes, the maquettes, the cars and the camera of one frame, and picks the screen's picture. A cut (a
     // new page or screen appeared at once) gives no motion this frame. The motion vectors come from the previous Apply.
     void Apply(const S1MenuFrame& frame);
+    void AddRingTargets(MenuPointer& pointer, unsigned width, unsigned height) const;
     // Nothing but the picture (another screen covers the pages).
     void Clear();
 

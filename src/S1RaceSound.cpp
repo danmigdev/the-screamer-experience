@@ -99,7 +99,15 @@ void CollectImpacts(const std::vector<ContactEvent>& effects, const std::vector<
 void Mixer::Load(std::vector<Sample> samples)
 {
     Reset();
+    commentary_ = {};
     samples_ = std::move(samples);
+    choice_.fill(0);
+    for (auto& group : takes_) group.clear();
+    for (size_t i = 0; i < samples_.size(); ++i)
+    {
+        const auto call = samples_[i].line;
+        if (call > Call::None && call < Call::Count && Has(i)) takes_[size_t(call)].push_back(i);
+    }
 }
 
 void Mixer::Reset()
@@ -107,6 +115,10 @@ void Mixer::Reset()
     loops_.clear();
     cues_.clear();
     impacts_.clear();
+    layers_.clear();
+    commentary_.Stop();
+    speech_ = {};
+    gap_ = 0;
 }
 
 bool Mixer::Has(size_t row) const { return row < samples_.size() && !samples_[row].pcm.empty(); }
@@ -139,6 +151,20 @@ void Mixer::Play(size_t row, float gain, float pan)
 
 void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts)
 {
+    commentary_.Observe(frame.speech);
+    if (!frame.speech.enabled)
+    {
+        speech_ = {};
+        gap_ = 0;
+    }
+    if (frame.resultOnly)
+    {
+        loops_.clear();
+        layers_.clear();
+        cues_.clear();
+        return;
+    }
+    layers_.resize(frame.enhanced ? frame.cars.size() : 0);
     loops_.resize(2 * frame.cars.size() + frame.scenery.size());
     size_t i = 0;
     for (size_t k = 0; k < frame.cars.size(); ++k)
@@ -149,6 +175,7 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         if (!car.active)
         {
             motor = skid = {};
+            if (frame.enhanced) layers_[k] = {};
             continue;
         }
         const bool local = k == frame.driver;
@@ -160,7 +187,12 @@ void Mixer::Update(const Frame& frame, const std::vector<ContactEvent>& contacts
         if (car.jet && Has(Jet)) row = car.tunnel && Has(JetTunnel) ? JetTunnel : Jet;
         else if (local && car.tunnel && Has(Tunnel)) row = Tunnel;
         const float pitch = float(S1EnginePitch(rpm)) * (local ? 1 : p.pitch);
-        Set(motor, row, local ? .7f : .22f * p.gain, pitch, pan);
+        if (frame.enhanced)
+        {
+            motor = {};
+            Engine(frame, k, p.gain, pitch, pan);
+        }
+        else Set(motor, row, local ? .7f : .22f * p.gain, pitch, pan);
         // Same dry slip range as the skid marks. One voice per car, even with four locked wheels.
         const float slip = std::clamp((car.slip - 2) / 5.5f, 0.f, 1.f);
         Set(skid, Skid, slip * (local ? 1 : .45f * p.gain), local ? 1 : p.pitch, pan);
@@ -221,8 +253,51 @@ bool Mixer::Render(Voice& voice, bool loop, float* lr, size_t frames, float volu
     return true;
 }
 
+void Mixer::Speak(float* lr, size_t frames, float volume)
+{
+    while (frames)
+    {
+        if (gap_)
+        {
+            const size_t silent = std::min(frames, gap_);
+            gap_ -= silent;
+            frames -= silent;
+            lr += 2 * silent;
+            continue;
+        }
+        if (speech_.sample == SIZE_MAX)
+        {
+            if (!commentary_.Pending()) break;
+            const size_t line = size_t(commentary_.Next());
+            const auto& takes = takes_[line];
+            if (takes.empty()) continue;
+            const size_t row = takes[choice_[line]++ % takes.size()];
+            Set(speech_, row, .95f, 1, 0);
+            if (speech_.sample == SIZE_MAX) continue;
+        }
+        const double left = double(samples_[speech_.sample].pcm.size()) - speech_.phase;
+        const size_t n = std::min(frames, size_t(std::ceil(left / speech_.step)));
+        const auto rowJustPlayed = speech_.sample;
+        if (!Render(speech_, false, lr, n, volume))
+        {
+            speech_ = {};
+            // Both the lap/record and final record/result pairs are closer
+            // together than two ordinary calls in the measured races.
+            const auto next = commentary_.Front();
+            const auto line = samples_[rowJustPlayed].line;
+            const bool finalRecord = line == Call::Record && (next == Call::Win || next == Call::Lose);
+            gap_ = size_t(rate_) * (finalRecord ? 1 : next == Call::Record ? 3 : 8) / 10;
+        }
+        frames -= n;
+        lr += 2 * n;
+    }
+}
+
 void Mixer::Mix(float* lr, size_t frames, float volume)
 {
+    Speak(lr, frames, volume);
+    for (auto& group : layers_)
+        for (auto& layer : group) RenderLayer(layer, lr, frames, volume);
     for (auto& v : loops_) Render(v, true, lr, frames, volume);
     cues_.erase(std::remove_if(cues_.begin(), cues_.end(), [&](Voice& v) {
         return !Render(v, false, lr, frames, volume);

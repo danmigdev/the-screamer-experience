@@ -303,7 +303,10 @@ void ScreamerScene::UpdateSuspension(float dt)
         // over the original faces at speed was drawn up to 18 mm into it; the springs now lift the
         // body over it, as for every other car). Its drawn box stays off the walls (src/Race.cpp).
         // While its driver throws it (the crash tumble) the wheels stay at rest in their arches.
-        if (c.ownContacts || (sliding && !verge))
+        // Network drivers supply the chassis ground on both the sender and receivers.
+        // After contact, a higher road layer beyond the tyre's reach must not lift
+        // the shell away from that chassis. Use the same travel as the classic driver.
+        if (c.ownContacts || (networkRace_ && c.external) || (sliding && !verge))
             for (int i = 0; i < 4; ++i)
                 if (has[i])
                     need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
@@ -437,6 +440,11 @@ void ScreamerScene::UpdateSuspension(float dt)
         s.contactHeave = s.heave;
         s.contactPitch = s.pitch;
         s.contactRoll = s.roll;
+        // A spinning network car can still run out of stroke at one corner while
+        // the springs catch up. Fit the drawn shell towards the transmitted plane
+        // using the available stroke. Keep the integrated contact pose above.
+        if (networkRace_ && c.external && corners == 4)
+            FitBankedBody(need, rest, X, Z, 0.0f, 0.0f, vergeLift, kBump, s.heave, s.pitch, s.roll);
         if (ai && reconstructed && corners == 4 && (c.latVel != 0.0f || c.yawOfs != 0.0f))
         {
             // Even a loaded wheel can cross a lip above the spring probe.
@@ -455,6 +463,21 @@ void ScreamerScene::UpdateSuspension(float dt)
             }
             if (ledge) FitLedgeBody(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
             else FitBankedBody(need, rest, X, Z, supportPitch, supportRoll, vergeLift, kBump, s.heave, s.pitch, s.roll);
+        }
+        // On a twisted bank a rival can load opposite corners even without
+        // contact. Resolve the legacy height samples against the tread before
+        // fitting the visual springs. The integrated contact pose stays intact.
+        if (ai && corners == 4 && s.heave > vergeLift && CarInWorld(k))
+        {
+            if (!reconstructed)
+                for (int i = 0; i < 4; ++i)
+                {
+                    const SuspensionCorner& q = sm.corner[i];
+                    float support;
+                    if (world_.TyreSupport(origins[i], axles[i], U, directions[i], q.x0, q.x1, q.radius, support))
+                        need[i] = support;
+                }
+            FitRivalTravel(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
         }
         if (opponent && rivalPace_.At(k) && corners == 4 && CarInWorld(k))
         {

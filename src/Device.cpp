@@ -121,12 +121,14 @@ void Device::Init(HWND hwnd, int adapterOverride, bool debugLayer, const DeviceC
 
     // DXR 1.1 (inline ray queries) for the ray-traced effects.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
-    if (SUCCEEDED(device_.As(&device5_)) &&
+    inlineRaytracing_ = false;
+    if (!callbacks.forceRaster && SUCCEEDED(device_.As(&device5_)) &&
         SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))))
     {
         inlineRaytracing_ = o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
     }
-    LogInfo("DXR inline ray tracing (tier 1.1): %s", inlineRaytracing_ ? "supported" : "not supported");
+    LogInfo("DXR inline ray tracing (tier 1.1): %s",
+            callbacks.forceRaster ? "disabled by --force-raster" : inlineRaytracing_ ? "supported" : "not supported");
 
     // Streamline manual hooking: queue creation, swap chain creation and the swap chain
     // methods must go through proxies; all other calls use the native interfaces.
@@ -265,6 +267,16 @@ bool Device::Resize(UINT width, UINT height)
     CreateBackBufferViews();
     LogInfo("Swap chain resized to %ux%u", width_, height_);
     return true;
+}
+
+bool Device::HasLocalBudget(UINT64 bytes) const
+{
+    ComPtr<IDXGIAdapter3> adapter;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    if (FAILED(dxgiAdapter_.As(&adapter)) ||
+        FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
+    // Leave room for dynamic resources and the upscaler. A cache that evicts textures hurts pacing.
+    return info.CurrentUsage < info.Budget && bytes <= (info.Budget - info.CurrentUsage) / 2;
 }
 
 void Device::AcquireBackBuffer()

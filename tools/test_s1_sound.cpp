@@ -5,6 +5,7 @@
 // from clipping. Synthetic samples and a synthetic table only. Built and run by tools/test_s1_sound.bat.
 
 #include "S1Sound.h"
+#include "S1RaceEnd.h"
 #include "Music.h"
 #include <fstream>
 
@@ -397,6 +398,273 @@ void RaceVoices(const std::wstring& directory)
     mix.Mix(quiet.data(), frames, 0);
     Check(Peak(quiet, 0) == 0, "silent at zero gain");
 }
+void SpeechEvents()
+{
+    using namespace s1audio;
+    Commentary queue;
+    SpeechFrame f;
+    f.clock = -6;
+    queue.Observe(f);
+    Check(!queue.Pending(), "speech off suppresses the grid");
+    f.enabled = true;
+    f.laps = 3;
+    f.target = 90;
+    f.cars = 4;
+    f.position = 2;
+    auto expect = [&](Call call, const char* what) {
+        queue.Observe(f);
+        Check(queue.Next() == call, what);
+    };
+    for (const auto call : {Call::Three, Call::Two, Call::One, Call::Go})
+    {
+        expect(call, "countdown order");
+        expect(Call::None, "no repeat on adjacent frames");
+        f.clock += 2;
+    }
+    f.started = true;
+    f.speed = 26;
+    ++f.refills;
+    expect(Call::None, "the first line does not announce a checkpoint");
+    ++f.refills;
+    expect(Call::Checkpoint, "checkpoint");
+    f.bend = 3;
+    expect(Call::Bend, "bend");
+    expect(Call::None, "only on entering the marked zone");
+    f.lap = 2;
+    ++f.refills;
+    f.target = 55;
+    expect(Call::Lap, "lap first");
+    Check(queue.Next() == Call::Record && !queue.Pending(), "lap record second, no duplicate checkpoint");
+    f.lap = 3;
+    expect(Call::LastLap, "last lap");
+    f.position = 1;
+    expect(Call::Lead, "taking the lead");
+    f.position = 2;
+    expect(Call::LostLead, "losing the lead");
+    f.lapped = 1;
+    expect(Call::Lapped, "lapping a rival");
+    f.hitCar = true;
+    expect(Call::HitCar, "car contact");
+    expect(Call::None, "suppress duplicate impacts");
+    f.hitCar = false;
+    f.crash = true;
+    f.clock = 7;
+    expect(Call::Crash, "wall contact");
+    f.crash = false;
+    f.skidding = true;
+    for (int i = 0; i < 5; ++i) { f.clock += .25; queue.Observe(f); }
+    Check(queue.Next() == Call::Skid, "sustained skid");
+    f.skidding = false;
+    for (int i = 0; i < 7; ++i) { f.clock += .25; f.progress -= .01f; queue.Observe(f); }
+    Check(queue.Next() == Call::WrongWay, "sustained reverse progress");
+    f.position = f.cars;
+    expect(Call::LastPlace, "last place");
+    f.clock += 45;
+    expect(Call::None, "one last-place warning per spell");
+    f.remaining = 6;
+    f.cones = true;
+    expect(Call::Cones, "cone challenge");
+    f.remaining = 4;
+    expect(Call::Hurry, "low clock");
+    f.speed = 0;
+    for (int i = 0; i < 32; ++i) { f.clock += .25; queue.Observe(f); }
+    Check(queue.Next() == Call::Stopped, "idle after eight seconds");
+    f.timeOver = true;
+    expect(Call::TimeOver, "time expired");
+    expect(Call::None, "one result only");
+    queue.Stop();
+    SpeechFrame replay;
+    replay.enabled = replay.replay = true;
+    replay.clock = -6;
+    queue.Observe(replay);
+    Check(queue.Next() == Call::Three, "instant replay restarts the announcer");
+    for (double t : {-4., -2., 0.})
+    {
+        replay.clock = t;
+        queue.Observe(replay);
+        queue.Next();
+    }
+    replay.clock = 2;
+    queue.Observe(replay);
+    Check(queue.Next() == Call::Checkpoint && queue.Next() == Call::Bend, "instant replay remembers race calls");
+    queue = {};
+    f.timeOver = false;
+    f.cones = false;
+    f.speed = 18;
+    f.lap = f.laps;
+    f.position = 1;
+    f.clock = 16;
+    expect(Call::None, "being first alone does not prompt a warning");
+    f.closeRival = true;
+    expect(Call::Pressure, "a close pursuing car");
+    f.finished = true;
+    f.target -= 1;
+    expect(Call::Record, "final record plays before the result");
+    Check(queue.Next() == Call::Win, "victory still follows a record");
+    f.closeRival = false;
+    f.finished = true;
+    for (int place : {1, 2, 1})
+    {
+        queue = {};
+        f.position = place;
+        expect(f.perfect ? Call::Perfect : place == 1 ? Call::Win : Call::Lose, "win, loss or perfect run");
+        if (place == 2) f.perfect = true;
+    }
+}
+
+void SpeechAudio()
+{
+    using namespace s1audio;
+    constexpr int rate = SfxMixer::kSourceRate;
+    s1audio::Mixer mixer(rate);
+    std::vector<Sample> bank(8);
+    auto clip = [&](size_t i, Call call, float amp) {
+        bank[i].line = call;
+        bank[i].row.volume = 0x7fff;
+        bank[i].pcm.assign(100, amp);
+    };
+    clip(0, Call::Bend, .1f);
+    clip(1, Call::Bend, .2f);
+    clip(2, Call::Bend, .3f);
+    clip(3, Call::Lap, .4f);
+    clip(4, Call::Record, .5f);
+    clip(5, Call::Lose, .6f);
+    clip(6, Call::Checkpoint, .7f);
+    bank[7].line = Call::Checkpoint; // missing second take
+    mixer.Load(std::move(bank));
+    Frame f;
+    f.speech.enabled = f.speech.started = true;
+    f.speech.clock = 3;
+    f.speech.target = 77;
+    f.speech.laps = 4;
+    mixer.Update(f, {});
+    auto block = [&](size_t frames) {
+        std::vector<float> lr(2 * frames);
+        mixer.Mix(lr.data(), frames, 1);
+        return lr;
+    };
+    for (int n = 0; n < 4; ++n)
+    {
+        f.speech.bend = n;
+        mixer.Update(f, {});
+        auto lr = block(rate);
+        Near(lr[0], .095 * (n % 3 + 1), 1e-5, "takes cycle without repeating");
+        Check(lr[0] == lr[1] && lr[200] == 0, "mono centred and complete");
+    }
+    ++f.speech.lap;
+    f.speech.target = 70;
+    mixer.Update(f, {});
+    Near(block(100)[0], .38, 1e-5, "lap sample");
+    Check(Peak(block(rate * 3 / 10), 0) == 0, "record pause is 300 ms");
+    Near(block(100)[0], .475, 1e-5, "record follows the lap");
+    ++f.speech.refills;
+    mixer.Update(f, {});
+    Check(Peak(block(rate * 8 / 10), 0) == 0, "normal pause is 800 ms");
+    Near(block(40)[0], .665, 1e-5, "missing alternate skipped");
+    f.speech.position = 2;
+    f.speech.finished = f.resultOnly = true;
+    mixer.Update(f, {});
+    S1RaceEnd end;
+    end.Begin(true, 2, 70);
+    end.Advance(s1race::kEndHold);
+    Check(!end.AskDue(mixer.SpeechPending()), "finish waits for the commentator");
+    block(60 + rate * 8 / 10);
+    Near(block(100)[0], .57, 1e-5, "result after current phrase ends");
+    Check(end.AskDue(mixer.SpeechPending()), "finish released once the queue drains");
+    mixer.Reset();
+    mixer.Update(f, {});
+    block(20);
+    f.speech.enabled = false;
+    mixer.Update(f, {});
+    Check(!mixer.SpeechPending() && Peak(block(100), 0) == 0, "speech off cuts and flushes");
+    mixer.Reset();
+    f.speech = {};
+    f.speech.enabled = true;
+    f.speech.clock = -6;
+    mixer.Update(f, {});
+    Check(Peak(block(100), 0) == 0 && !mixer.SpeechPending(), "missing clips do not delay the race");
+}
+
+void EnhancedCars()
+{
+    using namespace s1audio;
+    s1audio::Mixer mixer;
+    std::vector<Sample> bank(JetTunnel + 1);
+    for (size_t i = 0; i < bank.size(); ++i)
+    {
+        bank[i].row.volume = 0x7fff;
+        bank[i].pcm = Sine(120 + i * 19., .137, .65);
+    }
+    mixer.Load(std::move(bank));
+    Frame f;
+    f.enhanced = true;
+    f.cars.resize(1);
+    f.cars[0].active = true;
+    f.driver = 0;
+    f.rpm = .5f;
+    f.right = {1, 0, 0};
+    auto render = [&](size_t n = 8192) {
+        std::vector<float> lr(2 * n);
+        mixer.Update(f, {});
+        mixer.Mix(lr.data(), n, 1);
+        return lr;
+    };
+    std::vector<std::vector<float>> fleet;
+    for (size_t i = 0; i < 7; ++i)
+    {
+        mixer.Reset();
+        f.cars[0].model = i;
+        auto audio = render();
+        Check(Peak(audio, 0) > .05 && Peak(audio, 0) < 1, "audible, bounded engine");
+        Check(std::find(fleet.begin(), fleet.end(), audio) == fleet.end(), "a distinct engine for every model");
+        fleet.push_back(std::move(audio));
+    }
+    mixer.Reset();
+    f.cars[0].load = 1;
+    auto full = render();
+    Check(Peak(full, 0) > Peak(fleet.back(), 0), "load changes tone and level at constant rpm");
+    mixer.Reset();
+    f.interior = true;
+    Check(render() != full, "camera changes intake and exhaust balance");
+    mixer.Reset();
+    f.interior = false;
+    f.cars[0].damage = .9f;
+    Check(render() != full, "mechanical wear changes the running engine");
+    f.cars[0].disabled = true;
+    render(12000);
+    Check(Peak(render(), 0) == 0, "failed engine cuts out");
+    mixer.Reset();
+    f.cars[0].disabled = false;
+    f.cars[0].damage = 0;
+    auto a = render();
+    f.rpm = .95f;
+    f.cars[0].load = 0;
+    f.cars[0].tunnel = true;
+    auto b = render();
+    a.insert(a.end(), b.begin(), b.end());
+    double jump = 0;
+    for (size_t i = 2; i < a.size(); i += 2) jump = std::max(jump, std::fabs(double(a[i] - a[i - 2])));
+    Check(jump < .10, "smooth changes of rpm, load and tunnel", jump, .10);
+    mixer.Reset();
+    f.driver = SIZE_MAX;
+    f.cars[0].position.x = 5;
+    f.cars[0].velocity.x = -20;
+    auto right = render();
+    Check(Peak(right, 1) > .05 && Peak(right, 0) < .001, "rival to the right of a trackside listener");
+    f.cars.resize(10, f.cars.front());
+    f.driver = 0;
+    f.cars[0].load = 1;
+    auto crowd = render();
+    PeakLimiter limiter;
+    limiter.Process(crowd.data(), crowd.size() / 2);
+    Check(Peak(crowd, 0) <= 1 && Peak(crowd, 1) <= 1, "crowded grid is peak limited");
+    mixer.Reset();
+    Check(Peak(render(0), 0) == 0, "zero frame render");
+    std::vector<float> quiet(1024);
+    mixer.Reset();
+    mixer.Mix(quiet.data(), 512, 1);
+    Check(Peak(quiet, 0) == 0 && Peak(quiet, 1) == 0, "stopped engine mix clears every layer");
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -406,6 +674,9 @@ int wmain(int argc, wchar_t** argv)
     Decode();
     Mixer();
     EngineLoop();
+    SpeechEvents();
+    SpeechAudio();
+    EnhancedCars();
     RaceVoices(argc > 1 ? argv[1] : L"");
     Limiter();
     std::printf("S1 menu and race sounds: %d checks, %d failed\n", g_checks, g_failed);

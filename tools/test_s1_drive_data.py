@@ -338,7 +338,9 @@ class SidecarTests(unittest.TestCase):
             code, err = g.run()
             self.assertEqual(code, 0, err)
             with open(g.out, encoding="utf-8") as stream:
-                self.assertEqual([z["checkpoint"] for z in json.load(stream)["zones"]], [True, True, False])
+                zones = json.load(stream)["zones"]
+                self.assertEqual([z["checkpoint"] for z in zones], [True, True, False])
+                self.assertEqual([z["bend"] for z in zones], [False, True, True])
         finally:
             g.close()
         self.assertEqual(dd.direction_points([(256, -512, 0.5)]),

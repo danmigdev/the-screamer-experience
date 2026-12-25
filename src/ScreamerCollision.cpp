@@ -31,7 +31,7 @@ constexpr float kMaxRebound = 6.0f;      // fastest a car rolls back after a fro
 
 ScreamerScene::~ScreamerScene()
 {
-    if (trace_) std::fclose(trace_);
+    if (trace_ && std::fclose(trace_) != 0) LogError("Failed to finish the physics trace");
     if (physicsFrames_ > 0)
         LogInfo("Physics: %.3f ms per frame on average, contact pass %.3f ms, suspension %.3f ms (%llu frames, %llu "
                 "steps, %llu substeps); %s",

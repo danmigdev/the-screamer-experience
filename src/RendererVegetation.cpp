@@ -1,7 +1,7 @@
 // Realistic vegetation on the GPU (feat/vegetation, feat/grass-far): instanced procedural trees
 // with wind, translucency, ray-traced shadows and far impostors; grass grown by compute passes
 // from the grass terrain (blades near, cards in the far band) and the grass-ground shading.
-// Kept out of Renderer.cpp: the renderer calls InitVegetation (after Init), RenderVegetation
+// Kept out of Renderer.cpp: the renderer calls InitVegetation (during Init), RenderVegetation
 // (after the scene's draws, before the sky; same targets), AppendVegetationTlas (BuildTlas) and
 // ReleaseVegetation.
 //
@@ -577,11 +577,6 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
             list->CopyBufferRegion(uploads[k].dst, 0, staging.Get(), offsets[k], uploads[k].size);
             barriers.push_back(TransitionBarrier(uploads[k].dst, D3D12_RESOURCE_STATE_COPY_DEST, uploads[k].state));
         }
-        // The grass compute shader reads the atlas too (terrain colour, shadow-ray alpha test).
-        if (atlas_)
-            barriers.push_back(TransitionBarrier(atlas_.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-                                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
         list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
         CHECK_HR(list->Close());
         ID3D12CommandList* lists[] = {list.Get()};
@@ -606,12 +601,7 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
         sv.Texture2DArray.ArraySize = L;
         d->CreateShaderResourceView(g->texArray.Get(), &sv, h);
         h.ptr += srvStride_;
-        D3D12_SHADER_RESOURCE_VIEW_DESC av = {};
-        av.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        av.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        av.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        av.Texture2D.MipLevels = 1;
-        d->CreateShaderResourceView(atlas_.Get(), &av, h);
+        // Slot 1 is filled by BindVegetationAtlas after the world texture upload.
         D3D12_SHADER_RESOURCE_VIEW_DESC iv = sv;
         iv.Texture2DArray.MipLevels = impMips;
         iv.Texture2DArray.ArraySize = g->impostors ? imp.prototypes * imp.views : 1;
@@ -636,91 +626,6 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
         CHECK_HR(g->tiles[i]->Map(0, &none, reinterpret_cast<void**>(&g->tilesMapped[i])));
     }
 
-    // ---- Ray tracing: one BLAS per prototype (LOD1, the shadow proxy), TLAS room for every plant.
-    // Every plant stays in the TLAS whatever its raster LOD (LOD0, LOD1, impostor, fading out):
-    // shadows never change with the fades.
-    if (rtSupported_)
-    {
-        ID3D12Device5* d5 = dev_->Get5();
-        ComPtr<ID3D12CommandAllocator> alloc;
-        ComPtr<ID3D12GraphicsCommandList4> list;
-        CHECK_HR(d5->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)));
-        CHECK_HR(d5->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list)));
-        std::vector<ComPtr<ID3D12Resource>> scratch;
-        UINT64 bytes = 0;
-        for (const VegetationPrototype& p : veg.prototypes)
-        {
-            D3D12_RAYTRACING_GEOMETRY_DESC geo = {};
-            geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            geo.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_NONE; // non-opaque: leaves are alpha-tested
-            geo.Triangles.VertexBuffer.StartAddress = vbView_.BufferLocation;
-            geo.Triangles.VertexBuffer.StrideInBytes = sizeof(Vertex);
-            geo.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-            geo.Triangles.VertexCount = vbView_.SizeInBytes / sizeof(Vertex);
-            // Main index buffer: InstanceID = first triangle lets Scene.hlsl find the vertices.
-            geo.Triangles.IndexBuffer = ibView_.BufferLocation + UINT64(p.lod1Start) * 4;
-            geo.Triangles.IndexCount = p.lod1Count;
-            geo.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {};
-            in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-            in.NumDescs = 1;
-            in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-            in.pGeometryDescs = &geo;
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
-            d5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
-            ComPtr<ID3D12Resource> result =
-                MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, info.ResultDataMaxSizeInBytes,
-                           D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            // Scratch: created in COMMON (buffers ignore other initial states), promoted by the build.
-            ComPtr<ID3D12Resource> tmp = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, info.ScratchDataSizeInBytes,
-                                                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
-            desc.Inputs = in;
-            desc.DestAccelerationStructureData = result->GetGPUVirtualAddress();
-            desc.ScratchAccelerationStructureData = tmp->GetGPUVirtualAddress();
-            list->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
-            g->blasAddr.push_back(result->GetGPUVirtualAddress());
-            g->blas.push_back(result);
-            scratch.push_back(tmp);
-            bytes += info.ResultDataMaxSizeInBytes;
-        }
-        D3D12_RESOURCE_BARRIER b = {};
-        b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        list->ResourceBarrier(1, &b);
-        CHECK_HR(list->Close());
-        ID3D12CommandList* lists[] = {list.Get()};
-        dev_->Queue()->ExecuteCommandLists(1, lists);
-        dev_->WaitIdle();
-
-        // TLAS buffers again, with room for the plants after the scene's draws.
-        g->tlasExtra = static_cast<UINT>(veg.instances.size());
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS top = {};
-        top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-        top.NumDescs = maxInstances_ + g->tlasExtra;
-        top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO topInfo = {};
-        d5->GetRaytracingAccelerationStructurePrebuildInfo(&top, &topInfo);
-        for (UINT i = 0; i < Device::kFramesInFlight; ++i)
-        {
-            if (instances_[i] && instancesMapped_[i]) instances_[i]->Unmap(0, nullptr);
-            instancesMapped_[i] = nullptr;
-            tlas_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, topInfo.ResultDataMaxSizeInBytes,
-                                  D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            tlasScratch_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, topInfo.ScratchDataSizeInBytes,
-                                         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            instances_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_UPLOAD,
-                                       sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * (maxInstances_ + g->tlasExtra),
-                                       D3D12_RESOURCE_STATE_GENERIC_READ);
-            D3D12_RANGE none = {0, 0};
-            CHECK_HR(instances_[i]->Map(0, &none, reinterpret_cast<void**>(&instancesMapped_[i])));
-        }
-        LogInfo("Vegetation ray tracing: %zu BLAS (LOD1, %.1f MB), TLAS for %u + %u instances", g->blas.size(),
-                bytes / 1048576.0, maxInstances_, g->tlasExtra);
-    }
-
     uint64_t uniq0 = 0, uniq1 = 0;
     for (const VegetationPrototype& p : veg.prototypes)
     {
@@ -733,6 +638,105 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
             g->grass ? "on" : "off", g->field.Triangles().size(), g->field.Area(), g->field.TileCount(),
             g->field.FarTileCount(), g->groundCount);
     veg_ = g;
+}
+
+void Renderer::BindVegetationAtlas()
+{
+    auto h = veg_->heap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += srvStride_;
+    D3D12_SHADER_RESOURCE_VIEW_DESC av = {};
+    av.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    av.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    av.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    av.Texture2D.MipLevels = 1;
+    dev_->Get()->CreateShaderResourceView(atlas_.Get(), &av, h);
+}
+
+void Renderer::CreateVegetationRaytracing()
+{
+    const auto& g = veg_;
+    const auto& veg = *g->data;
+    // ---- Ray tracing: one BLAS per prototype (LOD1, the shadow proxy), TLAS room for every plant.
+    // Every plant stays in the TLAS whatever its raster LOD (LOD0, LOD1, impostor, fading out):
+    // shadows never change with the fades.
+    ID3D12Device5* d5 = dev_->Get5();
+    ComPtr<ID3D12CommandAllocator> alloc;
+    ComPtr<ID3D12GraphicsCommandList4> list;
+    CHECK_HR(d5->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)));
+    CHECK_HR(d5->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list)));
+    std::vector<ComPtr<ID3D12Resource>> scratch;
+    UINT64 bytes = 0;
+    for (const VegetationPrototype& p : veg.prototypes)
+    {
+        D3D12_RAYTRACING_GEOMETRY_DESC geo = {};
+        geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        geo.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_NONE; // non-opaque: leaves are alpha-tested
+        geo.Triangles.VertexBuffer.StartAddress = vbView_.BufferLocation;
+        geo.Triangles.VertexBuffer.StrideInBytes = sizeof(Vertex);
+        geo.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        geo.Triangles.VertexCount = vbView_.SizeInBytes / sizeof(Vertex);
+        // Main index buffer: InstanceID = first triangle lets Scene.hlsl find the vertices.
+        geo.Triangles.IndexBuffer = ibView_.BufferLocation + UINT64(p.lod1Start) * 4;
+        geo.Triangles.IndexCount = p.lod1Count;
+        geo.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.NumDescs = 1;
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.pGeometryDescs = &geo;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+        d5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+        ComPtr<ID3D12Resource> result =
+            MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, info.ResultDataMaxSizeInBytes,
+                       D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        // Scratch: created in COMMON (buffers ignore other initial states), promoted by the build.
+        ComPtr<ID3D12Resource> tmp = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, info.ScratchDataSizeInBytes,
+                                                D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
+        desc.Inputs = in;
+        desc.DestAccelerationStructureData = result->GetGPUVirtualAddress();
+        desc.ScratchAccelerationStructureData = tmp->GetGPUVirtualAddress();
+        list->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+        g->blasAddr.push_back(result->GetGPUVirtualAddress());
+        g->blas.push_back(result);
+        scratch.push_back(tmp);
+        bytes += info.ResultDataMaxSizeInBytes;
+    }
+    D3D12_RESOURCE_BARRIER b = {};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    list->ResourceBarrier(1, &b);
+    CHECK_HR(list->Close());
+    ID3D12CommandList* lists[] = {list.Get()};
+    dev_->Queue()->ExecuteCommandLists(1, lists);
+    dev_->WaitIdle();
+
+    // TLAS buffers again, with room for the plants after the scene's draws.
+    g->tlasExtra = static_cast<UINT>(veg.instances.size());
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS top = {};
+    top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+    top.NumDescs = maxInstances_ + g->tlasExtra;
+    top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO topInfo = {};
+    d5->GetRaytracingAccelerationStructurePrebuildInfo(&top, &topInfo);
+    for (UINT i = 0; i < Device::kFramesInFlight; ++i)
+    {
+        if (instances_[i] && instancesMapped_[i]) instances_[i]->Unmap(0, nullptr);
+        instancesMapped_[i] = nullptr;
+        tlas_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, topInfo.ResultDataMaxSizeInBytes,
+                              D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
+                              D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        tlasScratch_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_DEFAULT, topInfo.ScratchDataSizeInBytes,
+                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        instances_[i] = MakeBuffer(d5, D3D12_HEAP_TYPE_UPLOAD,
+                                   sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * (maxInstances_ + g->tlasExtra),
+                                   D3D12_RESOURCE_STATE_GENERIC_READ);
+        D3D12_RANGE none = {0, 0};
+        CHECK_HR(instances_[i]->Map(0, &none, reinterpret_cast<void**>(&instancesMapped_[i])));
+    }
+    LogInfo("Vegetation ray tracing: %zu BLAS (LOD1, %.1f MB), TLAS for %u + %u instances", g->blas.size(),
+            bytes / 1048576.0, maxInstances_, g->tlasExtra);
 }
 
 void Renderer::ReleaseVegetation()
@@ -776,20 +780,19 @@ UINT Renderer::AppendVegetationTlas(D3D12_RAYTRACING_INSTANCE_DESC* inst, UINT n
 }
 
 void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* cmd, UINT slot,
-                                D3D12_GPU_VIRTUAL_ADDRESS frameCb, const XMMATRIX& viewProj, bool rtActive, float time)
+                                D3D12_GPU_VIRTUAL_ADDRESS frameCb, const XMMATRIX& viewProj, bool rtActive, float time,
+                                bool preparing)
 {
     if (!veg_) return;
     VegetationGpu& g = *veg_;
     const bool trees = vegetationEnabled;
     const bool grass = grassEnabled && g.grass;
-    if (g.first)
-    {
-        g.prevTime = time;
-        g.prevWind = wind;
-        g.first = false;
-    }
+    const float prevTime = g.first ? time : g.prevTime;
+    const WindParams& prevWind = g.first ? wind : g.prevWind;
     if (!trees && !grass)
     {
+        if (preparing) return;
+        g.first = false;
         g.prevTime = time;
         g.prevWind = wind;
         g.lodState.valid = false; // settle again when they come back
@@ -800,7 +803,7 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     XMStoreFloat4x4(&vp, viewProj);
     const XMFLOAT3 eye = scene.Camera().eye;
     const float distScale = GrassDistanceScale(vp, float(renderH_));
-    ++g.frames;
+    if (!preparing) ++g.frames;
 
     // Constants: wind now and in the previous frame (motion vectors), grass parameters.
     auto norm2 = [](XMFLOAT2 v) {
@@ -811,11 +814,11 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     vc.windDir = norm2(wind.dir);
     vc.windStrength = std::max(0.0f, wind.strength);
     vc.windGust = std::clamp(wind.gust, 0.0f, 1.0f);
-    vc.prevWindDir = norm2(g.prevWind.dir);
-    vc.prevWindStrength = std::max(0.0f, g.prevWind.strength);
-    vc.prevWindGust = std::clamp(g.prevWind.gust, 0.0f, 1.0f);
+    vc.prevWindDir = norm2(prevWind.dir);
+    vc.prevWindStrength = std::max(0.0f, prevWind.strength);
+    vc.prevWindGust = std::clamp(prevWind.gust, 0.0f, 1.0f);
     vc.time = time;
-    vc.prevTime = g.prevTime;
+    vc.prevTime = prevTime;
     vc.grassCell = kGrassCell;
     vc.grassFull = kGrassFullDistance;
     vc.grassMax = kGrassMaxDistance;
@@ -934,12 +937,12 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     if (trees)
     {
         VegetationSelectParams sp;
-        sp.dt = std::clamp(time - g.prevTime, 0.0f, 0.25f);
+        sp.dt = std::clamp(time - prevTime, 0.0f, 0.25f);
         sp.impostors = vegImpostors && g.impostors;
         sp.drawDistance = VegetationDrawDistance(scene.FogDensity(), kVegFarZ);
         if (hasEnv_) sp.drawDistance = VegetationDrawDistance(env_.fogDensity, kVegFarZ);
         sp.legacyBand = !vegFades; // the A/B: feat/vegetation's 12 m fixed-dither band
-        SelectVegetation(*g.data, eye, vp, g.list, vegFades ? &g.lodState : nullptr, sp);
+        SelectVegetation(*g.data, eye, vp, g.list, vegFades && !preparing ? &g.lodState : nullptr, sp);
         const size_t need = std::max<size_t>(g.list.records.size(), 1) * sizeof(VegetationDrawRecord);
         if (need > g.recordsCap[slot])
         {
@@ -1033,6 +1036,8 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     cmd->SetGraphicsRootShaderResourceView(4, ibView_.BufferLocation);
     cmd->SetGraphicsRootShaderResourceView(5, vbView_.BufferLocation);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (preparing) return;
+    g.first = false;
     g.prevTime = time;
     g.prevWind = wind;
     if ((g.frames % 600) == 1 && verboseVegetation)

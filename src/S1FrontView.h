@@ -17,12 +17,14 @@
 #include "S1Intro.h"
 #include "S1Menu.h"
 #include "S1RaceEnd.h"
+#include "S1Stereo.h"
 
 #include <string>
 #include <vector>
 
 struct OverlayFrame;
 struct FontAtlas;
+class MenuPointer;
 
 class S1FrontView
 {
@@ -47,7 +49,7 @@ public:
         bool enabled = true;
     };
     void BuildMainPage(OverlayFrame& out, const FontAtlas& font, const std::vector<PageRow>& rows, int focus,
-                       const std::string& hint, unsigned width, unsigned height) const;
+                       const std::string& hint, unsigned width, unsigned height, MenuPointer* pointer = nullptr) const;
     // The original letter-cube menu's 2D layer (increment 3a; the cubes and the picture are the scene's): the two
     // SCREAMER logos sliding in from the real left screen edge at their measured speeds (MENUH.SPR/15, and the band
     // MENUH.SPR/14 with its speed lines to the screen edges), NETWORK NOT FOUND (notFound: the user's words) while
@@ -80,7 +82,7 @@ public:
         int loadingTrack = 1;       // LOADING: the track whose picture and palette show (1..6)
     };
     void BuildSelect(OverlayFrame& out, const FontAtlas& font, const SelectLayer& layer, const std::string& hint,
-                     unsigned width, unsigned height) const;
+                     unsigned width, unsigned height, MenuPointer* pointer = nullptr) const;
     // LOADING over this view's picture (Prepare with the track's LOADnH): the race's first frames, before its fade-in.
     void BuildLoading(OverlayFrame& out, const FontAtlas& font, int track, const std::string& word, unsigned width,
                       unsigned height) const;
@@ -89,6 +91,7 @@ public:
     // CPU v10: GAMEH.FNT/0 and GAMEH.SPR/0-3; older packs have none, and nothing is drawn):
     bool HasRaceArt() const { return raceFont_ != nullptr && lights_[0] != nullptr; }
     // The start light sprite (S1StartLight: 0..3) at its measured place (240, 108), the HUD's screen centre.
+    void BuildStereo(OverlayFrame& out, const FontAtlas& font, const S1Stereo& panel, unsigned width, unsigned height) const;
     void BuildRaceLights(OverlayFrame& out, const FontAtlas& font, int sprite, unsigned width, unsigned height) const;
     // The end screen's lines (S1EndScreenLines) in the big font through the race palette's ramp 2, each centred.
     void BuildEndScreen(OverlayFrame& out, const FontAtlas& font, const std::vector<S1EndLine>& lines, unsigned width,
@@ -97,7 +100,7 @@ public:
     // multiply, the overlay's black quads), PLAY AGAIN? lit, YES and NO dim but the chosen one while its blink is lit.
     // words: the user's GAME.TXT lines.
     void BuildPlayAgain(OverlayFrame& out, const FontAtlas& font, const std::vector<std::string>& words, const S1PlayAgain& q,
-                        unsigned width, unsigned height) const;
+                        unsigned width, unsigned height, MenuPointer* pointer = nullptr) const;
     // The replay's R (S1-072 increment 6, src/S1Replay.h s1replay: measured), while lit: the big font's R through the race
     // palette's ramp kMarkRamp at its cell (kMarkX, kMarkY), the bottom left corner anchored to the left screen edge.
     void BuildReplayMark(OverlayFrame& out, const FontAtlas& font, unsigned width, unsigned height) const;
@@ -116,7 +119,7 @@ public:
     void BuildCareer(OverlayFrame& out, const FontAtlas& font, s1championship::Page page,
                      const s1championship::Progress& progress, bool prompt, unsigned width, unsigned height) const;
     void BuildRecords(OverlayFrame& out, const FontAtlas& font, const RecordsLayer& layer, const std::string& hint,
-                      unsigned width, unsigned height) const;
+                      unsigned width, unsigned height, MenuPointer* pointer = nullptr) const;
 
     // Width of a credit line in the attract font (frame units): glyph advances, without the last spacing.
     float LineWidth(const std::string& text) const;

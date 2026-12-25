@@ -99,8 +99,8 @@ const std::vector<std::string> kUpscalerNames = {"AUTO", "DLAA", "DLSS QUALITY",
                                                  "DLSS ULTRA PERF.", "OFF (NATIVE)"};
 const std::vector<std::string> kHuds = {"original", "flat", "off"};
 const std::vector<std::string> kHudNames = {"ORIGINAL 3D", "ORIGINAL FLAT", "OFF"};
-const std::vector<std::string> kMusic = {"original", "new", "off"};
-const std::vector<std::string> kMusicNames = {"ORIGINAL", "NEW SONGS", "OFF"};
+const std::vector<std::string> kMusic = {"original", "off"};
+const std::vector<std::string> kMusicNames = {"ORIGINAL", "OFF"};
 const std::vector<std::string> kOnOff = {"OFF", "ON"};
 
 std::string GameTitle(const std::string& id)
@@ -502,9 +502,8 @@ void Frontend::EnterMenu(bool firstRun)
     if (!launched_.kind.empty() && launched_.kind != "backdrop")
     {
         const std::string sec = draft_.section;
-        if (draft_.mode == "host" || draft_.mode == "join")
+        if (draft_.mode == "host" || draft_.mode == "join" || draft_.mode == "online" || draft_.mode == "split")
         {
-            Push(ScreenId::World); // multiplayer lives in Screamer World's menu (owner decision 8)
             Push(ScreenId::Multiplayer);
         }
         else if (sec == "world") Push(ScreenId::World);
@@ -549,6 +548,22 @@ void Frontend::OpenPause()
 {
     if (!inRace_ || !stack_.empty()) return;
     Push(ScreenId::Pause);
+}
+
+bool Frontend::CanGoBack() const
+{
+    if (!Active() || S1Leaving()) return false;
+    switch (Screen())
+    {
+    case ScreenId::Title:
+    case ScreenId::Loading:
+    case ScreenId::S1Loading: return false;
+    case ScreenId::FirstRun: return setup_.Downloading() || !setup_.Busy();
+    case ScreenId::S1PlayAgain: return s1Again_.Asked() && !s1Again_.Leaving();
+    case ScreenId::S1Career:
+        return careerPage_ == s1championship::Page::Welcome || careerPage_ == s1championship::Page::Next;
+    default: return true;
+    }
 }
 
 void Frontend::OpenS1PlayAgain()
@@ -619,6 +634,7 @@ void Frontend::Push(ScreenId id, const std::string& picker)
     Frame f;
     f.id = id;
     f.picker = picker;
+    f.returnAge = age_;
     stack_.push_back(f);
     age_ = 0.0;
     s1Idle_ = 0.0; // the S1 main page's idle clock restarts whenever a screen opens or closes
@@ -653,6 +669,15 @@ void Frontend::Push(ScreenId id, const std::string& picker)
 void Frontend::Pop()
 {
     const ScreenId from = Screen();
+    if (from == ScreenId::Options)
+    {
+        // A temporary settings screen must not restart the name ring, reset a row,
+        // consume an unlock notice or replay an opening sound on return.
+        age_ = stack_.back().returnAge;
+        stack_.pop_back();
+        if (stack_.empty() && inRace_) Command(FrontendCommand::Kind::Resume);
+        return;
+    }
     if (from == ScreenId::S1Track) showTrackNotice_ = false;
     if (from == ScreenId::S1Champ) careerFocus_ = Focus();
     if (from == ScreenId::S1Special) s1SpecialFocus_ = Focus();
@@ -862,7 +887,7 @@ void Frontend::StartDraft(const std::string& section, const std::string& mode)
     draft_.weather = s.weather;
     draft_.ghost = s.ghost;
     draft_.port = s.hostPort;
-    draft_.address = s.joinAddress;
+    draft_.address = mode == "online" ? lobbyAddress_ : s.joinAddress;
     draft_.route = 0;
     for (size_t k = 0; k < index_->routes.size(); ++k)
         if (index_->routes[k].id == s.lastRoute) draft_.route = int(k);
@@ -880,7 +905,8 @@ void Frontend::SaveDraft()
     if (draft_.mode == "quick") s.opponents = draft_.opponents;
     s.ghost = draft_.ghost;
     s.hostPort = draft_.port;
-    s.joinAddress = draft_.address;
+    if (draft_.mode == "online") lobbyAddress_ = draft_.address;
+    else s.joinAddress = draft_.address;
     if (const ContentRoute* r = DraftRoute()) s.lastRoute = r->id;
     SaveSettings();
 }
@@ -951,11 +977,13 @@ LaunchRequest Frontend::BuildLaunch()
     else if (draft_.mode == "timetrial") a.insert(a.end(), {L"--time-trial", L"--ghost", draft_.ghost ? L"on" : L"off"});
     else if (draft_.mode == "host") a.insert(a.end(), {L"--host", W(draft_.port)});
     else if (draft_.mode == "join") a.insert(a.end(), {L"--join", W(draft_.address)});
+    else if (draft_.mode == "online") a.insert(a.end(), {L"--match", W(draft_.address)});
+    else if (draft_.mode == "split") a.push_back(L"--split-screen");
     const bool s1Pages = FromS1Pages() && (draft_.mode == "quick" || draft_.mode == "timetrial");
     const int laps = s1Pages && draft_.mode == "quick" ? s1Profile_.laps : draft_.laps;
     a.insert(a.end(), {L"--laps", W(laps)});
     // The content's classic S1 driving data (installed index): S1 races drive the classic model.
-    // Network races keep the arcade model (multiplayer is frozen), so it is not passed there.
+    // All network peers use the same arcade driving model.
     if (!t->sets[set].drivingData.empty() && (draft_.mode == "quick" || draft_.mode == "timetrial"))
         a.insert(a.end(), {L"--driving-data", t->sets[set].drivingData});
     // Opponents: the AI cars of a quick race; none in a time trial. A network race keeps the
@@ -976,7 +1004,8 @@ LaunchRequest Frontend::BuildLaunch()
     r.trackId = t->id;
     r.carId = draft_.car;
     const ContentCar* car = index_->Car(draft_.car);
-    const char* modeName = draft_.mode == "timetrial" ? "TIME TRIAL" : draft_.mode == "host" ? "HOSTING" : draft_.mode == "join" ? "JOINING" : "QUICK RACE";
+    const char* modeName = draft_.mode == "timetrial" ? "TIME TRIAL" : draft_.mode == "host" ? "HOSTING" : draft_.mode == "join" ? "JOINING"
+                         : draft_.mode == "online" ? "MATCHMAKING" : draft_.mode == "split" ? "SPLIT SCREEN" : "QUICK RACE";
     r.summary = std::string(modeName) + "  " + GameShort(t->game) + " " + t->title + "  " + (car ? car->title : std::string("CAR")) +
                 "  " + std::to_string(laps) + (laps == 1 ? " LAP" : " LAPS");
     return r;
@@ -1363,6 +1392,7 @@ LaunchRequest Frontend::BuildS1Normal(const ContentTrack& t, int entry) const
     // The track's own sky and weather (the original has no time of day); the S1 OPTIONS: difficulty, DETAIL, MUSIC.
     ApplyS1RaceSettings(a);
     if (championship) SetArg(a, L"--difficulty", std::wstring(1, rules.difficulty));
+    else if (s1Profile_.difficulty == S1Profile::kOverdrive) a.push_back(L"--overdrive");
     // The original's start lights (increment 5a, measured): the race's clock starts 6 s before GO (off, one red, two red at
     // 2 s steps, green at GO), not the remaster's 3 s countdown.
     a.insert(a.end(), {L"--countdown", W(s1race::kCountdown)});
@@ -1546,7 +1576,8 @@ std::string Frontend::Title() const
     case ScreenId::World: return "SCREAMER WORLD";
     case ScreenId::RaceSetup:
         if (draft_.mode == "destruction") return "DESTRUCTION";
-        return draft_.mode == "timetrial" ? "TIME TRIAL" : draft_.mode == "host" ? "HOST A RACE" : draft_.mode == "join" ? "JOIN A RACE" : "QUICK RACE";
+        return draft_.mode == "timetrial" ? "TIME TRIAL" : draft_.mode == "host" ? "HOST A RACE" : draft_.mode == "join" ? "JOIN A RACE"
+             : draft_.mode == "online" ? "ONLINE RACE" : draft_.mode == "split" ? "SPLIT SCREEN" : "QUICK RACE";
     case ScreenId::WorldTour: return "WORLD TOUR";
     case ScreenId::Multiplayer: return "MULTIPLAYER";
     case ScreenId::Options: return "SETTINGS";
@@ -1584,7 +1615,7 @@ std::string Frontend::Subtitle() const
     case ScreenId::Picker:
         if (draft_.mode == "destruction")
             return draft_.venue >= 3 ? "COMBAT CIRCUIT" : draft_.playoff ? "KNOCKOUT PLAYOFFS" : "LAST CAR STANDING";
-        return draft_.mode == "host" || draft_.mode == "join" ? "MULTIPLAYER" : GameTitle(draft_.section);
+        return draft_.mode == "host" || draft_.mode == "join" || draft_.mode == "online" || draft_.mode == "split" ? "MULTIPLAYER" : GameTitle(draft_.section);
     case ScreenId::WorldTour: return "SCREAMER WORLD";
     case ScreenId::Pause: return launched_.summary;
     case ScreenId::Results: return results_.track + (results_.car.empty() ? "" : "  -  " + results_.car);
@@ -1732,8 +1763,7 @@ std::vector<MenuRow> Frontend::Rows() const
 
 // The game selector (S1-071, owner option B): the four games and the settings they share. Screamer 2,
 // Rally and Screamer World are frozen (Screamer 1995 first): shown, greyed, the focus skips them, so a
-// newcomer only reaches what is being worked on (#63). The selector has no multiplayer entry (owner
-// decision 8): it lives in Screamer World's menu, frozen with it.
+// Multiplayer has a separate route so World can remain unavailable.
 std::vector<MenuRow> Frontend::TitleRows() const
 {
     std::vector<MenuRow> rows;
@@ -1759,8 +1789,10 @@ std::vector<MenuRow> Frontend::TitleRows() const
     }
     rows.push_back(Button("world", "SCREAMER WORLD", index_->tracks.empty() && index_->routes.empty()
                               ? "Export original game data to unlock races and routes"
-                              : "Frozen while Screamer 1995 comes first: World Tour, races across the games, multiplayer",
+                              : "Frozen while Screamer 1995 comes first: World Tour and races across games",
                           false, "2027"));
+    if (!NeedsSetup() && field)
+        rows.push_back(Button("multi", "MULTIPLAYER", "Two local drivers, direct connection or an online lobby", true, "2-7"));
     rows.push_back(Button("settings", "SETTINGS", "Graphics, display, upscaling, audio and controls, shared by every game"));
     rows.push_back(Button("quit", "QUIT", "Leave The Screamer Experience"));
     return rows;
@@ -1805,7 +1837,9 @@ std::vector<MenuRow> Frontend::S1OptionsRows() const
     std::vector<MenuRow> rows;
     rows.push_back(Button("detail", S1Word(s1words::kDetail + size_t(std::clamp(p.detail, 0, 2))), hint));
     const int label = difficultyLabel_ >= 0 ? difficultyLabel_ : p.difficulty;
-    rows.push_back(Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(label, 0, 3))), hint));
+    rows.push_back(label == S1Profile::kOverdrive
+                       ? Button("difficulty", "TSE OVERDRIVE", "Remaster option: faster rivals in normal races")
+                       : Button("difficulty", S1Word(s1words::kDifficulty + size_t(std::clamp(label, 0, 3))), hint));
     rows.push_back(Button("laps", S1Word(s1words::kLaps + size_t(p.LapIndex())), hint));
     rows.push_back(Button("speech", S1Word(s1words::kSpeech + (p.speech ? 1u : 0u)), hint));
     rows.push_back(Button("music", S1Word(s1words::kMusic + (p.music ? 1u : 0u)), hint));
@@ -1851,6 +1885,7 @@ void Frontend::EnterS1Result()
     // The measured special mode finishes leave both tables untouched.
     if (launched_.IsS1Special()) return;
     if (!s1Result_.finished || launched_.s1Track < 1 || launched_.s1Track > S1Profile::kLayouts) return;
+    if (launched_.kind == "quick" && !effects_.stopClock && !s1ReverseTest_) s1Profile_.CheckOverdriveWin(s1Result_);
     int lapRow = -1, totalRow = -1;
     S1TrackRecords& records = s1Profile_.Records(launched_.s1Track);
     int before[s1records::kRows] = {};
@@ -1869,6 +1904,13 @@ void Frontend::EnterS1Result()
             : totalRow >= 0 ? ("row " + std::to_string(totalRow + 1)).c_str() : "(not a record)");
     // The old table still owns all its recordings until the new profile is on disk.
     if (!folder.empty() && s1Profile_.Save(s1ProfilePath_)) s1kept::Prune(folder, launched_.s1Track, records, before);
+}
+
+void Frontend::SaveStereo(const S1Levels& levels)
+{
+    if (s1Profile_.stereo == levels) return;
+    s1Profile_.stereo = levels;
+    if (!s1ProfilePath_.empty()) s1Profile_.Save(s1ProfilePath_);
 }
 
 void Frontend::SaveS1RaceView(S1RaceView view)
@@ -2261,14 +2303,15 @@ std::vector<MenuRow> Frontend::SetupRows() const
         p.hint = "UDP port the others join (type digits, Backspace erases)";
         rows.push_back(p);
     }
-    if (draft_.mode == "join")
+    if (draft_.mode == "join" || draft_.mode == "online")
     {
         MenuRow p;
         p.kind = Kind::Text;
         p.key = "address";
-        p.label = "HOST ADDRESS";
+        p.label = draft_.mode == "online" ? "LOBBY SERVER" : "HOST ADDRESS";
         p.value = draft_.address;
-        p.hint = "IP:PORT of the host (type it, Backspace erases); choose the host's track above";
+        p.hint = draft_.mode == "online" ? "Server:port or server:port/room. Match by track and laps."
+                                         : "IP:PORT of the host (type it, Backspace erases); choose the host's track above";
         rows.push_back(p);
     }
     rows.push_back(Choice("time", "TIME OF DAY", kTimeNames, IndexOf(kTimes, draft_.timeOfDay),
@@ -2276,11 +2319,13 @@ std::vector<MenuRow> Frontend::SetupRows() const
     rows.push_back(Choice("weather", "WEATHER", kWeatherNames, IndexOf(kWeathers, draft_.weather),
                           "Only rain wets the road. Fog brings fog banks."));
     const char* start = draft_.mode == "timetrial" ? "START TIME TRIAL" : draft_.mode == "host" ? "HOST THE RACE"
-                      : draft_.mode == "join"      ? "JOIN THE RACE"    : "START RACE";
+                      : draft_.mode == "join" ? "JOIN THE RACE" : draft_.mode == "online" ? "FIND A MATCH"
+                      : draft_.mode == "split" ? "START SPLIT SCREEN" : "START RACE";
     rows.push_back(Button("start", start,
                           draft_.mode == "host" ? "The lobby waits for the others: Enter (pad Start) starts the countdown"
                                                 : "Load the track and race",
-                          t != nullptr));
+                          t != nullptr && (draft_.mode != "host" || draft_.port > 0) &&
+                          ((draft_.mode != "join" && draft_.mode != "online") || draft_.address.find(':') != std::string::npos)));
     rows.push_back(Button("back", "BACK", "Back"));
     return rows;
 }
@@ -2304,8 +2349,10 @@ std::vector<MenuRow> Frontend::MultiplayerRows() const
 {
     return {Button("host", "HOST A RACE", "Pick the track and car, open the lobby; the AI drives the free cars"),
             Button("join", "JOIN A RACE", "Type the host's address; pick the same track as the host"),
-            Info("NETWORK", "UDP, UP TO 7 PLAYERS"),
-            Button("back", "BACK", "Back to Screamer World")};
+            Button("online", "ONLINE MATCH", "Find a compatible race or enter a shared room on a lobby server"),
+            Button("split", "SPLIT SCREEN", "On this PC: P1 uses arrows. P2 uses WASD or a gamepad. Esc exits."),
+            Info("NETWORK", "UP TO 7 PLAYERS"),
+            Button("back", "BACK", "Back to game selection")};
 }
 
 std::vector<MenuRow> Frontend::OptionsRows() const
@@ -2388,6 +2435,8 @@ std::vector<MenuRow> Frontend::PageRows() const
         std::vector<std::string> vol;
         for (int k = 0; k <= 100; k += 10) vol.push_back(std::to_string(k));
         rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "Mute with OEM 3 + M in S1 races, M elsewhere"));
+        rows.push_back(Choice("engines", "CAR AUDIO", {"ORIGINAL", "ENHANCED"}, s.enhancedAudio ? 1 : 0,
+                              "Enhanced uses throttle, car, camera and damage to shape the engine sounds"));
         rows.push_back(Info("SOUND EFFECTS", "SHARE THE MUSIC VOLUME"));
     }
     else // menu
@@ -2587,6 +2636,7 @@ void Frontend::Change(const MenuRow& row, int d)
         else if (key == "deadzone") s.padDeadzone = 0.10f + 0.02f * float(k);
         else if (key == "music") s.music = kMusic[size_t(k)];
         else if (key == "volume") s.musicVolume = k * 10;
+        else if (key == "engines") s.enhancedAudio = k != 0;
         else if (key == "backdrop") s.backdrop = k == 1 ? "static" : "track";
         else if (key == "backdropTrack" && size_t(k) < index_->tracks.size()) s.backdropTrack = index_->tracks[size_t(k)].id;
         else settingsChanged = false;
@@ -2644,6 +2694,7 @@ void Frontend::Activate(const MenuRow& row)
             StartDraft(key, "quick");
             Push(ScreenId::Game);
         }
+        else if (key == "multi") Push(ScreenId::Multiplayer);
         else if (key == "world")
         {
             StartDraft("world", "quick");
@@ -2830,9 +2881,9 @@ void Frontend::Activate(const MenuRow& row)
         else if (key == "back") Pop();
         return;
     case ScreenId::Multiplayer:
-        if (key == "host" || key == "join")
+        if (key == "host" || key == "join" || key == "online" || key == "split")
         {
-            StartDraft("world", key);
+            StartDraft("s1", key);
             Push(ScreenId::RaceSetup);
         }
         else if (key == "back") Pop();
@@ -2955,6 +3006,20 @@ void Frontend::Handle(const MenuEvent& e)
         }
         return;
     }
+    if (e.action == MenuAction::Settings)
+    {
+        if (e.repeat || S1Leaving() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading ||
+            (Screen() == ScreenId::FirstRun && setup_.Busy()) ||
+            (Screen() == ScreenId::S1PlayAgain && (!s1Again_.Asked() || s1Again_.Leaving()))) return;
+        if (Screen() == ScreenId::Options || Screen() == ScreenId::OptionsPage)
+        {
+            SaveSettings();
+            if (Screen() == ScreenId::OptionsPage) Pop();
+            Pop();
+        }
+        else if (Active() || inRace_) Push(ScreenId::Options);
+        return;
+    }
     if (S1ReplaySession() && stack_.empty())
     {
         // A kept replay (increment 6, measured): ESC leaves it (main.cpp: the picture stops, then the fade); ENTER and the
@@ -2986,10 +3051,16 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (Screen() == ScreenId::S1PlayAgain)
     {
-        // The original's keys only (measured, all silent): UP / DOWN choose, ENTER leaves with the choice, ESC with NO; no
+        // UP / DOWN choose, ENTER leaves with the choice, ESC with NO; no
         // wrap, nothing before the question is up or once the fade has begun.
         const MenuAction a = e.action;
-        if (a == MenuAction::Up) s1Again_.Up();
+        if ((a == MenuAction::Point || a == MenuAction::Click) && (e.row == 0 || e.row == 1))
+        {
+            if (e.row == 0) s1Again_.Up();
+            else s1Again_.Down();
+            if (a == MenuAction::Click) s1Again_.Accept();
+        }
+        else if (a == MenuAction::Up) s1Again_.Up();
         else if (a == MenuAction::Down) s1Again_.Down();
         else if (a == MenuAction::Accept) s1Again_.Accept();
         else if (a == MenuAction::Back || a == MenuAction::Pause) s1Again_.Escape();
@@ -3029,12 +3100,16 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (Screen() == ScreenId::S1Records)
     {
-        // A track's records screen takes the original's keys only (measured): UP / DOWN move the chosen total (MENU5; no
-        // wrap, silent at the ends), ENTER on a total with a kept replay plays it (increment 6: nothing yet; nothing either
-        // on one without), ESC goes back to the list page (black at once, the page from outside with MENU1).
+        // Only totals are selectable. Clicking one uses the same replay check as ENTER.
         const MenuAction a = e.action == MenuAction::Pause ? MenuAction::Back : e.action;
         if (a != MenuAction::None && a != MenuAction::Point) s1RecordsLine_.clear(); // the refusal line: until the next key
-        if (a == MenuAction::Up && s1RecordRow_ > 0)
+        if ((a == MenuAction::Point || a == MenuAction::Click) && e.row >= 0 && e.row < s1records::kRows)
+        {
+            s1RecordRow_ = e.row;
+            if (a == MenuAction::Click && s1Profile_.Records(s1RecordsTrack_).totals[s1RecordRow_].replay > 0)
+                S1RecordsEnter();
+        }
+        else if (a == MenuAction::Up && s1RecordRow_ > 0)
         {
             --s1RecordRow_;
             Sound(S1Sfx::RecordRow);
@@ -3052,13 +3127,18 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (Screen() == ScreenId::S1Name || Screen() == ScreenId::S1Track)
     {
-        // The name ring and the track row take the original's keys only (no mouse, no paging); see the plan's
-        // measurements for each sound.
         const MenuAction a = e.action == MenuAction::Pause ? MenuAction::Back : e.action;
-        if (a == MenuAction::None || a == MenuAction::Point || a == MenuAction::Click || a == MenuAction::Char) return;
         if (Screen() == ScreenId::S1Name)
         {
-            if (a == MenuAction::Up && s1Name_.Up()) Sound(S1Sfx::NamePosition);         // MENU6
+            // Clicking an initial edits that position. Hover alone must not change the
+            // destination of a letter while moving between the initials and the ring.
+            if (a == MenuAction::Click && e.row >= 0 && e.row < int(s1Name_.name.size()) && s1Name_.position != e.row)
+            {
+                s1Name_.position = e.row;
+                Sound(S1Sfx::NamePosition);
+            }
+            else if (a == MenuAction::RingLetter && s1Name_.Pick(e.row)) Sound(S1Sfx::NameLetter);
+            else if (a == MenuAction::Up && s1Name_.Up()) Sound(S1Sfx::NamePosition);         // MENU6
             else if (a == MenuAction::Down && s1Name_.Down()) Sound(S1Sfx::NamePosition);
             else if (a == MenuAction::Left || a == MenuAction::Right)
             {
@@ -3126,7 +3206,7 @@ void Frontend::Handle(const MenuEvent& e)
                 draft_.port = v > 65535 ? (c - '0') : v;
             }
             else if (row->key == "address" && draft_.address.size() < 48 &&
-                     (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == ':' || c == '-'))
+                     (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == ':' || c == '-' || (draft_.mode == "online" && c == '/')))
                 draft_.address += c;
         }
         break;
@@ -3270,6 +3350,7 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l)
     else if (v == "accept") a = MenuAction::Accept;
     else if (v == "back") a = MenuAction::Back;
     else if (v == "pause") a = MenuAction::Pause;
+    else if (v == "settings") a = MenuAction::Settings;
     else if (v == "cockpit-pause") a = MenuAction::CockpitPause;
     else if (v == "prev") a = MenuAction::PagePrev;
     else if (v == "next") a = MenuAction::PageNext;

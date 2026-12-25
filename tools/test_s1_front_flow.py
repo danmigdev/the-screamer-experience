@@ -129,6 +129,21 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_controls(self):
         self.menu_test(REPO/'tests/menu/controls.txt', self.index)
 
+    def test_installed_preview_reaches_the_original_pages(self):
+        target = self.root/'installed-preview'
+        result = run('--menu-preview', target, '--content-index', self.full, '--width', 960, '--height', 720,
+                     '--force-raster', '--no-streamline', '--music', 'off')
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log[-2500:])
+        for name, title in [('03_s1_game', 'S1 MAIN PAGE'), ('04_s1_quick_race', 'S1 NAME RING'),
+                            ('05_s1_track_picker', 'S1 TRACK ROW'), ('06_s1_car_picker', 'S1 CAR ROW'),
+                            ('18_pause', 'PAUSED')]:
+            self.assertIn(f'{name}: {title}', log)
+            self.assertTrue((target/f'{name}_960x720.png').is_file())
+
+    def test_options_roundtrip(self):
+        self.menu_test(REPO/'tests/menu/options_roundtrip.txt', self.full)
+
     def test_cockpit_setup(self):
         self.menu_test(REPO/'tests/menu/cockpit_setup.txt', self.index)
 
@@ -256,6 +271,9 @@ class S1FrontFlowTests(unittest.TestCase):
 
     def test_menu_shortcuts(self):
         self.menu_test(REPO/'tests/menu/s1_shortcuts.txt', self.full)
+
+    def test_overdrive(self):
+        self.menu_test(REPO/'tests/menu/s1_overdrive.txt', self.full)
 
     def career_path(self, results, steps):
         script = self.root / (self._testMethodName + '.txt')

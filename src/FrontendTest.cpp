@@ -18,6 +18,18 @@
 
 namespace
 {
+bool FocusRow(Frontend& fe, const std::string& key)
+{
+    const auto rows = fe.Rows();
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].key == key)
+        {
+            fe.Handle(MenuEvent{MenuAction::Point, 0, int(i), 0});
+            return true;
+        }
+    return false;
+}
+
 std::vector<std::string> Words(const std::string& s)
 {
     std::vector<std::string> w;
@@ -241,12 +253,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
         }
         else if (l.verb == "select") // focus the row of this key (as the mouse would): keys, not words
         {
-            const std::vector<MenuRow> rows = fe.Rows();
-            int row = -1;
-            for (size_t i = 0; i < rows.size(); ++i)
-                if (rows[i].key == l.arg) row = int(i);
-            if (row < 0) fail(l, "no row with that key");
-            else fe.Handle(MenuEvent{MenuAction::Point, 0, row, 0});
+            if (!FocusRow(fe, l.arg)) fail(l, "no row with that key");
         }
         else if (l.verb == "select-label") // focus the first row with this label (track pickers)
         {
@@ -291,6 +298,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             r.bestLap = w.size() > 3 ? std::atof(w[3].c_str()) : 0.0;
             r.lapToBeat = w.size() > 4 ? std::atof(w[4].c_str()) : 0.0;
             r.position = w.size() > 5 ? std::atoi(w[5].c_str()) : 0;
+            r.racedRivals = r.position > 0;
             r.timeOver = !w.empty() && w[0] == "timeout";
             fe.SetS1RaceResult(r);
         }
@@ -614,6 +622,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 else if (field == "layouts") got = std::to_string(p.UnlockedTracks());
                 else if (field == "special-car") got = p.HasSpecialCar() ? "on" : "off";
                 else if (field == "extra-difficulty") got = p.HasExtraDifficulty() ? "on" : "off";
+                else if (field == "overdrive") got = p.HasOverdrive() ? "on" : "off";
                 else if (field == "car") got = std::to_string(p.car + 1);   // increment 4b: the last car (1..), track
                 else if (field == "track") got = std::to_string(p.track);
                 else fail(l, "unknown profile field");
@@ -836,8 +845,10 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
 
 // --menu-preview DIR: every screen as a PNG at width x height (CPU only).
 int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT width, UINT height,
-                   const std::wstring& backdrop, const std::wstring& records)
+                   const std::wstring& backdrop, const std::wstring& records, bool forceRaster, bool noStreamline)
 {
+    // A CPU preview can show the explicitly disabled paths without probing a GPU.
+    const auto fallback = RenderFallback::Detect(forceRaster, true, noStreamline, true, false);
     ContentIndex index;
     std::string err;
     const std::wstring ip = indexPath.empty() ? ContentIndex::FindDefault() : indexPath;
@@ -848,20 +859,20 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         const char* name;
         const char* script; // actions from the start menu, ';' separated
         bool staticBackdrop;
+        ScreenId installedPage = ScreenId::Title;
     };
     const Shot shots[] = {
         {"01_title", "", false},
         {"02_title_static", "", true},
-        {"03_s1_game", "accept", false},
-        {"04_s1_quick_race", "accept;accept", false},
-        {"05_s1_track_picker", "accept;accept;accept;down 3", false},
-        {"06_s1_car_picker", "accept;accept;down;accept;down 6", false},
-        // The selector's down skips the frozen Screamer 2, Rally and Screamer World (#63): SCREAMER, SETTINGS,
-        // QUIT. Screamer World's screens (07-13 before) return with it; the names of the others are kept.
-        {"14_settings", "down;accept", false},
-        {"15_settings_graphics", "down;accept;accept", false},
-        {"16_settings_game", "down;accept;down;accept", false},
-        {"17_settings_controls", "down;accept;down 4;accept", false},
+        {"03_s1_game", "accept", false, ScreenId::S1Main},
+        {"04_s1_quick_race", "accept;accept", false, ScreenId::S1Name},
+        {"05_s1_track_picker", "accept;accept;accept;down 3", false, ScreenId::S1Track},
+        {"06_s1_car_picker", "accept;accept;down;accept;down 6", false, ScreenId::S1Car},
+        // Optional titles change the number of enabled rows above Settings.
+        {"14_settings", "select settings;accept", false},
+        {"15_settings_graphics", "select settings;accept;select graphics;accept", false},
+        {"16_settings_game", "select settings;accept;select game;accept", false},
+        {"17_settings_controls", "select settings;accept;select controls;accept", false},
         {"18_pause", "@pause", false},
         {"19_results", "@results", false},
         {"20_loading", "@loading", false},
@@ -914,21 +925,36 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
             }
             if (script == "@python" || script == "@quality") fe.Handle(MenuEvent{MenuAction::Down});
         }
+        else if (shot.installedPage != ScreenId::Title && fe.S1Original())
+        {
+            // With a front-end pack, selecting S1 starts the intro. Complete that
+            // session before stepping through the original NORMAL GAME screens.
+            const auto accept = [&]() { fe.Handle(MenuEvent{MenuAction::Accept}); };
+            if (!FocusRow(fe, "s1")) return 1;
+            accept();
+            if (fe.Launch().kind != "s1intro") return 1;
+            fe.EnterRace(fe.Launch());
+            fe.EnterMenu();
+            if (shot.installedPage != ScreenId::S1Main)
+            {
+                accept();
+                for (int i = 0; i < 33; ++i) fe.Tick(1.0 / 60.0);
+                if (shot.installedPage != ScreenId::S1Name) accept();
+                if (shot.installedPage == ScreenId::S1Car) accept();
+            }
+            if (fe.Screen() != shot.installedPage)
+            {
+                LogError("Menu preview %s reached the wrong page (%s)", shot.name, fe.Title().c_str());
+                return 1;
+            }
+        }
         else if (script == "@pause")
         {
-            // A quick race on S1 started from the menu, then Esc.
-            for (const char* a : {"accept", "accept", "down 7", "accept"})
-            {
-                MenuScriptLine l;
-                std::istringstream in(a);
-                in >> l.verb;
-                in >> l.count;
-                if (l.count <= 0) l.count = 1;
-                for (const MenuEvent& e : ScriptEvents(l)) fe.Handle(e);
-            }
-            while (fe.TakeCommand().kind != FrontendCommand::Kind::None) {}
-            fe.EnterRace(fe.Launch());
-            fe.Handle(MenuEvent{MenuAction::Pause, 0, -1, 0});
+            // The shared pause menu belongs to a generic race. In a normal S1
+            // race the same action opens the original PLAY AGAIN question.
+            fe.EnterRace(LaunchRequest());
+            fe.Handle(MenuEvent{MenuAction::Pause});
+            if (fe.Screen() != ScreenId::Pause) return 1;
         }
         else if (script == "@results")
         {
@@ -963,6 +989,15 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
                 in >> l.verb;
                 std::getline(in, l.arg);
                 if (!l.arg.empty() && l.arg[0] == ' ') l.arg.erase(0, 1);
+                if (l.verb == "select")
+                {
+                    if (!FocusRow(fe, l.arg))
+                    {
+                        LogError("Menu preview %s missing row %s", shot.name, l.arg.c_str());
+                        return 1;
+                    }
+                    continue;
+                }
                 l.count = std::isdigit(static_cast<unsigned char>(l.arg.empty() ? 'x' : l.arg[0])) ? std::atoi(l.arg.c_str()) : 1;
                 for (const MenuEvent& e : ScriptEvents(l)) fe.Handle(e);
             }
@@ -970,7 +1005,7 @@ int RunMenuPreview(const std::wstring& dir, const std::wstring& indexPath, UINT 
         fe.Tick(2.0); // animations settled
         wchar_t name[96];
         swprintf_s(name, L"\\%hs_%ux%u.png", shot.name, width, height);
-        if (MenuView::PreviewPng(fe, width, height, backdrop, dir + name, shot.staticBackdrop)) ++written;
+        if (MenuView::PreviewPng(fe, width, height, backdrop, dir + name, shot.staticBackdrop, fallback)) ++written;
         LogInfo("  %s: %s", shot.name, fe.Title().c_str());
     }
     LogInfo("Menu previews: %d of %zu written to %s", written, std::size(shots), WideToUtf8(dir).c_str());

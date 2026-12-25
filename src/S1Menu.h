@@ -196,6 +196,11 @@ public:
     double Clock() const { return clock_; }
     double PageTime() const { return pageTime_; }
     bool IsOpen() const { return open_; }
+    bool CanPoint() const
+    {
+        return open_ && leaveTime_ < 0.0 && pageTime_ >= (behind_ ? s1scene::kBehindTime : s1scene::kFrontTime) &&
+               (!outside_ || pageTime_ >= s1scene::kFadeIn);
+    }
     int Chosen() const { return chosen_; }
     size_t Lines() const { return rows_.size(); }
     const std::string& Text(size_t line) const { return rows_[line].text; }

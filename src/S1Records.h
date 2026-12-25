@@ -85,6 +85,7 @@ struct S1RaceResult
     double lapToBeat = 0.0; // the BEST LAP clock when the race ended (s)
     int position = 0;
     bool timeOver = false;
+    bool racedRivals = false; // a human race against opponents with the clock running
 };
 
 // The race's entry into a track's tables (after PLAY AGAIN? is answered): a finished race only; its best lap always, its

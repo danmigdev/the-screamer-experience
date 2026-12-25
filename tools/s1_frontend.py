@@ -97,13 +97,13 @@ SPRITE_PALETTES = {'LOGOH': lambda k: 'MAP1.COL', 'MENUH': lambda k: 'MENU.COL' 
 SPRITE_ROLES = {'LOGOH': lambda k: ('logo_virgin', 'logo_graffiti', 'logo_screamer')[k] if k < 3 else 'sprite',
                 'MENUH': lambda k: ('arrow' if k < 4 else 'bar' if k < 14 else 'logo_screamer_band' if k == 14
                                     else 'logo_screamer' if k == 15 else 'car_side_view'),
-                'GAMEH': lambda k: 'start_light'}
+                'GAMEH': lambda k: 'start_light' if k < 4 else 'stereo_button'}
 REQUIRED = (['GRAF/%s.PCX' % p for p in PICTURES] + ['GRAF/LOGOH.SPR', 'GRAF/MENUH.SPR', 'GRAF/ATTRH.FNT',
             'GRAF/MENUH.FNT', 'MENU/MENU.COL', 'MENU/MENU.MLB', 'MAP1H/MAP1.COL', 'GEN/MENU.DTR']
             + ['MENU/%s.3DX' % name for name in MENU_OBJECTS] + ['LOCAL/' + name for name in TEXTS]
             + ['SOUND/MENU%d.RAW' % k for k in range(1, 10)] + ['MUSIC/MELODIC.BNK', 'MUSIC/DRUM.BNK'])
 # The moving scenery uses the forward layout's models and sound references in either direction.
-RACE_SOUND_TABLES = ('GEN/SFXSBASE.DTR',) + tuple(
+RACE_SOUND_TABLES = ('GEN/SFXSBASE.DTR', 'GEN/SPFXBASE.DTR', 'GEN/SPFXFULL.DTR') + tuple(
     f'MAP{i}/MAP{i}{suffix}' for i in range(1, 7) for suffix in ('DAT.DTR', 'ANM.SPL'))
 MAT_TRANSPARENT, MAT_FLAT, MAT_REFLECTION, MAT_SEE_THROUGH = 64, 128, 160, 224
 PATTERN_FLAT, PATTERN_ATLAS, PATTERN_ATLAS_ALPHA, PATTERN_REFLECTIVE = 0, 5, 6, 0x8000
@@ -260,7 +260,20 @@ def collect_elements(extract, palettes, race_screen=False):
     banks = [('GRAF', 'LOGOH', None), ('GRAF', 'MENUH', None)]
     if race_screen:
         banks += [('GAME', bank, kept) for bank, kept in RACE_SPRITES.items()]
+    panel = 'GAME/CDFRONTH.PKC'
+    stereo = race_screen and (Path(extract) / panel).is_file()
+    if stereo:
+        read_member(extract, panel)
+        pixels, mask = scrspr.read_pkc(str(Path(extract) / panel))
+        if not mask.any():
+            raise FormatError('Empty stereo panel')
+        rgba = scrspr.to_rgba(pixels, palettes['MAP1.COL'], mask)
+        items.append(dict(kind='sprite', name='CDFRONTH.PKC', bank='CDFRONTH.PKC', index=0,
+                          dx=0, dy=0, w=pixels.shape[1], h=pixels.shape[0], palette='MAP1.COL',
+                          role='stereo_panel', rgba=rgba))
     for folder, bank, kept in banks:
+        if stereo and bank == 'GAMEH':
+            kept = kept + (7, 8, 9, 10, 57, 58, 61)
         path = Path(extract)/folder/(bank + '.SPR')
         read_member(extract, '%s/%s.SPR' % (folder, bank))
         try:

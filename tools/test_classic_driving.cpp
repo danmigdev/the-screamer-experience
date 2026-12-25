@@ -988,6 +988,24 @@ void TestManualGearbox()
     automatic.QueueShift(1);
     automatic.Step(pedal, kDt);
     Check(!automatic.Core().Gear(), "automatic: ignore shift presses");
+    Check(automatic.Core().AutopilotShift(pedal) == 0, "test driver: leave automatic entries alone");
+    ClassicCore pilot(car, Geometry());
+    pilot.Reset(0, 0, 0, 0);
+    Check(!pilot.AutopilotShift(grid) && !pilot.AutopilotShift({}), "test driver: no grid or coasting shifts");
+    for (int i = 0; i < 120; ++i) pilot.Step(grid, flat, kDt);
+    pilot.Step(pedal, flat, kDt, pilot.AutopilotShift(pedal));
+    Check(pilot.Gear() == 1 && pilot.Launching() && !pilot.AutopilotShift(pedal), "test driver: launch in first");
+    for (int i = 0; i < 800; ++i) pilot.Step(pedal, flat, kDt, pilot.AutopilotShift(pedal));
+    Check(pilot.Gear() > 1 && pilot.Speed() > first, "test driver: climbs through the gears");
+    const auto brake = Keys(0, 1, 0);
+    bool downshift = false;
+    for (int i = 0; i < 500; ++i)
+    {
+        const int request = pilot.AutopilotShift(brake);
+        downshift |= request < 0;
+        pilot.Step(brake, flat, kDt, request);
+    }
+    Check(downshift && !pilot.Gear(), "test driver: downshifts and returns to neutral");
 }
 
 void TestS1Assists()
@@ -2697,6 +2715,15 @@ void TestDifficulty()
     Check(pack.Target(row, marker, 0, 1) == 40 && marker == 0, "pace wraps at the start of the next lap");
     Check(pack.Configure(d, 1, 4, 3) && pack.At(0)->maxSpeed == 44 && pack.At(2)->brake == 6,
           "one driver record is shared by the field");
+    Check(pack.Configure(d, 0, 3, 1, true) && pack.At(0)->maxSpeed > 40 && pack.At(2)->maxSpeed > 52 &&
+              pack.At(1)->maxSpeed == 40 && pack.At(0)->accel == 6 && pack.At(0)->brake == 8,
+          "Overdrive raises only the rivals' speed targets");
+    marker = 0;
+    const float corner = pack.Target(*pack.At(0), marker, 0, 20);
+    Check(marker == 1 && corner == pack.At(0)->maxSpeed * 0.75f && corner > 30 && corner < 40,
+          "the higher target still obeys the local corner marker");
+    Check(pack.Configure(d, 0, 3, 1) && pack.At(0)->maxSpeed == 40 && pack.At(2)->maxSpeed == 52,
+          "a subsequent normal race recovers the original data");
     // The checkpoint clock takes the file's bonus (the sidecar's checkpoint_bonus_s; invented values A 47, B 38, C 31).
     const std::vector<float> bonus = {47.0f, 38.0f, 31.0f};
     for (size_t f = 0; f < bonus.size(); ++f)

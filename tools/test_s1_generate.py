@@ -636,7 +636,7 @@ class GenerationTests(unittest.TestCase):
                     generation.load_recipe(path.with_name(old))
 
     def test_current_recipes_add_the_front_end_archives_and_pin_its_tools(self):
-        for path, version in ((generation.RECIPE_PATH, '102'), (generation.CPU_RECIPE_PATH, '103')):
+        for path, version in ((generation.RECIPE_PATH, '104'), (generation.CPU_RECIPE_PATH, '105')):
             with self.subTest(recipe=path.name):
                 recipe = generation.load_recipe(path)
                 self.assertEqual(recipe['version'], version)
@@ -1247,6 +1247,7 @@ class GenerationTests(unittest.TestCase):
             # Each later fit must leave the input archives, available cars and
             # renderer choices intact. Keep the scope of each pin explicit.
             for number, additions, updates in (
+                    (102, (), ('s1_frontend.py', 's1_drive_data.py')),
                     (100, (), ('s1_frontend.py',)),
                     (98, (), ('props3d.py',)),
                     (96, (), ('fitted_cabin.py',)),
@@ -1279,6 +1280,10 @@ class GenerationTests(unittest.TestCase):
                 for name in ('s1_generate.py', *updates):
                     self.assertNotEqual(fitted['tools'][name], prior['tools'][name])
                     fitted['tools'][name] = prior['tools'][name]
+                if number == 102:
+                    self.assertEqual(fitted['notes'].pop(),
+                                     'The local stereo panel and speech tables share the front-end pack. '
+                                     'Driving markers carry the optional bend flag.')
                 self.assertEqual(dict(fitted, id=prior['id'], version=prior['version']), prior)
                 fitted = prior
             old_path = revision(60)

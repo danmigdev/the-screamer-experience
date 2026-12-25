@@ -23,6 +23,7 @@
 #include "HoleCheck.h"
 #include "Overlay.h"
 #include "Race.h"
+#include "SplitScreen.h"
 #include "DestructionMatch.h"
 #include "DrivingChoice.h"
 #include "VideoWriter.h"
@@ -30,6 +31,7 @@
 #include <filesystem>
 #include "Frontend.h"   // front end: menus, settings, content index (docs/plans/*_frontend.md)
 #include "MenuInput.h"
+#include "MenuPointer.h"
 #include "MenuView.h"
 #include "Records.h"
 #include "S1Intro.h"     // the original S1 intro: timeline (S1-072 increment 1)
@@ -113,6 +115,7 @@ struct Options
     std::string envView;          // camera parked at an --env-damage-test site
     bool flipCars = false;
     bool noRaytracing = false;
+    bool forceRaster = false;
     bool noReflections = false;
     bool noGlass = false;
     float wetness = 0.0f; // rain 0..1 (test hook; the weather drives it): wet road reflections
@@ -140,6 +143,8 @@ struct Options
     std::wstring skyHd;       // --sky-hd FILE: HD sky panorama (default <track>_skyhd.png)
     double seconds = 0.0; // > 0: run in real time for this long, then exit
     bool fullscreen = false;
+    bool split = false;
+    HWND splitParent = nullptr;
     bool waitable = false; // measured: hurts windowed pacing on mixed-refresh multi-monitor setups
     bool coursePlayer = false; // directly drive the followed car in a streamed course
     std::wstring course;     // coast-to-coast course.txt (tools/route_builder.py)
@@ -153,7 +158,7 @@ struct Options
     bool gpuValidation = false; // debug layer with GPU-based validation
     std::wstring record;  // .mp4 output (needs --frames)
     std::wstring ffmpeg; // ffmpeg.exe path; empty = search PATH
-    MusicOptions music;  // --music original|new|off ... (src/Music.h)
+    MusicOptions music;  // --music original|off ... (src/Music.h)
     double startTime = 0.0;
     std::wstring track; // .scrm exported by tools/export_track.py; empty = procedural test scene
     // Contributed content packs (.scpk, tools/content/pack_build.py, src/ContentPack.*).
@@ -198,6 +203,7 @@ struct Options
     // The session's sound (music and the S1 menu sounds) rendered with the frames into a WAV (--frames recordings:
     // the milestone videos' sound track), instead of the audio device.
     std::wstring audioCapture;     // --audio-capture FILE.wav
+    bool enhancedAudio = false, noSpeech = false;
     std::string s1MenuPage = "main";
     int s1MenuLine = 0;
     // CAR SELECTION alone (--s1-menu --s1-menu-page car): the .scrm whose race cars it shows (S1-072 increment 4b).
@@ -384,12 +390,14 @@ void PrintUsage()
         "  --no-car-finish          disable detailed materials on fitted HD cars\n"
         "  --car-finish             also preview them on compatible earlier HD shells\n"
         "  --sky-hd FILE.png        HD sky panorama (tools/sky_hd.py; default <track>_skyhd.png)\n"
-        "Keys: F1 mode, F2 vsync, F3 debug view, F4 flip DLSS jitter sign, F5 jitter on/off,\n"
+        "Keys: Pause/Break shared settings in menus and menu-launched races.\n"
+        "      F1 mode, F2 vsync, F3 debug view, F4 flip DLSS jitter sign, F5 jitter on/off,\n"
         "      F6 nearest/bilinear texels, F7 ray-traced shadows, F9 ray-traced reflections,\n"
         "      G glass look, C camera (chase, trackside, orbit, interior), P pause, Esc quit\n"
         "      Local S1 races use C to cycle views and M for radar. Esc pauses a live menu race.\n"
         "      Hold OEM 3 (grave on US keyboards) for the renderer shortcuts F1-F4 and music mute M.\n"
         "  --no-rt                  start with ray-traced shadows off\n"
+        "  --force-raster           disable DXR throughout the session, including ray-tracing resource creation\n"
         "  --no-reflections         start with ray-traced reflections off (F9 toggles)\n"
         "  --no-glass               start without the glass look (G toggles): car windows and building\n"
         "                           panes show their texture under the plain reflection blend\n"
@@ -456,6 +464,8 @@ void PrintUsage()
         "  --view-distance M        draw the scene to M metres along the view axis (S1 DETAIL LOW / MID; 0 = all)\n"
         "  --s1-scenery-log FILE    S1 race, replay or attract animation and draw eligibility per frame (CSV)\n"
         "  --s1-detail N            moving scenery detail (0 low, 1 mid, 2 high)\n"
+        "  --enhanced-audio         optional layered car sounds in S1 and Destruction\n"
+        "  --no-speech              silence the S1 commentator for this session\n"
         "  --audio-capture FILE     with --frames: the session's music and S1 effects into a WAV, frame by frame\n"
         "  --s1-cameras FILE        the track's original camera posts for the intro's attract cameras (default: the\n"
         "                           content index's, else <track>_cameras.json next to the track)\n"
@@ -638,13 +648,23 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             o.viewDistance = std::max(0.0f, float(_wtof(v.c_str())));
             continue;
         }
+        if (a == L"--enhanced-audio") { o.enhancedAudio = true; continue; }
+        if (a == L"--no-speech") { o.noSpeech = true; continue; }
         if (a == L"--audio-capture" && next(v))
         {
             o.audioCapture = v;
             continue;
         }
         if (a == L"--help" || a == L"-h") { PrintUsage(); return false; }
-        else if (a == L"--width" && next(v)) o.width = static_cast<UINT>(_wtoi(v.c_str()));
+        if (a == L"--split-screen") { o.split = true; continue; }
+        else if (a == L"--split-view" && next(v))
+        {
+            o.splitParent = reinterpret_cast<HWND>(_wcstoui64(v.c_str(), nullptr, 10));
+            if (!next(v) || !o.splitParent || (v != L"1" && v != L"2")) return false;
+            o.race.splitSeat = _wtoi(v.c_str());
+            continue;
+        }
+        if (a == L"--width" && next(v)) o.width = static_cast<UINT>(_wtoi(v.c_str()));
         else if (a == L"--height" && next(v)) o.height = static_cast<UINT>(_wtoi(v.c_str()));
         else if (ParseEnvironmentOption(argc, argv, i, o.env, envError))
         {
@@ -758,6 +778,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             }
         }
         else if (a == L"--no-rt") o.noRaytracing = true;
+        else if (a == L"--force-raster") o.forceRaster = true;
         else if (a == L"--no-reflections") o.noReflections = true;
         else if (a == L"--no-glass") o.noGlass = true;
         else if (a == L"--no-effects") o.effects = false;
@@ -880,13 +901,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_menuRaw.chars.push_back({static_cast<wchar_t>(wp), (lp & (1 << 30)) != 0});
         return 0;
     case WM_MOUSEMOVE:
-        g_menuRaw.moved = true;
+        // Windows also sends a move when the cursor has not moved (e.g. on resize).
+        if (g_menuRaw.mouseX != float(short(LOWORD(lp))) || g_menuRaw.mouseY != float(short(HIWORD(lp))))
+            g_menuRaw.moved = true;
         g_menuRaw.mouseX = float(short(LOWORD(lp)));
         g_menuRaw.mouseY = float(short(HIWORD(lp)));
         return 0;
     case WM_LBUTTONDOWN:
-        g_menuRaw.mouseX = float(short(LOWORD(lp)));
-        g_menuRaw.mouseY = float(short(HIWORD(lp)));
+        // Use the coordinates of the press, even if a move follows before Poll.
+        if (!g_menuRaw.clicks)
+        {
+            g_menuRaw.clickX = g_menuRaw.mouseX = float(short(LOWORD(lp)));
+            g_menuRaw.clickY = g_menuRaw.mouseY = float(short(HIWORD(lp)));
+        }
         ++g_menuRaw.clicks;
         return 0;
     case WM_RBUTTONDOWN: ++g_menuRaw.rightClicks; return 0;
@@ -918,7 +945,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 // placeOn: desktop rectangle of the monitor to centre the window on, or null for the default.
 // fullscreen: borderless window covering that monitor (lets Windows flip it directly).
-HWND CreateAppWindow(UINT width, UINT height, const RECT* placeOn, bool fullscreen)
+HWND CreateAppWindow(UINT width, UINT height, const RECT* placeOn, bool fullscreen, HWND splitParent, int seat)
 {
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -928,6 +955,7 @@ HWND CreateAppWindow(UINT width, UINT height, const RECT* placeOn, bool fullscre
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = L"TheScreamerExperience";
     RegisterClassExW(&wc);
+    if (splitParent) return MakeSplitView(wc, splitParent, seat);
 
     DWORD style = WS_OVERLAPPEDWINDOW;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = 0, h = 0;
@@ -1253,7 +1281,7 @@ struct S1RaceFlow
     int overFrame = -1;       // the frame the race was over (the caller's count)
     // running: the race is not stopped (PLAY AGAIN?, LOADING). Returns true on the frame the question is due.
     bool Step(int frame, double dt, bool running, const RaceHudInfo& info, ScreamerScene& s, size_t slot,
-              const std::function<void()>& resetHistory)
+              const std::function<void()>& resetHistory, bool speechPending = false)
     {
         if (!end.Active())
         {
@@ -1273,7 +1301,7 @@ struct S1RaceFlow
             s.SetCamera(shot.Camera());
             if (shot.cut) resetHistory();
         }
-        if (!asked && running && end.AskDue())
+        if (!asked && running && end.AskDue(speechPending))
         {
             asked = true;
             return true;
@@ -1836,7 +1864,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                 S1PoseRows(poses, "replay", run.Clock(), s);
             }
             lastReplayClock = run.Clock();
-            const bool lit = run.MarkLit();
+            const bool lit = run.MarkLit(t);
             if (lit != lastMark) ++markChanges;
             lastMark = lit;
             if (run.Clock() >= rec.header.overClock) ++endLineFrames;
@@ -1992,8 +2020,8 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                 // A finished race (measured): the race stops, the picture fades out, then the replay of the whole race.
                 saveReplay();
                 run.AfterRace(rec.FirstClock(), rec.LastClock());
-                LogInfo("[s1-race] %.3f s: the end screen is over: the %.1f s fade-out, then the replay (%zu frames, %.2f s)", t,
-                        s1replay::kFadeOut, rec.Frames(), rec.Length());
+                LogInfo("[s1-race] %.3f s: the end screen is over: %.1f s fade-out, %.1f s black, then the replay (%zu frames, %.2f s)",
+                        t, s1replay::kFadeOut, s1replay::kBlack, rec.Frames(), rec.Length());
             }
             else
             {
@@ -2059,7 +2087,7 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
                          tel.totalTime, tel.lapTime, tel.bestLap, tel.lap, tel.position,
                          flow.cameraReady && flow.camera.Arrived() ? 0 : 1, // the window's instruments
                          int(run.GetPhase()), run.Active() ? run.Clock() : 0.0, run.Active() ? run.Level() : 1.0f,
-                         run.Shows() && run.MarkLit() ? 1 : 0, run.Shows() && run.Clock() >= rec.header.overClock ? 1 : 0);
+                         run.MarkLit(t) ? 1 : 0, run.Shows() && run.Clock() >= rec.header.overClock ? 1 : 0);
         }
         if (commandFrame >= 0) break; // the session ends (the next one is the launch's or the menu's)
     }
@@ -2071,8 +2099,8 @@ int RunS1RaceHeadless(const Options& opt, ScreamerScene& s, RaceSession& race, S
         const bool finished = flow.end.Active() && flow.end.Finished();
         if (finished && askFrame >= 0 && !run.Active() && !launched.IsS1Special()) fail("no replay after the finished race", 0.0);
         if (!finished && replayStart >= 0) fail("a replay after a race that was not finished", 0.0);
-        if (replayStart >= 0 && askFrame >= 0 && std::abs((replayStart - askFrame) - int(std::lround(s1replay::kFadeOut * 60.0))) > 1)
-            fail("the replay did not start after the 0.5 s fade-out", 0.0);
+        if (replayStart >= 0 && askFrame >= 0 && std::abs((replayStart - askFrame) - int(std::lround(s1replay::kPlaybackDelay * 60.0))) > 1)
+            fail("the replay did not start after the fade-out and black interval", 0.0);
         if (posOff || bodyOff) fail("the replay's cars differ from the race's", 0.0);
         if (rcuts != rresets) fail("a replay cut without a history reset", 0.0);
         if (replayOverFrame >= 0 && askedFrame >= 0 && std::abs((askedFrame - replayOverFrame) - int(std::ceil(s1race::kAskDelay * 60.0 - 1e-9))) > 1)
@@ -2233,7 +2261,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     if (opt.music.HeadlessTest())
     {
         FrontEndPack pack;
-        if (opt.music.oplTestWav.empty() && opt.music.cue.empty() && opt.music.source != MusicOptions::Source::New)
+        if (opt.music.oplTestWav.empty() && opt.music.cue.empty())
         {
             std::wstring manifest = opt.s1Front;
             ContentIndex index;
@@ -2361,7 +2389,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         s->Cars().logLamps_ = opt.verbose;
         s->Cars().logContacts_ = opt.verbose;
         if (opt.noScorch) s->Cars().ConfigureScorch(false, false); // jet scorch (on by default with the damage)
-        if (!opt.physicsTrace.empty()) s->Cars().OpenTrace(opt.physicsTrace, opt.traceDisplayWheels); // world space, every car
+        if (!opt.physicsTrace.empty()) s->Cars().OpenTrace(opt.physicsTrace, opt.traceDisplayWheels, opt.frames); // world space, every car
         course = s.get();
         screamer = &s->Cars();
         scene = std::move(s);
@@ -2466,7 +2494,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         s->crashTest_ = opt.crashTest;
         s->logContacts_ = opt.verbose;
         s->hideThrusterLamps_ = opt.effects; // the effects draw the Bullet's flame
-        if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace, opt.traceDisplayWheels);
+        if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace, opt.traceDisplayWheels, opt.frames);
         if (opt.orbitRadius > 0.0f)
         {
             s->orbitRadius_ = opt.orbitRadius;
@@ -2836,7 +2864,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         else
             LogWarn("%s drives no monitor: frames are copied to another GPU's display (possible stutter)",
                     WideToUtf8(renderGpu).c_str());
-        platform->hwnd = CreateAppWindow(opt.width, opt.height, onRenderGpu ? &renderOutput : nullptr, opt.fullscreen);
+        platform->hwnd = CreateAppWindow(opt.width, opt.height, onRenderGpu ? &renderOutput : nullptr, opt.fullscreen, opt.splitParent, opt.race.splitSeat);
 
         // Streamline must be initialized before the device is created.
         StreamlineDlss& sl = platform->dlss;
@@ -2844,6 +2872,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
 
         DeviceCallbacks callbacks;
         callbacks.waitableSwapChain = opt.waitable;
+        callbacks.forceRaster = opt.forceRaster;
         if (sl.Initialized())
         {
             // slSetD3DDevice must run before any hooked call (queue / swap chain creation).
@@ -2852,14 +2881,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         }
         platform->device.gpuBasedValidation = opt.gpuValidation;
         platform->device.Init(platform->hwnd, opt.adapter, opt.debugLayer, callbacks);
-        LogInfo("DLSS status: %s", sl.Status().c_str());
+        LogInfo("DLSS status: %s", opt.noStreamline ? "disabled by --no-streamline" : sl.Status().c_str());
         platform->ready = true;
         if (link) loading.Begin(platform->device, LoadingScreen::View::Start);
     }
     HWND hwnd = platform->hwnd;
     StreamlineDlss& dlss = platform->dlss;
     Device& device = platform->device;
+    bool enhancedAudio = opt.enhancedAudio;
     auto configureDriving = [&](const FrontendSettings& settings) {
+        enhancedAudio = opt.enhancedAudio || settings.enhancedAudio;
         if (match) match->SetWindow(hwnd, settings);
         if (race) race->SetWindow(hwnd, settings);
         if (course) course->SetWindow(hwnd, settings);
@@ -2937,7 +2968,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     renderer.postFx.flipVertical = opt.race.effects.vertical;
     if (hole) renderer.postFx.settings.enabled = false;
     LogInfo("%s", PostFxSummary(renderer.postFx.settings).c_str());
-    loading.Prepare([&] { renderer.Init(device, dlss, *scene); });
+    // A streamed course uses each leg's classic plants. The first leg's VEG1 is not shared.
+    const auto* vegetation = screamer && !course ? screamer->Vegetation() : nullptr;
+    loading.Prepare([&] { renderer.Init(device, dlss, *scene, vegetation, !opt.noGrass); });
     loading.Completed(LoadStep::Renderer);
     renderer.debugView = opt.view;
     renderer.textureFilter = !opt.nearestTexels;
@@ -2949,10 +2982,6 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     renderer.waterfalls = opt.waterfalls;
     renderer.animateTextures = !opt.noAnim;
     renderer.interpolateTextures = screamer && !course && screamer->HasS1Scenery() && !opt.originalAnim;
-    // Course: the legs are streamed with their classic plants (VEG1 is per track, not per stage
-    // slot yet), so the first leg's realistic trees would stand in the wrong places.
-    if (screamer && screamer->Vegetation() && !course)
-        loading.Prepare([&] { renderer.InitVegetation(*screamer->Vegetation(), *scene, !opt.noGrass); });
     // One wind (the Environment's): direction and gusts for the trees, grass, smoke and spray; the
     // trees keep at least their track's sway (VEG1 default) unless the wind is forced (--wind, V).
     const WindParams trackWind = renderer.wind;
@@ -2985,6 +3014,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     MenuInput matchPad;
     hud.SetFlat(opt.hudFlat);
     MenuView menuView; // the front end's screens over this session (menus, pause, results)
+    MenuPointer pointer;
     SetupJob setupJob;
     if ((screamer || link || s1MenuScene) && loading.Prepare([&] { return font.Build(64); }))
     {
@@ -3025,15 +3055,20 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     if (opt.flipJitter) renderer.jitterSignDlss = -1.0f;
     UpscaleMode wanted = opt.modeGiven ? opt.mode : (dlss.Available() ? UpscaleMode::DLAA : UpscaleMode::Off);
     renderer.SetMode(wanted);
-    if (opt.modeGiven && renderer.Mode() != opt.mode && opt.frames > 0)
-    {
-        LogError("Requested mode %s is not available", UpscaleModeName(opt.mode));
-    }
+    auto renderFallback = [&] {
+        return RenderFallback::Detect(opt.forceRaster, device.SupportsInlineRaytracing(), opt.noStreamline,
+                                      dlss.Available(), wanted != renderer.Mode());
+    };
+    const RenderFallback initial = renderFallback();
+    if (initial.lighting) LogInfo("Rendering: %s", initial.lighting);
+    if (initial.upscaling) LogInfo("Rendering: %s", initial.upscaling);
 
     bool vsync = opt.vsync;
     bool paused = opt.paused;
     double simTime = opt.startTime;
     MusicPlayer music; // starts with the race (src/Music.h)
+    S1Stereo stereo;
+    if (link && s1ViewOk) music.SetLevels(link->fe->S1Prof().stereo);
     if (s1Intro) music.SetFade(0.0f); // the intro brings the song up with the picture
     // A player / network race starts the music with its countdown (the original starts the CD at
     // the race start); the AI race and the course start it now. At the finish (the local player's,
@@ -3051,7 +3086,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     const bool engineSound = match || (s1RaceStart && race && race->S1ClocksOn());
     bool engineReady = false;
     S1RaceAudio raceAudio;
-    const bool raceEffects = s1Intro || s1ReplaySession || (s1RaceStart && race && !race->Networked());
+    const bool raceEffects = match || s1Intro || s1ReplaySession || (s1RaceStart && race && !race->Networked());
     bool raceSounds = false;
     musicOptions.effects = (s1PageSession || s1MenuScene || propSounds || engineSound || raceEffects) && s1ViewOk;
     auto startMusic = [&](const std::wstring& track) {
@@ -3067,9 +3102,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             std::string err;
             if (raceEffects)
             {
-                raceSounds = raceAudio.Load(s1Pack, opt.track, music);
-                if (raceSounds) return;
-                LogInfo("[s1-race] no race sound tables, using the earlier pack's effects");
+                raceSounds = raceAudio.Load(s1Pack, opt.track, music, opt.frames > 0 ? opt.seed : GetTickCount());
+                if (raceSounds && !match) return;
+                if (!raceSounds) LogInfo("[s1-race] no race sound tables, using the earlier pack's effects");
             }
             if (engineSound)
             {
@@ -3104,7 +3139,26 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         LogInfo("[s1-race] DETAIL %s, track %d, moving scenery %s, %s", level, opt.s1RaceStart,
                 opt.s1Detail == 0 ? "off" : "on", opt.viewDistance > 0.0f ? "limited distance" : "full distance");
     }
+    auto applyResize = [&] {
+        if (g_window.resized)
+        {
+            g_window.resized = false;
+            if (device.Resize(g_window.width, g_window.height)) renderer.OnDisplayResized();
+        }
+    };
     loading.Complete();
+    if (screamer && !s1MenuScene)
+    {
+        // A resize pending during loading must be applied before the final targets are prepared.
+        MSG size;
+        while (PeekMessageW(&size, hwnd, WM_SIZE, WM_SIZE, PM_REMOVE))
+        {
+            if (size.message == WM_QUIT) { PostQuitMessage(int(size.wParam)); break; }
+            DispatchMessageW(&size);
+        }
+        applyResize();
+        renderer.PrepareRace(*scene, lighting.params, race ? 0.0f : float(opt.startTime));
+    }
     LARGE_INTEGER freq, last, titleTime;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);
@@ -3351,7 +3405,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         // recording script's actions); the rest of the keys do nothing meanwhile.
         if (s1Intro)
         {
-            bool skip = false;
+            bool skip = g_menuRaw.clicks > 0;
             if (link)
             {
                 LARGE_INTEGER nowC;
@@ -3374,7 +3428,66 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         }
         // Front end: the menu script (recordings), the menu input (keys with repeat, characters,
         // mouse, pad), the commands; a menu that is up takes the keys from the game.
-        if (link && !s1Intro)
+        // A live S1 race keeps the renderer and music device while the stereo owns input.
+        const bool panelKey = std::find(g_window.keys.begin(), g_window.keys.end(), unsigned('P')) != g_window.keys.end();
+        const bool canOpen = s1Keys && s1RaceStart && s1ViewOk && !s1Intro && !s1ReplaySession &&
+                             !s1Run.Active() && !s1Flow.end.Active() && (!s1Start.Active() || s1Start.RaceRuns()) &&
+                             (!link || (!link->fe->Active() && link->fe->InRace())) && !paused;
+        if (stereo.open || (panelKey && canOpen))
+        {
+            if (!stereo.open)
+            {
+                stereo = music.OpenStereo();
+                LogInfo("[stereo] open at race clock %.3f, %zu tracks", race->Clock(), stereo.numbers.size());
+                g_menuRaw.Clear();
+            }
+            else
+            {
+                stereo.elapsed += menuDt;
+                const auto f = S1Frame::For(device.Width(), device.Height());
+                if (g_menuRaw.rightClicks) stereo.open = false;
+                else if (g_menuRaw.moved || g_menuRaw.clicks)
+                {
+                    const auto x = g_menuRaw.clicks ? g_menuRaw.clickX : g_menuRaw.mouseX;
+                    const auto y = g_menuRaw.clicks ? g_menuRaw.clickY : g_menuRaw.mouseY;
+                    const int hit = S1Stereo::Hit((x - f.x0) / f.sx, y / f.sy);
+                    if (hit >= 0)
+                    {
+                        stereo.focus = hit;
+                        if (g_menuRaw.clicks) stereo.Activate();
+                    }
+                }
+                g_menuRaw.clicks = 0;
+                MenuInput& in = link ? link->input : s1Input;
+                for (const MenuEvent& e : in.Poll(g_menuRaw, hwnd, nullptr, true, false, false, menuDt))
+                {
+                    if (!stereo.open) break;
+                    switch (e.action)
+                    {
+                    case MenuAction::Left: stereo.Move(-1); break;
+                    case MenuAction::Right: stereo.Move(1); break;
+                    case MenuAction::Up: stereo.Adjust(1); break;
+                    case MenuAction::Down: stereo.Adjust(-1); break;
+                    case MenuAction::Accept: stereo.Activate(); break;
+                    case MenuAction::Back:
+                    case MenuAction::Pause: stereo.open = false; break;
+                    default: break;
+                    }
+                }
+                if (panelKey) stereo.open = false;
+                if (!stereo.open)
+                {
+                    music.CloseStereo(stereo);
+                    if (link) link->fe->SaveStereo(stereo.levels);
+                    LogInfo("[stereo] resume at race clock %.3f, levels %d/%d/%d", race->Clock(),
+                            stereo.levels[0], stereo.levels[1], stereo.levels[2]);
+                }
+            }
+            paused = stereo.open;
+            race->SetInputBlocked(stereo.open);
+            g_window.keys.clear();
+        }
+        else if (link && !s1Intro)
         {
             Frontend& fe = *link->fe;
             // Make the fitted cockpit available from the starting grid, in any driving view.
@@ -3396,22 +3509,25 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             LARGE_INTEGER nowC;
             QueryPerformanceCounter(&nowC);
             const double tScript = opt.frames > 0 ? frame / 60.0 : double(nowC.QuadPart) / double(freq.QuadPart) - runStart;
+            // No new menu over the race's LOADING picture or the black restart.
+            const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
+            auto blocked = [s1Waiting](MenuAction a) {
+                return s1Waiting && (a == MenuAction::Pause || a == MenuAction::Settings);
+            };
             while (link->scriptPos < link->script.size() && link->script[link->scriptPos].t <= tScript)
             {
                 const MenuScriptLine& l = link->script[link->scriptPos++];
                 if (l.verb == "autopilot") link->autopilot = true;
                 for (const MenuEvent& e : ScriptEvents(l))
-                    if (!(s1Start.Active() && !s1Start.RaceRuns() && e.action == MenuAction::Pause)) fe.Handle(e);
+                    if (!blocked(e.action)) fe.Handle(e);
             }
             const bool lobby = race && race->HudInfo().banner == RaceHudInfo::Banner::WaitingForPlayers;
-            // The cube page has its own projection. Never reuse the selector's boxes or a previous page's targets.
-            const MenuView* pointer = Frontend::IsS1Scene(fe.Screen()) && s1ViewOk ? nullptr : &menuView;
-            int sceneRow = -1;
-            if (!pointer && fe.Screen() == ScreenId::S1Main && s1MenuPageId == fe.Screen() && s1MenuEntries == fe.S1PageEntries())
-                sceneRow = s1MenuModel.HitTest(g_menuRaw.mouseX, g_menuRaw.mouseY, float(device.Width()), float(device.Height()));
-            // Screamer 1's race under its LOADING picture (or PLAY AGAIN?'s black start): ESC waits until the race runs.
-            const bool s1Waiting = s1Start.Active() && !s1Start.RaceRuns();
-            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, pointer, fe.Active(), fe.InRace(), lobby, menuDt, sceneRow, fe.BindingControl(), match != nullptr))
+            // Click only what was visible on this screen at this size.
+            const bool custom = (Frontend::IsS1Scene(fe.Screen()) && s1ViewOk) || fe.Screen() == ScreenId::S1PlayAgain;
+            const MenuPointer* targets = fe.Active() && pointer.Matches(fe.Screen(), device.Width(), device.Height())
+                                         ? &pointer : nullptr;
+            for (const MenuEvent& e : link->input.Poll(g_menuRaw, hwnd, custom ? nullptr : &menuView, fe.Active(),
+                                                        fe.InRace(), lobby, menuDt, targets, fe.BindingControl(), match != nullptr))
             {
                 if (match && !fe.Active())
                 {
@@ -3420,10 +3536,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                     if (match->Round().Over() && e.action == MenuAction::Accept) g_window.keys.push_back(VK_RETURN);
                     if (match->CanExit() && e.action == MenuAction::Back) g_window.keys.push_back('Q');
                 }
-                if (sceneRow >= 0 && (e.action == MenuAction::Point || e.action == MenuAction::Click) &&
-                    (fe.Screen() != ScreenId::S1Main || s1MenuEntries != fe.S1PageEntries())) continue;
                 if (match && match->Round().Over() && e.action == MenuAction::Pause) continue;
-                if (!(s1Waiting && e.action == MenuAction::Pause)) fe.Handle(e);
+                if (!blocked(e.action)) fe.Handle(e);
             }
             // Handle Esc before a completed automatic download can advance to generation.
             setupJob.Update(fe, hwnd, device.Adapter().IsNvidia());
@@ -3500,7 +3614,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             // Direct venue previews use the same pad edges as the installed menu.
             // Keyboard shortcuts are already queued by the window procedure.
             MenuRawInput empty;
-            for (const MenuEvent& e : matchPad.Poll(empty, hwnd, nullptr, false, true, false, menuDt, -1, false, true))
+            for (const MenuEvent& e : matchPad.Poll(empty, hwnd, nullptr, false, true, false, menuDt, nullptr, false, true))
             {
                 if (e.action == MenuAction::Pause && !match->Round().Over()) g_window.keys.push_back(VK_ESCAPE);
                 if (e.action == MenuAction::PageNext) g_window.keys.push_back(VK_TAB);
@@ -3537,6 +3651,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                         continue;
                     }
                     match->Restart();
+                    if (raceSounds) music.RaceSounds({}, {}, false);
                     effects.Reset();
                     simTime = 0;
                     paused = false;
@@ -3560,7 +3675,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 if (!link) running = false; // the front end: Esc opens the pause menu (MenuInput)
                 break;
             case VK_F1:
-                if (dlss.Available()) renderer.SetMode(NextMode(renderer.Mode()));
+                if (dlss.Available())
+                {
+                    wanted = NextMode(renderer.Mode());
+                    renderer.SetMode(wanted);
+                }
                 else LogWarn("DLSS unavailable: %s", dlss.Status().c_str());
                 break;
             case VK_F2:
@@ -3702,11 +3821,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             Sleep(16);
             continue;
         }
-        if (g_window.resized)
-        {
-            g_window.resized = false;
-            if (device.Resize(g_window.width, g_window.height)) renderer.OnDisplayResized();
-        }
+        applyResize();
         if (renderer.ConsumeFallbackRequest())
         {
             LogWarn("DLSS evaluation failed; switching to Off");
@@ -3763,7 +3878,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             s1Run.Kept(s1Rec.FirstClock(), s1Rec.LastClock());
             s1ReplayStarted = true;
         }
-        else if (s1Run.Active()) s1ReplayStarted = s1Run.Advance(s1Asking ? 0.0 : dt);
+        else if (s1Run.Active()) s1ReplayStarted = s1Run.Advance(menuPaused ? 0.0 : dt);
         if (s1ReplayStarted)
         {
             startMusic(opt.track); // the race's song from its beginning (measured)
@@ -3844,10 +3959,15 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             preview = focus;
             screamer->cockpitView_ = renderer.cockpitView = view;
         }
+        if (timings) timings->Mark(FrameStalls::Controls);
+        const auto beforeScene = timings && screamer ? screamer->TimingCounters() : SceneCounters{};
         scene->Update(simTime, s1ShowReplay ? CameraMode::Static : drawCamera);
+        if (timings && screamer) timings->SceneDelta(beforeScene, screamer->TimingCounters());
+        if (timings) timings->Mark(FrameStalls::Scene);
         if (race && !s1ShowReplay) race->AfterSceneUpdate(drawCamera, dt);
         if (engineReady && match)
-            music.SetEngine(screamer->Telemetry().rpm01, !paused && !match->Round().Over() && !match->Damage().Get(0).disabled);
+            music.SetEngine(screamer->Telemetry().rpm01, !(raceSounds && enhancedAudio) && !paused &&
+                            !match->Round().Over() && !match->Damage().Get(0).disabled);
         else if (engineReady)
             music.SetEngine(race->EngineRpm01(), !paused && !s1Held && !s1Asking && !s1Run.Active() &&
                             !s1ShowReplay && !race->HudInfo().finished);
@@ -3915,7 +4035,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 s1Flow.Step(s1RaceFrame, frame == sessionFirstFrame ? 0.0 : dt, s1Running, race->HudInfo(), *screamer, screamer->followCar_, [&] {
                     renderer.ResetHistory();
                     LogInfo("[s1-race] the end camera cut to another post: DLSS/TAA history reset");
-                }))
+                }, s1WasOver && raceSounds && music.SpeechPending()))
             {
                 // The end screen is over (the records come at PLAY AGAIN?'s answer, increment 5b): a finished race's replay
                 // (increment 6, measured: the race stops, the picture fades out, the whole race again), else PLAY AGAIN?.
@@ -3928,7 +4048,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 {
                     saveReplay();
                     s1Run.AfterRace(s1Rec.FirstClock(), s1Rec.LastClock());
-                    LogInfo("[s1-race] the end screen is over: the %.1f s fade-out, then the replay", s1replay::kFadeOut);
+                    LogInfo("[s1-race] the end screen is over: %.1f s fade-out, %.1f s black, then the replay",
+                            s1replay::kFadeOut, s1replay::kBlack);
                 }
                 else if (!link) LogInfo("[s1-race] the end screen is over (PLAY AGAIN? needs the front end)");
                 // On a Championship finish the fade below returns to the standings.
@@ -3969,16 +4090,28 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (raceSounds && screamer && (!paused || s1Asking))
         {
             const bool local = race && !s1ShowReplay;
+            S1AudioContext context;
+            context.race = local ? race.get() : nullptr;
+            context.damage = match ? &match->Damage() : nullptr;
+            context.interior = drawCamera == CameraMode::Interior && !s1ShowReplay && !endCamera;
+            context.enhanced = enhancedAudio && !s1Intro;
+            context.speech = !opt.noSpeech && (!link || link->fe->S1Prof().speech);
+            context.attackLost = s1Attack.on && s1Attack.decided && !s1Attack.beaten;
+            context.carnage = opt.race.challenge == S1Challenge::Carnage;
+            context.replay = s1ShowReplay;
+            context.replayClock = s1Run.Clock();
             const bool audioRunning = !s1Held && !s1Asking && (s1Intro || s1ShowReplay ||
-                                      (local && !s1Run.Active() && !race->HudInfo().finished));
+                                      (local && !s1Run.Active()) || (match && enhancedAudio && !match->Round().Over()));
             raceAudio.Update(music, *screamer, sceneryTime, float(dt),
                              local ? race->EffectContacts() : screamer->Contacts(),
-                             local ? screamer->followCar_ : SIZE_MAX, local ? race->EngineRpm01() : 0,
+                             local || match ? screamer->followCar_ : SIZE_MAX,
+                             local ? race->EngineRpm01() : screamer->Telemetry().rpm01,
                              screamer->TakePropCues(), local && challenge ? race->TakeGateCues() : 0,
-                             audioRunning, audioCut);
+                             audioRunning, audioCut, context);
         }
         if (screamer && race) screamer->RefreshSceneryVisibility();
         if (screamer) screamer->TraceScenery(s1ShowReplay ? "replay" : opt.s1Intro ? "attract" : "race");
+        if (timings) timings->Mark(FrameStalls::CameraAudio);
         overlay.particles.clear();
         overlay.hud.clear();
         if (screamer)
@@ -3998,6 +4131,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                            race ? race->EffectContacts() : SceneContacts(*screamer), screamer->Thrusters(),
                            screamer->Camera(), static_cast<uint32_t>(screamer->followCar_));
         }
+        if (link) pointer.Begin(link->fe->Screen(), device.Width(), device.Height());
         if (screamer && font.width > 0)
         {
             RaceHudInfo raceHud; // player / network race: the original start lights follow its countdown
@@ -4051,9 +4185,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                         s1View.BuildEndScreen(overlay, font,
                                               S1EndScreenLines(s1GameText, s1Rec.header.finished, s1Rec.header.position, s1Rec.header.total),
                                               device.Width(), device.Height());
-                    if (s1Run.MarkLit()) s1View.BuildReplayMark(overlay, font, device.Width(), device.Height());
+                    const double appSeconds = opt.frames > 0 ? frame / 60.0 : double(now.QuadPart) / double(freq.QuadPart) - runStart;
+                    if (s1Run.MarkLit(appSeconds)) s1View.BuildReplayMark(overlay, font, device.Width(), device.Height());
                 }
-                if (s1Asked) s1View.BuildPlayAgain(overlay, font, s1GameText, link->fe->S1Question(), device.Width(), device.Height());
+                if (s1Asked) s1View.BuildPlayAgain(overlay, font, s1GameText, link->fe->S1Question(), device.Width(), device.Height(), &pointer);
             }
             else if (s1RaceStart && race && s1ViewOk)
             {
@@ -4067,7 +4202,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                                                       : S1EndScreenLines(s1GameText, s1Flow.end.Finished(), s1Flow.end.Position(),
                                                                          s1Flow.end.Total()),
                                           device.Width(), device.Height());
-                if (s1Asked) s1View.BuildPlayAgain(overlay, font, s1GameText, link->fe->S1Question(), device.Width(), device.Height());
+                if (s1Asked) s1View.BuildPlayAgain(overlay, font, s1GameText, link->fe->S1Question(), device.Width(), device.Height(), &pointer);
+                if (stereo.open) s1View.BuildStereo(overlay, font, stereo, device.Width(), device.Height());
             }
             renderer.SetOverlay(&overlay);
         }
@@ -4193,7 +4329,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         }
         // Screamer 1's menu pages: the front end's clock first (it may leave the pages: a game screen, the attract race).
         const bool s1PageBefore = link && link->fe->Active() && Frontend::IsS1Scene(link->fe->Screen()) && s1ViewOk;
-        if (s1PageBefore) link->fe->Tick(dt);
+        if (s1PageBefore)
+        {
+            link->fe->Tick(dt);
+            pointer.Begin(link->fe->Screen(), device.Width(), device.Height());
+        }
         const bool s1PageNow = link && link->fe->Active() && Frontend::IsS1Scene(link->fe->Screen()) && s1ViewOk;
         const ScreenId s1Screen = link ? link->fe->Screen() : opt.s1MenuPage == "name" ? ScreenId::S1Name
                                                             : opt.s1MenuPage == "track" ? ScreenId::S1Track
@@ -4228,6 +4368,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             if (mf.cut) renderer.ResetHistory();
             overlay.hud.clear();
             s1View.BuildCareer(overlay, font, fe.CareerPage(), fe.Standings(), fe.CareerPrompt(), device.Width(), device.Height());
+            if (mf.picture >= 1.0f) pointer.Enable();
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(mf.picture);
             music.SetFade(1.0f);
@@ -4267,7 +4408,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             layer.chosen = link ? link->fe->S1RecordRow() : 0;
             overlay.hud.clear();
             const std::string noHint;
-            s1View.BuildRecords(overlay, font, layer, link ? link->fe->S1RecordsLine() : noHint, device.Width(), device.Height());
+            if (link && mf.picture >= 1.0f) pointer.Enable();
+            s1View.BuildRecords(overlay, font, layer, link ? link->fe->S1RecordsLine() : noHint, device.Width(), device.Height(), &pointer);
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(mf.picture);
             music.SetFade(1.0f);
@@ -4385,7 +4527,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             overlay.hud.clear();
             const std::string noHint;
             const auto& hint = link && s1Screen == ScreenId::S1Car ? link->fe->S1GhostLine() : noHint;
-            if (!black) s1View.BuildSelect(overlay, font, layer, hint, device.Width(), device.Height());
+            if (link && !black && mf.picture >= 1.0f && s1Screen == ScreenId::S1Car && link->fe->S1CarState().Ready())
+                pointer.Enable();
+            if (!black) s1View.BuildSelect(overlay, font, layer, hint, device.Width(), device.Height(), &pointer);
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(black ? 0.0f : mf.picture);
             music.SetFade(1.0f);
@@ -4451,7 +4595,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             }
             if (mf.cut) renderer.ResetHistory();
             overlay.hud.clear();
-            s1View.BuildSelect(overlay, font, layer, std::string(), device.Width(), device.Height());
+            if (link && mf.picture >= 1.0f)
+            {
+                if (s1Screen == ScreenId::S1Name && link->fe->S1NameState().Arrived())
+                {
+                    pointer.Enable();
+                    s1MenuScene->AddRingTargets(pointer, device.Width(), device.Height());
+                }
+                if (s1Screen == ScreenId::S1Track && link->fe->S1TrackState().Ready()) pointer.Enable();
+            }
+            s1View.BuildSelect(overlay, font, layer, std::string(), device.Width(), device.Height(), &pointer);
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(mf.picture);
             music.SetFade(1.0f);
@@ -4499,6 +4652,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             }
             s1MenuModel.Advance(frame == sessionFirstFrame ? 0.0 : dt);
             const S1MenuFrame mf = s1MenuModel.Frame();
+            if (link && !link->fe->S1Leaving() && s1MenuModel.CanPoint()) pointer.Enable(&s1MenuModel);
             s1MenuScene->Apply(mf);
             if (s1MenuScene->BackdropVersion() != s1BackdropVersion)
             {
@@ -4524,7 +4678,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             std::vector<S1FrontView::PageRow> rows;
             for (const MenuRow& r : fe.Rows()) rows.push_back({r.label, r.enabled});
             overlay.hud.clear();
-            s1View.BuildMainPage(overlay, font, rows, fe.Focus(), std::string(), device.Width(), device.Height());
+            if (s1PageFade >= 1.0f && !fe.S1Leaving()) pointer.Enable();
+            s1View.BuildMainPage(overlay, font, rows, fe.Focus(), std::string(), device.Width(), device.Height(), &pointer);
             renderer.SetOverlay(&overlay);
             s1PageFade = std::min(1.0f, s1PageFade + float(dt / s1intro::kMenuFadeIn));
             // Its fade-out before the idle return to the attract race (Frontend::Tick runs that clock).
@@ -4546,14 +4701,25 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             if (s1MenuScene)
             {
                 s1MenuScene->Clear();
-                s1MenuWasPage = false;
-                s1SceneShown = ScreenId::Title; // back on the ring or the row later: it opens again
+                // Settings temporarily cover the same page. Keep the ring and
+                // row positions and their animations until the return.
+                if (s1Screen != ScreenId::Options && s1Screen != ScreenId::OptionsPage)
+                {
+                    s1MenuWasPage = false;
+                    s1SceneShown = ScreenId::Title;
+                }
             }
             if (!s1PageBefore) link->fe->Tick(dt);
-            menuView.Build(overlay, font, *link->fe, device.Width(), device.Height(), link->staticBackdrop || s1MenuScene != nullptr);
+            menuView.Build(overlay, font, *link->fe, device.Width(), device.Height(),
+                           link->staticBackdrop || s1MenuScene != nullptr, renderFallback());
+            if (link->fe->Screen() != ScreenId::Loading && link->fe->Screen() != ScreenId::S1Loading) pointer.Enable();
             renderer.SetOverlay(&overlay);
             renderer.SetDisplayFade(1.0f);
         }
+
+        if (link && link->fe->Active() && !s1Intro)
+            menuView.BuildNavigation(overlay, font, *link->fe, device.Width(), device.Height(), pointer,
+                                     link->input.Pointing() ? g_menuRaw.mouseX : -1.0f, g_menuRaw.mouseY);
 
         if (hole)
         {
@@ -4590,7 +4756,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             renderer.wind.gust = forced ? ep.windGustiness : std::max(trackWind.gust, ep.windGustiness);
         }
 
-        if (timings) timings->Mark(FrameStalls::Update);
+        if (timings) timings->Mark(FrameStalls::Overlay);
         device.BeginFrame(timings);
         const auto inset = preview && screamer ?
             screamer->PreviewMirror(*preview, float(device.Width()) / float(device.Height())) : MirrorInset{};
@@ -4690,10 +4856,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         const double sinceTitle = double(now.QuadPart - titleTime.QuadPart) / double(freq.QuadPart);
         if (sinceTitle > 0.5)
         {
-            wchar_t title[512];
-            swprintf_s(title, L"The Screamer Experience (%s) | %hs | %ux%u -> %ux%u | %.0f fps | %s | vsync %s | %hs",
+            wchar_t title[768];
+            const RenderFallback status = renderFallback();
+            swprintf_s(title, L"The Screamer Experience (%.260s) | %hs%hs%hs | %ux%u -> %ux%u | %.0f fps | %s | vsync %s | %hs",
                        opt.track.empty() ? L"test scene" : opt.track.c_str(),
-                       UpscaleModeName(renderer.Mode()), renderer.RenderWidth(), renderer.RenderHeight(),
+                       status.upscaling ? status.upscaling : UpscaleModeName(renderer.Mode()),
+                       status.lighting ? " | " : "", status.lighting ? status.lighting : "", renderer.RenderWidth(), renderer.RenderHeight(),
                        device.Width(), device.Height(), double(framesSinceTitle) / sinceTitle,
                        device.Adapter().name.c_str(), vsync ? L"on" : L"off", DebugViewName(renderer.debugView));
             lighting.AppendTitle(title, sizeof(title) / sizeof(title[0]));
@@ -4774,10 +4942,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         {
             using F = FrameStalls;
             const auto& t = s.ms;
+            const double update = t[F::Controls] + t[F::Scene] + t[F::CameraAudio] + t[F::Overlay];
             LogInfo("Frame stall %zu: %.3f ms (main thread wall ms: update %.3f, acquire %.3f, fence %.3f, "
                     "record %.3f, submit %.3f, present %.3f, finish %.3f, events %.3f)",
-                    s.frame, frameTimesMs[s.frame - 1], t[F::Update], t[F::Acquire], t[F::Fence], t[F::Record],
+                    s.frame, frameTimesMs[s.frame - 1], update, t[F::Acquire], t[F::Fence], t[F::Record],
                     t[F::Submit], t[F::Present], t[F::Finish], t[F::Events]);
+            LogInfo("Frame %zu: update wall ms: controls %.3f, scene %.3f, camera/audio %.3f, overlay/effects %.3f, "
+                    "whole frame main thread CPU %.3f ms (coarse, -1 if unavailable)",
+                    s.frame, t[F::Controls], t[F::Scene], t[F::CameraAudio], t[F::Overlay], s.threadMs);
+            if (screamer)
+                LogInfo("Frame %zu: within scene wall ms: physics %.3f, trace measurement %.3f, trace write %.3f, other %.3f",
+                        s.frame, s.physicsMs, s.measureMs, s.writeMs,
+                        t[F::Scene] - s.physicsMs - s.measureMs - s.writeMs);
         }
         FILE* f = nullptr;
         if (_wfopen_s(&f, opt.frameLog.c_str(), L"w") == 0 && f)
@@ -4821,7 +4997,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 {L"--frames", 1},       {L"--record", 1},    {L"--ffmpeg", 1},     {L"--verbose", 0},   {L"--debug-layer", 0},
                 {L"--gbv", 0},          {L"--debug", 0},     {L"--no-streamline", 0}, {L"--waitable", 0}, {L"--frame-log", 1},
                 {L"--seconds", 1},      {L"--no-vsync", 0},  {L"--screenshot", 1}, {L"--look", 1},      {L"--look-file", 1},
-                {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1},
+                {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1}, {L"--force-raster", 0},
                 {L"--no-car-finish", 0}, {L"--car-finish", 0}, {L"--no-hd", 0},
                 {L"--no-waterfalls", 0}, {L"--waterfall-flow", 1}, {L"--waterfall-foam", 1},
                 {L"--waterfall-ripple", 1}, {L"--waterfall-mist", 1}, {L"--no-rainbow", 0},
@@ -4937,7 +5113,15 @@ int RunFrontend(int argc, wchar_t** argv, const Options& cli)
         int r = 0;
         try
         {
-            r = Run(o, &platform, &link);
+            if (o.split)
+            {
+                link.loading.Reset();
+                r = RunSplitScreen(args, o.width, o.height, o.fullscreen, platform.hwnd);
+                link.end = SessionLink::End::Menu;
+                g_menuRaw = {};
+                g_window.keys.clear();
+            }
+            else r = Run(o, &platform, &link);
         }
         catch (const LoadingScreen::Closed&)
         {
@@ -5038,7 +5222,7 @@ int wmain(int argc, wchar_t** argv)
             const int rc = !opt.menuTest.empty()
                                ? RunMenuTest(opt.menuTest, opt.contentIndex, opt.settingsFile, opt.s1UnlockAll, opt.championshipResults)
                                : RunMenuPreview(opt.menuPreview, opt.contentIndex, opt.width, opt.height, opt.menuBackdrop,
-                                                opt.race.records);
+                                                opt.race.records, opt.forceRaster, opt.noStreamline);
             CoUninitialize();
             return rc;
         }
@@ -5049,6 +5233,11 @@ int wmain(int argc, wchar_t** argv)
         const bool scripted = opt.frames > 0 || opt.seconds > 0.0 || opt.simOnly > 0.0 || !opt.screenshot.empty() ||
                               !opt.headlessDump.empty() || !opt.env.envDump.empty() || opt.env.lookList ||
                               opt.music.HeadlessTest() || opt.race.Enabled() || !opt.holeCheck.empty() || opt.checkVeg;
+        if (opt.split)
+        {
+            if (opt.splitParent || opt.track.empty() || !opt.race.host.empty() || !opt.race.join.empty()) return 1;
+            return RunSplitScreen(std::vector<std::wstring>(argv + 1, argv + argc), opt.width, opt.height, opt.fullscreen, nullptr);
+        }
         if (opt.menu || (!content && !scripted)) return RunFrontend(argc, argv, opt);
         if (opt.playoffs && opt.simOnly > 0)
         {

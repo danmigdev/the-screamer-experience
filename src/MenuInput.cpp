@@ -1,16 +1,36 @@
 #include "MenuInput.h"
 
 #include "MenuView.h"
+#include "MenuPointer.h"
 #include "DrivingPad.h"
 
 #include <Xinput.h>
 
 std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuView* view, bool menuActive, bool inRace,
-                                       bool lobby, double dt, int sceneRow, bool binding, bool match)
+                                       bool lobby, double dt, const MenuPointer* pointer, bool binding, bool match)
 {
     std::vector<MenuEvent> out;
-    auto push = [&](MenuAction a, bool repeat = false) { out.push_back(MenuEvent{a, 0, -1, 0, repeat}); };
+    auto push = [&](MenuAction a, bool repeat = false) {
+        pointing_ = false;
+        out.push_back(MenuEvent{a, 0, -1, 0, repeat});
+    };
     const bool focus = hwnd && GetForegroundWindow() == hwnd;
+    if (!menuActive || !raw.keys.empty()) pointing_ = false;
+    const float x = raw.clicks ? raw.clickX : raw.mouseX, y = raw.clicks ? raw.clickY : raw.mouseY;
+    MenuEvent hit;
+    // A client-area press can itself activate the window. Only polled devices
+    // require a foreground check. Mouse messages are addressed to the window.
+    if (menuActive && pointer && (raw.moved || raw.clicks || raw.wheel))
+    {
+        hit = pointer->Hit(x, y);
+        if (view && hit.action == MenuAction::None)
+        {
+            int part = 0;
+            const int row = view->HitTest(x, y, part);
+            if (row >= 0) hit = {MenuAction::Click, 0, row, part};
+        }
+        pointing_ = true;
+    }
 
     constexpr int dz = 16000; // menu stick threshold
     // While binding, never also treat a key as navigation, a character or a second choice.
@@ -25,7 +45,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             boundKey_ = key;
             break;
         }
-        if (focus && raw.rightClicks && out.empty()) push(MenuAction::Back);
+        if (focus && (raw.rightClicks || (raw.clicks && hit.action == MenuAction::Back)) && out.empty()) push(MenuAction::Back);
         raw.Clear();
     }
 
@@ -38,6 +58,11 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
         {
             if (repeat) continue;
             boundKey_ = 0;
+        }
+        if (k == VK_PAUSE)
+        {
+            if (!repeat) push(MenuAction::Settings);
+            continue;
         }
         if (!menuActive)
         {
@@ -63,15 +88,15 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             if (c >= 32 && c < 127) out.push_back(MenuEvent{MenuAction::Char, char(c), -1, 0, repeat});
 
     // Mouse.
-    if (menuActive && (view || sceneRow >= 0))
+    if (menuActive && pointer && out.empty())
     {
-        int part = 0;
-        const int row = view ? view->HitTest(raw.mouseX, raw.mouseY, part) : sceneRow;
-        if (raw.moved && row >= 0) out.push_back(MenuEvent{MenuAction::Point, 0, row, 0});
-        for (int i = 0; i < raw.clicks && row >= 0; ++i) out.push_back(MenuEvent{MenuAction::Click, 0, row, part});
-        for (int i = 0; i < raw.rightClicks; ++i) push(inRace ? MenuAction::Pause : MenuAction::Back);
-        for (int i = 0; i < raw.wheel; ++i) push(MenuAction::Up);
-        for (int i = 0; i < -raw.wheel; ++i) push(MenuAction::Down);
+        const MenuEvent action = MenuPointer::Action(hit, raw.moved, raw.clicks > 0, raw.rightClicks > 0);
+        if (action.action != MenuAction::None) out.push_back(action);
+        if (!raw.clicks && !raw.rightClicks && (view || hit.action != MenuAction::None))
+        {
+            for (int i = 0; i < raw.wheel; ++i) push(MenuAction::Up);
+            for (int i = 0; i < -raw.wheel; ++i) push(MenuAction::Down);
+        }
     }
     raw.Clear();
 
