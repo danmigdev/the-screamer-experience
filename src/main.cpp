@@ -311,6 +311,13 @@ void PrintUsage()
         "  --install-rollback      validate and return to the previous version; keep profiles\n"
         "  --install-check         verify the selected installed version without starting graphics\n"
         "  --install-status        report installation selection without starting graphics\n"
+#ifdef TSE_S2_SETUP
+        "  --install-s2            prepare a separate local S2 index with --install-root DIR --originals SOURCE\n"
+        "                          [--s2-tier cpu|offline-hd] [--local-content PREPARED]\n"
+        "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"
+        "  --install-s2-cancel     cancel preparation before publication under --install-root DIR\n"
+        "  --install-s2-detach     deselect the local S2 index without erasing any files\n"
+#endif
         "  --track FILE.scrm        original Screamer track exported by tools/export_track.py\n"
         "  --course FILE            coast-to-coast course.txt (tools/route_builder.py): legs, forks, clock\n"
         "  --course-player           drive the course car (optional --autopilot or --input-script FILE)\n"

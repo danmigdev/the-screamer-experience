@@ -121,6 +121,7 @@ input. Confirm the intended row visually, especially on blinking choices.
 | Room, Esc | Returns to the team screen. The second profile retained its changed team after a visit to split selection. | #361, #389 |
 | Room, Right four times, Enter | A nine-row page covers transmission, visual detail, laps, rival difficulty, multiplayer rivals, timed ghost, damage, music and records. Enter on the first row changed automatic to manual and another Enter restored automatic. | #363, #374 |
 | Settings, Down twice, repeated Enter | Lap count cycled 3 → 5 → 10 → 1 → 3. Leaving it at one and returning to the single-race machine produced a one-lap HUD. | #363, #364 |
+| Settings, Down three times, Enter twice | The single-race rival setting moved from the initial level through a higher level to a novice choice. Two clean profiles showed this sequence. | #363, #373 |
 | Settings, Down eight times, Enter | A five-place records table with event, track and lap context. No times were populated and the playback action was dimmed. Esc returned to the top of settings. Another Esc returned to the room at settings. | #366, #368 |
 | Room, Right three times, Enter | Three entries for local competition, network and serial play. Enter on the first produced stacked team selectors. Right changed only the upper selector. Esc returned to the three entries, then Esc to the room. No link was opened. | #389, #391 |
 
@@ -218,6 +219,38 @@ total tables were empty after leaving this open run.
    trophy cards with the next tier still locked. Esc returned to registration
    in the room. The totals describe this withdrawal sequence only.
 
+### A completed round followed by withdrawals
+
+1. On a new profile set one lap and the novice single-race rival option.
+   The effect of that rival option on a league is unknown. Enter the first
+   league, accept the first car and standard setup and hold Up without
+   steering. The first round on England showed a one-lap HUD.
+2. The finish displayed fourth place and 2 minutes 18.79 seconds. The
+   next overlay ranked four drivers with individual times and **10/6/3/0**
+   points. Enter on its first action replayed the grid from trackside.
+   Esc restored the table over the replay. Right and Enter opened a
+   separate standings page, with those same totals, one round completed
+   and three remaining.
+3. Esc on the standings left them visible. Enter advanced to Egypt.
+   Esc on that preview opened a two-choice confirmation to leave the
+   league. The right-hand choice to stay was initially highlighted.
+   Right and Enter returned to the same preview.
+4. Accept the first car and standard setup, wait until the clock runs
+   and retire as above. Repeat on California and Finland. The three
+   subsequent standings read **20/12/6/0**, **30/18/9/0** and **40/24/12/0**.
+   The fourth-place finish and three withdrawals together produced zero
+   points for this player. The failure message followed and the next
+   league stayed locked. The two seasons differed in other selections,
+   so their different final totals do not isolate the effect of retiring.
+5. In settings, select league records for one lap on England. The
+   completed time appeared in both the total and lap tables. Playback
+   was dimmed for lap time. On total time it replayed the grid countdown.
+   Esc restored the table. Switching the circuit to Egypt showed no total
+   for that withdrawal and dimmed playback.
+6. Re-enter the first league. Esc at the first circuit preview went
+   directly back to the trophy cards. This differed from the confirmation
+   after a completed round. Reopening the first card showed the introduction.
+
 ### Single-race finish and replay
 
 1. On a fresh profile set the lap count to one. Return to the machine,
@@ -235,8 +268,7 @@ total tables were empty after leaving this open run.
    view. Enter again restarted playback at the grid. F4 showed a chase view
    from behind the car. These observations apply to playback.
 4. Esc restored the table again. Right twice, then Enter returned to the
-   animated interstitial. Esc returned to the room. The middle action was
-   highlighted en route, without testing its result.
+   animated interstitial. Esc returned to the room.
 5. In that same session open records in settings. The initial total-time
    table showed three laps, five empty rows and dimmed playback. Down
    selected the second row. Enter on the time field switched to lap times
@@ -247,6 +279,26 @@ total tables were empty after leaving this open run.
    and one. At one the recorded time appeared and playback became available.
    Right twice and Enter loaded the race and replayed the grid countdown.
    Esc returned to the same one-lap records page with the time field active.
+
+### Single-race repeat
+
+On another fresh profile use the same car and one-lap circuit with novice
+rivals. Wait at the grid until the clock passes 16 seconds and then hold
+Up. The resulting time of 2 minutes 41.14 seconds occupied the first row.
+Press Right once and Enter on the middle action. The same circuit restarted
+at the countdown with both clocks at zero. Both best fields showed the
+earlier finish time. Hold Up immediately for the repeat.
+
+The faster result of 2 minutes 23.81 seconds took the top row. The
+previous 2 minutes 41.14 seconds remained in second with the same initials
+and car. This shows insertion of a second result in a partially filled
+table. It does not settle equal times or eviction from a full table.
+
+Open the one-lap records for that circuit. Both total and lap tables kept
+both entries in that order. On totals, Down selected the second row.
+Enter on playback showed the delayed start. Esc restored the table with
+the first row selected. Playing that row showed the quicker departure.
+The lap table had playback dimmed.
 
 ### What survived a relaunch
 
@@ -279,7 +331,7 @@ total tables were empty after leaving this open run.
 | Intro edges and other idle screens | Record uninterrupted startup to the first interactive frame. Compare with the return from initials and idle on a different room destination. | 3.04 #361 |
 | Unlocked teams and course choices | Repeat the pickers after progression and compare the visible lineup and day/night choices. | 3.03 #360, 3.04 #362, 3.07 #379 |
 | Control devices, workshop values and retention | Repeat with another input device. Change one setup or settings value per run and check after returning, starting a race and relaunching. | 3.04 #363, 3.05 #370 |
-| Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Accept the middle action and observe the next grid. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
+| Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
 | Successful seasons and tie handling | Finish all rounds, repeat with changed placings, observe standings, qualifying boundaries, unlocks and persistence. | 3.04 #365 |
 | Timed records, ghosts and replay | Compare the ghost's full lap with the recorded drive. Check poses and times, equal and invalid laps, replacement after a faster run and the exit action at the finish. Follow every challenge revealed by progression. | 3.04 #366 and #368 |
 | Multiplayer beyond team selection | Confirm both choices with independent controls and check the return path. Record network and serial screens separately only in an authorized isolated environment. | 3.08 #389, #391 and #392 |

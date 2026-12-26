@@ -11,6 +11,9 @@
 #include "Json.h"
 #include "Music.h"
 #include "ToolchainSetup.h"
+#ifdef TSE_S2_SETUP
+#include "GenerationProcess.h"
+#endif
 
 #include <bcrypt.h>
 #include <filesystem>
@@ -1434,6 +1437,9 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
 struct Options
 {
     std::wstring operation, argument, root, content, originals, archives, resources;
+#ifdef TSE_S2_SETUP
+    std::wstring tier;
+#endif
 };
 
 Options Parse(int argc, wchar_t** argv)
@@ -1446,6 +1452,19 @@ Options Parse(int argc, wchar_t** argv)
         if (a == L"--install-root") out.root = take(i);
         else if (a == L"--local-content") out.content = take(i);
         else if (a == L"--originals") out.originals = take(i);
+#ifdef TSE_S2_SETUP
+        else if (a == L"--s2-tier")
+        {
+            out.tier = take(i);
+            Require(out.tier == L"cpu" || out.tier == L"offline-hd", "Choose cpu or offline-hd");
+        }
+        else if (a == L"--install-s2" || a == L"--install-s2-check" ||
+                 a == L"--install-s2-cancel" || a == L"--install-s2-detach")
+        {
+            Require(out.operation.empty(), "Choose one installation operation");
+            out.operation = a;
+        }
+#endif
         else if (a == L"--python-archives")
         {
             out.archives = take(i);
@@ -1471,6 +1490,17 @@ Options Parse(int argc, wchar_t** argv)
     Require(!out.operation.empty(), "Choose an installation operation");
     Require(out.archives.empty() || out.operation == L"--install-python", "--python-archives needs --install-python");
     Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
+#ifdef TSE_S2_SETUP
+    Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2");
+    if (out.operation.rfind(L"--install-s2", 0) == 0)
+    {
+        Require(!out.root.empty(), "S2 setup requires an explicit --install-root");
+        if (out.operation == L"--install-s2")
+            Require(!out.originals.empty(), "S2 setup requires --originals");
+        else
+            Require(out.originals.empty() && out.content.empty(), "Use --install-root alone for this S2 operation");
+    }
+#endif
     if (out.operation == L"--install-python" || out.operation == L"--install-realesrgan")
         Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Tools use their own per-user folder");
     if (out.operation == L"--install-generated")
@@ -1478,6 +1508,10 @@ Options Parse(int argc, wchar_t** argv)
                 "--install-generated needs --install-root, --local-content and --originals");
     return out;
 }
+#ifdef TSE_S2_SETUP
+#include "InstalledS2.inl"
+#endif
+
 // A GOG installation can have DATA and GFX under SCREAMER with a sibling cd folder.
 // Never scan a whole drive, descend recursively or choose between two playable discs.
 fs::path FindSetupCd(const fs::path& source)
@@ -1516,6 +1550,24 @@ void StoreCue(const fs::path& root, const fs::path& cue)
     AtomicWrite(marker, metadata);
 }
 } // namespace
+
+#ifdef TSE_S2_SETUP
+bool VerifyInstalledS2Index(const std::wstring& file, std::string* error)
+{
+    try
+    {
+        const auto path = Root(file);
+        Require(path.filename() == L"content-index.json", "Invalid S2 installation index");
+        VerifyS2Folder(path.parent_path());
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+#endif
 
 std::wstring ResolveS1PropsPath(const ContentIndex* index, const std::wstring& trackFile)
 {
@@ -1718,6 +1770,10 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
                 return true;
             }
             const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
+#ifdef TSE_S2_SETUP
+            if (opt.operation.rfind(L"--install-s2", 0) == 0) InstallS2(root, opt);
+            else
+#endif
             if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
             else if (opt.operation == L"--install-generated")
             {

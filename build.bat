@@ -5,10 +5,12 @@ setlocal enabledelayedexpansion
 
 set "ROOT=%~dp0"
 set "CONFIG=release"
+set "S2_SETUP="
 set "SLBIN=%ROOT%third_party\streamline\bin\x64"
 for %%a in (%*) do (
     if /i "%%a"=="debug" set "CONFIG=debug"
     if /i "%%a"=="release" set "CONFIG=release"
+    if /i "%%a"=="s2setup" set "S2_SETUP=1"
     if /i "%%a"=="devsl" set "SLBIN=%ROOT%third_party\streamline\bin\x64\development"
 )
 
@@ -113,6 +115,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%tools\build_s1_origin
 python -I -B "%ROOT%tools\build_generation_payload.py" "%OBJ%\GenerationPayload.inc" || exit /b 1
 call "%ROOT%tools\build_ymfm.bat" "%OBJ%" %CONFIG% || exit /b 1
 set CFLAGS=/nologo /std:c++17 /EHsc /W4 /permissive- /MP /Zi /DUNICODE /D_UNICODE
+if defined S2_SETUP (
+    python -I -B "%ROOT%tools\build_s2_payload.py" "%OBJ%\S2Payload.inc" || exit /b 1
+    set CFLAGS=!CFLAGS! /DTSE_S2_SETUP
+)
 if /i "%CONFIG%"=="debug" (
     set CFLAGS=!CFLAGS! /Od /MDd /D_DEBUG
 ) else (

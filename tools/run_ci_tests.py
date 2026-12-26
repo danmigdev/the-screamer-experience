@@ -25,10 +25,13 @@ MODULES = [
     'test_s2_audio',
     'test_cockpit_hood',
     'test_s2_generation',
+    'test_s2_generate',
+    'test_s2_setup',
     'test_cockpit_shape', 'test_s2_fleet',
     'test_cockpit_samples',
     'test_shadow_clearance',
     'test_s2_coverage',
+    'test_s2_installed_smoke',
     'test_s2_media',
     'content.test_content',  # the contributed-content tools (tools/content/): glTF, the CC0 samples, packs
 ]
