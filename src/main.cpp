@@ -312,6 +312,7 @@ void PrintUsage()
         "  --install-check         verify the selected installed version without starting graphics\n"
         "  --install-status        report installation selection without starting graphics\n"
 #ifdef TSE_S2_SETUP
+        "  --install-s2-ui         open the local setup window, optionally prefill the same paths and tier\n"
         "  --install-s2            prepare a separate local S2 index with --install-root DIR --originals SOURCE\n"
         "                          [--s2-tier cpu|offline-hd] [--local-content PREPARED]\n"
         "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"

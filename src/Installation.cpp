@@ -13,6 +13,7 @@
 #include "ToolchainSetup.h"
 #ifdef TSE_S2_SETUP
 #include "GenerationProcess.h"
+#include "S2SetupWindow.h"
 #endif
 
 #include <bcrypt.h>
@@ -1458,7 +1459,7 @@ Options Parse(int argc, wchar_t** argv)
             out.tier = take(i);
             Require(out.tier == L"cpu" || out.tier == L"offline-hd", "Choose cpu or offline-hd");
         }
-        else if (a == L"--install-s2" || a == L"--install-s2-check" ||
+        else if (a == L"--install-s2" || a == L"--install-s2-ui" || a == L"--install-s2-check" ||
                  a == L"--install-s2-cancel" || a == L"--install-s2-detach")
         {
             Require(out.operation.empty(), "Choose one installation operation");
@@ -1491,7 +1492,8 @@ Options Parse(int argc, wchar_t** argv)
     Require(out.archives.empty() || out.operation == L"--install-python", "--python-archives needs --install-python");
     Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
 #ifdef TSE_S2_SETUP
-    Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2");
+    if (out.operation == L"--install-s2-ui") return out;
+    Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2 or --install-s2-ui");
     if (out.operation.rfind(L"--install-s2", 0) == 0)
     {
         Require(!out.root.empty(), "S2 setup requires an explicit --install-root");
@@ -1753,6 +1755,21 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
         else
         {
             const auto opt = Parse(argc, argv);
+#ifdef TSE_S2_SETUP
+            if (opt.operation == L"--install-s2-ui")
+            {
+                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content},
+                    [](const S2Request& input, const S2Feedback& feedback) {
+                        Options request;
+                        request.operation = L"--install-s2";
+                        request.originals = input.originals;
+                        request.content = input.content;
+                        request.tier = input.tier;
+                        InstallS2(Root(input.root), request, {feedback});
+                    });
+                return true;
+            }
+#endif
             if (opt.operation == L"--install-python" || opt.operation == L"--install-realesrgan")
             {
                 if (opt.operation == L"--install-python")

@@ -98,6 +98,91 @@ class Staging(unittest.TestCase):
         self.assertNotEqual(first, worker.check_archives(archives, {}, None)[2])
 
 
+class SetupWindow:
+    """Control only a hidden dialog belonging to the process under test."""
+
+    def __init__(self, exe, folder, *args):
+        import ctypes as c
+        from ctypes import wintypes as w
+        import time
+
+        self.c = c
+        self.user = u = c.WinDLL("user32", use_last_error=True)
+        self.callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        u.EnumWindows.argtypes = self.callback, w.LPARAM
+        u.GetWindowThreadProcessId.argtypes = w.HWND, c.POINTER(w.DWORD)
+        u.GetDlgItem.argtypes = w.HWND, c.c_int
+        u.GetDlgItem.restype = w.HWND
+        u.IsWindowVisible.argtypes = w.HWND,
+        u.PostMessageW.argtypes = w.HWND, w.UINT, w.WPARAM, w.LPARAM
+        u.SendMessageTimeoutW.argtypes = (w.HWND, w.UINT, w.WPARAM, w.LPARAM,
+                                          w.UINT, w.UINT, c.POINTER(c.c_size_t))
+        self.time = time
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        self.process = subprocess.Popen([exe, "--install-s2-ui", *args], cwd=folder, startupinfo=startup,
+                                        creationflags=subprocess.CREATE_NO_WINDOW,
+                                        env=dict(os.environ, LOCALAPPDATA=str(folder), APPDATA=str(folder)))
+
+    def __enter__(self):
+        pid = self.c.c_ulong()
+        self.dialog = None
+
+        @self.callback
+        def visit(hwnd, _):
+            self.user.GetWindowThreadProcessId(hwnd, self.c.byref(pid))
+            if pid.value == self.process.pid and self.user.GetDlgItem(hwnd, 4211):
+                self.dialog = hwnd
+                return False
+            return True
+
+        try:
+            self.wait(lambda: (self.user.EnumWindows(visit, 0), self.dialog)[1])
+            if self.user.IsWindowVisible(self.dialog):
+                raise AssertionError("Setup ignored hidden start")
+            return self
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+
+    def __exit__(self, *_):
+        self.close()
+
+    def wait(self, test, timeout=15):
+        limit = self.time.monotonic() + timeout
+        while self.time.monotonic() < limit and self.process.poll() is None:
+            if test():
+                return
+            self.time.sleep(.03)
+        raise AssertionError(f"Dialog timeout or early exit ({self.process.poll()})")
+
+    def send(self, control, msg, wparam=0, lparam=0):
+        result = self.c.c_size_t()
+        hwnd = self.user.GetDlgItem(self.dialog, control)
+        if not hwnd or not self.user.SendMessageTimeoutW(hwnd, msg, wparam, lparam, 2, 3000, self.c.byref(result)):
+            raise AssertionError(f"Control {control} did not respond")
+        return result.value
+
+    def text(self, control=4211):
+        buf = self.c.create_unicode_buffer(2048)
+        self.send(control, 0xD, len(buf), self.c.addressof(buf))  # WM_GETTEXT
+        return buf.value
+
+    def enter(self, control, value):
+        buf = self.c.create_unicode_buffer(str(value))
+        self.send(control, 0xC, 0, self.c.addressof(buf))  # WM_SETTEXT
+
+    def command(self, control):
+        if not self.user.PostMessageW(self.dialog, 0x111, control, 0):  # WM_COMMAND
+            raise AssertionError("Dialog closed unexpectedly")
+
+
 @unittest.skipUnless(ENGINE, "requires a local s2setup build")
 class NativeSetup(unittest.TestCase):
     def setUp(self):
@@ -113,6 +198,47 @@ class NativeSetup(unittest.TestCase):
                                 env=dict(os.environ, LOCALAPPDATA=str(self.root), APPDATA=str(self.root)))
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
         self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
+
+    @unittest.skipUnless(os.name == "nt", "Windows setup")
+    def test_dialog_requires_user_action_and_allows_retry(self):
+        with SetupWindow(ENGINE, self.root, "--s2-tier", "offline-hd") as ui:
+            self.assertEqual(ui.send(4208, 0xF0), 1)  # BM_GETCHECK
+            self.assertFalse(self.slot.exists())
+            ui.command(1)
+            ui.wait(lambda: "original game files" in ui.text())
+            ui.enter(4202, self.root / "missing.zip")
+            ui.command(1)
+            ui.wait(lambda: "writable installation folder" in ui.text())
+            ui.enter(4205, self.root)
+            ui.command(1)
+            ui.wait(lambda: "Retry" in ui.text(1))
+            self.assertIn("existing S2 inputs", ui.text())
+            self.assertFalse(self.slot.exists())
+            source = self.root / "source folder"
+            source.mkdir()
+            ui.enter(4202, source)
+            ui.command(1)
+            ui.wait(lambda: "--install-python" in ui.text() and "Retry" in ui.text(1))
+            self.assertTrue((self.slot / "owner.json").is_file())
+            ui.command(2)
+            self.assertEqual(ui.process.wait(timeout=10), 1)
+        self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
+        self.assertFalse((self.slot / "current.json").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows setup")
+    def test_prefilled_dialog_has_no_side_effects_on_close(self):
+        source = self.root / "source folder"
+        source.mkdir()
+        with SetupWindow(ENGINE, self.root, "--install-root", self.root, "--originals", source,
+                         "--local-content", source) as ui:
+            self.assertEqual(ui.text(4202), str(source))
+            self.assertEqual(ui.text(4205), str(self.root))
+            self.assertEqual(ui.text(4209), str(source))
+            self.assertEqual(ui.send(4207, 0xF0), 1)
+            ui.command(2)
+            self.assertEqual(ui.process.wait(timeout=10), 1)
+        self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
+        self.assertFalse(self.slot.exists())
 
     def test_requires_explicit_root_and_source(self):
         self.call("--install-s2", "--originals", self.root)

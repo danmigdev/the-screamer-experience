@@ -144,6 +144,27 @@ lap clock restarted, the total kept increasing and the best lap field
 filled in. The best total remained blank. These clocks showed minutes,
 seconds and hundredths. This run stopped during lap two.
 
+**Restart during lap two.** On a separate clean profile, accept the
+default settings and complete the first timed lap on England. On lap
+2/3 the best lap read 2 minutes 26.71 seconds, with the best total blank.
+Esc, Down once and Enter returned to the grid countdown on lap 1/3.
+The current lap and total clocks both reset to zero. The same best lap
+remained visible through the next start. The best total stayed blank.
+Pause again on the first lap, take the last action and back out to the
+room. Open settings and select three-lap timed records for England. Both
+the lap and total tables were empty, with playback dimmed.
+
+**Direct retirement during lap two.** On another clean profile, repeat
+the same three-lap event. Hold Up until the HUD shows 2/3. The first
+lap registered as a best of 2 minutes 23.72 seconds with no best total.
+Press Esc, Down three times and Enter to leave without restarting.
+Back out from the car and circuit screens and check the same records.
+All five times in each table were blank and playback was dimmed.
+Exit from the team screen and relaunch on a copy of that drive. Records
+reopened on three-lap timed totals for England. Press Enter to check lap
+times. Both tables still had blank times. In this case a completed lap
+alone left no visible record, even without a restart.
+
 **Fixed run.** On a clean profile leave the settings untouched and
 repeat the same route. Hold Up through the grid countdown and keep
 accelerating without steering. The first crossing populated the best
@@ -250,6 +271,16 @@ total tables were empty after leaving this open run.
 6. Re-enter the first league. Esc at the first circuit preview went
    directly back to the trophy cards. This differed from the confirmation
    after a completed round. Reopening the first card showed the introduction.
+
+### Confirming a league exit
+
+On a new default profile, enter the first league and retire on England.
+The report showed **10/6/3/0**, one round completed and three remaining.
+Enter advanced to Egypt. Esc, Left and Enter confirmed leaving. The trophy
+cards returned with the second league locked. Accepting the first card
+again showed the introduction and England. Retiring there again produced
+the same first-round totals and counts. This check covers re-entry in
+the same session after a withdrawal.
 
 ### Single-race finish and replay
 

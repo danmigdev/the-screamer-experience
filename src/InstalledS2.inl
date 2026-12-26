@@ -2,20 +2,27 @@
 // Never change the active S1 version, its bootstrap, profiles or music choices.
 #include "S2Payload.inc"
 
-void S2Progress(const std::string& stage, size_t done = 0, size_t total = 0)
+struct S2Reporter
 {
-    std::fprintf(stderr, "Screamer 2 | %s", stage.c_str());
-    if (total) std::fprintf(stderr, " | %zu/%zu | %zu remaining", done, total, total - done);
-    std::fputc('\n', stderr);
-    std::fflush(stderr);
-}
+    S2Feedback feedback;
+
+    void operator()(const std::string& stage, size_t done = 0, size_t total = 0, bool final = false) const
+    {
+        if (feedback) return feedback(stage, done, total, final);
+        if (stage.empty()) return;
+        std::fprintf(stderr, "Screamer 2 | %s", stage.c_str());
+        if (total) std::fprintf(stderr, " | %zu/%zu | %zu remaining", done, total, total - done);
+        std::fputc('\n', stderr);
+        std::fflush(stderr);
+    }
+};
 
 struct S2ProgressReader
 {
     fs::path file;
     std::streamoff offset = 0;
 
-    void Poll()
+    void Poll(const S2Reporter& report)
     {
         std::ifstream log(file, std::ios::binary);
         if (!log || !log.seekg(offset)) return;
@@ -28,13 +35,13 @@ struct S2ProgressReader
             const auto& event = message["event"].String();
             const int total = message["total"].Int(), done = message["completed"].Int();
             if (total <= 0 || done < 0 || done > total) continue;
-            if (event == "sources") S2Progress("Checking source archives");
-            else if (event == "decode") S2Progress("Decoding archives", done, total);
-            else if (event == "audit") S2Progress("Checking completed generation");
-            else if (event == "recheck") S2Progress("Rechecking the selected source");
-            else if (event == "copy") S2Progress("Staging files", done, total);
+            if (event == "sources") report("Checking source archives");
+            else if (event == "decode") report("Decoding archives", done, total);
+            else if (event == "audit") report("Checking completed generation");
+            else if (event == "recheck") report("Rechecking the selected source");
+            else if (event == "copy") report("Staging files", done, total);
             else if (event == "built" || event == "reused" || event == "start")
-                S2Progress(event == "reused" ? "Reusing verified outputs" : "Generating local content", done, total);
+                report(event == "reused" ? "Reusing verified outputs" : "Generating local content", done, total);
         }
     }
 };
@@ -67,7 +74,7 @@ Json VerifyS2Folder(const fs::path& version)
     return info;
 }
 
-void CheckS2Index(const fs::path& version)
+void CheckS2Index(const fs::path& version, const S2Reporter& report)
 {
     const auto indexPath = Child(version, "content-index.json");
     // A missing marker must never turn an installed index into an
@@ -102,7 +109,7 @@ void CheckS2Index(const fs::path& version)
         }
         Require(cars == roster, "Incomplete S2 car selection");
     }
-    S2Progress("Verified " + std::to_string(index.tracks.size()) + " layouts and " +
+    report("Verified " + std::to_string(index.tracks.size()) + " layouts and " +
                std::to_string(index.cars.size()) + " cars (" + receipt["tier"].String() + ")");
 }
 
@@ -111,7 +118,7 @@ std::wstring S2CancelName(const std::string& id)
     return L"Local\\TSE-S2-setup-" + Utf8ToWide(id);
 }
 
-void PrepareS2(const fs::path& slot, const Options& opt)
+void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& report)
 {
     const auto source = Root(opt.originals);
     const auto tier = opt.tier.empty() ? L"cpu" : opt.tier;
@@ -127,11 +134,18 @@ void PrepareS2(const fs::path& slot, const Options& opt)
     pending.Set("id", id);
     AtomicWrite(Child(slot, "attempt.json"), pending);
     auto check = [&] {
+        report(""); // Allow cancellation even while the worker is quiet.
         Require(WaitForSingleObject(signal.value, 0) == WAIT_TIMEOUT,
                 "S2 setup cancelled. Previous content retained. Repeat --install-s2 to resume.");
     };
-    S2Progress("Checking private Python and worker");
-    const auto python = ToolchainSetup::Verified(ToolchainSetup::Tool::Python) / L"python.exe";
+    report("Checking private Python and worker");
+    fs::path python;
+    try { python = ToolchainSetup::Verified(ToolchainSetup::Tool::Python) / L"python.exe"; }
+    catch (const std::exception&)
+    {
+        throw std::runtime_error("Private Python is missing or damaged. Run tse.exe --install-python "
+                                 "--python-archives DIR with the offline archives, then retry.");
+    }
     check();
     const auto archive = work / L"worker.zip";
     std::ofstream out(archive, std::ios::binary);
@@ -154,7 +168,8 @@ void PrepareS2(const fs::path& slot, const Options& opt)
             if (!prior["id"].String().empty() && prior["tier"].String() == WideToUtf8(tier))
             {
                 const auto folder = Child(slot, "versions/" + ReleaseId(prior["id"]));
-                CheckS2Index(folder);
+                report("Checking the previous installation");
+                CheckS2Index(folder, report);
                 const auto info = Read(Child(folder, "receipt.json"), "tse-s2-staged");
                 if (info["tier"].String() == prior["tier"].String())
                 {
@@ -163,17 +178,17 @@ void PrepareS2(const fs::path& slot, const Options& opt)
                 }
             }
         }
-        catch (const std::exception&) { S2Progress("Previous S2 content needs repair"); }
+        catch (const std::exception&) { report("Previous S2 content needs repair"); }
     }
-    S2Progress(prepared.empty() ? "Starting generation" : "Checking prepared outputs");
+    report(prepared.empty() ? "Starting generation" : "Checking prepared outputs");
     S2ProgressReader log{work / L"generation.log"};
-    const DWORD code = generation_process::Execute(python, work, args, log.file, [&] { check(); log.Poll(); });
+    const DWORD code = generation_process::Execute(python, work, args, log.file, [&] { check(); log.Poll(report); });
     Require(code == 0, "S2 setup failed. Check source, tier and disk space. See s2-local/attempt-" + id + "/generation.log");
     check();
     if (!reuse.empty() && fs::is_regular_file(work / "reuse.json"))
     {
         Require(Read(work / "reuse.json", "tse-s2-reuse")["archives"].String() == reuse, "S2 source mismatch");
-        S2Progress("Reused the verified installation. No content was replaced.");
+        report("Reused the verified installation. No content was replaced.", 0, 0, true);
         return;
     }
     const auto candidate = Child(work, "candidate");
@@ -188,17 +203,18 @@ void PrepareS2(const fs::path& slot, const Options& opt)
     fs::create_directories(versions);
     const auto version = Child(versions, digest);
     fs::rename(candidate, version);
-    S2Progress("Checking installed bytes and runtime index");
-    CheckS2Index(version);
+    report("Checking installed bytes and runtime index");
+    CheckS2Index(version, report);
     check();
     Json state = Document("tse-s2-selection");
     state.Set("id", digest);
     state.Set("tier", info["tier"]);
+    report("Selecting verified content", 0, 0, true);
     AtomicWrite(pointer, state);
-    S2Progress("Prepared local content. The S2 selector stays disabled.");
+    report("Prepared local content. The S2 selector stays disabled.");
 }
 
-void InstallS2(const fs::path& root, const Options& opt)
+void InstallS2(const fs::path& root, const Options& opt, const S2Reporter& report = {})
 {
     const auto slot = Child(root, "s2-local");
     const auto pointer = Child(slot, "current.json");
@@ -231,7 +247,7 @@ void InstallS2(const fs::path& root, const Options& opt)
         }
         Read(Child(slot, "owner.json"), "tse-s2-root");
         Lock lock(slot);
-        PrepareS2(slot, opt);
+        PrepareS2(slot, opt, report);
         return;
     }
     Require(fs::is_regular_file(pointer), "No staged S2 installation");
@@ -241,11 +257,11 @@ void InstallS2(const fs::path& root, const Options& opt)
     if (opt.operation == L"--install-s2-detach")
     {
         AtomicWrite(pointer, Document("tse-s2-selection"));
-        S2Progress("Detached S2. Installed files and other games are unchanged.");
+        report("Detached S2. Installed files and other games are unchanged.");
         return;
     }
     const auto version = Child(slot, "versions/" + ReleaseId(state["id"]));
-    CheckS2Index(version);
+    CheckS2Index(version, report);
     Require(Read(Child(version, "receipt.json"), "tse-s2-staged")["tier"].String() == state["tier"].String(),
             "S2 selection tier does not match");
     std::printf("%s\n", state.Dump(2).c_str());

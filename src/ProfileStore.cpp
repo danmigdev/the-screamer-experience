@@ -1,0 +1,169 @@
+#include "ProfileStore.h"
+
+#include "SaveFile.h"
+
+namespace
+{
+using savefile::State;
+constexpr size_t kLimit = 1024 * 1024;
+constexpr size_t kEntries = 1024;
+
+bool ValidId(const std::string& id)
+{
+    return !id.empty() && id.size() <= 160 &&
+           id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|:") == std::string::npos;
+}
+
+bool Folder(const std::filesystem::path& folder)
+{
+    if (!folder.is_absolute()) return false;
+    const DWORD attr = GetFileAttributesW(folder.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+State Read(const std::wstring& path, std::string& bytes)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? State::Missing : State::Unreadable;
+    BY_HANDLE_FILE_INFORMATION info{};
+    bool ok = GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+              !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+              !info.nFileSizeHigh && info.nFileSizeLow <= kLimit;
+    if (ok)
+    {
+        bytes.resize(info.nFileSizeLow);
+        DWORD got = 0;
+        ok = ReadFile(file, bytes.data(), info.nFileSizeLow, &got, nullptr) && got == info.nFileSizeLow;
+    }
+    CloseHandle(file);
+    return ok ? State::Valid : State::Unreadable;
+}
+
+State Decode(const std::string& bytes, const std::string& game, unsigned slot, Json& value)
+{
+    Json j;
+    if (!Json::Parse(bytes, j)) return State::Damaged;
+    if (j["format"].String() != "tse-player-slot" || j["version"].Number() != 1 ||
+        j["game"].String() != game || j["slot"].Number(-1) != slot) return State::Incompatible;
+    // Reject ambiguous duplicate fields and encodings this writer does not produce.
+    if (j.Size() != 6 || !j["preferences"].IsObject() || !j["entries"].IsObject() ||
+        j["entries"].Size() > kEntries || j.Dump(0) != bytes) return State::Incompatible;
+    for (const auto& pair : j["entries"].Members())
+        if (!ValidId(pair.first) || !pair.second.IsObject()) return State::Incompatible;
+    value = std::move(j);
+    return State::Valid;
+}
+
+bool Replace(const std::wstring& path, const std::string& bytes, const std::string& expected, State before, bool damaged)
+{
+    return savefile::WriteBytes(path, bytes.data(), bytes.size(), [&] {
+        std::string current;
+        if (!Folder(std::filesystem::path(path).parent_path()) || Read(path, current) != before || current != expected)
+            return State::Unreadable;
+        return damaged ? State::Damaged : before;
+    });
+}
+}
+
+ProfileStore::ProfileStore(const std::filesystem::path& folder, std::string game, unsigned slot,
+                           const std::vector<Entry>& eligible) : game_(std::move(game)), slot_(slot)
+{
+    message_ = "Cannot open this profile. Check the game, profile folder and available entries.";
+    if ((game_ != "s1" && game_ != "s2") || !Folder(folder)) return;
+    for (const auto& e : eligible)
+        if (e.game == game_ && (!ValidId(e.id) || !eligible_.insert(e.id).second || eligible_.size() > kEntries)) return;
+    path_ = (folder / ("slot-" + game_ + "-" + std::to_string(slot) + ".json")).wstring();
+    message_ = "This save or backup is unreadable or incompatible. Keep it and use a compatible version.";
+    const auto current = Read(path_, original_);
+    const auto backup = Read(path_ + L".previous", previous_);
+    Json old;
+    if (backup == savefile::State::Unreadable || current == savefile::State::Unreadable ||
+        (backup == savefile::State::Valid && Decode(previous_, game_, slot, old) != savefile::State::Valid)) return;
+    if (current == savefile::State::Missing && backup == savefile::State::Missing)
+    {
+        document_ = Json::MakeObject();
+        document_.Set("format", "tse-player-slot");
+        document_.Set("version", 1);
+        document_.Set("game", game_);
+        document_.Set("slot", double(slot));
+        document_.Set("preferences", Json::MakeObject());
+        document_.Set("entries", Json::MakeObject());
+        state_ = Status::Fresh;
+    }
+    else
+    {
+        missing_ = current == savefile::State::Missing;
+        const auto decoded = missing_ ? savefile::State::Missing : Decode(original_, game_, slot, document_);
+        if (decoded == savefile::State::Incompatible) return;
+        if (decoded != savefile::State::Valid)
+        {
+            if (backup != savefile::State::Valid) return;
+            message_ = "This save is missing or damaged. Restore the previous save to continue.";
+            document_ = std::move(old);
+            state_ = Status::Recoverable;
+            return;
+        }
+        state_ = Status::Ready;
+    }
+    message_.clear();
+}
+
+bool ProfileStore::Allowed(const Entry& entry) const
+{
+    return Writable() && entry.game == game_ && eligible_.count(entry.id);
+}
+
+const Json* ProfileStore::Find(const Entry& entry) const
+{
+    const auto& entries = document_["entries"];
+    return Allowed(entry) && entries.Has(entry.id) ? &entries[entry.id] : nullptr;
+}
+
+bool ProfileStore::Set(const Entry& entry, const Json& progress)
+{
+    if (!Allowed(entry) || !progress.IsObject()) return false;
+    auto entries = document_["entries"];
+    if (entries.Size() >= kEntries && !entries.Has(entry.id)) return false;
+    entries.Set(entry.id, progress);
+    document_.Set("entries", std::move(entries));
+    return true;
+}
+
+bool ProfileStore::SetPreferences(const Json& preferences)
+{
+    if (!Writable() || !preferences.IsObject()) return false;
+    document_.Set("preferences", preferences);
+    return true;
+}
+
+bool ProfileStore::Save() { return Writable() && Publish(false); }
+bool ProfileStore::Recover() { return state_ == Status::Recoverable && Publish(true); }
+
+bool ProfileStore::Publish(bool repair)
+{
+    using File = savefile::State;
+    message_ = "Could not save this profile. Check available space and reload before trying again.";
+    const auto bytes = document_.Dump(0);
+    Json check;
+    if (bytes.size() > kLimit || Decode(bytes, game_, slot_, check) != File::Valid) return false;
+    const auto expected = state_ == Status::Fresh || missing_ ? File::Missing : File::Valid;
+    const auto existingBackup = previous_.empty() ? File::Missing : File::Valid;
+    const auto backupPath = path_ + L".previous";
+    std::string disk, backup;
+    if (!Folder(std::filesystem::path(path_).parent_path()) || Read(path_, disk) != expected || disk != original_ ||
+        Read(backupPath, backup) != existingBackup || backup != previous_) return false;
+    if (state_ == Status::Ready)
+    {
+        if (bytes == original_) { message_.clear(); return true; }
+        if (!Replace(backupPath, original_, previous_, existingBackup, false)) return false;
+        previous_ = original_;
+    }
+    if (!Replace(path_, bytes, original_, expected, repair && !missing_)) return false;
+    original_ = bytes;
+    state_ = Status::Ready;
+    missing_ = false;
+    message_ = repair ? "Previous profile restored." : "";
+    return true;
+}

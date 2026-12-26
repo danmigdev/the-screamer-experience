@@ -15,7 +15,21 @@ $exe = ".\build\candidate\bin\tse.exe"
 
 The Python command uses the four pinned files in the chosen offline directory. Skip this step if the same per-user toolchain is already installed. Setup rechecks it without downloading anything. The optional generator payload is embedded only in the opt-in build. The developer recipe has its own independent tool list.
 
-Choose a writable root and keep the original copy outside its `s2-local` folder. Use a copy you own. The English DOS version is the initial tested source. The example uses a local ZIP. Source discovery and archive validation run before generation.
+## Setup window
+
+After preparing the private toolchain, open the window from the opt-in build.
+
+```powershell
+& $exe --install-s2-ui
+```
+
+Choose your own installation folder, installation ZIP or disc image as the source. Keep a matching BIN and CUE together. Select a writable destination, keeping the originals outside its `s2-local` folder. Leave prepared content blank to generate locally. Select CPU or offline HD and press **Prepare**. Each stage reports its own progress. **Cancel** or Escape requests a safe stop before selection. Wait for verification or the current worker to stop, then use **Retry** to resume. After selection, **Done** closes setup. The window does not launch a game.
+
+The same paths and tier used below can prefill the window. Opening it makes no installation changes. If a private tool is missing, run the offline toolchain command above and retry. The optional GPU developer overlay has its own format and cannot be selected here.
+
+## Command line
+
+The following example uses a local ZIP. The English DOS version is the initial tested source. Source discovery and archive validation run before generation.
 
 ```powershell
 & $exe --install-s2 --install-root .\qa-install --originals .\originals.zip --s2-tier cpu

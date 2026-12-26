@@ -6,6 +6,7 @@ setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
 set "CONFIG=release"
 set "S2_SETUP="
+set "S2_DIALOG="
 set "SLBIN=%ROOT%third_party\streamline\bin\x64"
 for %%a in (%*) do (
     if /i "%%a"=="debug" set "CONFIG=debug"
@@ -117,6 +118,8 @@ call "%ROOT%tools\build_ymfm.bat" "%OBJ%" %CONFIG% || exit /b 1
 set CFLAGS=/nologo /std:c++17 /EHsc /W4 /permissive- /MP /Zi /DUNICODE /D_UNICODE
 if defined S2_SETUP (
     python -I -B "%ROOT%tools\build_s2_payload.py" "%OBJ%\S2Payload.inc" || exit /b 1
+    rc.exe /nologo /fo "%OBJ%\S2Setup.res" "%ROOT%setup\S2Setup.rc" || exit /b 1
+    set S2_DIALOG="%OBJ%\S2Setup.res"
     set CFLAGS=!CFLAGS! /DTSE_S2_SETUP
 )
 if /i "%CONFIG%"=="debug" (
@@ -149,7 +152,7 @@ exit /b %errorlevel%
 :compile
 rem Keep a parallel rebuild from starving an active race. Wait for the real compiler exit code.
 start "" /b /wait /belownormal cl.exe %CFLAGS% /I"src" /I"%OBJ%" /I"%SH%" /I"%ROOT%third_party\streamline\include" /I"%ROOT%third_party\ymfm\src" ^
-   /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "src\*.cpp" "%OBJ%\ymfm.lib" /Fe"%OUT%\bin\tse.exe" ^
+   /Fo"%OBJ%\\" /Fd"%OBJ%\vc.pdb" "src\*.cpp" "%OBJ%\ymfm.lib" %S2_DIALOG% /Fe"%OUT%\bin\tse.exe" ^
    /link /SUBSYSTEM:CONSOLE /DEBUG /PDBALTPATH:%%_PDB%% /OPT:REF ^
    d3d12.lib dxgi.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib uuid.lib ws2_32.lib xinput.lib
 if errorlevel 1 exit /b 1
