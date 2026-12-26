@@ -1,6 +1,7 @@
 #include "Environment.h"
 #include "TunnelLighting.h"
 #include "S2Lighting.h"
+#include "S2StreetLamps.h"
 
 #include <cstdio>
 
@@ -18,6 +19,48 @@ int main()
     check(FixtureScene(L"hill_cars2.scrm", false) == L"hill_cars2.scrm" &&
           FixtureScene(L"hill_cars2_alt.scrm", true) == L"hill_cars2_alt.scrm" &&
           FixtureScene(L"hill.scrm", true) == L"hill.scrm", "other games, suffixes and first roster unaffected");
+
+    using s2lighting::ExcludeStreetLamps;
+    using s2lighting::MatchFixtures;
+    const std::vector<s2lighting::Placement> lampsToRemove = {{6, {1, 21}}};
+    check(MatchFixtures({{0, 9}, {1, 21}, {2, 8}, {3, 11}, {3, 11}}, 1,
+                        {{6, {1, 21}}, {4, {2, 8}}, {8, {3, 11}}}),
+          "keep the tunnel prefix and match street, wall and multi-head flood lamps in order");
+    check(!MatchFixtures({{1, 21}, {0, 9}}, 1, lampsToRemove) &&
+          !MatchFixtures({{1, 22}}, 0, lampsToRemove) && !MatchFixtures({{4, 21}}, 0, {{6, {4, 21}}}) &&
+          !MatchFixtures({{0, 9}}, 1, lampsToRemove) && !MatchFixtures({{1, 21}}, 0, {}),
+          "unknown, missing, reordered or mismatched fixture lists stay intact");
+
+    // Two generic triangles bracket a six-sided base and a switched lens.
+    // All four polygons have consecutive vertex numbers and zero UVs.
+    std::vector<Vertex> vertices(16, Vertex{});
+    for (auto& v : vertices) v.color = 0xffaa9988u;
+    for (size_t i = 9; i <= 12; ++i)
+    {
+        vertices[i].pattern = kPatternPack;
+        vertices[i].texBase = ~0u;
+        vertices[i].texSize = 6;
+    }
+    const std::vector<uint32_t> original = {0, 1, 2, 3, 4, 5, 3, 5, 6, 3, 6, 7, 3, 7, 8,
+                                             9, 10, 11, 9, 11, 12, 13, 14, 15};
+    const MeshRange track = {0, uint32_t(original.size())};
+    auto indices = original;
+    check(ExcludeStreetLamps(vertices, indices, track, lampsToRemove) &&
+          indices == std::vector<uint32_t>({0, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+                                            9, 9, 9, 9, 9, 9, 13, 14, 15}),
+          "only lamp triangles collapse in place, preserving adjacent generic scenery and offsets");
+    indices = original;
+    check(!ExcludeStreetLamps(vertices, indices, track, {{4, {1, 21}}}) &&
+          !ExcludeStreetLamps(vertices, indices, {0, 12}, lampsToRemove) && indices == original,
+          "wrong placement count or truncated track leaves geometry intact");
+    vertices[10].texSize = 2;
+    check(!ExcludeStreetLamps(vertices, indices, track, lampsToRemove) && indices == original,
+          "an ordinary unlit panel cannot identify supplemental lamps");
+    vertices[10].texSize = 6;
+    indices.insert(indices.end(), original.begin(), original.end());
+    const auto duplicate = indices;
+    check(!ExcludeStreetLamps(vertices, indices, {0, uint32_t(indices.size())}, lampsToRemove) && indices == duplicate,
+          "ambiguous matches leave both blocks untouched");
 
     // The span at the lap seam counts as one tunnel. The short isolated
     // span is a footbridge. There is a second tunnel after an open gap.

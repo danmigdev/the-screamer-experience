@@ -1,4 +1,5 @@
 #include "PlayerCar.h"
+#include "CollisionWorld.h"
 
 #include <cmath>
 
@@ -22,6 +23,28 @@ float WrapAngle(float a)
     while (a > kPi) a -= 2.0f * kPi;
     while (a < -kPi) a += 2.0f * kPi;
     return a;
+}
+
+// Follow the layer under the reference point. Use the same step and rise/drop
+// tolerance as the road scan, but only walk to the requested point. A deck
+// overhead, a lower road or a gap must not provide a shortcut to another layer.
+float FollowGround(const CollisionWorld& world, XMFLOAT3 from, float x, float z, float& height)
+{
+    const float dx = x - from.x, dz = z - from.z;
+    const float distance = std::sqrt(dx * dx + dz * dz);
+    height = from.y;
+    float covered = 0.0f;
+    while (covered < distance)
+    {
+        const float next = std::min(distance, covered + 0.5f);
+        const float t = next / distance;
+        float y;
+        if (!world.SurfaceHeight(from.x + t * dx, from.z + t * dz, height, y) ||
+            y > height + 0.35f || y < height - 0.5f) break;
+        height = y;
+        covered = next;
+    }
+    return distance - covered;
 }
 } // namespace
 
@@ -162,18 +185,6 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
     XMFLOAT3 fwd(std::sin(yaw_), 0.0f, std::cos(yaw_));
     XMFLOAT3 right(fwd.z, 0.0f, -fwd.x);
 
-    // Body corners against the road extent: the edges act as walls (slide along, lose speed).
-    float extL, extR;
-    road_.Extent(pr.s, extL, extR);
-    float dMax = -1e9f, dMin = 1e9f;
-    for (float fx : {-kHalfLength, kHalfLength})
-        for (float rx : {-kHalfWidth, kHalfWidth})
-        {
-            const float ox = fwd.x * fx + right.x * rx, oz = fwd.z * fx + right.z * rx;
-            const float d = pr.d + ox * ls.right.x + oz * ls.right.z;
-            dMax = std::max(dMax, d);
-            dMin = std::min(dMin, d);
-        }
     auto wall = [&](float sign, float depth) {
         const float nx = ls.right.x * sign, nz = ls.right.z * sign; // outward
         st_.pos.x -= nx * depth;
@@ -196,8 +207,35 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
         }
         if (vn > 2.0f) ++st_.wallHits;
     };
-    if (dMax > extR) wall(1.0f, dMax - extR);
-    if (dMin < -extL) wall(-1.0f, -extL - dMin);
+    float supportedY = ls.pos.y;
+    if (ground_)
+    {
+        // The scene resolves the actual body against the wall mesh. The road
+        // width used for guidance can stop halfway across an open verge.
+        // Guard just the centre so the body reaches a barrier at a drop.
+        XMFLOAT3 anchor = ls.pos;
+        float y;
+        if (ground_->SurfaceHeight(anchor.x, anchor.z, anchor.y, y)) anchor.y = y;
+        const float gap = FollowGround(*ground_, anchor, st_.pos.x, st_.pos.z, supportedY);
+        if (gap > 0.0f && pr.d != 0.0f) wall(Sign(pr.d), std::min(std::fabs(pr.d), gap));
+    }
+    else
+    {
+        // Legacy arcade driving treats the estimated edges as soft walls.
+        float extL, extR;
+        road_.Extent(pr.s, extL, extR);
+        float dMax = -1e9f, dMin = 1e9f;
+        for (float fx : {-kHalfLength, kHalfLength})
+            for (float rx : {-kHalfWidth, kHalfWidth})
+            {
+                const float ox = fwd.x * fx + right.x * rx, oz = fwd.z * fx + right.z * rx;
+                const float d = pr.d + ox * ls.right.x + oz * ls.right.z;
+                dMax = std::max(dMax, d);
+                dMin = std::min(dMin, d);
+            }
+        if (dMax > extR) wall(1.0f, dMax - extR);
+        if (dMin < -extL) wall(-1.0f, -extL - dMin);
+    }
     fwd = XMFLOAT3(std::sin(yaw_), 0.0f, std::cos(yaw_));
     right = XMFLOAT3(fwd.z, 0.0f, -fwd.x);
     if (!snap) st_.speed = st_.vel.x * fwd.x + st_.vel.z * fwd.z; // after the edges
@@ -206,6 +244,12 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
     const float yTop = st_.pos.y + (snap ? 3.0f : 1.5f);
     const float yBottom = st_.pos.y - (snap || st_.airborne ? 30.0f : 6.0f);
     auto ground = [&](float x, float z) {
+        if (ground_)
+        {
+            float y;
+            FollowGround(*ground_, {st_.pos.x, supportedY, st_.pos.z}, x, z, y);
+            return y;
+        }
         LineFrame::Projection q = pr;
         q.d = pr.d + (x - st_.pos.x) * ls.right.x + (z - st_.pos.z) * ls.right.z;
         return road_.SurfaceHeight(x, z, yTop, yBottom, q);

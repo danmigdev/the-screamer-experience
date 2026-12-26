@@ -11,6 +11,6 @@ set "OUT=%ROOT%\build\tyre-tests"
 if not exist "%OUT%" mkdir "%OUT%"
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tools\test_tyre_support.cpp" "%ROOT%\src\CollisionWorld.cpp" "%ROOT%\src\Common.cpp" ^
-   "%ROOT%\src\Road.cpp" /Fe"%OUT%\test_tyre_support.exe" /link user32.lib ole32.lib || exit /b 1
+   "%ROOT%\src\Road.cpp" "%ROOT%\src\PlayerCar.cpp" /Fe"%OUT%\test_tyre_support.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\test_tyre_support.exe"
 exit /b %errorlevel%

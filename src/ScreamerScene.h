@@ -430,6 +430,7 @@ public:
     bool SetS1Pace(const ClassicDriveData& data, size_t difficulty, size_t playerSlot, bool overdrive = false);
     size_t OriginalModel(size_t car) const;
     bool HasDashboard() const;
+    bool UsingS2Instruments() const { return s2Instruments_; }
     int CockpitMirrors(MirrorTargets* targets = nullptr) const;
     MirrorInset PreviewMirror(const MirrorTarget& target, float aspect) const;
     CockpitAdjustment cockpitView_;
@@ -672,6 +673,8 @@ private:
     // Cockpits (tools/cockpit3d.py): parts, per-car animation, draws (glass, then the parts).
     void UpdateCockpits(double t, CameraMode cameraMode);
     Cockpits cockpits_;
+    CockpitModel s2Cabin_;
+    bool s2Instruments_ = false;
     size_t cockpitStart_ = 0, cockpitVertices_ = 0;
     size_t manualSlot_ = SIZE_MAX;
     MeshRange stockBody_{}, ghostBody_{};

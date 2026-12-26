@@ -69,7 +69,8 @@ public:
 class ArcadeDrivingModel : public IDrivingModel
 {
 public:
-    ArcadeDrivingModel(const RoadModel& road, float wheelbase) : road_(road), wheelbase_(wheelbase) {}
+    ArcadeDrivingModel(const RoadModel& road, float wheelbase, const CollisionWorld* ground = nullptr)
+        : road_(road), ground_(ground), wheelbase_(wheelbase) {}
 
     void Reset(const DirectX::XMFLOAT3& pos, const DirectX::XMFLOAT3& fwd, float speed) override;
     void Step(const DriveInput& in, float dt) override;
@@ -93,6 +94,8 @@ private:
     void Settle(float dt, bool snap);
 
     const RoadModel& road_;
+    // Local S2 uses the scene's contact pass for walls and follows connected ground on verges.
+    const CollisionWorld* ground_;
     bool wheelContactPlane_ = false;
     float frontContact_ = 1.4f, rearContact_ = -1.4f, halfTrack_ = 0.9f;
     float wheelbase_;

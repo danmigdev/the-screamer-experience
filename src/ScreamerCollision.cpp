@@ -223,7 +223,9 @@ void ScreamerScene::BuildTrackCollision(const std::vector<Vertex>& vertices, con
         in.keepNear.insert(in.keepNear.end(), p.points.begin(), p.points.end());
         in.lines.push_back(&p.points);
     }
-    in.radius = 30.0f;
+    // S2 verges continue beyond the narrow driving corridor. Include the
+    // outer banks and their barriers in the collision grid on wide bends.
+    in.radius = surfaces.game == 2 ? 60.0f : 30.0f;
     world.Build(in);
 
     // Room to the walls along every line: the walls in consecutive slabs across the (banked)

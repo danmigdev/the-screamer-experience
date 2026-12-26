@@ -4249,7 +4249,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             }
             else if (showHud && !s1Asked && !s1ReplayShown)
             {
-                hud.interior = drawCamera == CameraMode::Interior && !opt.race.effects.vertical && screamer->HasDashboard();
+                hud.interior = drawCamera == CameraMode::Interior && !opt.race.effects.vertical &&
+                               (screamer->HasDashboard() || screamer->UsingS2Instruments());
                 CarTelemetry tel = screamer->Telemetry();
                 if (s1Attack.on && race) tel.position = s1Attack.Position(race->Clock(), race->Progress()); // 7a: 2 while the ghost leads
                 if (s1RaceStart && race) race->S1Hud(tel);

@@ -201,14 +201,14 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
 
     // Bottom right: speed, gear, rev bar (interior view: the gear only; the dashboard has the rest).
     const float by = float(height) - m;
-    if (interior)
+    if (interior && !scene.UsingS2Instruments())
     {
         snprintf(buf, sizeof(buf), "%d", t.gear);
         Box(out, font, rx - 110.0f * s, by - 120.0f * s, rx + m * 0.5f, by + m * 0.5f, panel);
         Text(out, font, "GEAR", rx - 100.0f * s, by - 110.0f * s, fs * 0.38f, grey);
         Text(out, font, buf, rx - 72.0f * s, by - 88.0f * s, fs * 0.75f, yellow, true);
     }
-    else
+    else if (!interior)
     {
     Box(out, font, rx - 380.0f * s, by - 190.0f * s, rx + m * 0.5f, by + m * 0.5f, panel);
     snprintf(buf, sizeof(buf), "%d", int(t.speedKmh + 0.5f));

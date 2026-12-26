@@ -1,5 +1,6 @@
 #include "CollisionWorld.h"
 #include "Flipbook.h"
+#include "PlayerCar.h"
 #include "Road.h"
 #include "ScreamerScene.h"
 #include "TyreSupport.h"
@@ -53,6 +54,79 @@ void Expect(bool condition, const char* message)
     {
         std::fprintf(stderr, "FAIL: %s\n", message);
         std::exit(1);
+    }
+}
+
+void CheckPlayerVerge()
+{
+    Fixture ground;
+    ground.Quad(-37, 37, -12, 12, 0);
+    // A lower road and an overhead deck must not displace the connected layer.
+    ground.Quad(-37, 37, -12, 12, -1.0f);
+    ground.Quad(-37, 37, -12, 12, 1.0f);
+    for (float side : {-1.0f, 1.0f})
+    {
+        const size_t first = ground.vertices.size();
+        const float x = 33.0f * side;
+        ground.Quad(x, x + 1, -8, 8, 0);
+        for (size_t i = first; i < ground.vertices.size(); ++i)
+        {
+            auto& p = ground.vertices[i].pos;
+            p.y = 2.0f * (p.x - x);
+            p.x = x;
+        }
+    }
+    ground.Build();
+    const std::vector<std::vector<XMFLOAT3>> lines = {{{0, 0, -80}, {0, 0, 80}, {120, 0, 80}, {120, 0, -80}}};
+    RoadModel road;
+    Expect(road.Build(ground.vertices, ground.indices, {0, uint32_t(ground.indices.size())}, lines, {}),
+           "test road with broad verges");
+    constexpr XMFLOAT3 forward{0, 0, 1};
+    for (float side : {-1.0f, 1.0f})
+    {
+        ArcadeDrivingModel legacy(road, 2.6f);
+        legacy.Reset({20 * side, 0, 0}, forward, 0);
+        Expect(std::fabs(legacy.State().d) < 16, "ordinary arcade driving keeps its guidance edges");
+
+        ArcadeDrivingModel local(road, 2.6f, &ground.world);
+        local.Reset({12 * side, 0, 0}, {side, 0, 0}, 13);
+        for (int i = 0; i < 90; ++i) local.Step({1}, 1.0f / 120.0f);
+        Expect(side * local.State().d > 20 && local.State().wallHits == 0 && std::fabs(local.State().pos.y) < .01f,
+               "the player crosses the guidance edge on the same road layer");
+
+        local.Reset({32.5f * side, 0, 0}, forward, 0);
+        CollisionWorld::Box box{local.State().pos, {1, 0, 0}, {0, 1, 0}, forward};
+        std::vector<uint32_t> faces;
+        ground.world.GatherWalls(box, 0, faces);
+        CollisionWorld::WallContact hit;
+        Expect(local.State().wallHits == 0 && ground.world.DeepestWallContact(box, faces, hit) &&
+               hit.depth > .3f && side * hit.dir.x < -.9f,
+               "the actual verge barrier receives the car before any artificial wall");
+        local.ApplyContact({hit.dir.x * hit.depth, 0, 0}, {}, 0);
+        Expect(side * local.State().pos.x < 32.2f, "the physical contact moves the car off the barrier");
+
+        for (float layer : {-1.0f, 0.0f, 1.0f})
+        {
+            Fixture edge;
+            edge.Quad(-21, 21, -12, 12, 0);
+            edge.Quad(-37, 37, -12, 12, layer);
+            if (layer == 0)
+            {
+                // A visual ground fill covers the gap up to another piece of playable road.
+                for (size_t i = 4; i < 8; ++i) edge.vertices[i].color = 0xFEFFFFFFu;
+                edge.Quad(23, 37, -12, 12, 0);
+                edge.Quad(-37, -23, -12, 12, 0);
+            }
+            edge.Build();
+            ArcadeDrivingModel limited(road, 2.6f, &edge.world);
+            limited.Reset({26 * side, 0, 0}, forward, 0);
+            Expect(side * limited.State().d >= 20.5f && side * limited.State().d <= 21.01f &&
+                   std::fabs(limited.State().pos.y) < .01f, "a gap or another layer cannot extend the verge");
+            limited.Reset({20 * side, 0, 0}, {side, 0, 0}, 12);
+            for (int i = 0; i < 30; ++i) limited.Step({}, 1.0f / 120.0f);
+            Expect(side * limited.State().d <= 21.01f && limited.State().wallHits > 0,
+                   "the moving car stays on supported terrain");
+        }
     }
 }
 
@@ -875,6 +949,7 @@ void CheckCrest()
 
 int main()
 {
+    CheckPlayerVerge();
     CheckWheelArch();
     CheckFrontPresentation();
     CheckRoadPresentation();

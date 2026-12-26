@@ -6,9 +6,12 @@
 #include "S1RaceCars.h" // SmoothCarNormals
 #include "S1RaceGrid.h"
 #include "S2Chase.h"
+#include "S2DrivingView.h"
 #include "S1RivalLine.h"
 #include "S1Paint.h"
 #include "S2Lighting.h"
+#include "S2StreetLamps.h"
+#include "Json.h"
 #include "WheelArch.h"
 
 #include <algorithm>
@@ -541,7 +544,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         LogError("%s is truncated, or has no racing line / car model", WideToUtf8(path).c_str());
         return false;
     }
-    LoadFixtureLights(s2lighting::FixtureScene(path, surfaces_.game == 2));
+    LoadFixtureLights(path);
     for (const CarModel& m : models_) SmoothNormals(m.body, m.lamps);
     for (CarModel& m : models_)
     {
@@ -1376,14 +1379,19 @@ void ScreamerScene::PickFixtureLights(const std::vector<CarLamp>& all, const Cam
 // tunnel fixture, 1 street lamp, 2 wall lamp, 3 floodlight), float cone (outer half angle, deg),
 // range (m), gain (0 = defaults). Missing file: no fixture lights (the lenses still glow:
 // pattern 7, unlit).
-std::vector<CarLamp> ScreamerScene::ReadFixtureLights(const std::wstring& scrmPath, uint32_t kinds[4])
+static std::vector<CarLamp> ReadFixtureList(const std::wstring& scrmPath, uint32_t kinds[4],
+                                             std::vector<s2lighting::Fixture>* tags)
 {
     std::vector<CarLamp> out;
     const size_t dot = scrmPath.find_last_of(L'.');
     const std::wstring path = (dot == std::wstring::npos ? scrmPath : scrmPath.substr(0, dot)) + L"_lights.bin";
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) return out;
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    const std::streamoff bytes = f.tellg();
+    if (bytes < 16 || bytes > (8 << 20)) return out;
+    f.seekg(0);
+    std::vector<uint8_t> data(static_cast<size_t>(bytes));
+    if (!f.read(reinterpret_cast<char*>(data.data()), bytes)) return out;
     Reader r{data};
     char magic[4];
     r.Bytes(magic, 4);
@@ -1399,7 +1407,7 @@ std::vector<CarLamp> ScreamerScene::ReadFixtureLights(const std::wstring& scrmPa
         float v[14];
         for (float& x : v) x = r.F32();
         const uint32_t rgba = r.U32();
-        r.U32(); // group
+        const uint32_t group = r.U32();
         const float throwM = r.F32();
         uint32_t kind = 0;
         float cone = 0.0f, range = 0.0f, gain = 0.0f;
@@ -1436,15 +1444,68 @@ std::vector<CarLamp> ScreamerScene::ReadFixtureLights(const std::wstring& scrmPa
             l.tint = XMFLOAT3(c[0] / m, c[1] / m, c[2] / m);
         }
         if (kinds) ++kinds[std::min(kind, 3u)];
+        if (tags) tags->push_back({kind, group});
         out.push_back(l);
     }
+    if (tags && (out.size() != count || r.p != data.size())) tags->clear();
     return out;
+}
+
+std::vector<CarLamp> ScreamerScene::ReadFixtureLights(const std::wstring& scrmPath, uint32_t kinds[4])
+{
+    return ReadFixtureList(scrmPath, kinds, nullptr);
+}
+
+static std::vector<s2lighting::Placement> ReadStreetLamps(const std::wstring& scrmPath, size_t lights)
+{
+    const std::filesystem::path scene(scrmPath);
+    const auto file = scene.parent_path() / (scene.stem().wstring() + L"_lamps.json");
+    std::ifstream f(file, std::ios::binary | std::ios::ate);
+    const std::streamoff bytes = f.tellg();
+    if (bytes <= 0 || bytes > (1 << 20)) return {};
+    f.seekg(0);
+    std::string text(static_cast<size_t>(bytes), '\0');
+    Json doc;
+    if (!f.read(text.data(), bytes) || !Json::Parse(text, doc)) return {};
+    const Json& summary = doc["summary"];
+    const auto& entries = doc["placements"].Items();
+    if (summary["lights"].Number() != lights || summary["lamps"].Number() != entries.size() ||
+        entries.empty() || entries.size() > lights) return {};
+    std::vector<s2lighting::Placement> lamps;
+    uint64_t total = 0;
+    auto number = [](const Json& j) {
+        const double n = j.Number(-1);
+        return n >= 0 && n <= UINT32_MAX && n == std::floor(n) ? uint32_t(n) : UINT32_MAX;
+    };
+    for (const auto& entry : entries)
+    {
+        const uint32_t count = number(entry["tris"]), group = number(entry["group"]);
+        if (!count || count == UINT32_MAX || group == UINT32_MAX) return {};
+        lamps.push_back({count, {number(entry["kind"]), group}});
+        total += count;
+    }
+    if (summary["triangles"].Number() != total) return {};
+    return lamps;
 }
 
 void ScreamerScene::LoadFixtureLights(const std::wstring& scrmPath)
 {
+    const bool secondGame = surfaces_.game == 2;
+    const auto scene = s2lighting::FixtureScene(scrmPath, secondGame);
     uint32_t kinds[4] = {};
-    fixtureLights_ = ReadFixtureLights(scrmPath, kinds);
+    std::vector<s2lighting::Fixture> tags;
+    fixtureLights_ = ReadFixtureList(scene, kinds, secondGame ? &tags : nullptr);
+    if (tags.size() > kinds[0])
+    {
+        const auto lamps = ReadStreetLamps(scene, tags.size() - kinds[0]);
+        if (s2lighting::MatchFixtures(tags, kinds[0], lamps) &&
+            s2lighting::ExcludeStreetLamps(vertices_, indices_, track_, lamps))
+        {
+            LogInfo("S2: excluded %zu supplemental lamps and %zu lights", lamps.size(), tags.size() - kinds[0]);
+            fixtureLights_.resize(kinds[0]);
+            kinds[1] = kinds[2] = kinds[3] = 0;
+        }
+    }
     if (!fixtureLights_.empty())
         LogInfo("Tunnel fixtures: %zu lights (tunnel %u, street lamps %u, wall lamps %u, floodlights %u)",
                 fixtureLights_.size(), kinds[0], kinds[1], kinds[2], kinds[3]);
@@ -1938,6 +1999,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             if (m.alternate && manual != manualInteriors_.end())
                 AppendCockpitDraws(manual->second, body, draws_);
             else if (cabin) AppendCockpitDraws(*cabin, body, draws_);
+            else if (s2Cabin_.valid) AppendCockpitDraws(s2Cabin_, body, draws_);
             if (logLamps_)
             {
                 const auto roles = [&](float role) {
@@ -2310,6 +2372,11 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         const DrawItem& body = draws_[carDrawStart_[follow]];
         if (const CockpitModel* cm = cockpits_.Model(OriginalModel(follow)))
             camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_, cockpitView_, body.cabin);
+        else if (s2Instruments_)
+        {
+            const auto pose = s2view::Frame(body, models_[follow % models_.size()].seat);
+            camera_ = InteriorCamera(s2Cabin_, cockpitAnim_[follow], pose, interiorFov_, {}, {});
+        }
         else
         {
             const CarModel& model = models_[follow % models_.size()];
@@ -2365,6 +2432,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
 // the previous frame's camera (this frame's interior camera needs the head animated first).
 void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
 {
+    s2Instruments_ = false;
     const size_t cars = cars_.size();
     if (glassDraw_.size() != cars) return;
     const WiperTiming wipers = WiperTiming::ForRain(rain_);
@@ -2423,6 +2491,31 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const CockpitAnim& a = cockpitAnim_[k];
         glass.extra = XMFLOAT4(float(model), cm ? a.wiperTime : -1.0f, a.flow,
                                std::min(1.0f, std::max(0.0f, (c.v - 8.0f) / 50.0f)));
+        if (!cm && s2Cabin_.valid)
+        {
+            const bool show = interior && !dashboardFree_;
+            // The unfitted shell has no inner skin. Preserve it for reflections
+            // and shadows, keeping it outside the driver's primary view.
+            for (size_t j = carDrawStart_[k]; j <= glassDraw_[k]; ++j)
+            {
+                if (show) draws_[j].flags |= kDrawNoRaster;
+                else draws_[j].flags &= ~uint32_t(kDrawNoRaster);
+            }
+            auto* parts = &draws_[glassDraw_[k] + 1];
+            if (show)
+            {
+                s2Instruments_ = true;
+                in.body = s2view::Frame(body, models_[k % models_.size()].seat);
+                AnimateCockpit(s2Cabin_, cockpitAnim_[k], in, wipers);
+                PlaceCockpitDraws(s2Cabin_, cockpitAnim_[k], in, parts, true, true, true);
+            }
+            else
+            {
+                cockpitAnim_[k].started = false;
+                for (size_t j = 0; j < s2Cabin_.parts.size(); ++j) parts[j].flags = kDrawHidden;
+            }
+            continue;
+        }
         if (!cm) continue;
         PlaceCockpitDraws(*cm, cockpitAnim_[k], in, &draws_[glassDraw_[k] + 1], isNear, dist < 120.0f || interior,
                           interior);
@@ -2500,6 +2593,7 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
     }
     if (!draws_.empty()) return false; // too late: the draws exist
     cockpitStart_ = vertices_.size();
+    s2Cabin_ = {};
     if (cockpits_.Load(cp, vertices_, indices_, atlas_, atlasW_, atlasH_))
     {
         cockpitVertices_ = vertices_.size() - cockpitStart_;
@@ -2515,6 +2609,11 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
             w[2] = XMFLOAT4(c->wiperNormal.x, c->wiperNormal.y, c->wiperNormal.z, c->wiperSweep);
             w[3] = XMFLOAT4(c->wiperPark.x, c->wiperPark.y, c->wiperPark.z, c->wiperCount);
         }
+    }
+    else if (surfaces_.game == 2)
+    {
+        s2Cabin_ = s2view::Build(vertices_, indices_);
+        LogInfo("S2 interior: built %zu parts for the unfitted driving view", s2Cabin_.parts.size());
     }
     else
     {

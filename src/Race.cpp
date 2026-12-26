@@ -433,6 +433,12 @@ void RaceSession::Shutdown()
     testLog_ = nullptr;
 }
 
+static bool LocalS2Driver(const RaceOptions& opt, int game)
+{
+    return game == 2 && opt.player && !opt.autopilot && opt.testDriver.empty() && !opt.splitSeat &&
+           opt.host.empty() && opt.join.empty() && !opt.matchmaking;
+}
+
 void RaceSession::SetLocalSlot(int slot)
 {
     if (slot < 0 || size_t(slot) >= scene_->cars_.size()) return;
@@ -511,7 +517,8 @@ void RaceSession::SetLocalSlot(int slot)
     }
     else
     {
-        driver_ = std::make_unique<ArcadeDrivingModel>(road_, wheelbase_);
+        const bool localS2 = LocalS2Driver(opt_, scene_->surfaces_.game);
+        driver_ = std::make_unique<ArcadeDrivingModel>(road_, wheelbase_, localS2 ? &scene_->world_ : nullptr);
         scene_->onTelemetry = nullptr;
         for (ScreamerScene::CarState& c : scene_->cars_) c.ownContacts = false; // the contact pass for every car
     }
@@ -1101,7 +1108,8 @@ void RaceSession::ResetToRoad()
     const LineFrame::Sample g = road_.Line().At(st.s);
     float extL, extR;
     road_.Extent(st.s, extL, extR);
-    const float d = Clamp(st.d, -std::max(0.0f, extL - 2.0f), std::max(0.0f, extR - 2.0f));
+    const float d = LocalS2Driver(opt_, scene_->surfaces_.game) ? 0.0f :
+                    Clamp(st.d, -std::max(0.0f, extL - 2.0f), std::max(0.0f, extR - 2.0f));
     const XMFLOAT3 pos(g.pos.x + g.right.x * d, g.pos.y, g.pos.z + g.right.z * d);
     const float s0 = st.s, d0 = st.d;
     driver_->Reset(pos, g.fwd, 0.0f);

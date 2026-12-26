@@ -65,6 +65,10 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src"
    "%OUT%\S1Records.obj" "%OUT%\Common.obj" ^
    /Fe"%OUT%\s2_replay_test.exe" /link user32.lib ole32.lib cabinet.lib || exit /b 1
 "%OUT%\s2_replay_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\s2_driving_view_test.cpp" "%ROOT%\src\S2DrivingView.cpp" "%ROOT%\src\Cockpit.cpp" ^
+   "%OUT%\Common.obj" /Fe"%OUT%\s2_driving_view_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\s2_driving_view_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\window_timing_test.cpp" ^
    /Fe"%OUT%\window_timing_test.exe" || exit /b 1
