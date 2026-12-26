@@ -45,6 +45,16 @@ class InstalledProbes(unittest.TestCase):
         with mock.patch.object(smoke.subprocess, "run", side_effect=run):
             self.assertIn("trace", smoke.probe("engine", self.version, self.case))
 
+    def test_gpu_requires_the_hd_texture_path(self):
+        state = dict(self.sel, format="tse-s2-selection", schema=1, tier="gpu")
+        with mock.patch.object(smoke.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(state).encode())):
+            self.assertEqual(smoke.checked_selection("engine", self.root), state)
+        def run(args, cwd, **kwargs):
+            (Path(cwd) / "probe.bin").write_bytes(self.trace)
+            return mock.Mock(stdout=self.ok)
+        with mock.patch.object(smoke.subprocess, "run", side_effect=run):
+            self.assertIn("error", smoke.probe("engine", self.version, dict(self.case, hd=True)))
+
     def test_invalid_path_and_missing_data_never_launch(self):
         (self.version / "other.scrm").write_bytes(b"fixture")
         with mock.patch.object(smoke.subprocess, "run") as run:

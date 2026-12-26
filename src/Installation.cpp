@@ -1439,7 +1439,7 @@ struct Options
 {
     std::wstring operation, argument, root, content, originals, archives, resources;
 #ifdef TSE_S2_SETUP
-    std::wstring tier;
+    std::wstring tier, gpuOverlay;
 #endif
 };
 
@@ -1454,10 +1454,11 @@ Options Parse(int argc, wchar_t** argv)
         else if (a == L"--local-content") out.content = take(i);
         else if (a == L"--originals") out.originals = take(i);
 #ifdef TSE_S2_SETUP
+        else if (a == L"--s2-gpu-overlay") out.gpuOverlay = take(i);
         else if (a == L"--s2-tier")
         {
             out.tier = take(i);
-            Require(out.tier == L"cpu" || out.tier == L"offline-hd", "Choose cpu or offline-hd");
+            Require(out.tier == L"cpu" || out.tier == L"offline-hd" || out.tier == L"gpu", "Choose cpu, offline-hd or gpu");
         }
         else if (a == L"--install-s2" || a == L"--install-s2-ui" || a == L"--install-s2-check" ||
                  a == L"--install-s2-cancel" || a == L"--install-s2-detach")
@@ -1492,6 +1493,9 @@ Options Parse(int argc, wchar_t** argv)
     Require(out.archives.empty() || out.operation == L"--install-python", "--python-archives needs --install-python");
     Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
 #ifdef TSE_S2_SETUP
+    Require(out.gpuOverlay.empty() || (out.tier == L"gpu" &&
+            (out.operation == L"--install-s2" || out.operation == L"--install-s2-ui")),
+            "--s2-gpu-overlay requires S2 setup with --s2-tier gpu");
     if (out.operation == L"--install-s2-ui") return out;
     Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2 or --install-s2-ui");
     if (out.operation.rfind(L"--install-s2", 0) == 0)
@@ -1758,12 +1762,13 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
 #ifdef TSE_S2_SETUP
             if (opt.operation == L"--install-s2-ui")
             {
-                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content},
+                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content, opt.gpuOverlay},
                     [](const S2Request& input, const S2Feedback& feedback) {
                         Options request;
                         request.operation = L"--install-s2";
                         request.originals = input.originals;
                         request.content = input.content;
+                        request.gpuOverlay = input.gpuOverlay;
                         request.tier = input.tier;
                         InstallS2(Root(input.root), request, {feedback});
                     });

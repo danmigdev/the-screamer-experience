@@ -246,7 +246,8 @@ struct LocalLightConstants
     // Fixture pools (kPoolLampCar lamps: street lamps, floodlights beyond the light list): spots
     // without shadow rays, beams or wet streaks.
     uint32_t poolCount = 0;
-    float poolPad[3] = {};
+    float paintedLight = 0.0f; // preserve texture contrast under overlapping lights on S2 night layouts
+    float poolPad[2] = {};
     DirectX::XMFLOAT4 poolPosRange[kMaxPoolLights] = {}; // origin, range (m)
     DirectX::XMFLOAT4 poolDirCos[kMaxPoolLights] = {};   // axis, cos of the outer cone angle
     DirectX::XMFLOAT4 poolColorCos[kMaxPoolLights] = {}; // colour * intensity, cos of the inner cone angle

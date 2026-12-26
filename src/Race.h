@@ -145,7 +145,10 @@ public:
                   bool endBanners = true) const;
     // --sim-only: no window, no GPU. Runs `seconds` of 1/60 s frames (paced in real time in a
     // network session), logs, says goodbye and returns the exit code.
-    int RunHeadless(double seconds, CameraMode mode);
+    int RunHeadless(double seconds, CameraMode mode, const std::wstring& saveReplay = {});
+#ifdef TSE_S2_SETUP
+    static bool CheckS2Replay(ScreamerScene& scene, const S1Replay& recording, const CameraMode* playback = nullptr);
+#endif
     void Shutdown();
     // Front end: the menu has the keys (pause menu): the car gets no input meanwhile.
     void SetInputBlocked(bool blocked) { inputBlocked_ = blocked; }

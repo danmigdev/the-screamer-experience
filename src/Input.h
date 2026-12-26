@@ -40,6 +40,7 @@ public:
         bindings_ = settings.bindings;
     }
     void SetSplitSeat(int seat) { splitSeat_ = seat; }
+    void SetLocalS2(bool enabled) { localS2_ = enabled; }
     bool LoadScript(const std::wstring& path);
     bool HasScript() const { return !script_.empty(); }
     void RestartRace()
@@ -47,11 +48,14 @@ public:
         scriptLine_ = SIZE_MAX;
         keySteer_ = 0.0f;
         upHeld_ = downHeld_ = padSteers_ = resetHeld_ = startHeld_ = false;
+        focused_ = false;
     }
     // raceTime selects the script line; dt ramps the keyboard steering.
     InputFrame Poll(double raceTime, float dt);
     // A snapshot avoids polling devices in the mapping tests.
     InputFrame Map(const std::array<bool, DrivingBindings::Count>& keys, const XINPUT_GAMEPAD& g, float dt);
+    InputFrame Sample(const std::array<bool, DrivingBindings::Count>& keys, const XINPUT_GAMEPAD& pad,
+                      float dt, bool focus, bool connected, bool reset, bool start, bool handbrake);
     bool PadConnected() const { return pad_ >= 0; }
 
 private:
@@ -74,6 +78,7 @@ private:
     float keySteer_ = 0.0f;
     bool padSteers_ = false; // raw: the stick (not the keys) was the last steering control used
     bool resetHeld_ = false, startHeld_ = false;
+    bool localS2_ = false, focused_ = false, connected_ = false;
     int pad_ = -1;          // connected XInput user index
     double padProbe_ = 0.0; // countdown to the next scan for a pad (s)
 };

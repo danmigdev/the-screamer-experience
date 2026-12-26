@@ -122,7 +122,8 @@ cbuffer LightCB : register(b2)
     float4 g_bankCenter[MAX_FOG_BANKS];         // xyz centre, w density there (1/m)
     float4 g_bankAxis[MAX_FOG_BANKS];           // xy long axis (x, z), z 1 / along, w 1 / across (m)
     uint   g_poolCount;                         // fixture pools (street lamps, floodlights): no shadows
-    float3 g_poolPad;
+    float  g_paintedLight;                       // lighting already present in the night texture
+    float2 g_poolPad;
     float4 g_poolPosRange[MAX_POOL_LIGHTS];     // origin, range (m)
     float4 g_poolDirCos[MAX_POOL_LIGHTS];       // axis, cos of the outer cone angle
     float4 g_poolColorCos[MAX_POOL_LIGHTS];     // colour * intensity, cos of the inner cone angle
@@ -629,6 +630,7 @@ struct BlendDesc
     uint nbrHd;              // neighbour's HD material + 1 (global index; 0 = none)
     uint nbrBase, nbrSize;   // neighbour's atlas material (the HD-off path)
     uint style, flags, ownClass, nbrClass;
+    uint reverseLayer;        // 1-based paired planar mapping, zero for conventional face UVs
     float3 nbrMean, ownMean; // mean texel colours
     float edge;              // cover share at the boundary
     float2 tile, phase;      // neighbour's planar mapping: metres per uv range, world origin (object xz)
@@ -660,6 +662,7 @@ bool FetchBlend(uint material, uint layer, out BlendDesc d)
     if (d.uvRange.y >= 255.0) d.uvRange.y = 256.0;
     if (d.uvRange.w >= 255.0) d.uvRange.w = 256.0;
     d.phase = asfloat(c.xy);
+    d.reverseLayer = c.z;
     return true;
 }
 
@@ -1256,6 +1259,7 @@ float3 ShadeEnvironment(float3 lit, float3 base, float3 p, float3 n, float3 plan
     // (base) stays as painted for colour tests such as feat/rt-reflections' TerrainLike.
     const float darken = 1.0 - g_wetLook.x * wet;
     lit *= darken;
+    const float3 painted = lit;
     float3 specular = 0.0;
     if (g_lightCount > 0)
     {
@@ -1264,6 +1268,16 @@ float3 ShadeEnvironment(float3 lit, float3 base, float3 p, float3 n, float3 plan
         specular = ll.specular;
     }
     if (g_poolCount > 0) lit += base * darken * PoolLights(p, n); // street lamps, floodlights
+    if (g_paintedLight > 0.0)
+    {
+        // The surface already contains light. Roll the sum of overlapping
+        // beams and fixtures into the remaining range, preserving its hue.
+        // Keep the original texel and separate emission and wet reflections.
+        const float3 added = lit - painted;
+        const float peak = max(added.r, max(added.g, added.b));
+        const float room = max(1.0 - max(painted.r, max(painted.g, painted.b)), 1e-4);
+        lit = lerp(lit, painted + added * (room / (room + peak)), g_paintedLight);
+    }
     if (emissive > 0.0)
     {
         // Lit lamp faces (brake lights): brighter than the texture allows, a little more saturated.
@@ -1954,6 +1968,20 @@ float3 TerrainBlend(VSOut i, float3 own, float2 p, float4 dp, float fwS, out flo
     const bool nbrCover = (d.flags & 1u) != 0u;
     const float s = saturate(i.blendShare);
     const float c = nbrCover ? s : 1.0 - s;          // share of the covering material
+    // At a patch boundary, use the same planar sample of each material
+    // on either side. Away from the join keep the original mapping.
+    const float edgeDistance = abs(c - d.edge);
+    if (d.reverseLayer != 0u && edgeDistance < 0.20)
+    {
+        BlendDesc other = (BlendDesc)0;
+        if (FetchBlend(i.material, d.reverseLayer, other))
+        {
+            float2 rate;
+            const float2 uv = BlendPlanarUv(other, p, rate);
+            const float3 sharedTexel = SampleBlendNbr(other, uv, rate * dp.xy, rate * dp.zw);
+            own = lerp(sharedTexel, own, smoothstep(0.03, 0.20, edgeDistance));
+        }
+    }
     const float3 B = nbrCover ? own : nbr;            // covered (road, rock, grass under sand...)
     const float3 C = nbrCover ? nbr : own;            // cover
     const float3 Bm = nbrCover ? d.ownMean : d.nbrMean;

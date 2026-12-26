@@ -71,6 +71,38 @@ int main()
     Check(BlendDustAt(a, b, c, 0, 0, layers) == 0);
     a.pattern = kPatternBlend;
     Check(BlendDustAt(a, b, c, 0, 0, layers) == 1);
+    BlendLayer left = layers.front();
+    left.style = kBlendPatchy;
+    left.ownClass = left.nbrClass = kGroundGravel;
+    left.ownBase = 11; left.ownSize = 12;
+    left.nbrBase = 27; left.nbrSize = 31;
+    left.edge = 128;
+    BlendLayer right = left;
+    right.ownBase = left.nbrBase; right.ownSize = left.nbrSize;
+    right.nbrBase = left.ownBase; right.nbrSize = left.ownSize;
+    right.flags = kBlendFlagNbrCover;
+    const auto pairing = [&](std::vector<BlendLayer> input, bool enabled, uint32_t materials = 0u) {
+        const auto count = WriteBlendDescriptors(rects, materials, input, index, 0, enabled);
+        std::vector<uint32_t> ids;
+        for (uint32_t n = 0; n < count; ++n)
+            ids.push_back(rects[4 * (kBlendRange - 1 - 3 * (count - n)) + 10]);
+        return ids;
+    };
+    using Ids = std::vector<uint32_t>;
+    Check(pairing({left, right}, true) == Ids({2, 1}));
+    Check(pairing({left, right}, false) == Ids({0, 0}));
+    Check(pairing({right, left}, true, kBlendRange - 4) == Ids({0}));
+    Check(pairing({left, right, right}, true) == Ids({0, 0, 0}));
+    auto other = right; other.flags = 0;
+    Check(pairing({left, other}, true) == Ids({0, 0}));
+    other = right; ++other.nbrSize;
+    Check(pairing({left, other}, true) == Ids({0, 0}));
+    other = right; ++other.edge;
+    Check(pairing({left, other}, true) == Ids({0, 0}));
+    other = right; other.ownClass = kGroundSand;
+    Check(pairing({left, other}, true) == Ids({0, 0}));
+    right.style = left.style = kBlendDust;
+    Check(pairing({left, right}, true) == Ids({0, 0}));
     std::cout << "Terrain native checks passed: " << checks << '\n';
     return 0;
 }

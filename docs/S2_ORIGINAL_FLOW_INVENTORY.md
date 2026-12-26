@@ -48,8 +48,8 @@ game. The tables describe screen functions in our own words.
    Enable DOSBox secure mode after mounting. Do not mount host drives, use a
    supplied startup script or enable serial or network connections.
 3. Use DOSBox 0.74-3, software display, no frame skipping, maximum cycles
-   except for the paired ghost check, joystick and MIDI disabled, and
-   silent output. These runs used a private
+   unless fixed cycles are specified below, joystick and MIDI disabled,
+   and silent output. These runs used a private
    desktop and keyboard events directed only to its verified DOSBox window.
    Stop if the target window changes. No memory, executable or save-file
    inspection is needed. Leave a DOS prompt open after the game returns so
@@ -315,6 +315,25 @@ press Enter. The second card remained locked and selected. Left and
 Enter reopened the first introduction, then Enter returned to England.
 Completing the schedule with zero points did not unlock the next tier.
 
+### Steering and direction warning
+
+On another fresh profile, after leaving the stationary single race,
+set one lap and novice single-race rivals. Enter the first league with
+the initial team, first car, automatic transmission and standard setup.
+Use fixed 50,000 cycles. Hold Up, steer toward the road and use brief
+Down presses with Up released when off course. In this drive on England
+the position reached third in the opening seconds, then dropped to
+fourth after contact with the verge.
+
+The wrong-direction warning appeared above the road, below the position
+strip. In a sequence of native pictures it was visible at race clock
+readings around 1:17, 1:19, 1:21 and 1:25 and absent in intervening
+samples around 1:18, 1:20 and 1:22. The clocks continued advancing.
+The direction changed during the sequence, so these samples establish
+repeated visibility only. They do not measure a fixed flashing period.
+After a final stretch using Up alone, the last sample showed fourth
+at 4:36.77 on the first lap. This drive ended before the finish.
+
 ### Confirming a league exit
 
 On a new default profile, enter the first league and retire on England.
@@ -324,6 +343,60 @@ cards returned with the second league locked. Accepting the first card
 again showed the introduction and England. Retiring there again produced
 the same first-round totals and counts. This check covers re-entry in
 the same session after a withdrawal.
+
+### Live camera references
+
+On two separate profiles use the initial team, single race, England,
+the first car, automatic transmission and the default three laps.
+Leave the car stationary through the countdown. These checks used
+fixed 50,000 cycles, native 640 × 480 pictures and zero-based pixel
+coordinates from the top left. They give a framing reference.
+No distance in metres was measured.
+
+| Key | View on the first profile |
+|---|---|
+| F1 | Clear forward view with a separate lower-right gauge. |
+| F2 | Dashboard with integrated instruments in place of that gauge. |
+| F3 | Bonnet in the foreground with the separate gauge restored. |
+| F4 | The whole car from behind, with the separate gauge. |
+
+Press F4 again, then F5 through F8 individually. All six pictures
+starting from the first F4 kept the same chase framing. For a repeatable
+check, take the bounds of red paint inside x 190–456, y 251–466. Count
+pixels with red above 55 on an eight-bit scale and greater than 1.8 times
+each other channel. The bounds were x 228–407 and y 267–417 inclusive
+in all six samples. F1 restored the clear view. On the other profile
+F4 after the start gave the same bounds, then F1 restored the clear view.
+
+On a third profile advance to Egypt in the first league. Use the same
+team and car, automatic transmission and standard setup. This run used
+maximum cycles. The grid was in daylight on a light sandy surface.
+F4 gave the same bounds in two samples with the car stationary. The
+rear window looked pale blue here and grey in England. These checks do
+not cover moving chase distance or a water crossing.
+
+On the first profile, leave via the last pause action and return to
+the single-race cards. Down and Up left England selected. Right
+twice moved through Egypt to California. A further Right left California
+selected. These steps showed no night selector.
+
+### League playback and return
+
+Finish one lap on England with the initial team, first car and standard
+setup. Open playback from the results table. The first shot showed the
+countdown from trackside. A footer identified the driver and camera.
+F1, F2, F3 and F4 showed the same four kinds of view as in the live test.
+F4 again and then F5 through F8 left the chase view visible. F1 restored
+the clear view. Right, Left, Up, Down, Space and Tab in succession
+left that view and the same driver visible. The replay clock advanced
+between samples. This does not exclude other effects of those keys.
+
+Leave playback running through the finish. The race table returned on
+its own, with the same four times and points and playback selected.
+Enter started again at the trackside countdown. Press F4 and Esc.
+The table returned over the chase image. Right and Enter advanced to
+the standings with one round counted. This check covers the first
+league round only and makes no measurement of playback speed.
 
 ### Single-race finish and replay
 
@@ -406,6 +479,7 @@ The lap table had playback dimmed.
 | Unlocked teams and course choices | Repeat the pickers after progression and compare the visible lineup and day/night choices. | 3.03 #360, 3.04 #362, 3.07 #379 |
 | Control devices, workshop values and retention | Repeat with another input device. Change one setup or settings value per run and check after returning, starting a race and relaunching. | 3.04 #363, 3.05 #370 |
 | Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
+| Moving cameras, night and water | Compare the chase view at matched speeds, check a night start and observe a verified water crossing when those routes are available. | 3.06 #375–#377 |
 | Successful seasons and tie handling | Repeat with changed placings and a tie involving the player. Observe qualifying boundaries and test unlocks after relaunch. | 3.04 #365 |
 | Timed records, ghosts and replay | Compare the ghost's full lap with the recorded drive. Check poses and times, equal and invalid laps, replacement after a faster run and the exit action at the finish. Follow every challenge revealed by progression. | 3.04 #366 and #368 |
 | Multiplayer beyond team selection | Confirm both choices with independent controls and check the return path. Record network and serial screens separately only in an authorized isolated environment. | 3.08 #389, #391 and #392 |

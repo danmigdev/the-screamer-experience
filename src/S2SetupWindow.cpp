@@ -114,8 +114,18 @@ struct Window
         EnableWindow(GetDlgItem(dialog, IDCANCEL), !worker.joinable() || canCancel);
     }
 
+    void OverlayControls(HWND dialog, bool busy)
+    {
+        const bool enabled = !busy && !complete;
+        EnableWindow(GetDlgItem(dialog, IDC_S2_GPU), enabled);
+        const bool gpu = enabled && IsDlgButtonChecked(dialog, IDC_S2_GPU) == BST_CHECKED;
+        EnableWindow(GetDlgItem(dialog, IDC_S2_OVERLAY), gpu);
+        EnableWindow(GetDlgItem(dialog, IDC_S2_OVERLAY_BROWSE), gpu);
+    }
+
     void Controls(HWND dialog, bool busy)
     {
+        OverlayControls(dialog, busy);
         for (int id = IDC_S2_SOURCE; id <= IDC_S2_BROWSE; ++id)
             EnableWindow(GetDlgItem(dialog, id), !busy && !complete);
         SetDlgItemTextW(dialog, IDCANCEL, busy ? L"Cancel" : L"Close");
@@ -127,9 +137,11 @@ struct Window
 
     void Start(HWND dialog)
     {
+        const bool gpu = IsDlgButtonChecked(dialog, IDC_S2_GPU) == BST_CHECKED;
         S2Request request{Field(dialog, IDC_S2_ROOT), Field(dialog, IDC_S2_SOURCE),
+                          gpu ? L"gpu" :
                           IsDlgButtonChecked(dialog, IDC_S2_HD) == BST_CHECKED ? L"offline-hd" : L"cpu",
-                          Field(dialog, IDC_S2_PREPARED)};
+                          Field(dialog, IDC_S2_PREPARED), gpu ? Field(dialog, IDC_S2_OVERLAY) : L""};
         if (request.root.empty() || request.originals.empty())
         {
             const bool source = request.originals.empty();
@@ -179,7 +191,10 @@ INT_PTR CALLBACK Dialog(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         SetDlgItemTextW(dialog, IDC_S2_SOURCE, window->initial.originals.c_str());
         SetDlgItemTextW(dialog, IDC_S2_ROOT, window->initial.root.c_str());
         SetDlgItemTextW(dialog, IDC_S2_PREPARED, window->initial.content.c_str());
-        CheckRadioButton(dialog, IDC_S2_CPU, IDC_S2_HD, window->initial.tier == L"offline-hd" ? IDC_S2_HD : IDC_S2_CPU);
+        SetDlgItemTextW(dialog, IDC_S2_OVERLAY, window->initial.gpuOverlay.c_str());
+        CheckDlgButton(dialog, window->initial.tier == L"gpu" ? IDC_S2_GPU :
+                               window->initial.tier == L"offline-hd" ? IDC_S2_HD : IDC_S2_CPU, BST_CHECKED);
+        window->OverlayControls(dialog, false);
         return TRUE;
     }
     if (!window) return FALSE;
@@ -228,6 +243,10 @@ INT_PTR CALLBACK Dialog(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         case IDC_S2_FOLDER: Browse(dialog, IDC_S2_SOURCE, true); break;
         case IDC_S2_DEST: Browse(dialog, IDC_S2_ROOT, true); break;
         case IDC_S2_BROWSE: Browse(dialog, IDC_S2_PREPARED, true); break;
+        case IDC_S2_OVERLAY_BROWSE: Browse(dialog, IDC_S2_OVERLAY, true); break;
+        case IDC_S2_CPU:
+        case IDC_S2_HD:
+        case IDC_S2_GPU: window->OverlayControls(dialog, false); break;
         default: return FALSE;
         }
     }

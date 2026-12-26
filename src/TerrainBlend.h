@@ -56,7 +56,8 @@ bool FindBlendChunk(const uint8_t* data, size_t size, std::vector<BlendLayer>& l
 // slots). Layers that do not fit above the materials are left out (their faces draw unblended).
 // Returns the layers written.
 uint32_t WriteBlendDescriptors(std::vector<uint32_t>& rects, uint32_t materials, const std::vector<BlendLayer>& layers,
-                               const std::unordered_map<uint64_t, uint32_t>& hdIndex, uint32_t pageOffset);
+                               const std::unordered_map<uint64_t, uint32_t>& hdIndex, uint32_t pageOffset,
+                               bool pairPatchyLayers = false);
 
 // Physics hook for the unified physics step (not used by the driving models yet): dust or sand
 // lying on a road face at the barycentric point (b1, b2) of the triangle (a, b, c), 0..1: the

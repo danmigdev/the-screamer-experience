@@ -435,6 +435,8 @@ void EnvironmentFrame::Update(double simTime, float dt, IScene& scene, ScreamerS
     }
     lights = LocalLightConstants{};
     if (scene.Lamps()) BuildLocalLights(*scene.Lamps(), scene.Camera().eye, params, lights);
+    if (screamer && screamer->Surfaces() && screamer->Surfaces()->game == 2)
+        lights.paintedLight = params.trackNight;
     bankAtCamera = FillFogBanks(params, scene.Camera().eye, lights);
     if ((bankAtCamera > 0.02f) != loggedInBank_)
     {

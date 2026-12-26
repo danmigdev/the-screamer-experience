@@ -23,9 +23,9 @@ After preparing the private toolchain, open the window from the opt-in build.
 & $exe --install-s2-ui
 ```
 
-Choose your own installation folder, installation ZIP or disc image as the source. Keep a matching BIN and CUE together. Select a writable destination, keeping the originals outside its `s2-local` folder. Leave prepared content blank to generate locally. Select CPU or offline HD and press **Prepare**. Each stage reports its own progress. **Cancel** or Escape requests a safe stop before selection. Wait for verification or the current worker to stop, then use **Retry** to resume. After selection, **Done** closes setup. The window does not launch a game.
+Choose your own installation folder, installation ZIP or disc image as the source. Keep a matching BIN and CUE together. Select a writable destination, keeping the originals outside its `s2-local` folder. Leave prepared content blank to generate locally. Select CPU or offline HD for local generation, or select GPU import and provide both folders described below. Press **Prepare**. Each stage reports its own progress. **Cancel** or Escape requests a safe stop before selection. Wait for verification or the current worker to stop, then use **Retry** to resume. After selection, **Done** closes setup. The window does not launch a game.
 
-The same paths and tier used below can prefill the window. Opening it makes no installation changes. If a private tool is missing, run the offline toolchain command above and retry. The optional GPU developer overlay has its own format and cannot be selected here.
+The same paths and tier used below can prefill the window. Opening it makes no installation changes. If a private tool is missing, run the offline toolchain command above and retry.
 
 ## Command line
 
@@ -39,6 +39,17 @@ The following example uses a local ZIP. The English DOS version is the initial t
 For offline bicubic HD use `--s2-tier offline-hd`. Both tiers run without GPU enhancement. CPU is the default. Progress includes archive decoding, the selected generation units, staged file counts and final checks. Raw diagnostics stay under `s2-local/attempt-*/generation.log`. Keep that directory private.
 
 An optional `--local-content DIR` uses an existing #349 result with `DIR/tracks` and `DIR/snapshot.json`. Supply the same originals, tier and project edition identifier `local-validation`. Setup independently checks those bytes against the originals and the current recipe. The staged copies are independent of the cache. A caller-supplied receipt alone cannot select content.
+
+## Import a completed GPU overlay
+
+Use the offline HD result as **Prepared content** and its matching completed GPU output as **Matching GPU overlay folder**. Each folder must contain its own `tracks` directory and `snapshot.json`. Both snapshots must come from the pinned developer recipes for the selected source. An overlay made against a CPU-only build cannot be paired with an offline HD result.
+
+```powershell
+& $exe --install-s2 --install-root .\qa-install --originals .\originals.zip --s2-tier gpu --local-content .\offline-hd --s2-gpu-overlay .\gpu
+& $exe --install-s2-check --install-root .\qa-install
+```
+
+Setup verifies the original media and stages a complete offline HD copy in a fresh attempt. It checks every required overlay pack against the corresponding scene, backend identity and file digests, replacing only the staged copies. Allow space for that copy, the larger enhanced outputs and a temporary file. Setup does not invoke a GPU or install an upscaler. A missing, changed or incompatible pack stops the import and preserves the previous selection. Repeat the command with both verified folders for repair. The installed version can be checked without the originals, prepared folders or GPU.
 
 ## Cancel and repair
 

@@ -26,7 +26,7 @@ def checked_selection(exe, root):
     state = json.loads(result.stdout, object_pairs_hook=s2_coverage.unique_object)
     if (state.get("format") != "tse-s2-selection" or state.get("schema") != 1
             or not re.fullmatch("[0-9a-f]{64}", state.get("id", ""))
-            or state.get("tier") not in {"cpu", "offline-hd"}):
+            or state.get("tier") not in {"cpu", "offline-hd", "gpu"}):
         raise ValueError("invalid native S2 selection")
     return state
 
@@ -54,6 +54,8 @@ def probe(exe, folder, case):
                     "--sim-only", "8", "--settings", "private.json", "--physics-trace", "probe.bin"]
             result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     timeout=180, check=True)
+            if (b"HD textures:" in result.stdout) != case["hd"]:
+                raise ValueError("unexpected texture tier")
             row["trace"] = trace_digest((Path(work) / "probe.bin").read_bytes(), result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError, struct.error) as error:
         row["error"] = str(error) if isinstance(error, ValueError) else type(error).__name__
@@ -64,7 +66,7 @@ def verify(exe, root, expected, jobs):
     state = checked_selection(exe, root)
     folder = root / "s2-local/versions" / state["id"]
     index = json.loads((folder / "content-index.json").read_bytes(), object_pairs_hook=s2_coverage.unique_object)
-    hd = state["tier"] == "offline-hd"
+    hd = state["tier"] in ("offline-hd", "gpu")
     result = s2_coverage.coverage(index, json.loads(expected, object_pairs_hook=s2_coverage.unique_object), folder, hd)
     cases = result["cases"]
     if not result["passed"] or not cases or any(case["hd"] != hd for case in cases):

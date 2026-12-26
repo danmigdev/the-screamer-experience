@@ -101,6 +101,23 @@ class InstalledRaces(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid"):
                 races.preflight("engine", self.root, {}, "cpu")
 
+    def test_offline_hd_cannot_substitute_for_gpu(self):
+        state = dict(id="w", tier="offline-hd")
+        folder = self.root / "s2-local/versions/w"
+        (folder / "tracks").mkdir(parents=True)
+        (folder / "content-index.json").write_text('{"game":"invented"}')
+        (folder / "tracks/grid.scrm").write_bytes(b"fixture")
+        case = dict(track="grid", car="test", file="tracks/grid.scrm", owner=3, hd=True)
+        with mock.patch.object(races.smoke, "checked_selection", return_value=state), \
+             mock.patch.object(races.coverage, "catalogue", return_value=(None, None, {("grid", "test")})), \
+             mock.patch.object(races.coverage, "coverage", return_value=dict(passed=True, counts={}, cases=[case])):
+            with self.assertRaises(ValueError):
+                races.preflight("engine", self.root, {}, "gpu")
+            state["tier"] = "gpu"
+            self.assertEqual(races.preflight("engine", self.root, {}, "gpu")[1][("grid", "test")][1], 3)
+            with self.assertRaises(ValueError):
+                races.preflight("engine", self.root, {}, "offline-hd")
+
     def test_changed_selection_and_changed_inputs_block_report(self):
         exe, expected = self.root / "engine", self.root / "expected"
         exe.write_bytes(b"build")

@@ -1,5 +1,6 @@
 """Checks for isolated S2 setup. No game media or user installation required."""
 
+import copy
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import build_s2_payload as payload
 INTEGRATED = (TOOLS / "s2/s2_generation.py").is_file()
 if INTEGRATED:
     from s2 import s2_setup as worker
+    from s2 import s2_gpu_setup as gpu_setup
 
 ENGINE = os.environ.get("TSE_S2_SETUP_TEST_EXE")
 
@@ -40,6 +42,22 @@ class SetupPayload(unittest.TestCase):
         self.assertNotIn("tools/s1_generate.py", files)
         self.assertTrue(all(name.startswith("tools/") and ".." not in name for name in files))
         self.assertEqual(payload.generation_zip(files), payload.generation_zip(payload.files()))
+
+    @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+    def test_gpu_extension_is_pinned_and_preserves_offline_payload(self):
+        original = payload.files()
+        expected = payload.generation_zip(original)
+        extended = payload.gpu_files(original)
+        self.assertIn("tools/s2/s2_gpu_setup.py", extended)
+        self.assertNotIn("tools/s2/s2_gpu_setup.py", original)
+        self.assertTrue(all(extended[name] == blob for name, blob in original.items()))
+        self.assertEqual(expected, payload.generation_zip(original))
+        self.assertEqual(payload.generation_zip(extended), payload.generation_zip(payload.gpu_files(original)))
+        with mock.patch.object(payload, "GPU_RECIPE", "0" * 64), self.assertRaisesRegex(ValueError, "GPU worker"):
+            payload.gpu_files(original)
+        changed = {**original, "tools/s2/s2_generate.py": b"changed offline runner"}
+        with self.assertRaisesRegex(ValueError, "GPU worker"):
+            payload.gpu_files(changed)
 
 
 @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
@@ -96,6 +114,108 @@ class Staging(unittest.TestCase):
         first = worker.check_archives(archives, {}, None)[2]
         archives.inspect_set.return_value["y"] = ([], b"changed")
         self.assertNotEqual(first, worker.check_archives(archives, {}, None)[2])
+
+
+@unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+class GpuImport(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "staging"
+        self.source = Path(tmp.name) / "supplied"
+        self.folder.mkdir()
+        self.source.mkdir()
+        self.spec = json.loads(payload.gpu_files(payload.files())["tools/recipes/s1_tracks_realesrgan_v106.json"])["upscaler"]
+        device = dict(name="Fixture accelerator", driver_version="1.0", gpu_index=0)
+        self.identity = gpu_setup.guard.identity(self.spec, device)
+        files = {"S2GRIDB.scrm": "left", "S2GRIDB_cars2.scrm": "right"}
+        self.base = dict(tier="offline-hd", recipe="base", units={"cpu/S2GRIDB": dict(key="both", files=files)})
+        prepared = worker.pin.key(self.base)
+        self.overlay = dict(format="tse-s2-developer-gpu-overlay", version=1, game="s2", tier="gpu",
+                            prepared=prepared, recipe="pinned", backend=copy.deepcopy(self.identity), units={})
+        self.receipt = dict(snapshot=prepared, recipe="base", tier="offline-hd", files=[])
+        for job in gpu_setup.gpu.pack_jobs(self.base, "pinned", self.identity):
+            for name in job.names:
+                (self.folder / name).write_bytes(b"offline placeholder")
+                (self.source / name).write_bytes(("invented " + name).encode("ascii"))
+                self.receipt["files"].append(dict(path="tracks/" + name))
+            self.overlay["units"][job.label] = worker.pin.record(self.source, job.names, job.key)
+        quiet = mock.patch.object(gpu_setup.offline, "progress")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def verify(self):
+        return gpu_setup.provenance(self.base, self.overlay, "base", "pinned", self.spec)
+
+    def replace(self):
+        gpu_setup.replace_packs(self.folder, self.source, self.base, self.overlay, self.receipt, self.verify())
+
+    def test_rejects_stale_base_recipe_device_and_backend(self):
+        expected = self.overlay
+        for key, value in (("prepared", "other"), ("recipe", "other"), ("tier", "offline-hd"), ("version", True)):
+            self.overlay = dict(expected, **{key: value})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify()
+        self.overlay = copy.deepcopy(expected)
+        self.overlay["backend"]["device"]["gpu_index"] = True
+        with self.assertRaisesRegex(ValueError, "device"):
+            self.verify()
+        self.overlay = copy.deepcopy(expected)
+        self.overlay["backend"]["model"] = "different"
+        with self.assertRaisesRegex(ValueError, "backend"):
+            self.verify()
+
+    def test_missing_foreign_or_mixed_units_are_rejected(self):
+        units = self.overlay["units"]
+        first = next(iter(units))
+        missing = units.pop(first)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.replace()
+        units[first] = missing
+        units["gpu/foreign"] = missing
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.replace()
+        del units["gpu/foreign"]
+        self.overlay["backend"]["device"]["name"] = "other accelerator"
+        with self.assertRaisesRegex(ValueError, "backend"):
+            self.replace()
+
+    def test_missing_unexpected_or_changed_files_fail_before_publication(self):
+        name = next(self.source.iterdir())
+        data = name.read_bytes()
+        name.unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.replace()
+        name.write_bytes(data)
+        extra = self.source / "extra"
+        extra.write_bytes(b"foreign")
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.replace()
+        extra.unlink()
+        name.write_bytes(b"changed")
+        with mock.patch.object(gpu_setup.gpu, "validate"), self.assertRaisesRegex(ValueError, "changed"):
+            self.replace()
+        self.assertEqual("offline-hd", self.receipt["tier"])
+
+    def test_even_matching_hashes_require_pack_validation(self):
+        with mock.patch.object(gpu_setup.gpu, "validate", side_effect=ValueError("mixed material metadata")):
+            with self.assertRaisesRegex(ValueError, "mixed"):
+                self.replace()
+        self.assertEqual("offline-hd", self.receipt["tier"])
+
+    def test_import_preserves_offline_identity_and_uses_independent_copies(self):
+        with mock.patch.object(gpu_setup.gpu, "validate") as verify, mock.patch.object(gpu_setup.guard, "run") as run:
+            self.replace()
+            self.assertEqual(verify.call_count, 2)
+            run.assert_not_called()
+        self.assertEqual(self.receipt["tier"], "gpu")
+        self.assertEqual(self.receipt["packs"], 2)
+        self.assertEqual(self.receipt["snapshot"], worker.pin.key(self.overlay))
+        self.assertEqual(self.receipt["prepared"], worker.pin.key(self.base))
+        for record in self.receipt["files"]:
+            name = Path(record["path"]).name
+            self.assertFalse((self.folder / name).samefile(self.source / name))
+            self.assertEqual(record["sha256"], worker.pin.digest(self.folder / name))
 
 
 class SetupWindow:
@@ -238,6 +358,31 @@ class NativeSetup(unittest.TestCase):
             ui.command(2)
             self.assertEqual(ui.process.wait(timeout=10), 1)
         self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
+        self.assertFalse(self.slot.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows setup")
+    def test_gpu_dialog_requires_both_folders(self):
+        source = self.root / "source"
+        source.mkdir()
+        with SetupWindow(ENGINE, self.root, "--install-root", self.root, "--originals", source,
+                         "--s2-tier", "gpu", "--s2-gpu-overlay", source) as ui:
+            self.assertEqual(ui.send(4213, 0xF0), 1)
+            self.assertEqual(ui.text(4214), str(source))
+            ui.command(1)
+            ui.wait(lambda: "offline HD" in ui.text() and "Retry" in ui.text(1))
+            self.assertFalse(self.slot.exists())
+            ui.command(2)
+            self.assertEqual(ui.process.wait(timeout=10), 1)
+
+    def test_gpu_paths_and_tier_are_explicit(self):
+        source = self.root / "source"
+        source.mkdir()
+        args = ("--install-s2", "--install-root", self.root, "--originals", source)
+        self.call(*args, "--s2-tier", "gpu")
+        self.call(*args, "--s2-tier", "gpu", "--local-content", source)
+        self.call(*args, "--s2-gpu-overlay", source)
+        self.call(*args, "--s2-tier", "gpu", "--local-content", source, "--s2-gpu-overlay", source / "missing")
+        self.call("--install-s2-check", "--install-root", self.root, "--s2-gpu-overlay", source)
         self.assertFalse(self.slot.exists())
 
     def test_requires_explicit_root_and_source(self):

@@ -5,7 +5,7 @@
 
 struct S2Request
 {
-    std::wstring root, originals, tier, content;
+    std::wstring root, originals, tier, content, gpuOverlay;
 };
 
 // Empty stages are cancellation polls. The final stage closes the cancellation

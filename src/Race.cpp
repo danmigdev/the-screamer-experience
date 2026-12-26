@@ -1,8 +1,12 @@
 #include "Race.h"
 #include "DrivingChoice.h"
+#include "S2Chase.h"
 #include "Json.h"
 
 #include "Records.h"
+#ifdef TSE_S2_SETUP
+#include "S2Replay.h"
+#endif
 
 #include <cctype>
 #include <cmath>
@@ -186,6 +190,8 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     scene_ = &scene;
     opt_ = opt;
     input_.SetSplitSeat(opt.splitSeat);
+    input_.SetLocalS2(scene.surfaces_.game == 2 && !opt.splitSeat && opt.host.empty() &&
+                      opt.join.empty() && !opt.matchmaking);
     QueryPerformanceFrequency(&freq_);
 
     std::vector<std::vector<XMFLOAT3>> lines;
@@ -1617,7 +1623,9 @@ void RaceSession::UpdateCamera(float dt)
         camEyeY_ = Smooth(camEyeY_, eyeYTarget, dt, 0.06f);
     }
     camCarPos_ = pos;
-    XMFLOAT3 eye(pos.x - camDir_.x * 8.6f, camEyeY_, pos.z - camDir_.z * 8.6f);
+    const bool localS2 = scene_->surfaces_.game == 2 && !scene_->networkRace_ && int(follow) == localSlot_;
+    const float back = localS2 ? s2chase::Distance(scene_->CarBox(follow), pos) : 8.6f;
+    XMFLOAT3 eye(pos.x - camDir_.x * back, camEyeY_, pos.z - camDir_.z * back);
     float ground;
     if (road_.Height(eye.x, eye.z, eye.y + 3.0f, eye.y - 12.0f, ground)) eye.y = std::max(eye.y, ground + 1.2f);
     CameraState& cam = scene_->camera_;
@@ -2280,7 +2288,7 @@ void RaceSession::BuildHud(OverlayFrame& out, const FontAtlas& font, UINT width,
     DrawRaceHud(out, font, HudInfo(), scene_->camera_, width, height, startLights, endBanners);
 }
 
-int RaceSession::RunHeadless(double seconds, CameraMode mode)
+int RaceSession::RunHeadless(double seconds, CameraMode mode, [[maybe_unused]] const std::wstring& saveReplay)
 {
     using Role = net::Session::Role;
     const bool realTime = net_.GetRole() != Role::None;
@@ -2348,44 +2356,76 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode)
 #ifdef TSE_S2_SETUP
     if (opt_.verifyS2Replay)
     {
-        // Exercise the existing pose recorder and player in memory. ApplyReplay
-        // is the replay branch of scene update. Avoid counting a second draw
-        // in the race's suspension measurements or writing player save files.
-        bool ok = !exitCode && finished_ && !recording.Empty() && recording.Complete() &&
-                  recording.FirstClock() <= 0.0 && recording.LastClock() >= finishTime_;
-        size_t checked = 0;
-        for (size_t i = 0; ok && i < recording.Frames(); ++i)
+        const bool finished = !exitCode && finished_ && !recording.Empty() && recording.Complete() &&
+                              recording.FirstClock() <= 0.0 && recording.LastClock() >= finishTime_;
+        if (!finished)
         {
-            const auto& frame = recording.Frame(i);
-            scene_->ShowReplay(&recording, frame.clock);
-            if (!scene_->Replaying()) { ok = false; break; }
-            scene_->ApplyReplay(frame.sceneTime);
-            for (size_t k = 0; k < recording.CarCount(); ++k)
-            {
-                const auto& pose = recording.Car(i, k);
-                const auto& car = scene_->cars_[k];
-                const auto& spring = scene_->susp_[k];
-                auto same = [](const XMFLOAT3& a, const float (&b)[3]) {
-                    return a.x == b[0] && a.y == b[1] && a.z == b[2];
-                };
-                ok = same(car.pos, pose.pos) && same(car.fwd, pose.fwd) && same(car.up, pose.up) &&
-                     same(car.right, pose.right) && car.steer == pose.steer && car.spinFront == pose.spinFront &&
-                     car.spinRear == pose.spinRear && spring.heave == pose.heave &&
-                     spring.pitch == pose.bodyPitch && spring.roll == pose.bodyRoll &&
-                     std::equal(pose.wheelY, pose.wheelY + 4, spring.wheelY);
-                if (!ok) break;
-                ++checked;
-            }
+            LogInfo("[s2-check] replay %zu frames, %zu cars, 0 poses [FAIL]", recording.Frames(), recording.CarCount());
+            exitCode = 1;
         }
-        scene_->ShowReplay(nullptr, 0.0);
-        LogInfo("[s2-check] replay %zu frames, %zu cars, %zu poses [%s]", recording.Frames(),
-                recording.CarCount(), checked, ok ? "PASS" : "FAIL");
-        if (!ok) exitCode = 1;
+        else if (!CheckS2Replay(*scene_, recording)) exitCode = 1;
+        else if (!saveReplay.empty())
+        {
+            std::string error;
+            s2replay::Recording reopened;
+            const s2replay::Identity id{opt_.carModel, localSlot_, laps_, finishTime_};
+            if (!s2replay::SaveNew(saveReplay, opt_.trackFile, id, recording, error) ||
+                !s2replay::Open(saveReplay, opt_.trackFile, reopened, error) ||
+                !s2replay::Same(recording, reopened.poses))
+            {
+                LogError("[s2-replay] %s", error.empty() ? "Recorded data differed after re-opening." : error.c_str());
+                exitCode = 1;
+            }
+            else LogInfo("[s2-replay] saved and reopened %zu frames, first %.6f, final %.6f, all poses and events identical",
+                         recording.Frames(), recording.FirstClock(), recording.LastClock());
+        }
     }
 #endif
     Shutdown();
     return exitCode;
 }
+
+#ifdef TSE_S2_SETUP
+// An independently opened recording takes the full scene path. The in-memory finish check avoids
+// counting a second draw in the measured race's suspension statistics.
+bool RaceSession::CheckS2Replay(ScreamerScene& scene, const S1Replay& recording, const CameraMode* playback)
+{
+    bool ok = !recording.Empty() && recording.Complete() && scene.surfaces_.game == 2;
+    size_t checked = 0;
+    for (size_t i = 0; ok && i < recording.Frames(); ++i)
+    {
+        const auto& frame = recording.Frame(i);
+        scene.ShowReplay(&recording, frame.clock);
+        if (!scene.Replaying()) { ok = false; break; }
+        if (playback) scene.Update(frame.sceneTime, *playback);
+        else
+        {
+            scene.contacts_.clear();
+            scene.ApplyReplay(frame.sceneTime);
+        }
+        for (size_t k = 0; k < recording.CarCount(); ++k)
+        {
+            const auto& pose = recording.Car(i, k);
+            const auto& car = scene.cars_[k];
+            const auto& spring = scene.susp_[k];
+            auto same = [](const XMFLOAT3& a, const float (&b)[3]) {
+                return a.x == b[0] && a.y == b[1] && a.z == b[2];
+            };
+            ok = same(car.pos, pose.pos) && same(car.fwd, pose.fwd) && same(car.up, pose.up) &&
+                 same(car.right, pose.right) && car.steer == pose.steer && car.spinFront == pose.spinFront &&
+                 car.spinRear == pose.spinRear && spring.heave == pose.heave &&
+                 spring.pitch == pose.bodyPitch && spring.roll == pose.bodyRoll &&
+                 std::equal(pose.wheelY, pose.wheelY + 4, spring.wheelY);
+            if (!ok) break;
+            ++checked;
+        }
+    }
+    scene.ShowReplay(nullptr, 0.0);
+    LogInfo("[s2-check] replay %zu frames, %zu cars, %zu poses [%s]", recording.Frames(),
+            recording.CarCount(), checked, ok ? "PASS" : "FAIL");
+    return ok;
+}
+#endif
 
 void RaceSession::LogSummary() const
 {

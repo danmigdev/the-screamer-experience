@@ -91,7 +91,8 @@ bool FindBlendChunk(const uint8_t* d, size_t size, std::vector<BlendLayer>& laye
 }
 
 uint32_t WriteBlendDescriptors(std::vector<uint32_t>& rects, uint32_t materials, const std::vector<BlendLayer>& layers,
-                               const std::unordered_map<uint64_t, uint32_t>& hdIndex, uint32_t pageOffset)
+                               const std::unordered_map<uint64_t, uint32_t>& hdIndex, uint32_t pageOffset,
+                               bool pairPatchyLayers)
 {
     if (materials >= kBlendRange || rects.size() < size_t(materials) * 4) return 0;
     rects.resize(size_t(kBlendRange) * 4, 0u);
@@ -114,6 +115,30 @@ uint32_t WriteBlendDescriptors(std::vector<uint32_t>& rects, uint32_t materials,
         e[8] = FloatBits(L.phaseX);
         e[9] = FloatBits(L.phaseZ);
         e[10] = e[11] = 0u;
+    }
+    if (pairPatchyLayers)
+    {
+        // The opposite layer describes this face's texture in the same planar
+        // coordinates as its neighbour sees it. Only pair unique, uploaded layers.
+        std::vector<uint32_t> reverse(fit);
+        for (uint32_t k = 0; k < fit; ++k)
+        {
+            const auto& a = layers[k];
+            if (a.style != kBlendPatchy || a.ownClass != a.nbrClass || a.ownClass == kGroundNone) continue;
+            for (uint32_t j = 0; j < fit; ++j)
+            {
+                const auto& b = layers[j];
+                if (b.style != a.style || b.ownClass != a.nbrClass || b.nbrClass != a.ownClass ||
+                    a.edge != b.edge || !((a.flags ^ b.flags) & kBlendFlagNbrCover) ||
+                    a.nbrBase != b.ownBase || a.nbrSize != b.ownSize ||
+                    a.ownBase != b.nbrBase || a.ownSize != b.nbrSize) continue;
+                if (reverse[k]) { reverse[k] = 0; break; }
+                reverse[k] = j + 1;
+            }
+        }
+        for (uint32_t k = 0; k < fit; ++k)
+            if (reverse[k] && reverse[reverse[k] - 1] == k + 1)
+                rects[size_t(first + 3 * k) * 4 + 10] = reverse[k];
     }
     uint32_t* h = &rects[size_t(kBlendRange - 1) * 4];
     h[0] = fit;

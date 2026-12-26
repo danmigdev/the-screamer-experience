@@ -5,8 +5,10 @@
 #include "S1Profile.h" // moving scenery view depths
 #include "S1RaceCars.h" // SmoothCarNormals
 #include "S1RaceGrid.h"
+#include "S2Chase.h"
 #include "S1RivalLine.h"
 #include "S1Paint.h"
+#include "S2Lighting.h"
 #include "WheelArch.h"
 
 #include <algorithm>
@@ -91,7 +93,7 @@ void ScreamerScene::SetupTerrainBlend(const uint8_t* chunks, size_t size)
     const uint32_t materials = hd_.rgba.empty() ? 0u : static_cast<uint32_t>(hd_.rects.size() / 4);
     if (hd_.rgba.empty()) hd_.rects.clear();
     hd_.materials = materials;
-    const uint32_t written = WriteBlendDescriptors(hd_.rects, materials, layers, hdIndex_, 0u);
+    const uint32_t written = WriteBlendDescriptors(hd_.rects, materials, layers, hdIndex_, 0u, surfaces_.game == 2);
     if (written < layers.size())
         LogWarn("Terrain blend: %u of %zu layers fit after %u HD materials (the others draw unblended)", written,
                 layers.size(), materials);
@@ -476,8 +478,6 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
             return false;
         }
     }
-    LoadFixtureLights(path); // tunnel light fixtures (feat/props3d)
-
     for (uint32_t i = 0; i < pathCount && r.ok; ++i)
     {
         Path p;
@@ -541,6 +541,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         LogError("%s is truncated, or has no racing line / car model", WideToUtf8(path).c_str());
         return false;
     }
+    LoadFixtureLights(s2lighting::FixtureScene(path, surfaces_.game == 2));
     for (const CarModel& m : models_) SmoothNormals(m.body, m.lamps);
     for (CarModel& m : models_)
     {
@@ -2244,6 +2245,23 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         XMStoreFloat3(&camera_.eye, XMLoadFloat3(&back.pos) + XMVectorScale(worldUp, 2.6f));
         XMStoreFloat3(&camera_.target,
                       carPos + XMVectorScale(XMLoadFloat3(&cf.fwdFlat), 6.0f) + XMVectorScale(worldUp, 1.0f));
+        if (Replaying() && surfaces_.game == 2 && !networkRace_)
+        {
+            // Replay poses can be off the racing line. Reconstruct the
+            // chase view from this frame alone, including after a seek.
+            const auto& c = cars_[follow];
+            const auto flat = XMVectorSetY(XMLoadFloat3(&c.fwd), 0.0f);
+            if (XMVectorGetX(XMVector3LengthSq(flat)) > 1e-6f)
+            {
+                const auto dir = XMVector3Normalize(flat);
+                const float distance = s2chase::Distance(CarBox(follow), c.pos);
+                XMStoreFloat3(&camera_.eye, carPos - dir * distance + worldUp * s2chase::kEyeHeight);
+                XMStoreFloat3(&camera_.target, carPos + dir * s2chase::kLookAhead + worldUp * s2chase::kAimHeight);
+                float ground;
+                if (world_.SurfaceHeight(camera_.eye.x, camera_.eye.z, c.pos.y, ground))
+                    camera_.eye.y = std::max(camera_.eye.y, ground + 1.2f);
+            }
+        }
         if (speedFovDeg_ > 0.0f)
         {
             // Post-processing (--speed-fov): a slightly wider view at speed, 100 -> 300 km/h, eased

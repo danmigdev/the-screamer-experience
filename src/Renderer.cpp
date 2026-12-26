@@ -1917,7 +1917,9 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
             const float ex = cam.eye.x - postLastEye_.x, ey = cam.eye.y - postLastEye_.y, ez = cam.eye.z - postLastEye_.z;
             pf.cameraSpeed = std::sqrt(ex * ex + ey * ey + ez * ez) / pf.frameDt;
         }
-        pf.night = hasEnv_ ? std::max(env_.darkness, env_.trackNight) : 0.0f;
+        // Painted S2 lighting is already in the scene. The extra night
+        // bloom is for actual darkness from the time-of-day simulation.
+        pf.night = hasEnv_ ? std::max(env_.darkness, env_.trackNight - lights_.paintedLight) : 0.0f;
         pf.maskDrawn = postMask;
         pf.frame = static_cast<uint32_t>(dev_->FrameNumber());
         postFx.Record(pf); // tile max, neighbour max, bloom pyramid (compute)

@@ -39,6 +39,7 @@ struct S2ProgressReader
             else if (event == "decode") report("Decoding archives", done, total);
             else if (event == "audit") report("Checking completed generation");
             else if (event == "recheck") report("Rechecking the selected source");
+            else if (event == "overlay") report("Checking and staging GPU packs", done, total);
             else if (event == "copy") report("Staging files", done, total);
             else if (event == "built" || event == "reused" || event == "start")
                 report(event == "reused" ? "Reusing verified outputs" : "Generating local content", done, total);
@@ -54,10 +55,17 @@ Json VerifyS2Folder(const fs::path& version)
     Require(Hash(receipt) == version.filename().u8string(), "S2 receipt changed. Run setup again.");
     const auto info = Read(receipt, "tse-s2-staged");
     const auto& tier = info["tier"].String();
-    Require(info["game"].String() == "s2" && info["worker"].String() == kS2WorkerId &&
-            (tier == "cpu" || tier == "offline-hd") && info["tracks"].Int() > 0 && info["cars"].Int() > 0,
+    const bool gpu = tier == "gpu";
+    Require(info["game"].String() == "s2" && info["worker"].String() == (gpu ? kS2ArchiveId : kS2WorkerId) &&
+            info["recipe"].String() == (gpu ? kS2GpuRecipe : kS2OfflineRecipe) &&
+            (gpu || tier == "cpu" || tier == "offline-hd") && info["tracks"].Int() > 0 && info["cars"].Int() > 0,
             "Stale S2 content. Rerun --install-s2 with the current tools.");
-    Require(info["archives"].String().size() == 64, "S2 source identity is missing");
+    Require(info["archives"].String().size() == 64 && info["source"].String().size() == 64 &&
+            info["snapshot"].String().size() == 64, "S2 source identity is missing");
+    if (gpu)
+        Require(info["base_recipe"].String() == kS2OfflineRecipe && info["prepared"].String().size() == 64 &&
+                info["backend"].String().size() == 64 && info["packs"].Int() == 2LL * info["tracks"].Int(),
+                "Incomplete S2 GPU provenance. Reimport the matching offline HD and GPU outputs.");
     const auto files = Files(info["files"], false);
     Require(Contains(files, "content-index.json"), "Missing S2 index receipt");
     Verify(version, files);
@@ -86,7 +94,7 @@ void CheckS2Index(const fs::path& version, const S2Reporter& report)
     if (!index.Load(indexPath.wstring(), &error))
         throw std::runtime_error("S2 index failed verification. Repair with --install-s2. " + error);
     const auto receipt = Read(Child(version, "receipt.json"), "tse-s2-staged");
-    const bool hd = receipt["tier"].String() == "offline-hd";
+    const bool hd = receipt["tier"].String() != "cpu";
     Require(index.games.size() == 1 && index.Game("s2") && index.routes.empty() && index.frontEnd.empty() &&
             int(index.tracks.size()) == receipt["tracks"].Int() && int(index.cars.size()) == receipt["cars"].Int(),
             "Invalid S2 index coverage");
@@ -151,12 +159,15 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     std::ofstream out(archive, std::ios::binary);
     out.write(reinterpret_cast<const char*>(kS2Worker), sizeof(kS2Worker));
     out.close();
-    Require(out && Hash(archive) == kS2WorkerId, "Cannot stage the S2 worker. Check free disk space.");
+    Require(out && Hash(archive) == kS2ArchiveId, "Cannot stage the S2 worker. Check free disk space.");
     Require(generation_process::Execute(python, work, L"-m zipfile -e worker.zip worker", work / "unpack.log", check) == 0,
             "Cannot unpack S2 generation tools. Check disk space and private Python.");
     ToolchainSetup::VerifyResources(work / "worker", {std::begin(kS2Files), std::end(kS2Files)},
                                     "The S2 generator changed. Rebuild the local setup executable.");
-    std::wstring args = L"-u worker/tools/s2/s2_setup.py --originals " + Quote(source.wstring()) + L" --tier " + tier;
+    const bool gpu = tier == L"gpu";
+    std::wstring args = gpu ? L"-u worker/tools/s2/s2_gpu_setup.py" : L"-u worker/tools/s2/s2_setup.py";
+    args += L" --originals " + Quote(source.wstring());
+    args += gpu ? L" --overlay " + Quote(Root(opt.gpuOverlay).wstring()) : L" --tier " + tier;
     args += prepared.empty() ? L" --cache " + Quote(cache.wstring()) : L" --prepared " + Quote(prepared.wstring());
     const auto pointer = Child(slot, "current.json");
     std::string reuse;
@@ -183,6 +194,9 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     report(prepared.empty() ? "Starting generation" : "Checking prepared outputs");
     S2ProgressReader log{work / L"generation.log"};
     const DWORD code = generation_process::Execute(python, work, args, log.file, [&] { check(); log.Poll(report); });
+    if (gpu)
+        Require(code == 0, "S2 GPU import failed. Check matching offline HD and GPU outputs, originals and free space. "
+                           "See s2-local/attempt-" + id + "/generation.log");
     Require(code == 0, "S2 setup failed. Check source, tier and disk space. See s2-local/attempt-" + id + "/generation.log");
     check();
     if (!reuse.empty() && fs::is_regular_file(work / "reuse.json"))
@@ -195,7 +209,7 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     const auto receipt = Child(candidate, "receipt.json");
     auto info = Read(receipt, "tse-s2-staged");
     Require(info["tier"].String() == WideToUtf8(tier), "S2 quality tier changed during setup");
-    info.Set("worker", kS2WorkerId);
+    info.Set("worker", gpu ? kS2ArchiveId : kS2WorkerId);
     info.Set("attempt", id);
     AtomicWrite(receipt, info);
     const auto digest = Hash(receipt);
@@ -229,7 +243,12 @@ void InstallS2(const fs::path& root, const Options& opt, const S2Reporter& repor
     }
     if (opt.operation == L"--install-s2")
     {
-        for (const auto& name : {opt.originals, opt.content})
+        if (opt.tier == L"gpu")
+            Require(!opt.content.empty() && !opt.gpuOverlay.empty(),
+                    "GPU import requires offline HD --local-content and a matching --s2-gpu-overlay folder");
+        else
+            Require(opt.gpuOverlay.empty(), "Choose the GPU tier to import a GPU overlay");
+        for (const auto& name : {opt.originals, opt.content, opt.gpuOverlay})
         {
             if (name.empty()) continue;
             const auto input = Root(name);

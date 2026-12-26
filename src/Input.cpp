@@ -113,15 +113,39 @@ InputFrame InputDevice::Poll(double raceTime, float dt)
         pad_ = -1;
         padSteers_ = false;
     }
-    const XINPUT_GAMEPAD g = focus && splitSeat_ != 1 && pad_ >= 0 ? state.Gamepad : XINPUT_GAMEPAD{};
-    f = Map(keys, g, dt);
-    f.drive.handbrake = f.raw.handbrake = (focus && Down(splitSeat_ == 2 ? VK_LSHIFT : VK_SPACE)) || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
+    return Sample(keys, state.Gamepad, dt, focus, splitSeat_ != 1 && pad_ >= 0, reset, start,
+                  focus && Down(splitSeat_ == 2 ? VK_LSHIFT : VK_SPACE));
+}
+
+InputFrame InputDevice::Sample(const std::array<bool, DrivingBindings::Count>& keys, const XINPUT_GAMEPAD& pad,
+                               float dt, bool focus, bool connected, bool reset, bool start, bool handbrake)
+{
+    // On a focus or device change a held button is not a new press.
+    // Steering and pedals should still work immediately on the grid.
+    const bool sync = localS2_ && (!focused_ || connected != connected_);
+    focused_ = focus;
+    connected_ = connected;
+    if (localS2_ && !focus)
+    {
+        keySteer_ = 0.0f;
+        padSteers_ = false;
+        return {};
+    }
+    if (localS2_ && !connected) padSteers_ = false;
+    const XINPUT_GAMEPAD g = focus && connected ? pad : XINPUT_GAMEPAD{};
+    InputFrame f = Map(keys, g, dt);
+    f.drive.handbrake = f.raw.handbrake = handbrake || (g.wButtons & XINPUT_GAMEPAD_B) != 0;
     reset = reset || (g.wButtons & (XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_BACK)) != 0;
     start = start || (g.wButtons & XINPUT_GAMEPAD_START) != 0;
     f.reset = reset && !resetHeld_;
     f.start = start && !startHeld_;
     resetHeld_ = reset;
     startHeld_ = start;
+    if (sync)
+    {
+        f.reset = f.start = false;
+        f.gearStep = 0;
+    }
     return f;
 }
 

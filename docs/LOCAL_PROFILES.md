@@ -19,6 +19,7 @@ Change `--profile-game` to `s1` or `s2` and choose matching IDs. Change the unsi
 - Use `--profile-vsync on|off` or `--profile-fullscreen on|off` for display choices. Controls and display choices belong to one game and slot.
 - Use `--profile-camera chase|static|orbit|interior` for the chosen track and car. Removing content leaves its saved choice in place.
 - Use `--autopilot --sim-only 3` in place of `--player` for a short headless check. Headless checks do not test physical controller input or visible output.
+- Use `--player --paused --music off` to wait at the grid with music disabled. Press P to start the countdown. The manual start is separate from automatic runs and profile edits.
 
 Profile sessions leave the usual settings, records, career, replay and ghost paths alone. Pass no separate file overrides or unrelated launch switches. An installed S2 index needs an engine built with the installation verifier. Use the engine binary and its matching index. A launcher that injects default profile arguments is incompatible with this command.
 

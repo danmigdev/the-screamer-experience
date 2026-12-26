@@ -30,10 +30,10 @@ unsigned Decimal(const std::wstring& text, unsigned limit)
 Args Parse(const std::vector<std::wstring>& args)
 {
     const std::set<std::wstring> flags = {L"--profile-show", L"--profile-set", L"--profile-recover",
-                                          L"--player", L"--autopilot"};
+                                          L"--player", L"--autopilot", L"--paused"};
     const std::set<std::wstring> values = {L"--content-index", L"--profile-root", L"--profile-slot", L"--profile-game",
         L"--profile-track", L"--profile-car", L"--profile-key", L"--profile-pad", L"--profile-camera",
-        L"--profile-vsync", L"--profile-fullscreen", L"--sim-only"};
+        L"--profile-vsync", L"--profile-fullscreen", L"--sim-only", L"--music"};
     Args options;
     for (size_t i = 0; i < args.size(); ++i)
     {
@@ -51,6 +51,10 @@ Args Parse(const std::vector<std::wstring>& args)
                             L"--profile-track", L"--profile-car"})
         Require(options.count(key) != 0, "Missing " + WideToUtf8(key) + " for explicit profile.");
     const bool race = options.count(L"--player") || options.count(L"--autopilot");
+    Require(!options.count(L"--paused") || (options.count(L"--player") && !options.count(L"--autopilot")),
+            "Use --paused with a manual --player session.");
+    Require(!options.count(L"--music") || (race && options.at(L"--music") == L"off"),
+            "Profile sessions only accept --music off during a race.");
     Require(options.count(L"--profile-set") + options.count(L"--profile-show") +
             options.count(L"--profile-recover") + size_t(race) == 1,
             "Choose --profile-show, --profile-set, --profile-recover or a local player session.");
@@ -207,6 +211,8 @@ void PrepareChecked(const Args& options, Session& out)
         out.raceArgs = {L"--content-index", index, L"--track", selected.file, L"--player", L"--player-car",
                         std::to_wstring(selected.model), L"--camera", Utf8ToWide(camera)};
         if (options.count(L"--autopilot")) out.raceArgs.push_back(L"--autopilot");
+        if (options.count(L"--paused")) out.raceArgs.push_back(L"--paused");
+        if (options.count(L"--music")) out.raceArgs.insert(out.raceArgs.end(), {L"--music", L"off"});
         if (options.count(L"--sim-only")) out.raceArgs.insert(out.raceArgs.end(), {L"--sim-only", options.at(L"--sim-only")});
         if (!settings.vsync) out.raceArgs.push_back(L"--no-vsync");
         if (settings.fullscreen) out.raceArgs.push_back(L"--fullscreen");

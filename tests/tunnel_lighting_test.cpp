@@ -1,5 +1,6 @@
 #include "Environment.h"
 #include "TunnelLighting.h"
+#include "S2Lighting.h"
 
 #include <cstdio>
 
@@ -11,6 +12,12 @@ int main()
         if (!ok) ++failures;
         std::printf("%s %s\n", ok ? "PASS" : "FAIL", description);
     };
+
+    using s2lighting::FixtureScene;
+    check(FixtureScene(L"hill.v2_CARS2.scrm", true) == L"hill.v2.scrm", "second roster shares track fixtures");
+    check(FixtureScene(L"hill_cars2.scrm", false) == L"hill_cars2.scrm" &&
+          FixtureScene(L"hill_cars2_alt.scrm", true) == L"hill_cars2_alt.scrm" &&
+          FixtureScene(L"hill.scrm", true) == L"hill.scrm", "other games, suffixes and first roster unaffected");
 
     // The span at the lap seam counts as one tunnel. The short isolated
     // span is a footbridge. There is a second tunnel after an open gap.

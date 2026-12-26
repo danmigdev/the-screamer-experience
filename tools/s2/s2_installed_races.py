@@ -47,14 +47,15 @@ def preflight(exe, root, expected, tier):
     state = smoke.checked_selection(exe, root)
     folder = root / "s2-local/versions" / state["id"]
     index = folder / "content-index.json"
-    result = coverage.coverage(read(index), expected, folder, tier == "offline-hd")
+    hd = tier in ("offline-hd", "gpu")
+    result = coverage.coverage(read(index), expected, folder, hd)
     if state["tier"] != tier or not result["passed"] or not result["cases"]:
         raise ValueError(f"{tier} coverage refused: {result['counts']}")
     cases = {}
     for case in result["cases"]:
         key = case["track"], case["car"]
         path = (folder / case["file"]).resolve(strict=True)
-        if (key in cases or case["hd"] != (tier == "offline-hd") or not 0 <= case["owner"] <= 15
+        if (key in cases or case["hd"] != hd or not 0 <= case["owner"] <= 15
                 or path.parent != folder / "tracks" or path.suffix.lower() != ".scrm"):
             raise ValueError("duplicate or invalid installed selection")
         cases[key] = (path, case["owner"])
@@ -147,11 +148,13 @@ def paired(exe, key, inputs, laps, folder):
                 passed=all(r["matched"] for r in results))
 
 
-def run(exe, roots, expected, out, jobs, laps, resume):
+def run(exe, roots, expected, out, jobs, laps, resume, hd_tier="offline-hd"):
+    if hd_tier not in ("offline-hd", "gpu"):
+        raise ValueError("choose offline-hd or gpu as the comparison tier")
     if jobs < 1 or not 1 <= laps <= 5 or any(out.is_relative_to(r) for r in roots):
         raise ValueError("use positive concurrency, one to five laps and a separate output directory")
     request = read(expected)
-    tiers = ("cpu", "offline-hd")
+    tiers = ("cpu", hd_tier)
     selections, cases = zip(*(preflight(exe, r, request, t) for r, t in zip(roots, tiers)))
     keys = sorted(cases[0])
     if cases[0].keys() != cases[1].keys() or any(cases[0][k][1] != cases[1][k][1] for k in keys):
@@ -209,10 +212,12 @@ def main():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--laps", type=int, default=1)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--hd-tier", choices=("offline-hd", "gpu"), default="offline-hd",
+                        help="require this exact native selection in the --hd installation root")
     args = parser.parse_args()
     try:
         report = run(args.exe.resolve(), [args.cpu.resolve(), args.hd.resolve()], args.expected.resolve(),
-                     args.out.resolve(), args.jobs, args.laps, args.resume)
+                     args.out.resolve(), args.jobs, args.laps, args.resume, args.hd_tier)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print("Installed race check failed:", error, file=sys.stderr)
         return 1

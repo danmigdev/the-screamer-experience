@@ -1,7 +1,7 @@
 #include <windows.h>
 #include "S2SetupIds.h"
 
-IDD_S2_SETUP DIALOGEX 0, 0, 376, 302
+IDD_S2_SETUP DIALOGEX 0, 0, 376, 337
 STYLE DS_SETFONT | DS_CENTER | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "The Screamer Experience  /  Local setup"
 FONT 10, "Segoe UI"
@@ -15,13 +15,17 @@ BEGIN
     LTEXT           "&Installation folder", -1, 15, 100, 348, 12
     EDITTEXT        IDC_S2_ROOT, 15, 114, 283, 16, ES_AUTOHSCROLL
     PUSHBUTTON      "&Browse...", IDC_S2_DEST, 303, 113, 58, 18
-    LTEXT           "Prepared content (optional, leave blank to generate locally)", -1, 15, 138, 348, 12
+    LTEXT           "Prepared content (GPU import requires offline HD here)", -1, 15, 138, 348, 12
     EDITTEXT        IDC_S2_PREPARED, 15, 152, 283, 16, ES_AUTOHSCROLL
     PUSHBUTTON      "B&rowse...", IDC_S2_BROWSE, 303, 151, 58, 18
-    AUTORADIOBUTTON "&CPU  /  Standard", IDC_S2_CPU, 15, 180, 118, 14, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Offline &HD  /  Bicubic", IDC_S2_HD, 143, 180, 150, 14
-    CONTROL         "", IDC_S2_BAR, "msctls_progress32", WS_GROUP, 15, 205, 346, 8
-    LTEXT           "Select your own game files and a writable installation folder.", IDC_S2_STATUS, 15, 222, 346, 40, SS_NOPREFIX
-    PUSHBUTTON      "Close", IDCANCEL, 201, 269, 74, 21, WS_GROUP
-    DEFPUSHBUTTON   "&Prepare", IDOK, 281, 269, 80, 21
+    AUTORADIOBUTTON "&CPU  /  Standard", IDC_S2_CPU, 15, 178, 101, 14, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Offline &HD  /  Bicubic", IDC_S2_HD, 123, 178, 122, 14
+    AUTORADIOBUTTON "&GPU  /  Import", IDC_S2_GPU, 254, 178, 105, 14
+    LTEXT           "Matching GPU overlay folder", -1, 15, 199, 348, 12, WS_GROUP
+    EDITTEXT        IDC_S2_OVERLAY, 15, 213, 283, 16, ES_AUTOHSCROLL
+    PUSHBUTTON      "Br&owse...", IDC_S2_OVERLAY_BROWSE, 303, 212, 58, 18
+    CONTROL         "", IDC_S2_BAR, "msctls_progress32", WS_GROUP, 15, 240, 346, 8
+    LTEXT           "Select your own game files and a writable installation folder.", IDC_S2_STATUS, 15, 257, 346, 40, SS_NOPREFIX
+    PUSHBUTTON      "Close", IDCANCEL, 201, 304, 74, 21, WS_GROUP
+    DEFPUSHBUTTON   "&Prepare", IDOK, 281, 304, 80, 21
 END

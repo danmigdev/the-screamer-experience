@@ -35,6 +35,7 @@
 #include "MenuView.h"
 #include "Records.h"
 #include "ProfileSession.h"
+#include "S2Replay.h"
 #include "S1Intro.h"     // the original S1 intro: timeline (S1-072 increment 1)
 #include "S1Attract.h"   // the original S1 attract cameras (S1-072 increment 2)
 #include "S1FrontView.h" // its logos and credits, the S1 main page, on the overlay
@@ -243,6 +244,7 @@ struct Options
     std::wstring menuBackdrop;   // --menu-preview-backdrop FILE: the image behind the previews
     std::wstring settingsFile;   // --settings FILE (default %APPDATA%\TheScreamerExperience\settings.json)
     const FrontendSettings* profileSettings = nullptr; // owned by the explicit local session in wmain
+    const s2replay::Request* s2Replay = nullptr;       // explicit developer replay operation only
     std::wstring contentIndex;   // --content-index FILE (default work\content_index.json, ...)
     std::wstring resultsPreview; // --results-preview FILE.png: --sim-only player race, results screen
     int opponents = -1;          // --opponents N: AI cars (cars = N + 1; -1 = every racing line)
@@ -316,10 +318,13 @@ void PrintUsage()
 #ifdef TSE_S2_SETUP
         "  --install-s2-ui         open the local setup window, optionally prefill the same paths and tier\n"
         "  --install-s2            prepare a separate local S2 index with --install-root DIR --originals SOURCE\n"
-        "                          [--s2-tier cpu|offline-hd] [--local-content PREPARED]\n"
+        "                          [--s2-tier cpu|offline-hd|gpu] [--local-content PREPARED]\n"
+        "                          gpu requires offline HD PREPARED and --s2-gpu-overlay DIR\n"
         "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"
         "  --install-s2-cancel     cancel preparation before publication under --install-root DIR\n"
         "  --install-s2-detach     deselect the local S2 index without erasing any files\n"
+        "  --s2-replay-out NEW.s2rp --track FILE --autopilot --sim-only N  local diagnostic, complete finish only\n"
+        "  --s2-replay FILE.s2rp --track FILE  play local poses, or add --verify-s2-replay for a full headless check\n"
 #endif
         "  --track FILE.scrm        original Screamer track exported by tools/export_track.py\n"
         "  --course FILE            coast-to-coast course.txt (tools/route_builder.py): legs, forks, clock\n"
@@ -2337,6 +2342,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         opt.race.s1LapToBeat = 0.0;
     }
     LoadingScreen direct;
+    const auto* s2Playback = opt.s2Replay && opt.s2Replay->output.empty() ? &opt.s2Replay->playback.poses : nullptr;
     LoadingScreen& loading = link ? link->loading : direct;
     using LoadStep = LoadingScreen::Step;
     // Load content first so a bad file fails before any device is created.
@@ -2455,6 +2461,12 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             }
         }
         if (!opt.track.empty() && !loading.Prepare([&] { return s->Load(opt.track, propFile); })) return 1;
+        if (opt.s2Replay && (!s->Surfaces() || s->Surfaces()->game != 2 || size_t(opt.playerCar) >= s->ModelCount() ||
+            size_t(opt.race.playerSlot) >= s->CarCount() || (opt.opponents >= 0 && s->CarCount() != size_t(opt.opponents + 1))))
+        {
+            LogError("[s2-replay] This S2 pack does not have the requested player, slot or grid.");
+            return 1;
+        }
         loading.Completed(LoadStep::Scene);
         if (propLayout && !s->SelectCourseProps(s1replay::PropSet(propLayout)))
         {
@@ -2467,7 +2479,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             !s->LoadPacks(opt.trackPack, opt.carPacks, opt.packCarsOnly))
             return 1;
         // --player-car: the player's model in its slot's place of the model list (slot 0, or --player-slot's).
-        const size_t playerAt = (opt.race.player || !opt.s1Replay.empty()) && opt.race.playerSlot > 0 &&
+        const size_t playerAt = (opt.race.player || !opt.s1Replay.empty() || s2Playback) && opt.race.playerSlot > 0 &&
                                         size_t(opt.race.playerSlot) < s->CarCount() &&
                                         s->ModelCount() > 0 ? size_t(opt.race.playerSlot) % s->ModelCount() : 0;
         // The nine filmed cars in the intro always skip the first entry, even
@@ -2491,6 +2503,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             if (!s->PutModelAt(size_t(opt.crashSlot), size_t(opt.playerCar))) return 1;
         }
         else if (!roster && (opt.playerCar > 0 || playerAt > 0) && !s->PutModelAt(playerAt, size_t(opt.playerCar))) return 1;
+        if (opt.s2Replay && s->OriginalModel(size_t(opt.race.playerSlot)) != size_t(opt.playerCar))
+        {
+            LogError("[s2-replay] The selected player model does not match this grid.");
+            return 1;
+        }
         if (attract && roster)
         {
             ContentIndex own;
@@ -2506,6 +2523,15 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         s->followCar_ = static_cast<size_t>(std::max(0, opt.follow));
         // A kept S1 replay (increment 6): the player's car is the one the cameras film.
         if (!opt.s1Replay.empty()) s->followCar_ = static_cast<size_t>(std::max(0, opt.race.playerSlot));
+        if (s2Playback)
+        {
+            s->followCar_ = size_t(opt.race.playerSlot);
+            s->ShowReplay(s2Playback, s2Playback->FirstClock());
+            if (!s->Replaying()) return 1;
+            LogInfo("[s2-replay] loaded %zu frames, %zu cars, model %d, slot %d, first %.6f, final %.6f",
+                    s2Playback->Frames(), s2Playback->CarCount(), opt.playerCar, opt.race.playerSlot,
+                    s2Playback->FirstClock(), s2Playback->LastClock());
+        }
         s->ConfigureDamage(!opt.noDamage, opt.damageTest, opt.damageDump);
         s->ConfigureScorch(!opt.noScorch, opt.scorchTest && !opt.race.Enabled()); // jet scorch (ScreamerScorch.cpp)
         if (opt.scorchTest && opt.race.Enabled()) LogWarn("--scorch-test: AI races only (ignored with a player car)");
@@ -2708,7 +2734,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             if (e.wetness > 0.0f) LogInfo("Race: road wetness %.2f, grip x%.3f", e.wetness, screamer->GripScale());
             // Screamer 1's NORMAL GAME race (S1-072 increment 5a): its start, end and PLAY AGAIN? with their checks.
             if (opt.s1RaceStart > 0 && !race->Networked()) exitCode = RunS1RaceHeadless(opt, *screamer, *race, s1Attack);
-            else exitCode = race->RunHeadless(opt.simOnly, opt.camera);
+            else exitCode = race->RunHeadless(opt.simOnly, opt.camera, opt.s2Replay ? opt.s2Replay->output : std::wstring());
             if (!opt.resultsPreview.empty()) // the results screen of this race (CPU preview)
             {
                 ContentIndex index;
@@ -2726,6 +2752,10 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 if (!MenuView::PreviewPng(fe, opt.width, opt.height, opt.menuBackdrop, opt.resultsPreview)) exitCode = 1;
             }
         }
+#ifdef TSE_S2_SETUP
+        else if (screamer && s2Playback)
+            exitCode = RaceSession::CheckS2Replay(*screamer, *s2Playback, &opt.camera) ? 0 : 1;
+#endif
         else if (screamer && !opt.s1Replay.empty()) // a kept S1 replay (increment 6), headless: its checks
         {
             exitCode = RunS1ReplayHeadless(opt, *screamer);
@@ -3102,6 +3132,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     bool vsync = opt.vsync;
     bool paused = opt.paused;
     double simTime = opt.startTime;
+    double s2Elapsed = 0.0;
     MusicPlayer music; // starts with the race (src/Music.h)
     S1Stereo stereo;
     if (link && s1ViewOk) music.SetLevels(link->fe->S1Prof().stereo);
@@ -3977,6 +4008,18 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             screamer->ShowReplay(&s1Rec, clock);
             simTime = s1Rec.SceneTime(clock);
             sceneryTime = clock - s1Rec.FirstClock();
+        }
+        else if (s2Playback)
+        {
+            // In fixed-frame captures use the exact sampled clocks, including the first and final frames.
+            if (frame > sessionFirstFrame && !paused) s2Elapsed += dt;
+            const auto index = std::min(s2Playback->Frames() - 1, size_t(frame - sessionFirstFrame));
+            const double clock = opt.frames > 0 ? s2Playback->Frame(index).clock :
+                                 std::min(s2Playback->LastClock(), s2Playback->FirstClock() + s2Elapsed);
+            screamer->ShowReplay(s2Playback, clock);
+            simTime = s2Playback->SceneTime(clock);
+            sceneryTime = simTime;
+            if (clock >= s2Playback->LastClock()) endAfterFrame = true;
         }
         else if (s1RaceStart && race)
             sceneryTime = (challenge || s1Attack.on) ? race->Clock() + opt.race.countdown :
@@ -5267,6 +5310,24 @@ int wmain(int argc, wchar_t** argv)
     const bool explicitSlot = std::any_of(argv + 1, argv + argc, [](const wchar_t* a) {
         return std::wcsncmp(a, L"--profile-", 10) == 0;
     });
+#ifdef TSE_S2_SETUP
+    s2replay::Request replay;
+    if (std::any_of(argv + 1, argv + argc, [](const wchar_t* a) {
+            return !std::wcscmp(a, L"--s2-replay") || !std::wcscmp(a, L"--s2-replay-out");
+        }))
+    {
+        std::string error;
+        if (!s2replay::Prepare(std::vector<std::wstring>(argv + 1, argv + argc), replay, error))
+        {
+            LogError("[s2-replay] %s", error.c_str());
+            return 1;
+        }
+        if (!ParseArgList(replay.args, opt)) return 1;
+        opt.s2Replay = &replay;
+        opt.race.isolatedProfile = true;
+    }
+    else
+#endif
     if (explicitSlot)
     {
         if (!profiles::Prepare(std::vector<std::wstring>(argv + 1, argv + argc), profile))

@@ -7,6 +7,7 @@
 
 #include "CarCollision.h"
 #include "ClassicDriving.h"
+#include "S2Chase.h"
 #include "S1RivalPace.h"
 #include "S1RivalLine.h"
 #include "Input.h"
@@ -250,6 +251,23 @@ void TestKeySteering()
     Check(reached > 0.5f && reached < 0.65f, "at 40 m/s a held key reaches 95%% of the lock in %.3f s", reached);
 }
 
+void TestS2Chase()
+{
+    for (float rear : {1.0f, 1.8f, 2.7f, 4.0f})
+    {
+        const float d = s2chase::Distance(rear);
+        const float down = std::atan2(2.6f, d - rear) - std::atan2(1.6f, d + 6.0f);
+        const float row = 0.5f + std::tan(down) / (2 * std::tan(DirectX::XMConvertToRadians(31.0f)));
+        Check(d > rear && std::abs(row - 0.87f) < 0.001f, "rear footprint in chase view");
+    }
+    CollisionWorld::Box car{};
+    car.base = {12, 0, 5};
+    car.fwd = {1, 0, 0};
+    car.halfL = 2.0f;
+    Check(s2chase::Distance(car, {11.5f, 0, 5}) == s2chase::Distance(1.5f),
+          "chase uses the rear overhang relative to the pose origin");
+}
+
 void TestDrivingBindings()
 {
     using B = DrivingBindings;
@@ -312,6 +330,43 @@ void TestDrivingBindings()
           controls.Assign(B::Brake, false, 'R') == B::Result::Reserved &&
           controls.Assign(B::Brake, true, -1) == B::Result::Reserved && read('Q').raw.brakeKey,
           "refuse alternate collisions and reserved controls without losing the previous binding");
+}
+
+void TestLocalS2Input()
+{
+    using B = DrivingBindings;
+    InputDevice device;
+    device.SetWindow(nullptr, FrontendSettings{});
+    device.SetLocalS2(true);
+    std::array<bool, B::Count> keys{};
+    XINPUT_GAMEPAD pad{};
+    auto sample = [&](bool focus, bool connected) {
+        return device.Sample(keys, pad, 0.02f, focus, connected, false, false, false);
+    };
+    keys[B::Right] = keys[B::Throttle] = keys[B::GearUp] = true;
+    const auto atStart = sample(true, false);
+    Check(atStart.drive.steer > 0 && atStart.drive.throttle == 1 && !atStart.gearStep,
+          "grid accepts held steering and throttle without a new shift");
+    const auto lost = sample(false, false);
+    Check(!lost.drive.steer && !lost.drive.throttle && !lost.gearStep, "focus loss clears driving state immediately");
+    Check(!sample(true, false).gearStep, "held shift across focus return");
+    keys.fill(false);
+    sample(true, false);
+    pad.wButtons = XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_START;
+    pad.sThumbLX = 30000;
+    const auto plug = sample(true, true);
+    Check(!plug.start && !plug.reset && plug.drive.steer > 0, "held buttons at reconnect are neutral");
+    pad.wButtons = 0;
+    sample(true, true);
+    pad.wButtons = XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_START;
+    const auto press = sample(true, true);
+    const auto hold = sample(true, true);
+    Check(press.reset && press.start && !hold.reset && !hold.start, "fresh pad actions fire exactly once");
+    const auto unplug = sample(true, false);
+    Check(!unplug.drive.steer && !unplug.raw.steerAxis && !unplug.reset, "device removal clears analogue input");
+    device.RestartRace();
+    const auto restarted = sample(true, true);
+    Check(!restarted.start && !restarted.reset && restarted.drive.steer > 0, "restart consumes held actions");
 }
 
 void TestStickSteering()
@@ -3722,6 +3777,7 @@ int main()
 {
     TestAcceleration();
     TestKeySteering();
+    TestLocalS2Input();
     TestStickSteering();
     TestDrivingBindings();
     TestBrakeKey();
@@ -3753,6 +3809,7 @@ int main()
     TestFixedStep();
     TestAdjacentZones();
     TestReadoutAndAxes();
+    TestS2Chase();
     TestCameraGeometry();
     TestCameraFollowing();
     TestCameraBlend();

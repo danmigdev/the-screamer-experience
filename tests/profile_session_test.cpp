@@ -46,6 +46,12 @@ static bool Test(const fs::path& dir)
         return profiles::Prepare(args, out);
     };
     CHECK(run(base, {L"--profile-show"}) && !fs::exists(file) && out.raceArgs.empty());
+    CHECK(!run(base, {L"--profile-show", L"--paused"}) && !fs::exists(file));
+    CHECK(!run(base, {L"--autopilot", L"--paused"}));
+    CHECK(!run(base, {L"--player", L"--music", L"original"}));
+    CHECK(run(base, {L"--player", L"--paused", L"--music", L"off"}) && !fs::exists(file));
+    const Args paused{L"--paused", L"--music", L"off"};
+    CHECK(std::search(out.raceArgs.begin(), out.raceArgs.end(), paused.begin(), paused.end()) != out.raceArgs.end());
     CHECK(!run(base, {L"--profile-recover"}) && !out.message.empty());
     CHECK(!run(base, {L"--profile-set", L"--profile-key", L"accelerate=P"}) && !fs::exists(file));
     CHECK(!run(base, {L"--profile-set", L"--profile-vsync", L"off", L"--profile-vsync", L"on"}));
