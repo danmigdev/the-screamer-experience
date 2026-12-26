@@ -75,6 +75,7 @@ struct CockpitModel
     // Share of lighting's flat warm cockpit fill at dusk / night (DrawItem::extra.w = -cabinFill):
     // 1 for version-1 cockpits, 0.4 for version 2 (lit by their own instruments).
     float cabinFill = 1.0f;
+    bool shadedTrim = false; // allow tagged cabin trim independently of the exterior paint
     std::vector<CockpitPart> parts; // file order: static, wheel, driver, arms, needles, wipers, then
                                     // version 2's glow, lamps, dial glass
 };

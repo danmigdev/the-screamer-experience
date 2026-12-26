@@ -7,8 +7,13 @@ static const float kFinishCabin = -7.0f;
 static const float kFinishWheel = -8.0f;
 static const float kArchWheel = -9.0f;
 static const float kFinishSleeve = -10.0f;
+// Local S2 interior only. The opaque body uses extra.y for the front
+// windscreen seam. Flat cabin trim carries its material tag in texBase.
+static const float kS2Bonnet = -11.0f;
+static const unsigned int kS2InteriorTag = 0x53324342u;
 // PSGlass only, in g_surface.x. Wiper information stays in g_extra.
 static const float kFinishInnerGlass = -1.0f;
+static const float kS2InnerGlass = -2.0f;
 
 inline bool FinishInterior(float role)
 {

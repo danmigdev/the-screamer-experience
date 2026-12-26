@@ -256,5 +256,14 @@ float3 CabinFinish(VSOut i, float3 lit, float3 n, float sunVis, float3 baseColou
     const float3 specular = gloss / (1.0 + gloss * lerp(4.0 + matte * 10.0, 1.0, metal));
     const float3 finish = base * (1.0 - 0.37 * satin) + specular * (1.0 - 0.62 * cloth - 0.47 * rubber)
                         + ambient * (sheen + thread * (0.10 + 0.08 * exposure) * (1.0 - 0.52 * contact));
+    // The local S2 trim has no baked light map. Limit sky on the vertical
+    // fascia under the scuttle, and let grazing highlights define the rim.
+    if (i.texBase == kS2InteriorTag)
+    {
+        const float windowFill = 0.30 + 0.57 * sky * sky;
+        const float3 diffuseTrim = base * lerp(float3(0.56, 0.60, 0.64), 1.0, windowFill);
+        const float glint = lerp(0.23 + 0.45 * rimLight, 0.65, metal);
+        return lerp(lit, diffuseTrim + (finish - base * (1.0 - 0.37 * satin)) * glint, coverage);
+    }
     return lerp(lit, finish, coverage);
 }

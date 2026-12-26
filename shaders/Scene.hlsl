@@ -2443,6 +2443,9 @@ PSOut PSMain(VSOut i)
     const float fractureFp = length(fwidth(i.objPos));
     ViewCut(i.worldPos);
     if (ArchWheel(g_extra.x)) clip(WheelClearance(i.objPos, g_surface.yzw, g_extra));
+    // The bonnet points along model -Z. Clip only this camera's opaque
+    // body, leaving the full shell in the shadow and reflection passes.
+    if (g_extra.x == kS2Bonnet) clip(g_extra.y - i.objPos.z);
     // Waterfalls: the procedural water (Water.hlsli); with it off the falls are the original's
     // frame 0 (alpha tested, below) and the pool is not drawn.
     if (i.pattern == kPatternWaterfall || i.pattern == kPatternPool)
@@ -2579,13 +2582,14 @@ PSOut PSMain(VSOut i)
     }
     float3 reflectionNormal = planeNormal;
     float2 lacquer = 0.0;
-    if (g_hdTextures > 0.5 && g_extra.x < kFinishShell && i.pattern != kPatternMirror && i.refl.y == 0.0)
+    if (g_extra.x < kFinishShell && i.pattern != kPatternMirror && i.refl.y == 0.0)
     {
-        if (FinishShell(g_extra.x) && i.refl.x > 0.0)
+        const bool hdFinish = g_hdTextures > 0.5;
+        if (hdFinish && FinishShell(g_extra.x) && i.refl.x > 0.0)
             BodyFinish(i, planeNormal, base, sunVis, lit, reflectionNormal, lacquer);
-        else if (g_extra.x == kFinishTyre || g_extra.x == kFinishHub)
+        else if (hdFinish && (g_extra.x == kFinishTyre || g_extra.x == kFinishHub))
             lit = WheelFinish(i, n, base, lit, sunVis);
-        else if (FinishInterior(g_extra.x))
+        else if (FinishInterior(g_extra.x) && (hdFinish || (i.pattern == 0u && i.texBase == kS2InteriorTag)))
             lit = CabinFinish(i, lit, n, sunVis, base);
     }
     if (i.pattern == kPatternMirror)
@@ -2801,7 +2805,8 @@ GlassOut PSGlass(VSOut i)
     const float below = dot(r, gv);
     if (below < 0.02) r = normalize(r + gv * (0.02 - below));
     float4 hit = LightAlong(i.worldPos + gv * 0.02, r, dist);
-    if (inside && !RaysTraced()) hit = float4(0.05 * g_fogColor, 0.0);
+    const bool driverPane = !dialGlass && g_surface.x == kS2InnerGlass;
+    if ((inside || driverPane) && !RaysTraced()) hit = float4(0.05 * g_fogColor, 0.0);
     // Windscreens are clear, side and rear windows tinted (the glass look's tint).
     const bool screen = nm.z < -0.2 && an.x < 0.6;
     // From the seat a hard boundary between pane classifications can
@@ -2812,8 +2817,11 @@ GlassOut PSGlass(VSOut i)
     const float3 pane = mul(R, nOut);
     const float front = smoothstep(0.08, 0.35, -pane.z) * (1.0 - smoothstep(0.46, 0.76, abs(pane.x)));
     const float transmission = coated ? lerp(0.75, 0.88, front) : (screen ? 0.84 : 0.60);
-    const float T = dialGlass ? 0.95 : (g_glass > 0.5 ? transmission : 0.88);
-    const float k = coated ? F * (0.54 + 0.22 * front) : (g_glass > 0.5 ? F : 0.5 * F);
+    // The local S2 glazing has only a few triangles across the curved
+    // corners. Keep the windshield clear across their normal changes.
+    const float T = driverPane ? 0.91 : (dialGlass ? 0.95 : (g_glass > 0.5 ? transmission : 0.88));
+    const float k = driverPane ? min(0.10, F * 0.43)
+                               : (coated ? F * (0.54 + 0.22 * front) : (g_glass > 0.5 ? F : 0.5 * F));
     float3 c = k * hit.rgb * float3(0.94, 0.98, 0.97);
     c += float3(1.0, 0.95, 0.85) * hit.a * pow(saturate(dot(r, g_sunDir)), 3000.0) * saturate(k * 12.0);
     float a = 1.0 - (1.0 - k) * T;

@@ -7,6 +7,9 @@
 #include "S1RaceGrid.h"
 #include "S2Chase.h"
 #include "S2DrivingView.h"
+#include "S2Canopy.h"
+#include "S2Instruments.h"
+#include "S2Bonnet.h"
 #include "S1RivalLine.h"
 #include "S1Paint.h"
 #include "S2Lighting.h"
@@ -1999,7 +2002,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             if (m.alternate && manual != manualInteriors_.end())
                 AppendCockpitDraws(manual->second, body, draws_);
             else if (cabin) AppendCockpitDraws(*cabin, body, draws_);
-            else if (s2Cabin_.valid) AppendCockpitDraws(s2Cabin_, body, draws_);
+            else if (m.drivingView.valid) AppendCockpitDraws(m.drivingView, body, draws_);
             if (logLamps_)
             {
                 const auto roles = [&](float role) {
@@ -2374,8 +2377,8 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
             camera_ = InteriorCamera(*cm, cockpitAnim_[follow], body.world, interiorFov_, cockpitView_, body.cabin);
         else if (s2Instruments_)
         {
-            const auto pose = s2view::Frame(body, models_[follow % models_.size()].seat);
-            camera_ = InteriorCamera(s2Cabin_, cockpitAnim_[follow], pose, interiorFov_, {}, {});
+            const auto& view = models_[follow % models_.size()].drivingView;
+            camera_ = InteriorCamera(view, cockpitAnim_[follow], body.world, interiorFov_, cockpitView_, body.cabin);
         }
         else
         {
@@ -2491,12 +2494,16 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         const CockpitAnim& a = cockpitAnim_[k];
         glass.extra = XMFLOAT4(float(model), cm ? a.wiperTime : -1.0f, a.flow,
                                std::min(1.0f, std::max(0.0f, (c.v - 8.0f) / 50.0f)));
-        if (!cm && s2Cabin_.valid)
+        const auto& selected = models_[k % models_.size()];
+        const auto& view = selected.drivingView;
+        if (!cm && view.valid)
         {
             const bool show = interior && !dashboardFree_;
-            // The unfitted shell has no inner skin. Preserve it for reflections
-            // and shadows, keeping it outside the driver's primary view.
-            for (size_t j = carDrawStart_[k]; j <= glassDraw_[k]; ++j)
+            // Only the bonnet projects past the scuttle. Keep the tyres and
+            // lamps out of the primary view, still present for reflections.
+            s2view::ShowBonnet(draws_[carDrawStart_[k]], show, selected.cowlZ);
+            if (show) glass.reflect = carFinish::kS2InnerGlass;
+            for (size_t j = carDrawStart_[k] + 1; j < glassDraw_[k]; ++j)
             {
                 if (show) draws_[j].flags |= kDrawNoRaster;
                 else draws_[j].flags &= ~uint32_t(kDrawNoRaster);
@@ -2505,14 +2512,15 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
             if (show)
             {
                 s2Instruments_ = true;
-                in.body = s2view::Frame(body, models_[k % models_.size()].seat);
-                AnimateCockpit(s2Cabin_, cockpitAnim_[k], in, wipers);
-                PlaceCockpitDraws(s2Cabin_, cockpitAnim_[k], in, parts, true, true, true);
+                AnimateCockpit(view, cockpitAnim_[k], in, wipers);
+                PlaceCockpitDraws(view, cockpitAnim_[k], in, parts, true, true, true);
+                cockpitLight_ = CockpitDashLight(view, in.body, in.instruments);
+                cockpitLightCar_ = static_cast<uint32_t>(k);
             }
             else
             {
                 cockpitAnim_[k].started = false;
-                for (size_t j = 0; j < s2Cabin_.parts.size(); ++j) parts[j].flags = kDrawHidden;
+                for (size_t j = 0; j < view.parts.size(); ++j) parts[j].flags = kDrawHidden;
             }
             continue;
         }
@@ -2593,7 +2601,7 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
     }
     if (!draws_.empty()) return false; // too late: the draws exist
     cockpitStart_ = vertices_.size();
-    s2Cabin_ = {};
+    for (auto& m : models_) m.drivingView = {};
     if (cockpits_.Load(cp, vertices_, indices_, atlas_, atlasW_, atlasH_))
     {
         cockpitVertices_ = vertices_.size() - cockpitStart_;
@@ -2612,8 +2620,35 @@ bool ScreamerScene::LoadCockpits(const std::wstring& file, const std::wstring& p
     }
     else if (surfaces_.game == 2)
     {
-        s2Cabin_ = s2view::Build(vertices_, indices_);
-        LogInfo("S2 interior: built %zu parts for the unfitted driving view", s2Cabin_.parts.size());
+        auto layouts = s2view::LoadInstruments(path);
+        if (layouts.empty())
+        {
+            // Installed scenes are sealed by their receipt. An optional
+            // local dial table must live outside that immutable directory.
+            wchar_t local[MAX_PATH];
+            const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+            if (n && n < MAX_PATH && std::filesystem::path(local).is_absolute())
+                layouts = s2view::LoadInstruments(path, std::filesystem::path(local) /
+                                                       L"The Screamer Experience" / L"s2-instruments");
+        }
+        for (size_t k = 0; k < models_.size(); ++k)
+        {
+            auto& m = models_[k];
+            m.seat = CabinSeat::Side;
+            const size_t owner = OriginalModel(k);
+            const auto glass = s2view::Measure(vertices_, indices_, m.body, m.glass);
+            if (!glass.valid)
+            {
+                LogWarn("S2 interior: cannot locate the windscreen of model %zu", owner);
+                continue;
+            }
+            const auto layout = owner < layouts.size() ? layouts[owner] : s2view::Instruments{};
+            m.cowlZ = glass.cowl.z;
+            m.drivingView = s2view::Build(vertices_, indices_, glass, layout);
+            const auto& eye = m.drivingView.eye;
+            LogInfo("S2 interior: model %zu eye (%.3f %.3f %.3f), cowl %.3f, instruments %s",
+                    owner, eye.x, eye.y, eye.z, m.cowlZ, layout.measured ? "measured" : "geometric");
+        }
     }
     else
     {

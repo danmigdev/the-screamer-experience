@@ -4,7 +4,11 @@
 
 namespace s2view
 {
-// Original interior for installed S2 scenes without fitted cockpit parts.
-CockpitModel Build(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices);
-DirectX::XMFLOAT4X4 Frame(const DrawItem& body, CabinSeat seat);
+struct Canopy;
+struct Instruments;
+
+// Build in the body's own coordinate system so head motion, bonnets and trim
+// all use the same transform as the selected car.
+CockpitModel Build(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
+                   const Canopy& glass, const Instruments& instruments);
 }

@@ -233,7 +233,7 @@ void AppendCockpitDraws(const CockpitModel& cm, const DrawItem& body, std::vecto
         d.flags = kDrawHidden;
         // w < 0: cabin part; -w = share of the flat instrument fill at dusk / night (Scene.hlsl).
         d.extra = XMFLOAT4(0, 0, 0, -cm.cabinFill);
-        if (carFinish::FinishShell(body.extra.x))
+        if (cm.shadedTrim || carFinish::FinishShell(body.extra.x))
         {
             if (p.kind == kCockpitStatic)
             {

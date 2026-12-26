@@ -537,6 +537,8 @@ private:
     {
         DirectX::XMFLOAT4 cabin = {0.0f, 0.0f, 0.0f, 0.0f}; // DrawItem::cabin, from the glass faces
         CabinSeat seat = CabinSeat::Side;
+        CockpitModel drivingView; // fitted from this S2 body's glazing, follows grid swaps
+        float cowlZ = 0.0f;
         bool alternate = false; // original second paint on this slot
         MeshRange glass; // glass faces of the body (a draw of their own: blended over the cockpit)
         MeshRange body;
@@ -673,7 +675,6 @@ private:
     // Cockpits (tools/cockpit3d.py): parts, per-car animation, draws (glass, then the parts).
     void UpdateCockpits(double t, CameraMode cameraMode);
     Cockpits cockpits_;
-    CockpitModel s2Cabin_;
     bool s2Instruments_ = false;
     size_t cockpitStart_ = 0, cockpitVertices_ = 0;
     size_t manualSlot_ = SIZE_MAX;
