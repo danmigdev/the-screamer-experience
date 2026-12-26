@@ -14,6 +14,8 @@
 #include "S1Paint.h"
 #include "S2Lighting.h"
 #include "S2StreetLamps.h"
+#include "S2Trees.h"
+#include "S2TreeClearance.h"
 #include "Json.h"
 #include "WheelArch.h"
 
@@ -623,8 +625,17 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     }
     telemetry_.cars = static_cast<int>(cars);
     telemetry_.laps = kLaps;
+    s2trees::Report trees{};
+    if (surfaces_.game == 2)
+        trees = s2trees::Convert(vegetation_,vertices_,indices_,track_,atlas_,atlasW_,atlasH_);
     BuildCollision();
     const Path& line = paths_.front();
+    if (surfaces_.game == 2 && !vegetation_.Empty())
+    {
+        const auto moved = s2trees::ClearRoad(vegetation_,vertices_,indices_,line.points,world_);
+        LogInfo("S2 trees: %zu crosses, %zu panels, %zu solids, %zu new plants, %zu triangles retired, %zu moved",
+                trees.crossed,trees.panels,trees.solids,trees.planted,trees.retired,moved);
+    }
     tunnels_.Build(line.length, [&](float s) { return SamplePath(line, s).pos; },
                    [&](const XMFLOAT3& p) { return CoveredRoad(p); });
 

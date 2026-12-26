@@ -48,7 +48,8 @@ void ScreamerScene::LoadVegetation(const uint8_t* data, size_t size, size_t& use
 
 void ScreamerScene::UseClassicVegetation(bool classic)
 {
-    if (classic)
+    // S2 tree cards and their contact proxies have already been replaced.
+    if (classic && surfaces_.game != 2)
     {
         vegetation_ = VegetationData{}; // nothing realistic is drawn
         return;

@@ -351,7 +351,7 @@ void PrintUsage()
         "  --view color|motion|depth|coverage  debug view\n"
         "  --paused                 start with animation paused\n"
         "  --time T                 start time in seconds\n"
-        "  --veg-classic            previous 3D plants (vegetation3d) instead of the realistic trees, no grass\n"
+        "  --veg-classic            previous 3D plants without grass (S2 always uses shader trees)\n"
         "  --no-grass               realistic trees without the grass blades (B toggles them)\n"
         "  --check-veg              headless vegetation checks and statistics along the race, then exit\n"
         "  --veg-path FILE.csv      with --check-veg: the chase camera every 1/60 s (tools/grass_far.py)\n"
