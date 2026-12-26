@@ -87,10 +87,11 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             if (c >= 32 && c < 127) out.push_back(MenuEvent{MenuAction::Char, char(c), -1, 0, repeat});
 
     // Mouse.
+    MenuEvent mouse;
     if (menuActive && pointer && out.empty())
     {
-        const MenuEvent action = MenuPointer::Action(hit, raw.moved, raw.clicks > 0, raw.rightClicks > 0);
-        if (action.action != MenuAction::None) out.push_back(action);
+        mouse = MenuPointer::Action(hit, raw.moved, raw.clicks > 0, raw.rightClicks > 0);
+        if (mouse.action != MenuAction::None) out.push_back(mouse);
         if (!raw.clicks && !raw.rightClicks && (view || hit.action != MenuAction::None))
         {
             for (int i = 0; i < raw.wheel; ++i) push(MenuAction::Up);
@@ -129,7 +130,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     const bool directional = (b & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
                                    XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0 ||
                              std::abs(int(g.sThumbLX)) > dz || std::abs(int(g.sThumbLY)) > dz;
-    const WORD pressed = padState_.Update(b, directional, focus, binding);
+    const WORD pressed = padState_.Update(b, directional, focus, binding, mouse.action);
     // A held activation button cannot be captured until it is released and pressed again.
     const uint32_t controls = DrivingPad(g, 0.5f).Pressed();
     const uint32_t fresh = controls & ~lastControls_;

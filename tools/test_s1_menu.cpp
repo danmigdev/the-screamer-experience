@@ -32,6 +32,7 @@
 #include "MenuInput.h"
 #include "MenuPointer.h"
 
+#include <Xinput.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -108,6 +109,25 @@ void Pointer()
     Check(pad.waitForCentre, "a direction held through binding cannot edit the selected row");
     pad.Update(0, false, true, false);
     Check(!pad.waitForCentre, "centering restores directional input");
+
+    const auto backClick = MenuPointer::Action({MenuAction::Back}, false, true, false);
+    Check(!pad.Update(XINPUT_GAMEPAD_B, true, true, false, backClick.action) && pad.waitForCentre,
+          "Back click consumes a simultaneous B press and stick deflection");
+    Check(!pad.Update(XINPUT_GAMEPAD_B, true, true, false) && pad.waitForCentre,
+          "held B and stick do not navigate the parent page");
+    pad.Update(0, false, true, false);
+    Check(!pad.waitForCentre && pad.Update(XINPUT_GAMEPAD_B, false, true, false) == XINPUT_GAMEPAD_B,
+          "a fresh B press works after release and centering");
+    const auto rightClick = MenuPointer::Action({}, false, false, true);
+    Check(!pad.Update(XINPUT_GAMEPAD_A, false, true, false, rightClick.action) &&
+          !pad.Update(XINPUT_GAMEPAD_A, false, true, false), "right click neither accepts nor defers a simultaneous A press");
+    const MenuEvent row{MenuAction::Click, 0, 3};
+    Check(!pad.Update(XINPUT_GAMEPAD_B, false, true, false, MenuPointer::Action(row, true, true, false).action),
+          "clicking a row cannot also back out");
+    Check(pad.Update(XINPUT_GAMEPAD_A, false, true, false, MenuPointer::Action(row, true, false, false).action) == XINPUT_GAMEPAD_A,
+          "hover alone allows a simultaneous pad press");
+    Check(pad.Update(XINPUT_GAMEPAD_B, false, true, false, MenuPointer::Action({}, false, true, false).action) == XINPUT_GAMEPAD_B,
+          "a missed click leaves the pad live");
 
     for (unsigned w : {960u, 1280u, 1680u})
     {
