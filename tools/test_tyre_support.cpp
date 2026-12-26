@@ -1,4 +1,5 @@
 #include "CollisionWorld.h"
+#include "Flipbook.h"
 #include "ScreamerScene.h"
 #include "TyreSupport.h"
 #include "WheelArch.h"
@@ -33,12 +34,13 @@ struct Fixture
         for (uint32_t i : {0u, 2u, 1u, 0u, 3u, 2u}) indices.push_back(first + i);
     }
 
-    void Build()
+    void Build(const SurfaceData* tags = nullptr)
     {
         CollisionWorld::BuildInput input;
         input.vertices = &vertices;
         input.indices = &indices;
         input.range = {0, static_cast<uint32_t>(indices.size())};
+        input.surfaceData = tags;
         input.keepNear.push_back({0, 0, 0});
         world.Build(input);
     }
@@ -485,6 +487,56 @@ float Support(Fixture& f, XMFLOAT3 up = {0, 1, 0}, XMFLOAT3 axle = {1, 0, 0})
     return height;
 }
 
+void CheckFordSupport()
+{
+    Fixture ford;
+    ford.Quad(-2, 2, -2, 2, 0);
+    ford.Quad(-2, 2, -2, 2, .18f);
+    for (size_t i = 4; i < ford.vertices.size(); ++i)
+    {
+        ford.vertices[i].pattern = kPatternAtlasAlpha;
+        ford.vertices[i].color = (kFlipbookAlpha << 24) | 0x10001u;
+    }
+    SurfaceData tags;
+    tags.game = 2;
+    tags.trackTriangles = 4;
+    tags.perFace = true;
+    tags.faceIds = {0, 0, 1, 1};
+    tags.entries.resize(2);
+    tags.entries[0].cls = SurfaceClass::Water;
+    tags.entries[0].kind = 0;
+    tags.entries[0].flags = kSurfaceVerge;
+    tags.entries[1].flags = kSurfaceOffroad | kSurfaceDerived;
+    auto ground = [&]() {
+        ford.Build(&tags);
+        float height = 0;
+        Expect(ford.world.SurfaceHeight(.1f, 0, .18f, height), "chassis finds a surface at the ford");
+        return height;
+    };
+    Expect(ground() == 0, "the ford bed supports the chassis");
+    float h = 0;
+    Expect(ford.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, .4f, h)
+           && std::fabs(h - .4f) < 1e-5f, "a tyre follows the bed below animated water");
+    std::vector<uint32_t> faces;
+    ford.world.GatherSurface(-.2f, -.2f, .2f, .2f, faces);
+    Expect(ford.world.SurfaceTopIn(faces, .1f, 0, -.5f, .32f, 100, h) && h == 0,
+           "sampled tread and cylinder agree on the bed");
+    tags.game = 1;
+    Expect(ground() > .17f, "other games keep their support");
+    tags.game = 2;
+    tags.perFace = false;
+    Expect(ground() > .17f, "unmatched face tags cannot remove a surface");
+    tags.perFace = true;
+    tags.entries[0].cls = SurfaceClass::Dirt;
+    Expect(ground() > .17f, "a solid base does not identify a ford");
+    tags.entries[0].cls = SurfaceClass::Water;
+    for (size_t i = 0; i < 4; ++i) ford.vertices[i].pos.x += 8;
+    Expect(ground() > .17f, "a neighbouring ford does not identify an overlay");
+    for (size_t i = 0; i < 4; ++i) ford.vertices[i].pos.x -= 8;
+    for (size_t i = 4; i < ford.vertices.size(); ++i) ford.vertices[i].color = 0xffffffffu;
+    Expect(ground() > .17f, "static cutout bridge planks remain solid");
+}
+
 void CheckLedge()
 {
     Fixture shoulder;
@@ -755,6 +807,47 @@ void CheckSlidingVerge()
     Expect(SuspensionTravelBlend(current, twisted, stroke, reach) == 1.0f, "stop at the fitted plane on a twisted road");
     Expect(SuspensionTravelBlend(twisted, twisted, stroke, reach) == 0.0f, "no tilt if travel would not improve");
 }
+
+void CheckCrest()
+{
+    constexpr float stroke = suspension::kBump + suspension::kDroop;
+    const float x[4] = {-1, 1, -1, 1}, z[4] = {1, 1, -1, -1};
+    const float rest[4] = {.32f, .32f, .32f, .32f};
+    float flat[4] = {.32f, .32f, .32f, .32f};
+    for (float direction : {-1.0f, 1.0f})
+    {
+        float pitch = direction * .43f, roll = 0, heave = .43f - suspension::kBump;
+        FitCrestTravel(flat, rest, x, z, stroke, heave, pitch, roll);
+        Expect(heave < stroke && pitch * direction > 0 && roll == 0, "retain spring lag at a crest");
+        for (int i = 0; i < 4; ++i)
+        {
+            const float travel = flat[i] - rest[i] - heave - pitch * z[i] - roll * x[i];
+            Expect(flat[i] == rest[i] && travel >= -suspension::kDroop - 1e-5f &&
+                   travel <= suspension::kBump + 1e-5f, "all tyres stay on a reachable grade");
+        }
+    }
+    const float staggered[4] = {1, .97f, -.94f, -.95f};
+    float heave = .38f, pitch = .45f, roll = .015f;
+    FitCrestTravel(flat, rest, x, staggered, stroke, heave, pitch, roll);
+    for (int i = 0; i < 4; ++i)
+    {
+        const float mount = rest[i] + heave + pitch * staggered[i] + roll * x[i];
+        Expect(flat[i] >= mount - suspension::kDroop && flat[i] <= mount + suspension::kBump,
+               "staggered wheel centres stay supported on the same road");
+    }
+    heave = .14f;
+    pitch = .03f;
+    roll = -.02f;
+    FitCrestTravel(flat, rest, x, z, stroke, heave, pitch, roll);
+    Expect(heave == .14f && pitch == .03f && roll == -.02f, "ordinary body movement stays free");
+
+    float diagonal[4] = {.72f, .19f, .19f, .72f};
+    heave = .32f;
+    pitch = roll = 0;
+    FitCrestTravel(diagonal, rest, x, z, stroke, heave, pitch, roll);
+    Expect(heave <= stroke + 1e-5f && diagonal[1] == .19f && diagonal[2] == .19f,
+           "a twisted bank limits only the unreachable diagonal");
+}
 }
 
 int main()
@@ -796,12 +889,14 @@ int main()
            "overhead bridge is not a contact under the wheel");
     Expect(!flat.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, 0, height),
            "invalid radius rejected");
+    CheckFordSupport();
     CheckLedge();
     CheckTreadFit();
     CheckBankedTurn();
     CheckKnockOnBank();
     CheckKerbPresentation();
     CheckSlidingVerge();
+    CheckCrest();
     std::puts("PASS: tyre support, banked turns and sliding verges (no game assets or GPU)");
     return 0;
 }

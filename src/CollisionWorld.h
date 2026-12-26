@@ -2,6 +2,8 @@
 
 #include "Scene.h"
 
+struct SurfaceData;
+
 // Static collision geometry of a track, built once from the track mesh at load:
 //  - the drivable surface (faces flatter than ~53 deg), for the height and tilt under the wheels;
 //  - the walls (steeper faces: barriers, guard rails, buildings, tunnel walls, pillars, objects),
@@ -23,6 +25,7 @@ public:
         std::vector<const std::vector<DirectX::XMFLOAT3>*> lines; // racing lines (closed polylines)
         float radius = 40.0f;                     // faces farther than this (xz) are dropped
         bool openLines = false;                   // the lines do not close (coast-to-coast legs)
+        const SurfaceData* surfaceData = nullptr; // optional SURF tags for this mesh, used only during Build
     };
     void Build(const BuildInput& in);
     // The faces of several worlds, each placed by its transform (row vectors, model -> world: a

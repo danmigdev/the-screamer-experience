@@ -1,0 +1,196 @@
+"""Independent fleet checks on invented records and meshes, without any game input."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "s2"))
+import s2_fleet as fleet
+import scrm_io
+
+
+def table(high=False):
+    """Two tiny synthetic tiles. The last state is the only one with a different address."""
+    width = 32 if high else 16
+    record = 2 * width
+    tile = record + 8 + 4 * fleet.STATES
+    frames = [tile] * fleet.STATES
+    frames[-1] += 1
+    data = bytearray(tile + 2)
+    struct.pack_into("<4i", data, width, fleet.export_track.MAT_REFLECTION, record, 0, 0)
+    struct.pack_into("<2i", data, record, len(frames), 0)
+    struct.pack_into(f"<{len(frames)}i", data, record + 8, *frames)
+    palette = struct.pack("<2I", 512, 1) + bytes(512) if high else bytes(768)
+    return data, palette
+
+
+def mesh(position, disc=False):
+    vertices = [(1, -3, -3), (1, -3, 3), (1, 3, 3), (1, 3, -3)]
+    if disc:
+        vertices = [(x if position[0] > 0 else -x, y, z) for x, y, z in vertices]
+    else:
+        vertices[0] = (-2, -3, -3)
+    face = fleet.s2_3d.Face(16, 0, 0, [0, 1, 2, 3], (1, 0, 0), 0)
+    return fleet.s2_3d.Mesh("same", 1, 0, vertices, [(0, 0, 0)] * 4, [face], position)
+
+
+def blocks():
+    parts = [mesh((0, 0, 0))]
+    for x, z in ((12, -30), (-12, -30), (12, 30), (-12, 30)):
+        parts += [mesh((x, 5, z)), mesh((x, 5, z), True)]
+    return parts
+
+
+def generated(path, entries):
+    """A synthetic SCRM with explicit model owners, in the exporter's role order."""
+    s = scrm_io.Scrm()
+    s.atlas_w, s.atlas_h = 256, 1
+    s.atlas = bytes(1024)
+    s.paths = [np.zeros((4, 4), dtype=np.float32)]
+    s.vertices = np.zeros(3, scrm_io.VERTEX_DTYPE)
+    s.parts = [["road", 0, 3, 0, 0, (0, 0, 0), 0]]
+    for i, car in enumerate(entries):
+        roles = [("body", 1), ("lamps", 4)]
+        for corner in ("bl", "br", "fl", "fr"):
+            roles.extend([(corner, 2), (corner + "_hub", 3)])
+        for suffix, kind in roles:
+            s.parts.append([car["part"] + "_" + suffix, len(s.parts) * 3, 3, kind, i, (0, 0, 0), 0])
+    s.indices = np.tile([0, 1, 2], len(s.parts))
+    scrm_io.save_scrm(s, path)
+    return s
+
+
+class FleetTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_all_state_combinations_and_last_damaged_frame(self):
+        for high, step in ((False, 16), (True, 32)):
+            data, palette = table(high)
+            self.assertEqual(fleet.materials(data, palette, high)[step].changes, fleet.STATE_BITS)
+            data.pop()
+            with self.assertRaisesRegex(ValueError, "frame 127"):
+                fleet.materials(data, palette, high)
+            struct.pack_into("<i", data, step * 2, 3)
+            with self.assertRaisesRegex(ValueError, "frame count"):
+                fleet.materials(data, palette, high)
+
+    def test_palette_ownership_and_bounds(self):
+        data, palette = table(True)
+        with self.assertRaisesRegex(ValueError, "palette size"):
+            fleet.materials(data, palette[:-1], True)
+        struct.pack_into("<i", data, 32 + 16, 512)
+        with self.assertRaisesRegex(ValueError, "palette reference"):
+            fleet.materials(data, palette, True)
+        with self.assertRaisesRegex(ValueError, "COL"):
+            fleet.materials(data, palette, False)
+
+    def test_roles_ignore_duplicate_names_and_block_order(self):
+        parts = blocks()[::-1]
+        roles = fleet.lod_roles(parts, fleet.materials(*table(), False), 0)
+        self.assertEqual(roles["body"], [8])
+        self.assertEqual(set(roles["tyres"]), fleet.CORNERS)
+        self.assertEqual(set(roles["hubs"]), fleet.CORNERS)
+        self.assertEqual(roles["brake"], [16])
+        self.assertEqual(roles["glazing"], [16])
+
+    def test_offset_pivot_and_unique_missing_middle_pivot(self):
+        parts = blocks()
+        materials = fleet.materials(*table(), False)
+        parts[-1].position = (-12, 15, 30)
+        with self.assertRaisesRegex(ValueError, "hub pivot"):
+            fleet.lod_roles(parts, materials, 0)
+        parts[-1].position = (0, 0, 0)
+        self.assertEqual(fleet.lod_roles(parts, materials, 1)["inferred_hubs"], [8])
+        with self.assertRaisesRegex(ValueError, "pivot"):
+            fleet.lod_roles(parts, materials, 0)
+        parts[-3].position = (0, 0, 0)
+        with self.assertRaisesRegex(ValueError, "pivot"):
+            fleet.lod_roles(parts, materials, 1)
+
+    def test_missing_and_broken_roles(self):
+        parts = blocks()
+        materials = fleet.materials(*table(), False)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            fleet.lod_roles(parts[:-1], materials, 0)
+        parts[0].faces[0].material = 17
+        with self.assertRaisesRegex(ValueError, "unknown material"):
+            fleet.lod_roles(parts, materials, 0)
+        parts[0].faces[0].material = 16
+        parts[0].faces[0].indices[2] = 45
+        with self.assertRaisesRegex(ValueError, "vertex reference"):
+            fleet.lod_roles(parts, materials, 2)
+
+    def test_fleet_includes_distinct_locked_bonus_models(self):
+        def variant(root, team, model, night, high):
+            return dict(archive="synthetic", night=night, high=high), (team, model), {}
+
+        with mock.patch.object(fleet, "inspect_variant", side_effect=variant):
+            entries, _ = fleet.inventory(self.root)
+        self.assertEqual(len({entry["id"] for entry in entries}), 20)
+        self.assertEqual(sum(e["bonus"] for e in entries), 4)
+        self.assertTrue(all(len(e["variants"]) == 4 for e in entries))
+        with mock.patch.object(fleet, "inspect_variant", return_value=(dict(archive="test"), 0, {})):
+            with self.assertRaisesRegex(ValueError, "duplicate bonus geometry"):
+                fleet.inventory(self.root)
+
+    def test_cli_fails_missing_inputs(self):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual(fleet.main([str(self.root)]), 1)
+        self.assertIn("missing", output.getvalue())
+
+    def test_generated_owners_preview_order_and_duplicate_labels(self):
+        entries = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
+        ids = [e["id"] for e in entries]
+        path = self.root / "sample.scrm"
+        scene = generated(path, entries)
+        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in ids}
+        group = dict(file=path.name, cars=ids)
+        index = dict(format="openscreamer-content-index", version=1, games=[dict(id="s2", cars=ids)],
+                     cars=[dict(game="s2", title="same", **e) for e in entries],
+                     tracks=[dict(game="s2", sets=[group])])
+        manifest = self.root / "catalogue.json"
+
+        def check():
+            manifest.write_text(json.dumps(index), encoding="utf-8")
+            return fleet.check_index(manifest, entries, pivots)
+
+        self.assertEqual(check(), 1)
+        group["cars"] = ids[::-1]
+        with self.assertRaisesRegex(ValueError, "preview order"):
+            check()
+        group["cars"] = ids
+        scene.parts[-1][5] = (1, 0, 0)
+        scrm_io.save_scrm(scene, path)
+        with self.assertRaisesRegex(ValueError, "tyre and hub pivots"):
+            check()
+        scene.parts[-2][5] = (1, 0, 0)
+        scrm_io.save_scrm(scene, path)
+        with self.assertRaisesRegex(ValueError, "wheel pivots differ from source"):
+            check()
+        scene.parts[-1][4] = 0
+        scrm_io.save_scrm(scene, path)
+        with self.assertRaisesRegex(ValueError, "wrong owner"):
+            check()
+        group["cars"] = ids[:1]
+        generated(path, entries[:1])
+        with self.assertRaisesRegex(ValueError, "missing generated cars"):
+            check()
+        index["cars"][1]["id"] = ids[0]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            check()
+
+
+if __name__ == "__main__":
+    unittest.main()

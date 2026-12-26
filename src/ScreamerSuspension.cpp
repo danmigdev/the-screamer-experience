@@ -467,7 +467,10 @@ void ScreamerScene::UpdateSuspension(float dt)
         // On a twisted bank a rival can load opposite corners even without
         // contact. Resolve the legacy height samples against the tread before
         // fitting the visual springs. The integrated contact pose stays intact.
-        if (ai && corners == 4 && s.heave > vergeLift && CarInWorld(k))
+        // A sharp change of grade on S2 can also leave the rear stops
+        // carrying the shell while both fronts hang at full droop.
+        const bool localS2 = surfaces_.game == 2 && !c.external && !c.ownContacts;
+        if ((ai || localS2) && corners == 4 && s.heave > vergeLift && CarInWorld(k))
         {
             if (!reconstructed)
                 for (int i = 0; i < 4; ++i)
@@ -477,7 +480,10 @@ void ScreamerScene::UpdateSuspension(float dt)
                     if (world_.TyreSupport(origins[i], axles[i], U, directions[i], q.x0, q.x1, q.radius, support))
                         need[i] = support;
                 }
-            FitRivalTravel(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
+            if (localS2)
+                FitCrestTravel(need, rest, X, Z, vergeLift, s.heave, s.pitch, s.roll);
+            else
+                FitRivalTravel(need, rest, X, Z, vergeLift, kBump, s.heave, s.pitch, s.roll);
         }
         if (opponent && rivalPace_.At(k) && corners == 4 && CarInWorld(k))
         {

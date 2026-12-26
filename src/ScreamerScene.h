@@ -871,7 +871,7 @@ private:
     static void BuildTrackCollision(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                                     const MeshRange& track, const std::vector<uint8_t>& atlas, UINT atlasW, UINT atlasH,
                                     float carHalfWidth, const std::vector<float>& lineHeights, bool cleanLines,
-                                    std::vector<Path>& paths, CollisionWorld& world);
+                                    std::vector<Path>& paths, CollisionWorld& world, const SurfaceData& surfaces);
 
     CameraState camera_ = {};
     bool firstUpdate_ = true;

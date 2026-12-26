@@ -1,0 +1,286 @@
+# Screamer 2 original flow
+
+The English DOS installation starts with a team choice and initials before
+the player reaches a room with five destinations. Leaving a race has three
+different outcomes depending on which destination started it.
+
+This is a partial observation record for #345, Phase 3.01, dated 2026-12-26.
+The initial validation target for #344 is English DOS. This check covers
+one supplied installation with its matching disc image. It does not qualify
+other editions or change the selector. No engine comparison was made.
+The [historical export](plans/20261129_110954_screamer2.md) describes
+content. The [frozen script](../tests/menu/frozen/time_trial_s2.txt) enters
+through World. Neither establishes the original's navigation.
+
+## What was checked
+
+Run each launcher from the installed DOS directory on a new private copy.
+During the opening animation press Esc, then wait for the team emblems.
+Press Enter, Esc, Enter and Enter, waiting for each screen to settle.
+The expected branch was a return from initials to the same team, then entry
+to the room when accepting the prefilled initials. All four launchers took
+that branch. Dimensions below are native captures of the selection screens.
+
+| Launcher in the same installation | Pixels | Scope observed |
+|---|---|---|
+| `STARTH.EXE` | 640 × 480 | Opening, idle, room, menus and race paths below |
+| `STARTL.EXE` | 320 × 200 | Opening branch through the first room destination |
+| `START65H.EXE` | 640 × 480 | Same opening branch |
+| `START65L.EXE` | 640 × 400 | Same opening branch |
+
+**Confidence.** The opening branch repeated on fresh profiles and a separate
+reviewer reproduced it. The opening and idle timings have repeated readings.
+Other routes are single observed traversals unless specified. An unavailable
+action on one screen does not establish that a feature is missing from the
+game. The tables describe screen functions in our own words.
+
+## Repeat the observation safely
+
+1. Follow [Measuring the original](MEASURING_THE_ORIGINAL.md) for capture
+   conventions. Use an owned copy. Keep the source read-only and use a new
+   directory under ignored `work/` for each run. Copy the installed DOS
+   files with their supplied configuration, leave the replay directory empty
+   and carry no progress from a prior run. For the relaunch checks only,
+   copy the completed run's whole scratch drive, including its replays.
+   Do not apply a patch or an unlock.
+2. Mount just the disposable drive and a private copy of the matching CUE
+   and BIN as a CD. Check that the sheet references its neighbouring image.
+   Enable DOSBox secure mode after mounting. Do not mount host drives, use a
+   supplied startup script or enable serial or network connections.
+3. Use DOSBox 0.74-3, software display, no frame skipping, maximum cycles
+   except for the paired ghost check, joystick and MIDI disabled, and
+   silent output. These runs used a private
+   desktop and keyboard events directed only to its verified DOSBox window.
+   Stop if the target window changes. No memory, executable or save-file
+   inspection is needed. Leave a DOS prompt open after the game returns so
+   a screen-mode switch on exit can be distinguished from an emulator closing.
+4. Take native PNGs with Ctrl+F5 or start and stop an AVI with Ctrl+Alt+F5.
+   Keep source media, input logs and captures private. Check the real capture
+   rate, dimensions, timestamps and any mode changes before counting. Discard
+   clips that miss either edge. Confirm the untouched source and close the
+   private session before reusing its evidence.
+5. Repeat on a second clean copy. Have another reviewer take their own
+   recording, check the selected emblem on return and count the two edges
+   below. Keep the menu camera under game control and do not use turbo.
+
+## Opening and idle timing
+
+On a fresh `STARTH.EXE` run without skipping, sampled pictures showed the
+opening logos, race footage with credits, the team chooser and the opening
+logos again. In a longer run the chooser appeared between two demonstrations
+in different environments and returned after the second. Only the capture
+hotkeys were used. This establishes order, without assigning a precise
+duration to the individual credit screens.
+
+For the timed runs, skip the opening animation with Esc. Wait for the four
+emblems, start the video, wait about one second, press Enter and leave the
+initials unchanged for two seconds. Stop capture for the first check. For
+the second, keep recording, press Esc and leave the team screen untouched
+for at least 40 seconds. No key is required to start the demonstration.
+Esc during the moving race demonstration returned to the team choice.
+
+The native video was 640 × 480 at 70.007141 frames/s. The accepted clips
+had consecutive presentation timestamps. Frame indices start at zero.
+Elapsed seconds are the difference in indices divided by the recorded rate.
+The measurements start at visible changes, so they exclude input latency.
+
+- **Team to initials.** Count bright pixels in the bottom strip, all columns
+  and rows 430–469 inclusive, using 8-bit grey above 235. Start at the first
+  frame below 75% of the original count. End at the first frame where the
+  arriving ring's left edge stays unchanged through the end of the clip
+  (columns 5–139, rows 300–399, compared with the last frame). The emblem
+  continues rotating elsewhere. Repeat after returning with Esc.
+- **Idle after backing out.** Start when the same footer count returns above
+  75% of its initial team value after Esc. End on the first white flash in
+  that strip, above 105% of the initial count. This includes the return
+  animation. The subsequent dark interval and demo loading are excluded.
+
+| Check | First and last frame in each clip | Frame differences | Seconds per clip | Median and range in seconds |
+|---|---|---|---|---|
+| Initials, three entries on one profile | 80–116, 80–116, 82–116 | 36, 36, 34 | 0.514, 0.514, 0.486 | 0.514 (0.486–0.514) |
+| Initials, separate fresh profile | 81–115 | 34 | 0.486 | Single check |
+| Initials, independent reviewer | 81–119 | 38 | 0.543 | Single check |
+| Idle, three fresh profiles | 226–2169, 227–2152, 217–2138 | 1943, 1925, 1921 | 27.754, 27.497, 27.440 | 27.497 (27.440–27.754) |
+
+The reviewer saw the same branch and a slightly longer animation. One
+frame is about 14 ms. Maximum cycles can vary with host load. Use these
+as observations specific to this configuration. Earlier
+short or interrupted captures were excluded from the timing set.
+
+## Navigation
+
+Tap each key once and wait for the camera or highlight before the next
+input. Confirm the intended row visually, especially on blinking choices.
+
+| Starting point and keys | Observed destination or effect | Owner |
+|---|---|---|
+| Team screen, Right four times | Four distinct emblems, then the starting emblem again. Enter opens a ring of letters with three prefilled initials. Esc there restores the team choice. | #361, #362 |
+| Initials, Right, Down, Right, Down, Left | Right and Left changed the highlighted letter. Down advanced the underline and copied the currently selected letter into the next position. Enter confirmed all three. Esc from the room and Enter on the same team restored the edited initials with the first position active. | #362, #363 |
+| Initials, Esc twice | The first Esc returned to the team screen. The second returned to DOS. A repeat with a shell pause after the launcher confirmed the return after an earlier capture lost its window. | #361 |
+| Initials, Enter without editing | The camera enters a room at the single-race machine. Right steps through league registration, a timed event, multiplayer and settings. Further Right at settings stayed there. Left moves back. | #361, #362 |
+| Room, Esc | Returns to the team screen. The second profile retained its changed team after a visit to split selection. | #361, #389 |
+| Room, Right four times, Enter | A nine-row page covers transmission, visual detail, laps, rival difficulty, multiplayer rivals, timed ghost, damage, music and records. Enter on the first row changed automatic to manual and another Enter restored automatic. | #363, #374 |
+| Settings, Down twice, repeated Enter | Lap count cycled 3 → 5 → 10 → 1 → 3. Leaving it at one and returning to the single-race machine produced a one-lap HUD. | #363, #364 |
+| Settings, Down eight times, Enter | A five-place records table with event, track and lap context. No times were populated and the playback action was dimmed. Esc returned to the top of settings. Another Esc returned to the room at settings. | #366, #368 |
+| Room, Right three times, Enter | Three entries for local competition, network and serial play. Enter on the first produced stacked team selectors. Right changed only the upper selector. Esc returned to the three entries, then Esc to the room. No link was opened. | #389, #391 |
+
+## Races and returns
+
+| Mode from the first room destination | Entry with Enter on each confirmed choice | Pause and exit |
+|---|---|---|
+| Single race, no horizontal move | Animated interstitial, three circuit cards, rotating car choice, then automatic or manual transmission. The first choices led to a loading view with two record fields and a three-lap race. | Esc dimmed the race and showed four actions. The lap and total clocks stayed unchanged in successive captures. Down once and Enter restarted at the grid with zero clocks and a countdown. The last action returned to the animated interstitial. Esc returned to the machine. |
+| League, Right once | Trophy cards, season introduction, circuit and terrain preview, car selection, then a standard setup or one of four custom slots. See the retirement test below. | Three actions appeared. Restart was absent from this pause menu. The middle action opened a disc panel over the race. Esc from the panel returned to driving. The last action counted the round and opened the standings. |
+| Timed event, Right twice | Circuit preview with surface and difficulty, car, setup, then a choice between three laps and an open run. Right in the fresh circuit picker moved from England to Egypt to California and stopped there. The fixed-length choice on California led to a solo HUD with lap and timing fields. | Four actions including restart. The last returned to car selection. Esc then returned to the same circuit, the room at the timed event, and the team screen on successive presses. |
+| Open timed run | On England, confirm the first car and standard setup. Press Right at the length choice and Enter. The loading view omitted the two record fields. The race showed current and best lap times, two columns of five timing rows and no fixed-lap fraction. | Esc showed the same four pause actions as the fixed-length timed event. |
+
+### Timed laps and records
+
+**Length check.** Set the lap count to one in settings. Return
+to the timed event, choose England, the first car and standard setup.
+The length choice still offered three laps or an open run. Enter on the
+first option and hold Up. The HUD advanced from 1/3 to 2/3. The current
+lap clock restarted, the total kept increasing and the best lap field
+filled in. The best total remained blank. These clocks showed minutes,
+seconds and hundredths. This run stopped during lap two.
+
+**Fixed run.** On a clean profile leave the settings untouched and
+repeat the same route. Hold Up through the grid countdown and keep
+accelerating without steering. The first crossing populated the best
+lap. The second advanced the counter to 3/3 and replaced that best lap
+with a faster one. The total continued across both crossings.
+At the finish a central summary showed 6 minutes 57.48 seconds overall
+and 2 minutes 14.50 seconds for the lap. A five-place table followed
+with that total in first place. The two actions offered another race
+or an exit. This table had no playback action. Enter on the first action
+started another countdown on the same circuit. Both best times were
+filled in. With the car stationary, a second car drove ahead and the HUD
+showed second place. The fresh run lacked that position display while
+driving. The ghost option was enabled for both starts.
+
+**Records.** Retire from the retry, back out to the room and open records
+in settings. The single-race total table remained empty. From the time
+field press Right and Enter twice for timed totals, then Left and Enter
+for lap times. The two tables held the corresponding finish times in
+first place. Playback stayed dimmed. Back on totals, Right four times
+and Enter on playback left the table in place.
+
+**Ghost control.** After leaving records, Down five times and Enter
+disabled the ghost in settings. A new menu start retained both best times.
+No second car or position indicator appeared in the first four seconds.
+
+**Paired relaunch.** Copy the drive with the completed three-lap result
+twice. Run both at `cycles=fixed 50000` and compare the race displays
+without using these runs to measure animation timing. Choose the same
+team and initials. Both copies opened with the ghost enabled. Turn it
+off in one. From settings return to the room, move Left twice and enter
+the timed event. Select England, the first car, standard setup and three
+laps. Keep the car stationary.
+
+Both showed the same total and best lap during loading and on the HUD.
+At about 0.6 seconds on the race clock the enabled run showed second
+place and a progress strip above the road. The disabled run lacked both,
+including at six seconds. This confirms a display difference on matching
+menu starts. The full ghost trajectory and replay accuracy remain untested.
+
+**Open run.** After the second relaunch described below, with the ghost
+disabled, return to England and choose the open run. Hold Up. The left
+column filled from top to bottom. Its active row matched elapsed lap time
+and earlier rows held their cumulative times. The right column was blank.
+At the line the lap clock restarted, the fifth split matched the new best
+lap and driving continued. The next lap showed the previous first split
+on the right. Crossing that point in 30.89 seconds after a first lap
+split of 29.33 showed **+1.56** in the centre and in the right column.
+The next reference split appeared beneath it. Esc, Down three times and
+Enter returned to the car choice. Back out twice, go to settings and
+open records. From total time move Right to the event field. Enter
+cycled single race, league, timed event and back to single race. For
+the timed event the length changed to three laps. Both its lap and
+total tables were empty after leaving this open run.
+
+### First league failure and progression
+
+1. At registration move Right through the trophy cards. The first four
+   showed 4, 5, 6 and 6 rounds. Cards two through four were marked unavailable.
+   Enter on the second stayed on that card. Return left and accept the first.
+2. Advance through the introduction and preview. Accept the first car.
+   Down to the first custom slot, Enter, Right and Enter opened a workshop.
+   Enter on its steering icon opened a five-position choice. Esc dismissed
+   the choice, then another Esc focused the exit icon. Enter returned to
+   the setup list. Confirm the custom slot and choose its race action.
+3. Wait until the race clock is running without moving the car. Press Esc,
+   move Down twice and accept the last row. Record the ordered totals on
+   the report. Press Enter to advance to the next preview, confirm the car
+   and setup and retire again. The four previews in order were England,
+   Egypt, California and Finland.
+4. The four reports showed ordered totals of **10/6/3/0**, **20/12/6/0**,
+   **30/18/9/0** and **40/21/15/0**. The player stayed fourth. Enter after
+   the final report showed a failure message. Another Enter returned to the
+   trophy cards with the next tier still locked. Esc returned to registration
+   in the room. The totals describe this withdrawal sequence only.
+
+### Single-race finish and replay
+
+1. On a fresh profile set the lap count to one. Return to the machine,
+   keep the first circuit (England), first car and automatic transmission.
+   Hold Up to accelerate. The reference run completed a lap without steering
+   corrections, with repeated wall contact. The last sampled racing HUD
+   before the line showed fourth place.
+2. The finish showed a five-place records overlay on an exterior view.
+   The player's time occupied the first row and the other rows were empty.
+   The record rank therefore differed from the position in the race. Three
+   actions along the bottom offered playback, another race and leaving.
+3. Enter on the first action replayed the grid countdown from trackside.
+   F1 showed an unobstructed forward view, F2 included the dashboard and
+   F3 looked over the nose. Esc returned to the table over the current replay
+   view. Enter again restarted playback at the grid. F4 showed a chase view
+   from behind the car. These observations apply to playback.
+4. Esc restored the table again. Right twice, then Enter returned to the
+   animated interstitial. Esc returned to the room. The middle action was
+   highlighted en route, without testing its result.
+5. In that same session open records in settings. The initial total-time
+   table showed three laps, five empty rows and dimmed playback. Down
+   selected the second row. Enter on the time field switched to lap times
+   and exposed the completed lap on the first row. Up selected it. Playback
+   stayed dimmed and Enter on that action left the table in place.
+6. With the first row selected, return to total times. Right twice from the
+   time field selected the lap count. Enter advanced it through five, ten
+   and one. At one the recorded time appeared and playback became available.
+   Right twice and Enter loaded the race and replayed the grid countdown.
+   Esc returned to the same one-lap records page with the time field active.
+
+### What survived a relaunch
+
+1. Close the emulator after the replay check above. Start `STARTH.EXE`
+   on a separate copy of that drive. Accept the first team and initials.
+   In settings the race length was still one. Open records. The one-lap
+   total was already selected with the same first-place time and playback
+   available.
+2. Move Right twice to the length filter and press Enter three times to
+   reach ten. The table emptied and playback dimmed. Esc to settings
+   showed a race length of one. Reopening records restored the ten-lap
+   filter. Change it back to one, then Right twice and Enter. Playback
+   returned to the grid countdown. Esc twice returned to settings.
+3. From the first settings row press Down twice and Enter twice to set
+   five laps. Down twice and Enter enabled multiplayer rivals. Down once
+   and Enter disabled the timed ghost. Esc twice returned to the team
+   chooser. Edit all three initials as above and confirm. From the room
+   use Esc twice to exit to DOS.
+4. Close the emulator and launch again from a copy of that drive. The
+   first team showed the edited initials. All three settings changes
+   survived. Records still opened on the one-lap filter with the same
+   result under the earlier initials. This separates the race length,
+   the last records filter and the name on an existing result.
+
+## What still needs observation
+
+| Unverified question | Repeat procedure | Milestone and owner |
+|---|---|---|
+| Other installations and languages | Repeat the opening and relaunch checks with each approved edition. | 3.01 #344, 3.02 #347 and #351 |
+| Intro edges and other idle screens | Record uninterrupted startup to the first interactive frame. Compare with the return from initials and idle on a different room destination. | 3.04 #361 |
+| Unlocked teams and course choices | Repeat the pickers after progression and compare the visible lineup and day/night choices. | 3.03 #360, 3.04 #362, 3.07 #379 |
+| Control devices, workshop values and retention | Repeat with another input device. Change one setup or settings value per run and check after returning, starting a race and relaunching. | 3.04 #363, 3.05 #370 |
+| Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Accept the middle action and observe the next grid. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
+| Successful seasons and tie handling | Finish all rounds, repeat with changed placings, observe standings, qualifying boundaries, unlocks and persistence. | 3.04 #365 |
+| Timed records, ghosts and replay | Compare the ghost's full lap with the recorded drive. Check poses and times, equal and invalid laps, replacement after a faster run and the exit action at the finish. Follow every challenge revealed by progression. | 3.04 #366 and #368 |
+| Multiplayer beyond team selection | Confirm both choices with independent controls and check the return path. Record network and serial screens separately only in an authorized isolated environment. | 3.08 #389, #391 and #392 |
+| Sound and disc behaviour | Repeat the same transitions with a private listening setup and owned media. Compare cue onsets and volume persistence separately from visual timing. No audio claim is made here. | 3.09 #394–#398 |

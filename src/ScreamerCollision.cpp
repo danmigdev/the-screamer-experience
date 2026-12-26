@@ -193,7 +193,7 @@ void ScreamerScene::BuildCollision()
     if (!physicsLegacy_)
         for (size_t i = 0; i < paths_.size(); ++i) lineHeights[i] = std::max(1.4f, models_[i % models_.size()].roof + 0.05f);
     BuildTrackCollision(vertices_, indices_, track_, atlas_, atlasW_, atlasH_, maxHalfW, lineHeights, !physicsLegacy_,
-                        paths_, world_);
+                        paths_, world_, surfaces_);
     for (size_t k = 0; k < models_.size(); ++k)
         LogInfo("Car model %zu footprint: %.2f x %.2f m, roof %.2f m, %.0f kg", k, 2.0f * models_[k].halfW,
                 2.0f * models_[k].halfL, models_[k].roof, models_[k].mass);
@@ -206,13 +206,15 @@ void ScreamerScene::BuildCollision()
 void ScreamerScene::BuildTrackCollision(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                                         const MeshRange& track, const std::vector<uint8_t>& atlas, UINT atlasW,
                                         UINT atlasH, float carHalfWidth, const std::vector<float>& lineHeights,
-                                        bool cleanLines, std::vector<Path>& paths, CollisionWorld& world)
+                                        bool cleanLines, std::vector<Path>& paths, CollisionWorld& world,
+                                        const SurfaceData& surfaces)
 {
     if (cleanLines) CleanRacingLines(paths);
     CollisionWorld::BuildInput in;
     in.vertices = &vertices;
     in.indices = &indices;
     in.range = track;
+    in.surfaceData = &surfaces;
     in.atlas = &atlas;
     in.atlasW = atlasW;
     in.atlasH = atlasH;

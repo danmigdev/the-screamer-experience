@@ -187,6 +187,48 @@ inline void FitRivalTravel(float (&need)[4], const float (&rest)[4], const float
     FitBankedBody(need, rest, x, z, plane[1], plane[2], limit, bump, heave, pitch, roll);
 }
 
+// On a sharp crest the frame can turn faster than the springs. Bring
+// the unloaded axle back to full droop while the loaded axle keeps its
+// support. Only a twisted or unreachable bank needs the verge fallback.
+inline void FitCrestTravel(float (&need)[4], const float (&rest)[4], const float (&x)[4], const float (&z)[4],
+                           float limit, float& heave, float& pitch, float& roll)
+{
+    if (heave <= limit) return;
+    // Each wheel has its own longitudinal offset. A shared axle line
+    // can miss one tread even when the four measured heights are flat.
+    const bool all[4] = {true, true, true, true};
+    float plane[3];
+    SuspensionPlane(need, rest, x, z, all, plane);
+    if (plane[0] < limit)
+    {
+        float blend = (heave - limit) / (heave - plane[0]);
+        bool reachable = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float current = need[i] - (rest[i] + heave + pitch * z[i] + roll * x[i]);
+            const float fitted = need[i] - (rest[i] + plane[0] + plane[1] * z[i] + plane[2] * x[i]);
+            const float stop = std::clamp(current, -suspension::kDroop, suspension::kBump);
+            if (fitted < -suspension::kDroop || fitted > suspension::kBump)
+            {
+                reachable = false;
+                break;
+            }
+            if (current != stop)
+                blend = std::max(blend, (current - stop) / (current - fitted));
+        }
+        if (reachable)
+        {
+            // Stay inside the stop through the float round trip to wheelY.
+            blend = std::min(1.0f, blend + 1e-6f);
+            heave += blend * (plane[0] - heave);
+            pitch += blend * (plane[1] - pitch);
+            roll += blend * (plane[2] - roll);
+            return;
+        }
+    }
+    FitRivalTravel(need, rest, x, z, limit, suspension::kBump, heave, pitch, roll);
+}
+
 // The lip can be higher than the surface used for spring integration.
 // Take up the compression first, then fit the tilt to the new contacts.
 inline void FitLedgeBody(const float (&need)[4], const float (&rest)[4], const float (&x)[4], const float (&z)[4],

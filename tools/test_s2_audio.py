@@ -1,0 +1,142 @@
+"""Synthetic S2 audio metadata checks. No recordings, devices or playback."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+from s2 import s2_audio as sound, s2_media as media
+from test_safe_scrdat import archive, codes9
+
+
+def stored(name, data, text=False):
+    return name, data, len(data), int(text)
+
+
+def compressed(name, text):
+    return name, codes9([256, *text, 257]), len(text), 3
+
+
+def game(order=b'd3 d2 d2 d3 d2 d2 d2'):
+    return archive([stored('CARS.DTR', b'fixture', True),
+                    compressed('MISC.DTR', b'CD_TRACKS\n' + order + b'\nEND_LIST\n')])
+
+
+def reference(number):
+    return f'sping{number}.raw x{number:x} x0 x-1 x1f\nd16000 d8 d0 d0\n'.encode()
+
+
+def bank(*, change=None, omit=None, broken_size=False):
+    entries = []
+    for number in range(8):
+        if omit != number:
+            # A short invented square pulse for size accounting, plus a silent sample.
+            raw = b'\x80' * 24 if number == 0 else (b'\x40' * 3 + b'\xc0' * 3) * 4
+            entries.append(stored(f'PING{number}.RAW', raw))
+    for name in sound.TABLES:
+        rows = b''.join(reference(i) for i in range(8 if name == 'GAME.DTR' else 1))
+        data = b'SOUND_DATA\n* invented fields\n' + rows + b'END_LIST\n'
+        if change and name == 'GAME.DTR':
+            data = data.replace(*change)
+        if name == 'MENU.DTR':
+            item = compressed(name, data)
+            if broken_size:
+                item = name, item[1], item[2] + 1, 3
+        else:
+            item = stored(name, data, True)
+        entries.append(item)
+    return archive(entries)
+
+
+CUE = (b'FILE "INVENTED.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
+       b' TRACK 02 AUDIO\n PREGAP 00:02:00\n INDEX 01 00:01:00\n'
+       b' TRACK 03 AUDIO\n INDEX 01 00:02:00\n')
+
+
+class InventoryTests(unittest.TestCase):
+    def test_reference_fields_and_engine_indices(self):
+        result = sound.sound_bank(bank())
+        self.assertEqual(result['raw_members'], 8)
+        self.assertEqual(result['referenced_members'], 8)
+        self.assertEqual(result['engine_references'], list(range(8)))
+        self.assertEqual(result['tables']['MENU.DTR'][0], dict(
+            id=0, member=0, bytes=24, rate_hz=16000, bits=8, channel_code=0, format_code=0,
+            loop_length=0, loop_count=-1, volume=31))
+        self.assertEqual(len(result['tables']), 9)
+
+    def test_corrupt_lengths_and_missing_references(self):
+        for data in (bank()[:-1], bank(omit=4), bank(broken_size=True)):
+            with self.assertRaises(ValueError):
+                sound.sound_bank(data)
+
+    def test_unsupported_format_and_invalid_loop(self):
+        for old, new in ((b'd16000', b'd0'), (b'd8', b'd16'), (b'd0 d0', b'd1 d0'),
+                         (b'x0 x-1', b'x19 x-1'), (b'x-1', b'x-2'), (b'x1f', b'xGG'),
+                         (b'raw x1 ', b'raw x0 '), (b'END_LIST', b''),
+                         (b'SOUND_DATA', b'SOUND_DATA\nSOUND_DATA'), (reference(7), b'')):
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                sound.sound_bank(bank(change=(old, new)))
+
+    def test_invalid_race_slots_never_target_data(self):
+        for order in (b'd1 d2 d3 d2 d2 d2 d2', b'd2 d3', b'd100 d2 d3 d2 d2 d2 d2'):
+            with self.assertRaises(ValueError):
+                sound.disc_order(game(order))
+
+    def test_indexes_exclude_data_and_do_not_add_pregap(self):
+        result = sound.disc_index(sound.disc_order(game()), CUE, 160 * 2352)
+        self.assertEqual(result['status'], 'indexed')
+        self.assertEqual(result['tracks'], [dict(number=2, first_sector=75, sectors=75),
+                                            dict(number=3, first_sector=150, sectors=10)])
+        self.assertEqual(result['slots'], [3, 2, 2, 3, 2, 2, 2])
+
+    def test_sector_and_cue_bounds(self):
+        for cue, size in ((CUE, 160*2352 - 1), (CUE, 150*2352),
+                          (CUE.replace(b'00:01:00', b'00:00:10'), 160*2352),
+                          (CUE.replace(b'00:02:00', b'00:01:00'), 160*2352),
+                          (CUE.replace(b'03 AUDIO', b'03 MODE1/2352'), 160*2352),
+                          (CUE.replace(b'INVENTED.bin', b'../other.bin'), 160*2352)):
+            with self.assertRaises(ValueError):
+                sound.disc_index([2], cue, size)
+
+    def test_missing_track_is_unavailable_without_substitution(self):
+        result = sound.disc_index([2, 4], CUE, 160*2352)
+        self.assertEqual(result['status'], 'missing-tracks')
+        self.assertEqual(result['slots'], [2, None])
+        self.assertEqual(sound.disc_index([2], CUE.split(b' TRACK 02')[0], 160*2352)['status'], 'missing')
+
+    def test_local_zip_keeps_setup_and_game_separate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'source.zip'
+            for cd in (False, True):
+                with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+                    for name, required in media.REQUIRED.items():
+                        if name == 'DATA/GAME.DAT':
+                            data = game()
+                        elif name == 'DATA/SOUND.DAT':
+                            data = bank()
+                        else:
+                            data = archive(stored(n, b'X') for n in required)
+                        z.writestr('suite/data-root/' + name, data)
+                    z.writestr('suite/data-root/CONFIG/SETUP.DAT',
+                               archive([stored('SET.RAW', b'123'), stored('TEST.BNK', b'123')]))
+                    if cd:
+                        z.writestr('suite/cd/disc.cue', CUE)
+                        z.writestr('suite/cd/invented.bin', bytes(160*2352))
+                read = media.read_entry
+
+                def guard(entry, limit):
+                    self.assertFalse(entry.name.lower().endswith('.bin'))
+                    return read(entry, limit)
+
+                with mock.patch.object(media, 'read_entry', guard):
+                    result = sound.inventory(path)
+                self.assertEqual(result['setup_only'], {'.RAW': 1, '.BNK': 1})
+                self.assertEqual(result['bank']['raw_members'], 8)
+                self.assertEqual(result['disc']['status'], 'indexed' if cd else 'missing')
+                self.assertFalse(result['disc']['data_track_checked'])
+                self.assertNotIn(str(path), json.dumps(result))
+
+
+if __name__ == '__main__':
+    unittest.main()

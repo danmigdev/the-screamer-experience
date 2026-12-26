@@ -25,7 +25,8 @@ size_t ScreamerScene::BuildKnockProps(const std::vector<KnockPropSource>& source
     std::vector<float> lineHeights(paths_.size(), 1.4f);
     if (!physicsLegacy_)
         for (size_t i = 0; i < paths_.size(); ++i) lineHeights[i] = std::max(1.4f, models_[i % models_.size()].roof + 0.05f);
-    BuildTrackCollision(vertices_, indices_, track_, atlas_, atlasW_, atlasH_, maxHalfW, lineHeights, false, paths_, world_);
+    BuildTrackCollision(vertices_, indices_, track_, atlas_, atlasW_, atlasH_, maxHalfW, lineHeights, false,
+                        paths_, world_, surfaces_);
 
     // The fixture lights inside a prop's bounds are its own (a street lamp's head).
     fixtureAll_ = fixtureLights_;

@@ -1,4 +1,6 @@
 #include "CollisionWorld.h"
+#include "Flipbook.h"
+#include "Surfaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -248,6 +250,11 @@ void CollisionWorld::Build(const BuildInput& in)
     };
 
     std::vector<WallFace> steep;
+    const auto* tags = in.surfaceData;
+    const bool s2 = tags && tags->game == 2 && tags->perFace && tags->trackStart == in.range.indexStart &&
+                    tags->faceIds.size() * 3 == in.range.indexCount;
+    CollisionWorld fords;
+    std::vector<size_t> sheets;
     std::vector<uint8_t> thin;
     std::vector<uint64_t> material; // texture of a textured face (pattern, atlas base), else 0
     const uint32_t end = std::min<uint32_t>(in.range.indexStart + in.range.indexCount, uint32_t(ids.size()));
@@ -279,6 +286,18 @@ void CollisionWorld::Build(const BuildInput& in)
         {
             if (n.y < 0.0f) n = n * -1.0f; // windings are not consistent: normals point up
             surfaces_.push_back({F(a), F(b), F(c), F(n)});
+            if (s2)
+            {
+                const uint8_t id = tags->faceIds[(t - in.range.indexStart) / 3];
+                if (id >= tags->entries.size()) continue;
+                const auto& tag = tags->entries[id];
+                if (tag.cls == SurfaceClass::Water && tag.kind >= 0 && (tag.flags & kSurfaceVerge))
+                    fords.surfaces_.push_back(surfaces_.back());
+                else if (tag.kind < 0 && (tag.flags & kSurfaceOffroad) && (tag.flags & kSurfaceDerived) &&
+                         (va.pattern & 255u) == kPatternAtlasAlpha && IsFlipbookVertex(va) &&
+                         std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y}) < 0.0001f)
+                    sheets.push_back(surfaces_.size() - 1);
+            }
             continue;
         }
         const float height = FaceHeight(a, b, c, n);
@@ -349,6 +368,30 @@ void CollisionWorld::Build(const BuildInput& in)
                     "crossed by the racing lines",
                     uint32_t(m.first >> 32), uint32_t(m.first), m.second.first, m.second.second);
         }
+
+    // In a ford the wheels run on the bed. The animated layer above it
+    // should never be picked as a second floor by either chassis or tyre.
+    if (!fords.surfaces_.empty() && !sheets.empty())
+    {
+        BuildGrid(fords.surfaceGrid_, fords.surfaces_, shape);
+        size_t keep = 0, next = 0;
+        for (size_t i = 0; i < surfaces_.size(); ++i)
+        {
+            const auto& f = surfaces_[i];
+            if (next < sheets.size() && sheets[next] == i)
+            {
+                ++next;
+                // Classify each face at its centre, within the same layer
+                // reach as SurfaceHeight. A bridge over a distant bed stays.
+                const V3 p = (L(f.a) + L(f.b) + L(f.c)) * (1.0f / 3.0f);
+                float y;
+                if (fords.SurfaceAbove(p.x, p.z, p.y - 1.5f, p.y - 0.0001f, y)) continue;
+            }
+            if (keep != i) surfaces_[keep] = f;
+            ++keep;
+        }
+        surfaces_.resize(keep);
+    }
 
     // Thin steep faces lying on the road (seam skirts of banked planes, kerb lips) are not
     // walls; thin faces above it (rails, bars) are.

@@ -664,10 +664,58 @@ def scan_routes(ix, routes_txt, coast_course):
     return routes, world
 
 
+def check_game_ids(data):
+    """Keep title ownership consistent even when a game has no installed tracks."""
+    supported = {game["id"] for game in GAMES}
+    owners = {"tracks": {}, "cars": {}}
+    games = {}
+    if not isinstance(data, dict) or not isinstance(data.get("games"), list) or not data["games"]:
+        raise ValueError("missing game list")
+    for game in data["games"]:
+        if not isinstance(game, dict):
+            raise ValueError("invalid game entry")
+        key = game.get("id")
+        if not isinstance(key, str) or key not in supported or key in games:
+            raise ValueError(f"missing, unsupported or duplicate game ID: {key!r}")
+        games[key] = game
+    for kind, by_id in owners.items():
+        if not isinstance(data.get(kind, []), list):
+            raise ValueError(f"invalid {kind} list")
+        for item in data.get(kind, []):
+            if not isinstance(item, dict):
+                raise ValueError(f"invalid {kind} entry")
+            key, owner = item.get("id"), item.get("game")
+            if not isinstance(key, str) or not key or key in by_id:
+                raise ValueError(f"invalid or duplicate {kind} ID: {key!r}")
+            if not isinstance(owner, str) or owner not in games:
+                raise ValueError(f"{key}: missing or undeclared game ID: {owner!r}")
+            by_id[key] = owner
+        for owner, game in games.items():
+            if not isinstance(game.get(kind, []), list):
+                raise ValueError(f"{owner}: invalid {kind} list")
+            for key in game.get(kind, []):
+                if not isinstance(key, str) or by_id.get(key) != owner:
+                    raise ValueError(f"{owner}: unknown or mismatched {kind} entry: {key!r}")
+    for track in data.get("tracks", []):
+        if not isinstance(track.get("sets"), list):
+            raise ValueError(f"{track['id']}: missing car sets")
+        for car_set in track["sets"]:
+            if not isinstance(car_set, dict) or not isinstance(car_set.get("cars"), list):
+                raise ValueError(f"{track['id']}: invalid car set")
+            for key in car_set["cars"]:
+                if not isinstance(key, str) or owners["cars"].get(key) != track["game"]:
+                    raise ValueError(f"{track['id']}: unknown car or wrong game: {key!r}")
+
+
 def check(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     base = os.path.dirname(os.path.abspath(path))
+    try:
+        check_game_ids(data)
+    except ValueError as error:
+        print("problem:", error)
+        return 1
     problems = []
     s1_layouts = {}
     cars = {c["id"] for c in data.get("cars", [])}
@@ -698,9 +746,6 @@ def check(path):
                     s1_sidecars(source, base, car_set)
             except (OSError, ValueError, struct.error) as e:
                 problems.append("%s: %s" % (asset, e))
-            for car in car_set["cars"]:
-                if car not in cars:
-                    problems.append("%s: unknown car %s" % (asset, car))
     for folder, stems in s1_layouts.items():
         try:
             check_pairs(stems, folder)
