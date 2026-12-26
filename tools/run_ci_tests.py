@@ -33,6 +33,7 @@ MODULES = [
     'test_shadow_clearance',
     'test_s2_coverage',
     'test_s2_installed_smoke',
+    'test_s2_installed_races',
     'test_s2_media',
     'content.test_content',  # the contributed-content tools (tools/content/): glTF, the CC0 samples, packs
 ]

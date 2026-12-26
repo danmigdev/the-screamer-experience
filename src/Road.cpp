@@ -179,7 +179,7 @@ bool RoadModel::CellOf(float x, float z, int& cx, int& cz) const
 
 bool RoadModel::Build(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                       const MeshRange& track, const std::vector<std::vector<XMFLOAT3>>& lines,
-                      const std::vector<std::vector<float>>& banks)
+                      const std::vector<std::vector<float>>& banks, const std::vector<uint32_t>& fordSheets)
 {
     if (lines.empty() || lines[0].size() < 4) return false;
     line_.Build(lines[0], banks.empty() ? std::vector<float>() : banks[0]);
@@ -219,8 +219,12 @@ bool RoadModel::Build(const std::vector<Vertex>& vertices, const std::vector<uin
         int x0, z0, x1, z1;
     };
     std::vector<Cover> floorCover, wallCover;
+    auto sheet = fordSheets.begin();
     for (uint32_t t = 0; t + 2 < track.indexCount; t += 3)
     {
+        // Use the tyre model's classification in this separate player grid.
+        while (sheet != fordSheets.end() && *sheet < track.indexStart + t) ++sheet;
+        if (sheet != fordSheets.end() && *sheet == track.indexStart + t) continue;
         const XMFLOAT3& a = vertices[indices[track.indexStart + t]].pos;
         const XMFLOAT3& b = vertices[indices[track.indexStart + t + 1]].pos;
         const XMFLOAT3& c = vertices[indices[track.indexStart + t + 2]].pos;

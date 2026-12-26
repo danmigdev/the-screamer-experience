@@ -106,6 +106,8 @@ public:
         double buildMs = 0.0;
     };
     const Stats& GetStats() const { return stats_; }
+    // Sorted index-buffer offsets of visual water sheets above a solid ford.
+    const std::vector<uint32_t>& FordSheets() const { return fordSheets_; }
 
 private:
     struct Grid
@@ -133,6 +135,7 @@ private:
 
     std::vector<WallFace> walls_;
     std::vector<SurfaceFace> surfaces_;
+    std::vector<uint32_t> fordSheets_;
     Grid wallGrid_, surfaceGrid_;
     mutable std::vector<uint32_t> stamp_; // de-duplication of faces spanning several cells
     mutable std::vector<uint32_t> scratch_;

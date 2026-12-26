@@ -272,6 +272,49 @@ total tables were empty after leaving this open run.
    directly back to the trophy cards. This differed from the confirmation
    after a completed round. Reopening the first card showed the introduction.
 
+### Four completed rounds and two ties
+
+On a fresh profile use the initial team, unedited initials, one lap,
+automatic transmission and the novice single-race rival option. Enter
+the first league. Move Right twice for the third car and accept standard
+setup. Accelerate with Up and use two short left corrections on England.
+At each results table press Right and Enter to open the standings.
+Enter advances to the next preview. Egypt preselected the car used in
+England. Move Left once to the second car. California retained it.
+Move Left once again to the first car. Finland preselected that car.
+Keep the first car on Finland and the standard setup throughout.
+
+Label the three rival teams A, B and C in their finishing order on
+England. Compare the car colours in each result with the team emblems
+in the standings. Times below are minutes, seconds and hundredths.
+
+| Circuit | Player time | Rivals at finish, fastest first | Standings in displayed order | Rounds remaining |
+|---|---|---|---|---|
+| England | 2:20.31 | A 1:33.25, B 1:36.69, C 1:37.29 | A 10, B 6, C 3, player 0 | 3 |
+| Egypt | 3:58.64 | C 1:50.72, B 1:54.28, A 2:00.52 | A 13, C 13, B 12, player 0 | 2 |
+| California | 3:00.33 | A 2:11.04, C 2:11.41, B 2:11.52 | A 23, C 19, B 15, player 0 | 1 |
+| Finland | 3:09.52 | B 2:03.59, C 2:13.21, A 2:15.59 | A 26, C 25, B 25, player 0 | Final |
+
+Each finish awarded 10/6/3/0 in race order. After Egypt, A and C
+occupied separate first and second rows. After Finland, C and B
+occupied separate second and third rows. Both pairs kept their order
+from the previous standings. In each case the lower-ranked rival won
+the latest race and had the shorter sum of displayed times (C 3:28.01
+against A 3:33.77, then B 7:46.08 against C 7:52.63). These examples
+do not establish the general ordering rule or how a player tie affects
+qualification.
+
+On Egypt a wrong-direction warning appeared after wall contact.
+It was visible at 2:50.85 and absent by 2:57.52. The race continued
+and the finish received a time. These samples do not establish the
+trigger, duration, recovery mechanism or any penalty.
+
+After four fourth-place finishes, Enter from the final standings led
+to the failure message. Advance to the cards, move Right once and
+press Enter. The second card remained locked and selected. Left and
+Enter reopened the first introduction, then Enter returned to England.
+Completing the schedule with zero points did not unlock the next tier.
+
 ### Confirming a league exit
 
 On a new default profile, enter the first league and retire on England.
@@ -363,7 +406,7 @@ The lap table had playback dimmed.
 | Unlocked teams and course choices | Repeat the pickers after progression and compare the visible lineup and day/night choices. | 3.03 #360, 3.04 #362, 3.07 #379 |
 | Control devices, workshop values and retention | Repeat with another input device. Change one setup or settings value per run and check after returning, starting a race and relaunching. | 3.04 #363, 3.05 #370 |
 | Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
-| Successful seasons and tie handling | Finish all rounds, repeat with changed placings, observe standings, qualifying boundaries, unlocks and persistence. | 3.04 #365 |
+| Successful seasons and tie handling | Repeat with changed placings and a tie involving the player. Observe qualifying boundaries and test unlocks after relaunch. | 3.04 #365 |
 | Timed records, ghosts and replay | Compare the ghost's full lap with the recorded drive. Check poses and times, equal and invalid laps, replacement after a faster run and the exit action at the finish. Follow every challenge revealed by progression. | 3.04 #366 and #368 |
 | Multiplayer beyond team selection | Confirm both choices with independent controls and check the return path. Record network and serial screens separately only in an authorized isolated environment. | 3.08 #389, #391 and #392 |
 | Sound and disc behaviour | Repeat the same transitions with a private listening setup and owned media. Compare cue onsets and volume persistence separately from visual timing. No audio claim is made here. | 3.09 #394–#398 |

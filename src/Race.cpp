@@ -97,6 +97,9 @@ bool ParseRaceArg(int argc, wchar_t** argv, int& i, RaceOptions& o)
     }
     else if (a == L"--net-no-bye") o.netSilentExit = true;
     else if (a == L"--trace" && value()) o.trace = v;
+#ifdef TSE_S2_SETUP
+    else if (a == L"--verify-s2-replay") o.verifyS2Replay = true;
+#endif
     else if (a == L"--driving" && value()) o.driving = WideToUtf8(v);
     else if (a == L"--driving-data" && value()) o.drivingData = v;
     else if (a == L"--classic-camera" && value()) o.classicCamera = WideToUtf8(v);
@@ -137,6 +140,9 @@ const char* RaceUsage()
            "  --net-sim LOSS,MS        simulate LOSS % packet loss and MS ms one-way delay on send (tests)\n"
            "  --net-no-bye             quit without telling the others, as if crashed (tests)\n"
            "  --trace FILE             CSV of every car's position per frame (tests)\n"
+#ifdef TSE_S2_SETUP
+           "  --verify-s2-replay        check every car pose through the finish in an S2 --autopilot --sim-only race\n"
+#endif
            "  --driving arcade|classic driving model of your car; by default an original S1 track with the\n"
            "                           classic driving data of its content (--driving-data) uses classic, the\n"
            "                           original S1 handling; content without it, other tracks and network races\n"
@@ -195,7 +201,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     }
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
-    if (!road_.Build(scene.vertices_, scene.indices_, scene.track_, lines, banks))
+    if (!road_.Build(scene.vertices_, scene.indices_, scene.track_, lines, banks, scene.world_.FordSheets()))
     {
         LogError("[race] cannot build the road model");
         return false;
@@ -248,7 +254,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     }
     // Lap records (any race with a car of ours; autopilot and scripted laps only when the files
     // are given) and the time trial's ghost (single player).
-    if (!opt.trackFile.empty())
+    if (!opt.isolatedProfile && !opt.trackFile.empty())
     {
         recordKey_ = RecordBook::Key(opt.trackFile, opt.carModel);
         if (classicCar_) recordKey_ += "|classic"; // its own lap records and ghost
@@ -2278,6 +2284,15 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode)
 {
     using Role = net::Session::Role;
     const bool realTime = net_.GetRole() != Role::None;
+#ifdef TSE_S2_SETUP
+    S1Replay recording;
+    if (opt_.verifyS2Replay && (realTime || !opt_.autopilot || scene_->surfaces_.game != 2 || !driver_))
+    {
+        LogError("Replay verification requires an offline S2 player autopilot race");
+        Shutdown();
+        return 1;
+    }
+#endif
     const int frames = static_cast<int>(seconds * 60.0);
     HANDLE timer = nullptr;
     if (realTime)
@@ -2306,6 +2321,19 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode)
         const double t = Advance(1.0 / 60.0, false);
         scene_->Update(t, mode);
         AfterSceneUpdate(mode, 1.0 / 60.0);
+#ifdef TSE_S2_SETUP
+        if (opt_.verifyS2Replay)
+        {
+            scene_->CaptureReplay(recording, clock_, t);
+            if (!recording.Complete() || recording.Frames() != size_t(i + 1))
+            {
+                LogError("Incomplete recording at player frame %d", i);
+                exitCode = 1;
+                break;
+            }
+            if (finished_) break;
+        }
+#endif
         if (net_.GetRole() == Role::Client && net_.Rejected())
         {
             exitCode = 3;
@@ -2317,6 +2345,44 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode)
     LogInfo("[race] headless run took %.2f s", double(c1.QuadPart - c0.QuadPart) / double(freq_.QuadPart));
     if (net_.GetRole() == Role::Client && localSlot_ < 0 && !offline_) exitCode = 3; // never got in
     LogSummary();
+#ifdef TSE_S2_SETUP
+    if (opt_.verifyS2Replay)
+    {
+        // Exercise the existing pose recorder and player in memory. ApplyReplay
+        // is the replay branch of scene update. Avoid counting a second draw
+        // in the race's suspension measurements or writing player save files.
+        bool ok = !exitCode && finished_ && !recording.Empty() && recording.Complete() &&
+                  recording.FirstClock() <= 0.0 && recording.LastClock() >= finishTime_;
+        size_t checked = 0;
+        for (size_t i = 0; ok && i < recording.Frames(); ++i)
+        {
+            const auto& frame = recording.Frame(i);
+            scene_->ShowReplay(&recording, frame.clock);
+            if (!scene_->Replaying()) { ok = false; break; }
+            scene_->ApplyReplay(frame.sceneTime);
+            for (size_t k = 0; k < recording.CarCount(); ++k)
+            {
+                const auto& pose = recording.Car(i, k);
+                const auto& car = scene_->cars_[k];
+                const auto& spring = scene_->susp_[k];
+                auto same = [](const XMFLOAT3& a, const float (&b)[3]) {
+                    return a.x == b[0] && a.y == b[1] && a.z == b[2];
+                };
+                ok = same(car.pos, pose.pos) && same(car.fwd, pose.fwd) && same(car.up, pose.up) &&
+                     same(car.right, pose.right) && car.steer == pose.steer && car.spinFront == pose.spinFront &&
+                     car.spinRear == pose.spinRear && spring.heave == pose.heave &&
+                     spring.pitch == pose.bodyPitch && spring.roll == pose.bodyRoll &&
+                     std::equal(pose.wheelY, pose.wheelY + 4, spring.wheelY);
+                if (!ok) break;
+                ++checked;
+            }
+        }
+        scene_->ShowReplay(nullptr, 0.0);
+        LogInfo("[s2-check] replay %zu frames, %zu cars, %zu poses [%s]", recording.Frames(),
+                recording.CarCount(), checked, ok ? "PASS" : "FAIL");
+        if (!ok) exitCode = 1;
+    }
+#endif
     Shutdown();
     return exitCode;
 }

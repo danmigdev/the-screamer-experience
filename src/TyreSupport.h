@@ -11,6 +11,13 @@ constexpr float kBump = 0.08f;   // compression to the bump stop (m)
 constexpr float kDroop = 0.12f;  // extension to full droop (m)
 constexpr float kKerbRise = 0.12f; // classic wheel probe above the bump stop (m)
 
+// For a driver which supplies its own chassis height, the floor may be far
+// below a wheel in flight, or a wall top may be above the reachable kerb.
+inline float DrivenWheelSupport(float sample, float rest, bool thrown)
+{
+    return thrown ? rest : std::max(rest - kDroop, std::min(sample, rest + kBump + kKerbRise));
+}
+
 // Travel includes the extra support under each tread. Find the smallest
 // change of roll that lets both sides of each axle share one stroke.
 // Then pitch only as far as the two axles require. A twisted surface may

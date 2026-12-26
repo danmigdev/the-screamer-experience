@@ -16,10 +16,30 @@ bool ValidId(const std::string& id)
 
 bool Folder(const std::filesystem::path& folder)
 {
-    if (!folder.is_absolute()) return false;
-    const DWORD attr = GetFileAttributesW(folder.c_str());
-    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) && !(attr & FILE_ATTRIBUTE_REPARSE_POINT);
+    if (!folder.is_absolute() || folder.root_name().native().size() != 2) return false;
+    const auto drive = GetDriveTypeW(folder.root_path().c_str());
+    if (drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE && drive != DRIVE_RAMDISK) return false;
+    for (auto dir = folder; dir != dir.root_path(); dir = dir.parent_path())
+    {
+        const DWORD attr = GetFileAttributesW(dir.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
+            return false;
+    }
+    return true;
 }
+
+// Keep the comparison, backup and replacement together across simultaneous local launches.
+struct WriteLock
+{
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\TheScreamerExperience.ProfileSlots");
+    DWORD wait = mutex ? WaitForSingleObject(mutex, 3000) : WAIT_FAILED;
+    bool Held() const { return wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED; }
+    ~WriteLock()
+    {
+        if (Held()) ReleaseMutex(mutex);
+        if (mutex) CloseHandle(mutex);
+    }
+};
 
 State Read(const std::wstring& path, std::string& bytes)
 {
@@ -112,7 +132,7 @@ ProfileStore::ProfileStore(const std::filesystem::path& folder, std::string game
 
 bool ProfileStore::Allowed(const Entry& entry) const
 {
-    return Writable() && entry.game == game_ && eligible_.count(entry.id);
+    return state_ != Status::Blocked && entry.game == game_ && eligible_.count(entry.id);
 }
 
 const Json* ProfileStore::Find(const Entry& entry) const
@@ -123,7 +143,7 @@ const Json* ProfileStore::Find(const Entry& entry) const
 
 bool ProfileStore::Set(const Entry& entry, const Json& progress)
 {
-    if (!Allowed(entry) || !progress.IsObject()) return false;
+    if (!Writable() || !Allowed(entry) || !progress.IsObject()) return false;
     auto entries = document_["entries"];
     if (entries.Size() >= kEntries && !entries.Has(entry.id)) return false;
     entries.Set(entry.id, progress);
@@ -145,6 +165,8 @@ bool ProfileStore::Publish(bool repair)
 {
     using File = savefile::State;
     message_ = "Could not save this profile. Check available space and reload before trying again.";
+    WriteLock lock;
+    if (!lock.Held()) return false;
     const auto bytes = document_.Dump(0);
     Json check;
     if (bytes.size() > kLimit || Decode(bytes, game_, slot_, check) != File::Valid) return false;

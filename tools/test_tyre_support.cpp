@@ -1,5 +1,6 @@
 #include "CollisionWorld.h"
 #include "Flipbook.h"
+#include "Road.h"
 #include "ScreamerScene.h"
 #include "TyreSupport.h"
 #include "WheelArch.h"
@@ -514,6 +515,16 @@ void CheckFordSupport()
         return height;
     };
     Expect(ground() == 0, "the ford bed supports the chassis");
+    auto playerGround = [&] {
+        RoadModel road;
+        const std::vector<std::vector<XMFLOAT3>> lines = {{{-1, 0, -1}, {-1, 0, 1}, {1, 0, 1}, {1, 0, -1}}};
+        const MeshRange track = {0, uint32_t(ford.indices.size())};
+        Expect(road.Build(ford.vertices, ford.indices, track, lines, {}, ford.world.FordSheets()), "player road");
+        float height = 0;
+        Expect(road.Height(.1f, 0, 1, -1, height), "player finds a floor on the crossing");
+        return height;
+    };
+    Expect(playerGround() == 0, "the local player follows the same ford bed as its wheels");
     float h = 0;
     Expect(ford.world.TyreSupport({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, -.2f, .2f, .4f, h)
            && std::fabs(h - .4f) < 1e-5f, "a tyre follows the bed below animated water");
@@ -523,6 +534,7 @@ void CheckFordSupport()
            "sampled tread and cylinder agree on the bed");
     tags.game = 1;
     Expect(ground() > .17f, "other games keep their support");
+    Expect(playerGround() > .17f, "rebuilding the world clears the previous ford classification");
     tags.game = 2;
     tags.perFace = false;
     Expect(ground() > .17f, "unmatched face tags cannot remove a surface");
@@ -535,6 +547,7 @@ void CheckFordSupport()
     for (size_t i = 0; i < 4; ++i) ford.vertices[i].pos.x -= 8;
     for (size_t i = 4; i < ford.vertices.size(); ++i) ford.vertices[i].color = 0xffffffffu;
     Expect(ground() > .17f, "static cutout bridge planks remain solid");
+    Expect(playerGround() > .17f, "a player still drives on static bridge planks");
 }
 
 void CheckLedge()
@@ -808,6 +821,16 @@ void CheckSlidingVerge()
     Expect(SuspensionTravelBlend(twisted, twisted, stroke, reach) == 0.0f, "no tilt if travel would not improve");
 }
 
+void CheckDrivenTravel()
+{
+    constexpr float rest = .38f, high = rest + suspension::kBump + suspension::kKerbRise;
+    Expect(suspension::DrivenWheelSupport(2.0f, rest, false) == high, "a wall top is out of reach");
+    Expect(suspension::DrivenWheelSupport(-1.0f, rest, false) == rest - suspension::kDroop,
+           "droop stops the wheel from pulling an airborne body down to the road");
+    Expect(suspension::DrivenWheelSupport(.41f, rest, false) == .41f, "normal road support is unchanged");
+    Expect(suspension::DrivenWheelSupport(.41f, rest, true) == rest, "a thrown car carries its wheels");
+}
+
 void CheckCrest()
 {
     constexpr float stroke = suspension::kBump + suspension::kDroop;
@@ -896,6 +919,7 @@ int main()
     CheckKnockOnBank();
     CheckKerbPresentation();
     CheckSlidingVerge();
+    CheckDrivenTravel();
     CheckCrest();
     std::puts("PASS: tyre support, banked turns and sliding verges (no game assets or GPU)");
     return 0;

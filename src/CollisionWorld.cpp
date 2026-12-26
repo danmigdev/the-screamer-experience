@@ -180,6 +180,7 @@ void CollisionWorld::Build(const BuildInput& in)
     QueryPerformanceCounter(&t0);
     walls_.clear();
     surfaces_.clear();
+    fordSheets_.clear();
     stats_ = Stats{};
     if (!in.vertices || !in.indices || in.keepNear.empty()) return;
     const std::vector<Vertex>& vs = *in.vertices;
@@ -254,7 +255,7 @@ void CollisionWorld::Build(const BuildInput& in)
     const bool s2 = tags && tags->game == 2 && tags->perFace && tags->trackStart == in.range.indexStart &&
                     tags->faceIds.size() * 3 == in.range.indexCount;
     CollisionWorld fords;
-    std::vector<size_t> sheets;
+    std::vector<std::pair<size_t, uint32_t>> sheets;
     std::vector<uint8_t> thin;
     std::vector<uint64_t> material; // texture of a textured face (pattern, atlas base), else 0
     const uint32_t end = std::min<uint32_t>(in.range.indexStart + in.range.indexCount, uint32_t(ids.size()));
@@ -296,7 +297,7 @@ void CollisionWorld::Build(const BuildInput& in)
                 else if (tag.kind < 0 && (tag.flags & kSurfaceOffroad) && (tag.flags & kSurfaceDerived) &&
                          (va.pattern & 255u) == kPatternAtlasAlpha && IsFlipbookVertex(va) &&
                          std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y}) < 0.0001f)
-                    sheets.push_back(surfaces_.size() - 1);
+                    sheets.emplace_back(surfaces_.size() - 1, t);
             }
             continue;
         }
@@ -378,14 +379,18 @@ void CollisionWorld::Build(const BuildInput& in)
         for (size_t i = 0; i < surfaces_.size(); ++i)
         {
             const auto& f = surfaces_[i];
-            if (next < sheets.size() && sheets[next] == i)
+            if (next < sheets.size() && sheets[next].first == i)
             {
-                ++next;
+                const auto offset = sheets[next++].second;
                 // Classify each face at its centre, within the same layer
                 // reach as SurfaceHeight. A bridge over a distant bed stays.
                 const V3 p = (L(f.a) + L(f.b) + L(f.c)) * (1.0f / 3.0f);
                 float y;
-                if (fords.SurfaceAbove(p.x, p.z, p.y - 1.5f, p.y - 0.0001f, y)) continue;
+                if (fords.SurfaceAbove(p.x, p.z, p.y - 1.5f, p.y - 0.0001f, y))
+                {
+                    fordSheets_.push_back(offset);
+                    continue;
+                }
             }
             if (keep != i) surfaces_[keep] = f;
             ++keep;
@@ -438,6 +443,7 @@ void CollisionWorld::Merge(const std::vector<std::pair<const CollisionWorld*, XM
     QueryPerformanceCounter(&t0);
     walls_.clear();
     surfaces_.clear();
+    fordSheets_.clear();
     stats_ = Stats{};
     float xa = 1e30f, za = 1e30f, xb = -1e30f, zb = -1e30f;
     auto place = [&](const XMFLOAT3& p, const XMMATRIX& m) {

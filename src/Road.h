@@ -55,7 +55,7 @@ class RoadModel
 public:
     bool Build(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, const MeshRange& track,
                const std::vector<std::vector<DirectX::XMFLOAT3>>& lines,
-               const std::vector<std::vector<float>>& banks);
+               const std::vector<std::vector<float>>& banks, const std::vector<uint32_t>& fordSheets = {});
 
     // Streamed course. The scene owns the collision world and installs each new merger in place.
     void BuildOpen(const std::vector<DirectX::XMFLOAT3>& points, const std::vector<float>& bank,

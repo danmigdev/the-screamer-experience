@@ -306,10 +306,13 @@ void ScreamerScene::UpdateSuspension(float dt)
         // Network drivers supply the chassis ground on both the sender and receivers.
         // After contact, a higher road layer beyond the tyre's reach must not lift
         // the shell away from that chassis. Use the same travel as the classic driver.
-        if (c.ownContacts || (networkRace_ && c.external) || (sliding && !verge))
+        // The local S2 driver also supplies its own height, including the
+        // ballistic arc after a crest. The springs cannot reach a distant floor.
+        const bool drivenS2 = surfaces_.game == 2 && c.external && !networkRace_ && !c.ownContacts;
+        if (drivenS2 || c.ownContacts || (networkRace_ && c.external) || (sliding && !verge))
             for (int i = 0; i < 4; ++i)
                 if (has[i])
-                    need[i] = c.thrown ? rest[i] : std::max(rest[i] - kDroop, std::min(need[i], rest[i] + kBump + kKerbRise));
+                    need[i] = suspension::DrivenWheelSupport(need[i], rest[i], c.thrown);
 
         float target[3];
         const int corners = SuspensionPlane(need, rest, X, Z, has, target);
@@ -443,7 +446,7 @@ void ScreamerScene::UpdateSuspension(float dt)
         // A spinning network car can still run out of stroke at one corner while
         // the springs catch up. Fit the drawn shell towards the transmitted plane
         // using the available stroke. Keep the integrated contact pose above.
-        if (networkRace_ && c.external && corners == 4)
+        if (((networkRace_ && c.external) || drivenS2) && corners == 4)
             FitBankedBody(need, rest, X, Z, 0.0f, 0.0f, vergeLift, kBump, s.heave, s.pitch, s.roll);
         if (ai && reconstructed && corners == 4 && (c.latVel != 0.0f || c.yawOfs != 0.0f))
         {

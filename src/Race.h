@@ -32,6 +32,9 @@ struct RaceOptions
     float netLossPercent = 0;
     bool netSilentExit = false; // --net-no-bye: quit without the goodbye, as if crashed (tests)
     std::wstring trace;        // --trace FILE: CSV of every car's position per frame (tests)
+#ifdef TSE_S2_SETUP
+    bool verifyS2Replay = false; // headless installation check through the finish
+#endif
     // Driving model of the local car (src/DrivingChoice.*): "" chooses by the content (the classic
     // S1 model, src/ClassicDriving.*, on an original S1 track with its local driving data; else the
     // arcade model), "arcade" or "classic" force one.
@@ -78,6 +81,7 @@ struct RaceOptions
     S1DrivingAssists s1Assists;
     bool s1Clocks = false;
     double s1LapToBeat = -1.0;
+    bool isolatedProfile = false; // opt-in local profiles never read or write the default player's files
     bool Enabled() const { return player || !host.empty() || !join.empty(); }
 };
 
