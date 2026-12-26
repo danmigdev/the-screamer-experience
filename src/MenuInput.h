@@ -52,13 +52,16 @@ struct MenuPadState
     WORD lastButtons = 0;
     bool waitForCentre = false;
 
-    WORD Update(WORD buttons, bool directional, bool foreground, bool binding)
+    WORD Update(WORD buttons, bool directional, bool foreground, bool binding, MenuAction mouse = MenuAction::None)
     {
+        // A click can change the page. Latch simultaneous pad input without
+        // acting on the new page. Hover and missed clicks leave the pad live.
+        const bool active = foreground && (mouse == MenuAction::None || mouse == MenuAction::Point);
         const WORD pressed = WORD(buttons & ~lastButtons);
         lastButtons = buttons;
         if (!directional) waitForCentre = false;
-        else if (!foreground || binding) waitForCentre = true;
-        return foreground ? pressed : 0;
+        else if (!active || binding) waitForCentre = true;
+        return active ? pressed : 0;
     }
 };
 
