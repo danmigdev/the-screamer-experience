@@ -2499,6 +2499,8 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
         if (!cm && view.valid)
         {
             const bool show = interior && !dashboardFree_;
+            const bool exterior = !interior && isNear && glass.mesh.indexCount;
+            if (exterior) glass.flags |= kDrawGlassOverlay;
             // Only the bonnet projects past the scuttle. Keep the tyres and
             // lamps out of the primary view, still present for reflections.
             s2view::ShowBonnet(draws_[carDrawStart_[k]], show, selected.cowlZ);
@@ -2509,13 +2511,16 @@ void ScreamerScene::UpdateCockpits(double t, CameraMode cameraMode)
                 else draws_[j].flags &= ~uint32_t(kDrawNoRaster);
             }
             auto* parts = &draws_[glassDraw_[k] + 1];
-            if (show)
+            if (show || exterior)
             {
-                s2Instruments_ = true;
                 AnimateCockpit(view, cockpitAnim_[k], in, wipers);
-                PlaceCockpitDraws(view, cockpitAnim_[k], in, parts, true, true, true);
-                cockpitLight_ = CockpitDashLight(view, in.body, in.instruments);
-                cockpitLightCar_ = static_cast<uint32_t>(k);
+                PlaceCockpitDraws(view, cockpitAnim_[k], in, parts, true, show, show);
+                if (show)
+                {
+                    s2Instruments_ = true;
+                    cockpitLight_ = CockpitDashLight(view, in.body, in.instruments);
+                    cockpitLightCar_ = static_cast<uint32_t>(k);
+                }
             }
             else
             {

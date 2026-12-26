@@ -235,7 +235,7 @@ void AppendCockpitDraws(const CockpitModel& cm, const DrawItem& body, std::vecto
         d.extra = XMFLOAT4(0, 0, 0, -cm.cabinFill);
         if (cm.shadedTrim || carFinish::FinishShell(body.extra.x))
         {
-            if (p.kind == kCockpitStatic)
+            if (p.kind == kCockpitStatic || (cm.shadedTrim && p.kind == kCockpitDriver))
             {
                 // Reference seat depth and window opening in the rest frame.
                 d.extra.x = carFinish::kFinishCabin;
@@ -449,6 +449,7 @@ void PlaceCockpitDraws(const CockpitModel& cm, CockpitAnim& a, const CockpitInpu
         default: break;
         }
         XMStoreFloat4x4(&d.world, local * body);
+        if (p.interiorOnly && !interior) show = false;
         d.flags = show ? (interior ? kDrawFirst : 0u) : kDrawHidden;
         if (show && interior && p.kind == kCockpitDriver) d.flags = kDrawNoRaster; // the camera is in the helmet
         // Emissive draw: tint.w = 1 + emission, full coverage (tint.x = 1: flat-coloured needles keep

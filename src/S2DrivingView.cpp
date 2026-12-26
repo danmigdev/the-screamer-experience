@@ -380,6 +380,27 @@ struct Mesh
     void Pad(const s2view::Canopy& g)
     {
         const Point c = Local(g.cowl);
+        // Continue both cards below the glass. From outside, this closes
+        // the sightline through the far door below the driver's shoulders.
+        // Stop the lower bulkhead just aft of the seat. The rear window
+        // can start well beyond the wheel arches on long cabins.
+        const float rear = std::max(model.eye.z-g.rearZ,-.40f);
+        const float floor = .91f, shelf = c.y+.064f;
+        const float centre = model.eye.x-.5f*(g.leftX+g.rightX);
+        for (float side : {-1.f,1.f})
+        {
+            const auto corner = Local(side < 0 ? g.bottomLeft : g.bottomRight);
+            const float x = model.eye.x - (side < 0 ? g.leftX : g.rightX) - side*.032f;
+            const float sill = std::max(c.y,corner.y)+.025f;
+            const float front = face;
+            material = hide;
+            Quad({x,sill,front},{x,shelf,rear},{x,shelf+.04f,rear},{x,sill+.04f,front},0x383c41,0x14191c);
+            Quad({x,sill+.04f,front},{x,shelf+.04f,rear},{x,floor,rear},{x,floor,front},0x191c20,0x07090c);
+            material = cloth;
+            Quad({x,shelf,rear},{centre,shelf,rear},{centre,floor,rear},{x,floor,rear},0x23252a,0x090b0e);
+            Quad({x,floor,front},{x,floor,rear},{centre,floor,rear},{centre,floor,front},0x0b0c0e);
+            Quad({x,.49f,front},{centre,.49f,front},{centre,floor,front},{x,floor,front},0x171a1d,0x080a0b);
+        }
         // The pad fans out to the curved screen base. Roll its edge over
         // a deep fascia and curve both ends back into the door cards.
         auto section = [&](float u, int row) {
@@ -632,12 +653,15 @@ struct Mesh
         model.dashLightColor = sport ? XMFLOAT3{.32f,.107f,.037f} : XMFLOAT3{.078f,.20f,.146f};
         model.dashLightRange = .43f;
         Part(kCockpitStatic);
+        model.parts.back().interiorOnly = true;
         Surround(g);
+        Part(kCockpitStatic);
         Pad(g);
         Console();
         DoorVent(g);
         Cluster(layout);
         Wheel();
+        s2view::AddDriver(model,vertices,indices,g,radius);
         model.valid = true;
     }
 };

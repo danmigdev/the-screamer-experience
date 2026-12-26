@@ -11,4 +11,8 @@ struct Instruments;
 // all use the same transform as the selected car.
 CockpitModel Build(std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
                    const Canopy& glass, const Instruments& instruments);
+
+// Called immediately after the rim so both gloves can share its transform.
+void AddDriver(CockpitModel& model, std::vector<Vertex>& vertices,
+               std::vector<uint32_t>& indices, const Canopy& glass, float radius);
 }

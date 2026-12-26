@@ -50,6 +50,7 @@ struct CockpitPart
     uint32_t kind = 0;
     MeshRange mesh;
     float p[12] = {}; // pivot xyz, axis xyz, then per kind (needle: sweep, full scale; wiper: sweep, r0, r1)
+    bool interiorOnly = false; // camera-side trim that overlaps the exterior shell
 };
 
 struct CockpitModel

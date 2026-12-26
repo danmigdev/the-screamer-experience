@@ -9,6 +9,63 @@
 
 using namespace DirectX;
 
+namespace
+{
+void CheckDriver(const CockpitModel& model)
+{
+    DrawItem body{};
+    XMStoreFloat4x4(&body.world,XMMatrixRotationY(.43f)*XMMatrixTranslation(-3,4,8));
+    std::vector<DrawItem> draws;
+    AppendCockpitDraws(model,body,draws);
+    auto part = [&](uint32_t kind) -> const DrawItem& {
+        for (size_t j = 0; j < model.parts.size(); ++j)
+            if (model.parts[j].kind == kind) return draws[j];
+        assert(false);
+        return draws.front();
+    };
+    const auto place = [](const DrawItem& d, XMVECTOR v) {
+        return XMVector3TransformCoord(v,XMLoadFloat4x4(&d.world));
+    };
+    const auto close = [](XMVECTOR a, XMVECTOR b) {
+        return XMVectorGetX(XMVector3Length(a-b)) < 1e-5f;
+    };
+    CockpitInput in{};
+    in.body = body.world;
+    CockpitAnim anim{};
+    const auto& driver = part(kCockpitDriver);
+    const auto& wheel = part(kCockpitWheel);
+    assert(wheel.extra.x == carFinish::kFinishWheel);
+    assert(model.shoulderL.x > model.shoulderR.x && model.wristL.x > 0 && model.wristR.x < 0);
+    for (float lean : {-.08f,0.f,.08f})
+        for (int step = -32; step <= 32; ++step)
+        {
+            in.steer = (step/32.f)*model.wheelMax/model.steerRatio;
+            anim.lean = lean;
+            PlaceCockpitDraws(model,anim,in,draws.data(),true,false,true);
+            assert(anim.ikError < 1e-5f);
+            assert(driver.flags == kDrawNoRaster && wheel.flags == kDrawFirst);
+            assert(draws.front().flags == kDrawFirst);
+            for (bool l : {true,false})
+            {
+                const auto& upper = part(l ? kCockpitUpperL : kCockpitUpperR);
+                const auto& fore = part(l ? kCockpitForeL : kCockpitForeR);
+                assert(upper.flags == kDrawFirst && fore.flags == kDrawFirst);
+                assert(upper.extra.x == carFinish::kFinishSleeve && fore.extra.x == carFinish::kFinishSleeve);
+                const XMVECTOR shoulder = XMLoadFloat3(l ? &model.shoulderL : &model.shoulderR);
+                const XMVECTOR wrist = XMLoadFloat3(&model.wheelCentre) + XMLoadFloat3(l ? &model.wristL : &model.wristR);
+                assert(close(place(driver,shoulder),place(upper,XMVectorZero())));
+                assert(close(place(upper,XMVectorSet(0,model.upperLen,0,1)),place(fore,XMVectorZero())));
+                assert(close(place(fore,XMVectorSet(0,model.foreLen,0,1)),place(wheel,wrist)));
+            }
+        }
+    PlaceCockpitDraws(model,anim,in,draws.data(),true,false,false);
+    assert(draws.front().flags == kDrawHidden && !wheel.flags);
+    assert(!driver.flags && !part(kCockpitForeL).flags && !part(kCockpitForeR).flags);
+    PlaceCockpitDraws(model,anim,in,draws.data(),false,false,false);
+    for (const auto& d : draws) assert(d.flags & kDrawHidden);
+}
+}
+
 int main()
 {
     std::vector<Vertex> vertices(13);
@@ -33,7 +90,10 @@ int main()
     {
         assert(indices[i] >= 13 && indices[i] < vertices.size());
         const auto& v = vertices[indices[i]];
-        assert(std::isfinite(v.pos.x + v.pos.y + v.pos.z) && v.pos.z < view.eye.z && v.texBase == carFinish::kS2InteriorTag);
+        assert(std::isfinite(v.pos.x + v.pos.y + v.pos.z) && v.texBase == carFinish::kS2InteriorTag);
+        // The driver, seat and canonical limb meshes can extend behind the eye.
+        if (i < view.parts.front().mesh.indexStart+view.parts.front().mesh.indexCount)
+            assert(v.pos.z < view.eye.z);
         assert(std::abs(XMVectorGetX(XMVector3LengthSq(XMLoadFloat3(&v.normal)))-1) < .001f);
     }
     DrawItem body{};
@@ -48,6 +108,7 @@ int main()
     for (const auto* m : {&tallView, &view})
     {
         const auto& g = m == &view ? low : tall;
+        CheckDriver(*m);
         assert(m->eye.x > 0 && m->eye.x < g.leftX && m->eye.y > g.cowl.y && m->eye.y < g.roofY);
         assert(m->eye.z > g.header.z && m->eye.z < g.rearZ && m->wheelCentre.x == m->eye.x);
         assert(m->wheelCentre.z > g.cowl.z && m->wheelCentre.z < m->eye.z);
@@ -88,7 +149,6 @@ int main()
     assert(draws.size() == view.parts.size());
     for (const auto& d : draws) assert(d.flags & kDrawHidden);
     assert(draws.front().extra.x == carFinish::kFinishCabin);
-    assert(draws.back().extra.x == carFinish::kFinishWheel);
     CockpitInput in{};
     in.body = body.world;
     in.steer = .2f;
@@ -117,5 +177,5 @@ int main()
         }
     }
     assert(displayed == 1);
-    std::puts("S2 interior geometry, placement, steering, needles and gear passed");
+    std::puts("S2 interior geometry, driver reach, steering, needles and gear passed");
 }
