@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+from test_installation import synthetic_track
 from test_s1_front_flow import EXE, REPO, write_index
 
 
@@ -45,6 +46,8 @@ class ModeBoundaries(unittest.TestCase):
         self.settings = self.root/'settings.json'
         self.last = dict(game='s1', laps=8, host_port=28765, join_address='direct.test:28766',
                          s1=dict(track='s1_map2', car='spare'), s2=dict(track='dormant', car='parked'))
+        self.direct = (('--host', str(self.last['host_port']), '--autostart', '2'),
+                       ('--join', self.last['join_address']))
         self.settings.write_text(json.dumps(dict(last=self.last)), encoding='utf-8')
 
     def menu(self, steps, *, reload=True):
@@ -114,6 +117,28 @@ class ModeBoundaries(unittest.TestCase):
                           'select track\naccept\nexpect rows 1\nback\nback\nback\nexpect command none\n'
                           'select destruction\naccept\nselect start\naccept\nexpect command launch\n'
                           'expect kind destruction\nexpect arg --track MAP1.scrm\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_host_and_join_ignore_a_saved_layout_id_owned_by_both_games(self):
+        source = self.data
+        before = self.settings.read_bytes()
+        for foreign_first in (True, False):
+            with self.subTest(foreign_first=foreign_first):
+                self.data = deepcopy(source)
+                tracks = self.data['tracks']
+                layout = self.last['s1']['track']
+                tracks[2]['id'] = layout
+                self.data['games'][1]['tracks'] = [layout]
+                if foreign_first:
+                    tracks[1], tracks[2] = tracks[2], tracks[1]
+                for mode in ('host', 'join'):
+                    self.menu(f'select multi\naccept\nselect {mode}\naccept\nexpect row TRACK = TRACK MAP1\n'
+                              'select track\naccept\nexpect rows 1\nback\nexpect row CAR = SPARE\n'
+                              'back\nback\nexpect key multi\nexpect command none\n')
+                    self.assertEqual(self.settings.read_bytes(), before)
+                # With no usable alternative, the saved layout cannot reopen either route.
+                tracks[0]['grid'] = 1
+                self.menu('expect no-key multi\nexpect enabled s2 no\nexpect command none\n')
                 self.assertEqual(self.settings.read_bytes(), before)
 
     def test_cancel_draft_preserves_nondefault_choices(self):
@@ -215,6 +240,50 @@ class ModeBoundaries(unittest.TestCase):
         check(table(local, foreign)[:-1], '--split-screen')
         check(table(foreign), allowed=True)
 
+    def test_host_and_join_refuse_foreign_cars_even_with_identical_paths(self):
+        # A successful preflight exits through the offline script before network dispatch.
+        script = self.root/'offline.txt'
+        script.write_text('expect key s1\nexpect command none\n', encoding='utf-8')
+        self.index.write_text(json.dumps(self.data), encoding='utf-8')
+        field = self.root/self.data['tracks'][1]['sets'][0]['file']
+        records, ghosts = self.root/'records.json', self.root/'ghosts'
+        records.write_bytes(b'Unrelated records')
+        ghosts.mkdir()
+        (ghosts/'sample.bin').write_bytes(b'Unrelated ghost')
+
+        def snapshot():
+            return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+        def mark_foreign(scene, model):
+            # Only change the fixed-width part name. All inputs to the path hash stay identical.
+            name = struct.pack('<32s', f'auto{model:02d}'.encode())
+            self.assertEqual(scene.count(name), 1)
+            return scene.replace(name, struct.pack('<32s', f's2_9{model}_body'.encode()))
+
+        for version, paths in ((4, 2), (5, 7)):
+            local = synthetic_track(version, models=(0, 1), paths=paths)
+            mixed = mark_foreign(local, 1)  # The selected driver still has an S1 car.
+            foreign = mark_foreign(mixed, 0)
+            for flags in self.direct:
+                for roster, scene in (('local', local), ('mixed', mixed), ('foreign', foreign)):
+                    with self.subTest(mode=flags[0], roster=roster, version=version, paths=paths):
+                        field.write_bytes(scene)
+                        before = snapshot()
+                        result = subprocess.run([EXE, '--track', field, *flags, '--player-car', '0',
+                                                 '--laps', '8', '--records', records, '--ghost-dir', ghosts,
+                                                 '--menu-test', script, '--content-index', self.index,
+                                                 '--settings', self.settings], cwd=self.root, capture_output=True,
+                                                text=True, timeout=10)
+                        log = result.stdout + result.stderr
+                        allowed = roster == 'local'
+                        self.assertEqual(result.returncode, 0 if allowed else 1, log)
+                        if allowed:
+                            self.assertIn('2 checks, 0 failed', log)
+                        else:
+                            self.assertIn('without Screamer 2 cars', log)
+                            self.assertNotIn('Menu test ', log)
+                        self.assertEqual(snapshot(), before)
+
     def test_explicit_s2_profile_refuses_standalone_options_before_opening_a_slot(self):
         profiles = self.root/'profiles'
         for mode, flag, value in MODES:
@@ -230,6 +299,12 @@ class ModeBoundaries(unittest.TestCase):
                 self.assertFalse(profiles.exists())
 
     def test_destruction_cannot_modify_an_explicit_s2_profile(self):
+        self.check_profile_refusals(destruction_events())
+
+    def test_host_and_join_cannot_modify_an_explicit_s2_profile(self):
+        self.check_profile_refusals(self.direct)
+
+    def check_profile_refusals(self, events):
         track = next(t for t in self.data['tracks'] if t['game'] == 's2')
         profiles = self.root/'profiles'
         profiles.mkdir()
@@ -244,7 +319,7 @@ class ModeBoundaries(unittest.TestCase):
         self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
         before = {p: p.read_bytes() for p in profiles.iterdir()}
         self.assertTrue(before)
-        for event in destruction_events():
+        for event in events:
             with self.subTest(event=event):
                 result = run('--profile-set', '--profile-vsync', 'on', *event)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
