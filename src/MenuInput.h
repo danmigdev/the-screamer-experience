@@ -50,7 +50,23 @@ struct MenuRawInput
 struct MenuPadState
 {
     WORD lastButtons = 0;
+    uint32_t lastControls = 0;
     bool waitForCentre = false;
+
+    void Disconnect()
+    {
+        // On reconnect the first sample establishes what was already held.
+        lastButtons = 0xffff;
+        lastControls = UINT32_MAX;
+        waitForCentre = true;
+    }
+
+    uint32_t NewControls(uint32_t controls)
+    {
+        const uint32_t fresh = controls & ~lastControls;
+        lastControls = controls;
+        return fresh;
+    }
 
     WORD Update(WORD buttons, bool directional, bool foreground, bool binding, MenuAction mouse = MenuAction::None)
     {
@@ -79,7 +95,6 @@ private:
     int pad_ = -1;
     double padProbe_ = 0.0;
     MenuPadState padState_;
-    uint32_t lastControls_ = 0;
     UINT boundKey_ = 0;
     int heldDir_ = 0;      // 1 up, 2 down, 3 left, 4 right
     double heldTime_ = 0.0, repeatAt_ = 0.0;

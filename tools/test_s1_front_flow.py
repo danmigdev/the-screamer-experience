@@ -129,6 +129,28 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_controls(self):
         self.menu_test(REPO/'tests/menu/controls.txt', self.index)
 
+    def test_shared_settings_survive_pause_restart_and_a_new_process(self):
+        self.menu_test(REPO/'tests/menu/shared_settings_transitions.txt', self.bare)
+        saved = self.root/'settings.json'
+        before = saved.read_bytes()
+        check = self.root/'read-settings.txt'
+        check.write_text("""
+            reload-settings
+            expect setting graphics.preset ultra
+            expect setting graphics.fullscreen true
+            expect setting graphics.vsync false
+            expect setting audio.enhanced_audio true
+            expect setting audio.music_volume 60
+            click-key settings
+            click-key controls
+            expect row GEAR UP = E  |  LB
+            expect row GEAR DOWN = Q  |  RB
+            expect row PAD DEADZONE = 0.30
+            expect command none
+        """, encoding='utf-8')
+        self.menu_test(check, self.index)
+        self.assertEqual(saved.read_bytes(), before)
+
     def test_installed_preview_reaches_the_original_pages(self):
         target = self.root/'installed-preview'
         result = run('--menu-preview', target, '--content-index', self.full, '--width', 960, '--height', 720,

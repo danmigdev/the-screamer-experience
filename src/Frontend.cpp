@@ -3088,10 +3088,11 @@ void Frontend::Handle(const MenuEvent& e)
         return;
     }
     if (stack_.empty() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading) return;
-    // Returning to the selector with Enter held must not activate the focused title or quit.
+    // Holding Enter across a page transition must not apply another setting or restart.
     if (e.repeat && e.action == MenuAction::Accept &&
         (Screen() == ScreenId::Title || Screen() == ScreenId::FirstRun ||
-         Screen() == ScreenId::Pause || Screen() == ScreenId::CockpitSetup)) return;
+         Screen() == ScreenId::Options || Screen() == ScreenId::OptionsPage ||
+         Screen() == ScreenId::Pause || Screen() == ScreenId::CockpitSetup || Screen() == ScreenId::Results)) return;
     if (Screen() == ScreenId::FirstRun && setup_.Downloading())
     {
         if (e.action == MenuAction::Back) setup_.cancelDownload = true;

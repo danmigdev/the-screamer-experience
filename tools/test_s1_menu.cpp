@@ -129,6 +129,21 @@ void Pointer()
     Check(pad.Update(XINPUT_GAMEPAD_B, false, true, false, MenuPointer::Action({}, false, true, false).action) == XINPUT_GAMEPAD_B,
           "a missed click leaves the pad live");
 
+    pad.Disconnect();
+    const WORD held = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START;
+    Check(!pad.Update(held, true, true, false) && pad.waitForCentre && !pad.NewControls(3),
+          "reconnection cannot accept, unpause, navigate or bind held controls");
+    Check(!pad.Update(held, true, true, true) && pad.waitForCentre && !pad.NewControls(3),
+          "continuing to hold through a page change stays quiet");
+    Check(!pad.Update(XINPUT_GAMEPAD_A, false, true, true) && !pad.waitForCentre && !pad.NewControls(1),
+          "centering and a partial release arm only the released controls");
+    Check(pad.Update(held, false, true, false) == XINPUT_GAMEPAD_START && pad.NewControls(3) == 2,
+          "a fresh press on the reconnected pad is accepted once");
+    pad.Disconnect();
+    Check(!pad.Update(0, false, true, false) && !pad.waitForCentre && !pad.NewControls(0) &&
+          pad.Update(XINPUT_GAMEPAD_A, false, true, false) == XINPUT_GAMEPAD_A && pad.NewControls(1) == 1,
+          "a neutral reconnect allows the next press immediately");
+
     for (unsigned w : {960u, 1280u, 1680u})
     {
         MenuPointer p;

@@ -115,14 +115,17 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             }
         }
     }
-    if (pad_ < 0) return out;
+    if (pad_ < 0)
+    {
+        padState_.Disconnect();
+        return out;
+    }
     XINPUT_STATE s = {};
     if (XInputGetState(DWORD(pad_), &s) != ERROR_SUCCESS)
     {
         pad_ = -1;
-        padState_ = {};
+        padState_.Disconnect();
         heldDir_ = 0;
-        lastControls_ = 0;
         return out;
     }
     const XINPUT_GAMEPAD& g = s.Gamepad;
@@ -133,8 +136,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     const WORD pressed = padState_.Update(b, directional, focus, binding, mouse.action);
     // A held activation button cannot be captured until it is released and pressed again.
     const uint32_t controls = DrivingPad(g, 0.5f).Pressed();
-    const uint32_t fresh = controls & ~lastControls_;
-    lastControls_ = controls;
+    const uint32_t fresh = padState_.NewControls(controls);
     if (!focus || binding) heldDir_ = 0;
     if (!focus) return out;
     if (binding)
