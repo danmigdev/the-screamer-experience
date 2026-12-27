@@ -390,6 +390,105 @@ class NativeSetup(unittest.TestCase):
         self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
         return result.stdout + result.stderr
 
+    def candidate(self, attempt, *, roster=("amber", "blue"),
+                  second_scene="tracks/loop_cars2.scrm", extra_set=False):
+        # Bind the actual payload and every invented byte, including malformed
+        # rosters. A broken hash must not be the reason those indexes fail.
+        offline = payload.files()
+        sets = [dict(file="tracks/loop.scrm", cars=["amber"], hd=False),
+                dict(file=second_scene, cars=["blue"], hd=False)]
+        if extra_set:
+            # The general index reader silently drops sets whose files are absent.
+            sets.append(dict(file="tracks/missing.scrm", cars=["blue"], hd=False))
+        index = dict(format="openscreamer-content-index", version=1, s2_install=1,
+                     games=[dict(id="s2", tracks=["loop"], cars=roster, modes=[])],
+                     tracks=[dict(id="loop", game="s2", sets=sets)],
+                     cars=[dict(id=car, game="s2") for car in ("amber", "blue")], routes=[])
+        files = {"tracks/loop.scrm": b"invented base", "tracks/loop_cars2.scrm": b"invented extra",
+                 "tracks/loop_lamps.json": b'{"sample":true}',
+                 "content-index.json": json.dumps(index).encode("ascii")}
+        receipt = dict(format="tse-s2-staged", schema=1, game="s2", tier="cpu", attempt=attempt,
+                       worker=hashlib.sha256(payload.generation_zip(offline)).hexdigest(),
+                       recipe=payload.key(offline["tools/s2/recipes/developer_v1.json"]),
+                       source="a" * 64, archives="b" * 64, snapshot="c" * 64, tracks=1, cars=2,
+                       files=[dict(path=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                              for name, data in files.items()])
+        record = json.dumps(receipt).encode("ascii")
+        folder = self.slot / "versions" / hashlib.sha256(record).hexdigest()
+        (folder / "tracks").mkdir(parents=True)
+        (folder / "receipt.json").write_bytes(record)
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+        return folder / "content-index.json"
+
+    def select(self, index, tier="cpu"):
+        state = dict(format="tse-s2-selection", schema=1, id=index.parent.name, tier=tier)
+        (self.slot / "current.json").write_text(json.dumps(state), encoding="ascii")
+
+    def load_index(self, index, *, ok=False):
+        # Exercise ContentIndex::Load through a read-only profile query. It
+        # resolves the first car without starting a race or opening the scene.
+        self.call("--profile-show", "--profile-root", self.root, "--profile-slot", "1",
+                  "--profile-game", "s2", "--profile-track", "loop", "--profile-car", "amber",
+                  "--content-index", index, ok=ok)
+
+    @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+    def test_direct_load_follows_active_selection(self):
+        first = self.candidate("first")
+        second = self.candidate("second")
+        (self.slot / "owner.json").write_text('{"format":"tse-s2-root","schema":1}', encoding="ascii")
+        with self.subTest(state="unpublished"):
+            self.load_index(first)
+        self.select(first)
+        self.call("--install-s2-check", "--install-root", self.root, ok=True)
+        self.load_index(first, ok=True)
+        with self.subTest(state="unselected"):
+            self.load_index(second)
+        self.select(second)
+        self.load_index(second, ok=True)
+        with self.subTest(state="superseded"):
+            self.load_index(first)
+        self.select(second, tier="offline-hd")
+        with self.subTest(state="wrong tier"):
+            self.call("--install-s2-check", "--install-root", self.root)
+            self.load_index(second)
+        self.select(second)
+        self.call("--install-s2-detach", "--install-root", self.root, ok=True)
+        with self.subTest(state="detached"):
+            self.assertTrue(second.is_file())
+            self.load_index(second)
+
+    @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+    def test_unowned_selection_is_neither_usable_nor_detachable(self):
+        index = self.candidate("unowned")
+        self.select(index)
+        pointer = self.slot / "current.json"
+        original = pointer.read_bytes()
+        self.call("--install-s2-detach", "--install-root", self.root)
+        self.assertEqual(pointer.read_bytes(), original)
+        self.load_index(index)
+
+    @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+    def test_direct_load_and_maintenance_require_complete_index(self):
+        valid = self.candidate("complete")
+        (self.slot / "owner.json").write_text('{"format":"tse-s2-root","schema":1}', encoding="ascii")
+        self.select(valid)
+        self.load_index(valid, ok=True)
+        # Keep the requested car valid. Only validation of the whole game can
+        # detect an omitted second car or two sets sharing a single scene.
+        incomplete = self.candidate("roster", roster=("amber",))
+        duplicate = self.candidate("duplicate", second_scene="tracks/loop.scrm")
+        sidecar = self.candidate("sidecar", second_scene="tracks/loop_lamps.json")
+        extra = self.candidate("extra", extra_set=True)
+        (valid.parent / "tracks/loop_cars2.scrm").unlink()
+        for label, index in (("missing file", valid), ("game roster", incomplete), ("shared scene", duplicate),
+                             ("metadata as scene", sidecar), ("unresolved extra set", extra)):
+            self.select(index)
+            with self.subTest(case=label, operation="profile"):
+                self.load_index(index)
+            with self.subTest(case=label, operation="maintenance"):
+                self.call("--install-s2-check", "--install-root", self.root)
+
     @unittest.skipUnless(os.name == "nt" and os.environ.get("TSE_PYTHON_ARCHIVES"), "offline Python archives")
     def test_native_source_choices_and_recovery(self):
         from test_s2_media import installation
