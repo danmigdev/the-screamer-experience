@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 
 namespace fs = std::filesystem;
 
@@ -64,6 +65,67 @@ bool Exercise(const std::wstring& file, Save save, Load load, bool emptyBook = f
     std::ofstream(fs::path(file), std::ios::binary) << newer;
     CHECK(!save() && Bytes(file) == newer); // Changed on disk after the last successful load.
     CHECK(!load() && !save() && Bytes(file) == newer && !fs::exists(backup + L".2"));
+    return true;
+}
+
+static bool RecordUpdates(const fs::path& dir)
+{
+    const auto path = (dir / "results.json").wstring(), career = (dir / "career.json").wstring();
+    S1Profile player;
+    player.name = "ABC";
+    player.UnlockTracks();
+    CHECK(player.Save(career));
+    const auto before = Bytes(career);
+    std::ofstream(dir / "first.ghost") << "earlier recording";
+    RecordBook book;
+    CHECK(book.OfferLap("sample|1", 25.0f, "first.ghost"));
+    CHECK(book.OfferRace("sample|1", 82.0f, 3));
+    CHECK(book.OfferLap("sample|2", 28.0f, "other.ghost") && book.Save(path));
+    const auto original = Bytes(path);
+    for (float lap : {25.0f, 26.0f})
+    {
+        CHECK(!book.OfferLap("sample|1", lap, "ignored.ghost"));
+        CHECK(!book.OfferRace("sample|1", lap + 57.0f, 3));
+    }
+    CHECK(book.Save(path) && Bytes(path) == original);
+    // A faster lap can come from a session with no ghost recording.
+    CHECK(book.OfferLap("sample|1", 23.5f) && book.Save(path));
+    RecordBook reopened;
+    CHECK(reopened.Load(path) && reopened.Size() == 2);
+    const auto* best = reopened.Find("sample|1");
+    CHECK(best && best->bestLap == 23.5f && best->ghost.empty());
+    CHECK(best->bestRace == 82.0f && best->raceLaps == 3);
+    for (float invalid : {0.0f, -2.0f, 1.0f, std::numeric_limits<float>::quiet_NaN(),
+                          std::numeric_limits<float>::infinity()})
+    {
+        CHECK(!reopened.OfferLap("empty", invalid, "invalid.ghost"));
+        CHECK(!reopened.OfferRace("empty", invalid, 3));
+    }
+    CHECK(!reopened.OfferRace("empty", 82.0f, 0) && !reopened.Find("empty"));
+    CHECK(FormatLapTime(65.25) == "1:05.25" && FormatLapTime(1e100) == FormatLapTime(0));
+    CHECK(reopened.OfferLap("sample|1", 22.0f, "next.ghost"));
+    CHECK(reopened.OfferRace("sample|1", 73.0f, 3) && reopened.Save(path));
+    CHECK(book.Load(path) && book.Size() == 2);
+    best = book.Find("sample|1");
+    CHECK(best && best->bestLap == 22.0f && best->ghost == "next.ghost" && best->bestRace == 73.0f);
+    const auto* other = book.Find("sample|2");
+    CHECK(other && other->bestLap == 28.0f && other->ghost == "other.ghost");
+    // A numeric token may overflow the stored type or round to a different lap count.
+    const auto valid = Bytes(path);
+    for (const auto& damage : {std::pair{"best_lap", "1e500"}, {"best_race", "1e100"},
+                               {"best_lap", "-2"}, {"race_laps", "3.25"}, {"race_laps", "1e100"}})
+    {
+        auto broken = valid;
+        const auto key = broken.find(std::string("\"") + damage.first + "\"");
+        CHECK(key != std::string::npos);
+        const auto start = broken.find(':', key) + 1;
+        broken.replace(start, broken.find(',', start) - start, damage.second);
+        std::ofstream(fs::path(path), std::ios::binary) << broken;
+        CHECK(!reopened.Load(path) && reopened.Size() == 0 && Bytes(path) == broken);
+    }
+    const auto damaged = Bytes(path);
+    CHECK(book.Save(path) && Bytes(path + L".bak") == damaged && Bytes(path) == valid);
+    CHECK(Bytes(career) == before && Bytes(dir / "first.ghost") == "earlier recording");
     return true;
 }
 
@@ -238,7 +300,7 @@ int main()
 {
     const auto dir = fs::temp_directory_path() / (L"TSE save test " + std::to_wstring(GetCurrentProcessId()));
     if (!fs::create_directory(dir)) return 1;
-    const bool ok = ProfileFolders(dir) && Test(dir);
+    const bool ok = ProfileFolders(dir) && RecordUpdates(dir) && Test(dir);
     fs::remove_all(dir);
     if (!ok) return 1;
     std::puts("Player saves passed (profile migration, settings, records, S1 profile and ghost laps)");

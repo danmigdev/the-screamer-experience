@@ -4,12 +4,20 @@
 #include "SaveJson.h"
 #include "Settings.h"
 
+#include <cmath>
 #include <ctime>
+#include <limits>
 
 namespace
 {
 constexpr const char* kFormat = "openscreamer-records";
 constexpr int kVersion = 1;
+
+bool StoredTime(const Json& value)
+{
+    const double seconds = value.Number(-1);
+    return seconds >= 0.0 && seconds <= std::numeric_limits<float>::max();
+}
 
 savefile::State ReadBook(const std::wstring& path, Json& j)
 {
@@ -19,8 +27,10 @@ savefile::State ReadBook(const std::wstring& path, Json& j)
     for (const auto& m : j["records"].Members())
     {
         const Json& row = m.second;
-        if (!row.IsObject() || !row["best_lap"].IsNumber() || !row["best_race"].IsNumber() ||
-            !row["race_laps"].IsNumber() || !row["date"].IsString() || !row["ghost"].IsString())
+        const double laps = row["race_laps"].Number(-1);
+        if (!row.IsObject() || !StoredTime(row["best_lap"]) || !StoredTime(row["best_race"]) ||
+            !(laps >= 0 && laps <= INT_MAX && laps == std::floor(laps)) ||
+            !row["date"].IsString() || !row["ghost"].IsString())
             return savefile::State::Damaged;
     }
     return state;
@@ -30,7 +40,9 @@ savefile::State ReadBook(const std::wstring& path, Json& j)
 std::string FormatLapTime(double seconds)
 {
     if (!(seconds > 0.0)) return "-:--.--";
-    const int cs = static_cast<int>(seconds * 100.0 + 0.5);
+    const double rounded = seconds * 100.0 + 0.5;
+    if (rounded >= double(INT_MAX) + 1.0) return "-:--.--";
+    const int cs = static_cast<int>(rounded);
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%d:%02d.%02d", cs / 6000, (cs / 100) % 60, cs % 100);
     return buf;
@@ -115,18 +127,19 @@ const LapRecord* RecordBook::Find(const std::string& key) const
 
 bool RecordBook::OfferLap(const std::string& key, float lap, const std::string& ghostFile)
 {
-    if (!(lap > 1.0f)) return false;
+    if (!std::isfinite(lap) || lap <= 1.0f) return false;
     LapRecord& r = records_[key];
     if (r.bestLap > 0.0f && r.bestLap <= lap) return false;
     r.bestLap = lap;
     r.date = Now();
-    if (!ghostFile.empty()) r.ghost = ghostFile;
+    // A faster lap without a recording must not advertise the previous lap's ghost.
+    r.ghost = ghostFile;
     return true;
 }
 
 bool RecordBook::OfferRace(const std::string& key, float time, int laps)
 {
-    if (!(time > 1.0f) || laps <= 0) return false;
+    if (!std::isfinite(time) || time <= 1.0f || laps <= 0) return false;
     LapRecord& r = records_[key];
     if (r.bestRace > 0.0f && r.raceLaps == laps && r.bestRace <= time) return false;
     if (r.bestRace > 0.0f && r.raceLaps != laps && r.raceLaps > laps) return false; // keep the longer race
