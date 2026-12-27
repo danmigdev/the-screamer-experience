@@ -2,9 +2,13 @@
 
 #include "Common.h"
 #include "Json.h"
+#ifdef TSE_S2_SETUP
+#include "Installation.h"
+#endif
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -210,6 +214,27 @@ bool ContentIndex::Load(const std::wstring& file, std::string* error)
         if (error) *error = WideToUtf8(file) + ": not a content index (tools/content_index.py)";
         return false;
     }
+    const auto versions = std::filesystem::absolute(file).lexically_normal().parent_path().parent_path();
+    if (j.Has("s2_install") || (!_wcsicmp(versions.filename().c_str(), L"versions") &&
+                                !_wcsicmp(versions.parent_path().filename().c_str(), L"s2-local")))
+    {
+        if (j["s2_install"].Number() != 1)
+        {
+            if (error) *error = "Invalid installed S2 index";
+            return false;
+        }
+#ifdef TSE_S2_SETUP
+        return LoadInstalledS2Index(file, *this, error);
+#else
+        if (error) *error = "This build cannot verify a staged S2 installation";
+        return false;
+#endif
+    }
+    return ReadEntries(file, j, error);
+}
+
+bool ContentIndex::ReadEntries(const std::wstring& file, const Json& j, std::string* error)
+{
     path = file;
     const std::wstring dir = DirOf(file);
     cars.clear();

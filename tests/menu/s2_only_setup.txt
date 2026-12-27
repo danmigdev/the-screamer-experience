@@ -1,0 +1,10 @@
+# Use a fresh settings file and an index containing S2 tracks and no S1 content.
+# Until activation, these tracks must not satisfy the S1 first-run requirement.
+expect screen FIRST-RUN SETUP
+expect no-key s2
+expect no-key multi
+expect no-key destruction
+expect no-key host
+expect no-key join
+expect no-key online
+expect no-key split

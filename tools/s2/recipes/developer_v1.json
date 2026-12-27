@@ -1,0 +1,132 @@
+{
+  "cpu": {
+    "arguments": [
+      "DATDIR",
+      "TRACK",
+      "OUTPUT.scrm",
+      "--cars2",
+      "REMAINING"
+    ],
+    "format": "SCRM-v5",
+    "night_flag": "--night",
+    "rosters": "default plus remaining team/model slots in archive order"
+  },
+  "driver": "ff627689ef28892b9eed601f8cdc44488d4606e264ce010b130e632e7e6932c5",
+  "format": "tse-s2-developer-recipe",
+  "game": "s2",
+  "id": "s2-developer-v1",
+  "offline_hd": {
+    "arguments": [
+      "SCENE.scrm",
+      "--cpu-upscale",
+      "--jobs",
+      "2",
+      "--mlb",
+      "SOURCE.MLB"
+    ],
+    "format": "SCHD-v2",
+    "mode": "cpu-bicubic-x4"
+  },
+  "schema": 1,
+  "source": {
+    "identity": "sorted path, size and sha256 of decoded members",
+    "input": "bounded member inventory and unpack"
+  },
+  "stages": {
+    "cpu": [
+      "s2/s2_export.py"
+    ],
+    "offline-hd": [
+      "s2/run_tool.py",
+      "hd_textures.py"
+    ],
+    "source": [
+      "s2/s2dat.py"
+    ],
+    "verify": [
+      "s2/s2_verify.py"
+    ]
+  },
+  "toolchain": {
+    "implementation": "CPython",
+    "machine": "AMD64",
+    "packages": {
+      "Pillow": "13.0.0",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "python": "3.12.6",
+    "system": "Windows"
+  },
+  "tools": {
+    "body_panels.py": "7f542a2f90b251ebd885de6337db5c3dfc029586500e76f9dc61dece9442e288",
+    "car_body.py": "f2dc836e5bd70303809721b0f989093d7beea4dd3b3aa1d4716d91b7815d5582",
+    "car_contacts.py": "19d5c364dc636292bcd923e950962eac408580603e283a42d2b06c65dec43d7d",
+    "content_index.py": "b51482585f0409003d89f0762b6af967931c8b6ebd55848f8d189df65fdb5aca",
+    "cpu_view.py": "ff45c0582ebfa83ff9545b56551fac4f8ffae0dbad2e181c8a0c09acf88f901a",
+    "crowd3d.py": "55405b84c1b23b2c92b3de55d9366a5875bae5f034d8f615f8599a292ae0f90f",
+    "export_track.py": "6c11ed3674d0b59fa12bc3d4ca673b8d2edbf3966c515454db5177ebe0da2bcf",
+    "flipbook.py": "271fa49c56ebcf8c6924c6c6cef3e100473b34b83a98387a693a2cda1ef62205",
+    "fork_piece.py": "0c3361d272ab8ce6434855e2221e941427b65435ef49514b85e3006a1016fe64",
+    "ground_fill.py": "37340d1c7ac98782e16facdbdf5e9d79f7a5c09d6a9c8eef5866d91484c81714",
+    "hd_materials.py": "73abbbdc3308239b287235df6be0d08d92031ef2ada6e577bc47878544708fbb",
+    "hd_textures.py": "21d2309f9ed39ed325080f9dbcc8b072c68c6b5ed49cbb52f0032032e16039a8",
+    "lzw.py": "b773a8e9f1e4c4e758d7517d4ae0b4938e2888b370c0cd3b4b7e1baf696b02bb",
+    "physics_data.py": "36a28e9454113d2ffe34f3a93707cdb9ae9ac2eae88c31e05b37769bdc546b07",
+    "physics_decode.py": "8a60cc7e5393a37508a83e4c869a095f88b67e748d791022ae9e8409fb163a97",
+    "props3d.py": "3c6f6d60380bb31f15c2632db036f40f90310c257bed271722dc7dadee19f043",
+    "repair_bullet.py": "7a46b607fac84329d56baa8ea06f1ea15593ed378f944ad3c1b9f455cb598056",
+    "repair_hammer.py": "d7ed35db6467d5ba3d9beeaed716407434d708fbc00a9811d8e01d636c407a0b",
+    "repair_panther.py": "c0049045652e11be51596ceb1bf1c7bbfc51b0e56a2493d975403697753628bd",
+    "repair_rising_sun.py": "8f2d3ec746138dbc93a4dec0a7ca6c0feabdf3a9ffdab5b147c099a6f4d274ae",
+    "repair_shadow.py": "c8df18dac40b0eb02dc7a4a71374ab66f4421bff4e74a0aa8a1dbb95235c31d5",
+    "repair_tiger.py": "3b5d9d2b127293416259a0ec3786ecf9fc831986beacba089756a3d2971b6b12",
+    "repair_yankee.py": "3ade14b05d316276645e7211ce53342acafcee92e354363762d92ab529c50bc7",
+    "requirements.txt": "f8b335fc5ce170cded5761e8813c09fef1ba948ec32536ac00a643d82f0810f3",
+    "s1_bodies.py": "bd35478977fbeae8b8dd79c3f02b24e757cbdc44f192ab135df895b79e9a0a08",
+    "s1_detail.py": "c0114e22cc5c02545da233c95c3eab9759e1f3c8737baa32d34a3670c5a18aa6",
+    "s1_drive_data.py": "bc4817a5be86fe9b1998ba758076ffa9c59f3e3dd8a68d3ee6c84d27033e57d2",
+    "s1_frontend.py": "897a0d73860b0e034c323863635d0b4760bef2c576c6d9088edfad6dd25b17bc",
+    "s1_paint.py": "e9b43f6b2233ad4f07e79d4f3405b82adcc9a5e07115f9a75d7aeacb3727fca7",
+    "s1_poses.py": "75dcc5634a43f1273e9f3aa33e70ca16bb20fb498051f69bc2d5b27617664622",
+    "s1_props.py": "2f6d83fa2d6ee1ce07ef75406105f68af17c9493d6293c53cd1c0918cc719b5d",
+    "s1_scenery.py": "c046fc4a6d953c1bcbdd799369388e7a2bf59f2ccb687ed983b3d37ae25a5a1f",
+    "s2/run_tool.py": "e0bba7219f176e1bb95ae9bd23376d2c144a948595479d6bdbae4fa4120e1ca2",
+    "s2/s2_3d.py": "10083bb98ff541124f6b3d3107b29a8fda4e889510afe19b9c485f5ab54ddf58",
+    "s2/s2_cars.py": "722b24b4aedfb89fe7a0b7bfc2ad8353b9b48f8edbbc808289fbfb329d07f59d",
+    "s2/s2_checks.py": "ba330e7385b216f13e5d3536e22ef1b020f00fa431c43cf02e29fea79bb56f7b",
+    "s2/s2_disc.py": "9148345482341b3111083575f329962b672df653a7ce59e5a0ee74b39fb3e310",
+    "s2/s2_export.py": "b8ea20fed9a6c44b8897c7c15f3ebd25647f1b7a51dfb38e403d801f8bf97bb1",
+    "s2/s2_library.py": "76427f7ff069a7675d82c14519c7d773199e85fa4478be70ca99b8bcec595651",
+    "s2/s2_lines.py": "b72d12f25b65f296888a49b58c497cc28a3f8693dc08735cc79ca06532c8908e",
+    "s2/s2_media.py": "6705cdc38ce6ae7a54004ab5ca2bbcf9e8e920a996503d9d73d6aef6754bdced",
+    "s2/s2_preview.py": "1932dda3d0d3fdee4baf153ad8279bc85b4c68079333fe55e2c95ea2ab9721d7",
+    "s2/s2_tex.py": "112d2442539f16e8e00e8f32b53fd5478ae57d422fc7a2b4002ea6039d6d62bc",
+    "s2/s2_track.py": "ad34ba00f99a3abfcd4652b8cab9421b353a76bbb86ce29fa45f39351f8f3c06",
+    "s2/s2_verify.py": "d7c34f6836d7544d8e2180bcfbdbf96f6b709a4406e63cd974fcfe21ed45ce25",
+    "s2/s2dat.py": "086fd14b14baa2e03aecdf94938f6d4146cf0710113198a705f55311fb1a5efc",
+    "safe_scrdat.py": "aae1c03da70f5ffd83b7807dce13ec3a186e28468df088087cec1652e5341c0d",
+    "scr3d.py": "547413643feb619dce38a06d738d994b0f43f5227bd5afacc2cfb14a1ad42b71",
+    "scrm_io.py": "fec733f003fbc50d316a30843a4b138cb5c3d6e9772c099f64161d6e5015ccc5",
+    "scrmap.py": "8b3ea884ea6dc8cc8bcf4339267b825c4eef55e616aa4983c7d2b5dea7fe5c6f",
+    "scrspl.py": "2f4b31d2b87c428e8b4433d0861977c930c5ff704c4dffe12663a17fddc70c27",
+    "scrspr.py": "1450e79bc111d7de9a89ad88ef3741544589f184027cc13660530b6c07fcfee9",
+    "scrtrack.py": "9f342048c5cd84b4500a455aab0372f8956fc50183426e6c30b524dc6fa9e154",
+    "shadow_bonnet.py": "7571e11a467d1a1d025876ff00125648a881850d134aca50888fea89a64eaad1",
+    "shadow_glazing.py": "b7d2254f5812da512a9409c94f1a956fa9e34aaea7547cccb7803e04db1b01aa",
+    "shadow_mesh.py": "6588a81d8fddea0b1479fa53ca9e77bbc5e457b420a50ce10bb70ae28628fd13",
+    "street_lamps.py": "4c586d49137485fb405306e3ba49bd3170da8fc9ef030cd0c1c73c82690fdd78",
+    "surfaces.py": "88bbb117ecd3d41c00d9332415e3a163169cd4777028cf807b672b409fc60e0b",
+    "terrain_blend.py": "5721ea7e708a98ba9e2f5446094b56bc04a346a9a3bc109255454f9d3c5a9d73",
+    "track_builder.py": "876cf43933e38289eafc4a3ba6d1a5c4474952302f7ce3ef7e095c63ed2032e1",
+    "track_check.py": "dbe30f16846912760e449c3e8c27d4d6a6dba3b3a46cec88eb721a0db72a8bf1",
+    "track_map.py": "4bd4d5cea7dda50b0a502c2a0363320a51abd22cddbb28fc3f31e4744756aaf9",
+    "track_variants.py": "7008b2751e098505ab9ef4a82c6253950e2b843ded2b8da12939d374888f7779",
+    "trees.py": "c48a80fc713270f038dea744584c2e258ecc23ea90d6d9f66ccf689feedc4963",
+    "veg_export.py": "28f5fffabba0a2f631a17f5fd1b5fc4f483dbda5fd6c5756c4515887219dc6f0",
+    "veg_preview.py": "602ff3f553a840abbce06c39131e809a3ee07bae374e4350eed7957f903bd29d",
+    "veg_textures.py": "f84df37c336b329fca3a83b175e3c5f32e9538f0d5e0e03ebf0ecb2a5e578204",
+    "vegetation3d.py": "77b441edfa3cec71855d7e3d1d7a44ff5d146ba9c0e9359df63620452def6938",
+    "waterfalls.py": "8f0a0fa2376d884f42f6a7378ef1a29acb5b5842aec32d516005e29e288a9cb6"
+  }
+}

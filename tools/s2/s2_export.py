@@ -1,7 +1,7 @@
 """Exports a Screamer 2 track and Screamer 2 cars to the engine's .scrm (v5, tools/export_track.py).
 
     python -I tools\\s2\\s2_export.py DATDIR MAP1 OUT.scrm [--night] [--cars 1.1,1.2,...]
-                                      [--no-hicolour] [export_track options]
+                                      [--cars2 2.4,3.1,...] [--no-hicolour] [export_track options]
     python -I tools\\s2\\s2_export.py DATDIR all OUTDIR [MAP3,MAP4] [--night] ...   every track (or
                                       the listed ones; day, with --night the night versions of
                                       MAP1-4 and MAP6)
@@ -10,6 +10,7 @@
     python -I tools\\s2\\s2_export.py glow DATDIR MAP1 OUT.scrm [--night]      type-208 cut-outs
 
 DATDIR = the archives extracted by tools/s2/s2dat.py (work\\agent_s2\\extract\\dat).
+--cars2 writes a second independent roster to OUT_cars2.scrm on the same prepared track.
 export_track options passed through: --no-dilate --no-skirts --no-ground-fill --no-veg3d
 --sprites --original-tyres --no-inner-skin.
 
@@ -108,7 +109,9 @@ def export_track_part(datdir, track, night, out_path, stage_root, flags):
 
     scrtrack.load_track = load_track
     export_track.spline_paths = spline_paths
-    sys.argv = ["export_track.py", stage_root, tag, "none", out_path] + [f for f in flags if f in PASSTHROUGH]
+    # Apply the same terrain pass after the S2 material types have been resolved.
+    sys.argv = ["export_track.py", stage_root, tag, "none", out_path, "--no-terrain-blend"]
+    sys.argv.extend(f for f in flags if f in PASSTHROUGH)
     # Road surfaces: the track's ROAD KINDS (MMP field 15 of every road piece).
     export_track.SURFACE_SOURCE = surface_source(datdir, track, tag)
     try:
@@ -538,18 +541,35 @@ def ground_ring(out_path, log=print, road_reach=30.0):
             int(ring.sum()), tuple(int(c) for c in colour), n_before, int(keep_far.sum()), road_reach, len(road)))
 
 
-def export(datdir, track, out_path, night=False, cars=None, hicolour=True, flags=(), stage_root=None, log=print):
+def export(datdir, track, out_path, night=False, cars=None, hicolour=True, flags=(), stage_root=None, log=print,
+           cars2=None):
     t0 = time.time()
     cars = cars or s2_cars.DEFAULT_CARS
+    rosters = [(out_path, cars)]
+    if cars2 is not None:
+        if not cars2 or len(set(cars) | set(cars2)) != len(cars) + len(cars2):
+            raise ValueError("empty or duplicate model selection across car sets")
+        rosters.append((os.path.splitext(out_path)[0] + "_cars2.scrm", cars2))
     stage_root = stage_root or os.path.join(os.path.dirname(os.path.abspath(out_path)), "stage")
     log("%s (%s, %s)" % (track, s2_track.TRACKS[track][0], "night" if night else "day"))
     tag, objects, inst = export_track_part(datdir, track, night, out_path, stage_root, flags)
     glow_cutout(out_path, datdir, track, night, log)
+    # BLND and ANM1 both store metadata in vertex RGB. Converting glow
+    # materials to cutouts first prevents the ground pass from overwriting
+    # their frame references or splitting them as opaque ground.
+    if export_track.terrain_blend is not None and "--no-terrain-blend" not in flags:
+        with open(os.path.join(stage_root, tag + "H", tag + ".MLB"), "rb") as source:
+            export_track.terrain_blend.apply(out_path, out_path, track=tag, mlb=source.read(), log=log)
     if hicolour:
         hicolour_track(out_path, datdir, track, night, tag, stage_root, log)
     if "--no-ground-fill" not in flags:
         ground_ring(out_path, log)
-    add_cars(out_path, datdir, cars, hicolour, flags, log)
+    if cars2 is not None:
+        shutil.copyfile(out_path, rosters[1][0])
+    for target, roster in rosters:
+        names = add_cars(target, datdir, roster, hicolour, flags, log)
+        if len(names) != len(roster):
+            raise ValueError(f"{target}: only {len(names)} of {len(roster)} requested models fit the atlas")
     log("  done in %.0f s -> %s" % (time.time() - t0, out_path))
 
 
@@ -581,23 +601,37 @@ def main():
     if args and args[0] == "ring":       # ground fill: one far-ring colour, no road bands
         ground_ring(args[1])
         return
-    cars = None
-    if "--cars" in sys.argv:
-        cars = s2_cars.parse_spec(sys.argv[sys.argv.index("--cars") + 1])
-        args = [a for a in args if a != sys.argv[sys.argv.index("--cars") + 1]]
+    rosters = {}
+    for option in ("--cars", "--cars2"):
+        if option in sys.argv:
+            spec = sys.argv[sys.argv.index(option) + 1]
+            rosters[option] = s2_cars.parse_spec(spec)
+            args.remove(spec)
+    cars, cars2 = rosters.get("--cars"), rosters.get("--cars2")
     datdir, track, out = args[:3]
     night = "--night" in flags
     hicolour = "--no-hicolour" not in flags
     if track.lower() == "all":
-        os.makedirs(out, exist_ok=True)
-        only = set(a.upper() for a in args[3].split(",")) if len(args) > 3 else None
-        failed = []
-        for t in s2_track.TRACKS:
-            if (night and not s2_track.has_night(datdir, t)) or (only and t not in only):
+        requested = [a.strip().upper() for a in args[3].split(",")] if len(args) > 3 else list(s2_track.TRACKS)
+        if len(set(requested)) != len(requested) or set(requested).difference(s2_track.TRACKS):
+            raise ValueError("duplicate or unknown track selection")
+        # A filtered request must never silently pass with no generated files.
+        selected = []
+        for t in requested:
+            if night and s2_track.optional_night_absent(datdir, t):
+                print(f"{t}: optional night archives absent")
                 continue
+            if any(not os.path.isdir(s2_track.gfx_dir(datdir, t, night, i)) for i in (1, 2)):
+                raise ValueError(f"{t}: missing required graphics archive pair")
+            selected.append(t)
+        if not selected or (len(args) > 3 and selected != requested):
+            raise ValueError("requested lighting variant is unavailable")
+        os.makedirs(out, exist_ok=True)
+        failed = []
+        for t in selected:
             try:
                 export(datdir, t, os.path.join(out, tag_of(t, night) + ".scrm"), night, cars, hicolour, flags,
-                       os.path.join(out, "stage"))
+                       os.path.join(out, "stage"), cars2=cars2)
             except Exception:  # noqa: BLE001 - report and go on with the next track
                 import traceback
                 traceback.print_exc()
@@ -606,7 +640,7 @@ def main():
             print("failed: %s" % ", ".join(failed))
             sys.exit(1)
     else:
-        export(datdir, track.upper(), out, night, cars, hicolour, flags)
+        export(datdir, track.upper(), out, night, cars, hicolour, flags, cars2=cars2)
 
 
 if __name__ == "__main__":

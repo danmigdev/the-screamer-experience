@@ -33,3 +33,7 @@ void SetInstalledMusicCue(const std::filesystem::path& root, const std::filesyst
 // Handles native installation commands and dispatch from an installed root tse.exe.
 // Returns false for an ordinary development/runtime executable without an install marker.
 bool HandleInstallation(int argc, wchar_t** argv, int& exitCode);
+
+#ifdef TSE_S2_SETUP
+bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error);
+#endif

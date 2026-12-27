@@ -49,6 +49,17 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src"
    "%ROOT%\src\Json.cpp" "%ROOT%\src\Common.cpp" ^
    /Fe"%OUT%\player_saves_test.exe" /link user32.lib ole32.lib || exit /b 1
 "%OUT%\player_saves_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\profile_store_test.cpp" "%ROOT%\src\ProfileStore.cpp" ^
+   "%OUT%\Settings.obj" "%OUT%\Records.obj" "%OUT%\S1Profile.obj" "%OUT%\S1Records.obj" ^
+   "%OUT%\Json.obj" "%OUT%\Common.obj" ^
+   /Fe"%OUT%\profile_store_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\profile_store_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\profile_session_test.cpp" "%ROOT%\src\ProfileSession.cpp" ^
+   "%ROOT%\src\ContentIndex.cpp" "%OUT%\ProfileStore.obj" "%OUT%\Settings.obj" "%OUT%\Json.obj" "%OUT%\Common.obj" ^
+   /Fe"%OUT%\profile_session_test.exe" /link user32.lib ole32.lib || exit /b 1
+"%OUT%\profile_session_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\window_timing_test.cpp" ^
    /Fe"%OUT%\window_timing_test.exe" || exit /b 1

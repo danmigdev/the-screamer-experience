@@ -1,0 +1,92 @@
+# Local Screamer 2 setup for acceptance testing
+
+The opt-in build of `tse.exe` prepares a second, separate installation index. The ordinary release and its first-run screen still serve Screamer 1. Screamer 2 remains unavailable in the selector. This workflow exercises installation and repair while the release and gameplay checks remain open.
+
+## Build and prepare
+
+Use the integrated Windows development tree with the archive reader, audited exporter, developer recipe and restartable offline runner. Keep the existing Streamline and ymfm dependencies available. Follow the normal Windows build prerequisites and use a separate build name.
+
+```powershell
+$env:BUILD_NAME = "candidate"
+.\build.bat release s2setup
+$exe = ".\build\candidate\bin\tse.exe"
+& $exe --install-python --python-archives .\offline
+```
+
+The Python command uses the four pinned files in the chosen offline directory. Skip this step if the same per-user toolchain is already installed. Setup rechecks it without downloading anything. The optional generator payload is embedded only in the opt-in build. The developer recipe has its own independent tool list.
+
+## Setup window
+
+After preparing the private toolchain, open the window from the opt-in build.
+
+```powershell
+& $exe --install-s2-ui
+```
+
+Choose your own installation folder, installation ZIP or disc image as the source. Keep a matching BIN and CUE together. Select a writable destination, keeping the originals outside its `s2-local` folder. Leave prepared content blank to generate locally. Select CPU or offline HD for local generation, or select GPU import and provide both folders described below. Press **Prepare**. Each stage reports its own progress. **Cancel** or Escape requests a safe stop before selection. Wait for verification or the current worker to stop, then use **Retry** to resume. After selection, **Done** closes setup. The window does not launch a game.
+
+The same paths and tier used below can prefill the window. Opening it makes no installation changes. If a private tool is missing, run the offline toolchain command above and retry.
+
+### Choosing the source
+
+The initial supported layout is the English DOS installation or its matching disc. Choose a directory, ZIP, ISO, or a single-file MODE1/2352 BIN with its matching CUE. Setup reads the source in place. If **Prepare** finds multiple installations, choose one under **Source copy** and press **Prepare** again. The list shows paths inside the source. Editing the original source clears the choice.
+
+An optional CD audio notice does not block preparation. To supply an audio index, select the CUE file with the matching BIN beside it. A folder or ZIP can also contain the pair in a single `CD` directory under the installation or beside it. Detection checks the index and image size only. It does not import or play music. If the selected disc itself is unreadable, supply an intact pair or use the installed directory. For a wrong game or invalid archives, choose a complete Screamer 2 copy.
+
+## Command line
+
+The following example uses a local ZIP. The English DOS version is the initial tested source. Source discovery and archive validation run before generation.
+
+```powershell
+& $exe --install-s2 --install-root .\qa-install --originals .\originals.zip --s2-tier cpu
+& $exe --install-s2-check --install-root .\qa-install
+```
+
+If several copies match, setup stops and lists the possible `--s2-select` arguments. Repeat the command with one of them, for example `--s2-select "Backups/Install A"`. Use the displayed relative path with forward slashes. A dot means the top level. Matching ignores case. An unlisted choice stops setup and leaves any previous selection in place.
+
+For offline bicubic HD use `--s2-tier offline-hd`. Both tiers run without GPU enhancement. CPU is the default. Progress includes archive decoding, the selected generation units, staged file counts and final checks. Raw diagnostics stay under `s2-local/attempt-*/generation.log`. Keep that directory private.
+
+An optional `--local-content DIR` uses an existing #349 result with `DIR/tracks` and `DIR/snapshot.json`. Supply the same originals, tier and project edition identifier `local-validation`. Setup independently checks those bytes against the originals and the current recipe. The staged copies are independent of the cache. A caller-supplied receipt alone cannot select content.
+
+## Import a completed GPU overlay
+
+Use the offline HD result as **Prepared content** and its matching completed GPU output as **Matching GPU overlay folder**. Each folder must contain its own `tracks` directory and `snapshot.json`. Both snapshots must come from the pinned developer recipes for the selected source. An overlay made against a CPU-only build cannot be paired with an offline HD result.
+
+```powershell
+& $exe --install-s2 --install-root .\qa-install --originals .\originals.zip --s2-tier gpu --local-content .\offline-hd --s2-gpu-overlay .\gpu
+& $exe --install-s2-check --install-root .\qa-install
+```
+
+Setup verifies the original media and stages a complete offline HD copy in a fresh attempt. It checks every required overlay pack against the corresponding scene, backend identity and file digests, replacing only the staged copies. Allow space for that copy, the larger enhanced outputs and a temporary file. Setup does not invoke a GPU or install an upscaler. A missing, changed or incompatible pack stops the import and preserves the previous selection. Repeat the command with both verified folders for repair. The installed version can be checked without the originals, prepared folders or GPU.
+
+## Cancel and repair
+
+Run the cancellation command in a second terminal with the same executable and root.
+
+```powershell
+& $exe --install-s2-cancel --install-root .\qa-install
+```
+
+Repeat the original setup command to resume. After a forced shutdown the worker job closes. Finished units are eligible for reuse after their keys and files pass verification. Incomplete staging directories can remain on disk. A stopped first attempt leaves no selected index. A stopped upgrade retains the previous selection until the replacement passes all checks and the pointer is switched atomically.
+
+Use `--install-s2-check` to recheck the selected receipt, complete file inventory and runtime index. If the check fails, repeat `--install-s2` with the original source. Supply a freshly validated generation directory or omit `--local-content` to rebuild from the local cache. Setup keeps earlier versions and attempts for inspection. Allow space for the cache and a separate staged copy, including when repairing a damaged version.
+
+```powershell
+& $exe --install-s2-detach --install-root .\qa-install
+```
+
+Detaching clears the S2 selection and retains the files. The S1 pointer, preferences, profiles and installed versions are separate. No command here adds a playable title to the shipped menu or removes user files.
+
+## Which index can be opened
+
+Use the version selected by `s2-local/current.json`. A direct launch
+checks the owner, selected version and quality tier, verifies the receipt
+and files, and checks each layout against the complete vehicle list.
+Setup can verify a new version while the previous one remains active.
+The new version becomes usable only after setup selects it.
+
+An old path can therefore stop working after a repair, a change of
+tier or a detach. Run `--install-s2-check` with the same installation
+root. If the check succeeds, update the path to the selected index. If
+the selection is missing or damaged, run setup again. Editing the
+selection or copying an old index into a new version can invalidate it.

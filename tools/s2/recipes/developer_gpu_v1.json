@@ -1,0 +1,8 @@
+{
+  "base": "f402d4ba045df5da6815d512e5643838ed602492e30c9475b7a648f9ef63c9f6",
+  "driver": "7ebfb8f74661077c2ae9f20d0a8dcdc2d0b7db0f6be29dbfb81952806cdb6398",
+  "format": "tse-s2-gpu-recipe",
+  "runner": "2732c4b1d8596fdc5a944e19486312369585413fcaec2a4682a7423f583124f7",
+  "s1_recipe": "64c2e7059c553f08b0964fa71ba036106749fafaacaf7b10d0b7b338fdd083cb",
+  "version": 1
+}

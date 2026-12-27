@@ -1,11 +1,11 @@
-"""Screamer 2 archives (*.DAT): same container as Screamer 1 (tools/scrdat.py).
+"""Screamer 2 archives (*.DAT): bounded reader shared with Screamer 1.
 
     [member data ...][directory: N x 32-byte entries][u32 directory size]
     entry: char name[16] XOR 0x3A, u32 offset, u32 packed, u32 size, u32 flags
            flags bit0 text member (.DTR), bit1 LZW (tools/lzw.py, 9..12-bit codes)
 
-Every archive of the installed game (S2/) opens with this reader and every LZW member
-decodes to its stated size (checked by extract-all, which stops on any mismatch).
+Supply an installation directory, ZIP or supported disc. The check command reads
+without writing. Inventory and extraction require a new destination outside the source.
 
 Archive naming (from the directory contents):
     GFX/MAPnRvc.DAT   track n graphics; R = H (hi-res 640x400 objects) / L (low-res);
@@ -18,104 +18,175 @@ Archive naming (from the directory contents):
     DATA/GAME.DAT, GEN.DAT, LOCAL.DAT   text records (cars, menus, effects)
 
     python -I tools\\s2\\s2dat.py list ARCHIVE
-    python -I tools\\s2\\s2dat.py extract-all S2DIR OUTDIR    every *.DAT -> OUTDIR\\<SUBDIR>\\<NAME>\\members
-    python -I tools\\s2\\s2dat.py inventory S2DIR OUT.csv [OUTDIR]   every member: sizes, storage, first bytes
+    python -I tools\\s2\\s2dat.py extract-all SOURCE OUTDIR    resource archives -> OUTDIR\\<SUBDIR>\\<NAME>\\members
+    python -I tools\\s2\\s2dat.py inventory SOURCE OUT.csv    checked member inventory
+    python -I tools\\s2\\s2dat.py check SOURCE                read-only, no outputs
 """
 
-import glob
-import os
+import argparse
+import csv
+import hashlib
+from pathlib import Path
+import re
 import sys
+import zipfile
+import zlib
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import scrdat  # noqa: E402  (Screamer 1 reader: same container)
+import safe_scrdat as dat
+from s2 import s2_media as media
 
-
-def list_archive(path):
-    data = open(path, "rb").read()
-    members = scrdat.read_directory(data)
-    print("%s: %d members, %d bytes" % (path, len(members), len(data)))
-    for m in members:
-        print("  %-16s off 0x%07X packed %8d size %8d flags 0x%X%s%s" % (
-            m.name, m.offset, m.packed, m.size, m.flags, " text" if m.text else "", " lzw" if m.compressed else ""))
+RESOURCES = {'ANIMS', 'CONFIG', 'DATA', 'GFX'}
+INPUT_ERRORS = (OSError, ValueError, zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError)
 
 
-def extract_all(s2dir, out):
-    n_arch = n_mem = 0
-    for f in sorted(glob.glob(os.path.join(s2dir, "**", "*.DAT"), recursive=True)):
-        rel = os.path.relpath(f, s2dir)
-        sub = os.path.dirname(rel).upper()
-        name = os.path.splitext(os.path.basename(f))[0].upper()
-        dest = os.path.join(out, sub, name)
-        data = open(f, "rb").read()
-        try:
-            members = scrdat.read_directory(data)
-        except ValueError as e:
-            print("%-22s skipped (%s)" % (rel, e))
+class ArchiveError(ValueError):
+    """Diagnostics use validated resource names only."""
+
+
+def required_members(key):
+    """Expand the small discovery signatures for generation."""
+    required = set(media.REQUIRED.get(key, ()))
+    if re.fullmatch(r'GFX/CARS\d[01][12]\.DAT', key):
+        palette = 'COL' if key.endswith('1.DAT') else 'HIC'
+        required.update(f'AUTO{i}.{ext}' for i in range(1, 6) for ext in ('3DX', 'MLB', palette))
+    match = re.fullmatch(r'GFX/(MAP\d+)[HL][01]([12])\.DAT', key)
+    if match:
+        required.update(match[1] + '.' + ext for ext in ('MMP', 'UNR', 'MLB',
+                                                         'COL' if match[2] == '1' else 'HIC'))
+    return required
+
+
+def resource_entries(files, root):
+    prefix = '' if root == '.' else root.casefold() + '/'
+    entries = {}
+    for key, entry in files.items():
+        if not key.startswith(prefix) or not key.endswith('.dat'):
             continue
-        os.makedirs(dest, exist_ok=True)
-        for m in members:
-            p = os.path.join(dest, m.name)
-            if os.path.exists(p) and os.path.getsize(p) == m.size:
-                continue
-            open(p, "wb").write(scrdat.member_data(data, m))
-        n_arch += 1
-        n_mem += len(members)
-        print("%-22s %3d members" % (rel, len(members)))
-    print("%d archives, %d members" % (n_arch, n_mem))
+        folder, _, name = key[len(prefix):].partition('/')
+        # Replay files (including DUMMY.DAT) are user state, never archive inputs.
+        if folder.upper() not in RESOURCES:
+            continue
+        if not name.isascii():
+            raise ArchiveError('Non-ASCII archive name')
+        dat.member_name(name)
+        archive = folder.upper() + '/' + name.upper()
+        if archive in entries:
+            raise ArchiveError('Duplicate archive identity')
+        entries[archive] = entry
+    missing = media.REQUIRED.keys() - entries.keys()
+    if missing:
+        raise ArchiveError('Missing required archive ' + min(missing))
+    if sum(entry.size for entry in entries.values()) > dat.DEFAULT_LIMITS.total_bytes:
+        raise ArchiveError('Archive input set too large')
+    return entries
 
 
-def inventory(s2dir, csv_path, extracted=None):
-    """Every member of every archive: archive, member, extension, packed, size, storage, first
-    bytes (of the decoded member: from `extracted` (extract-all's OUTDIR) when given, else only
-    for stored members)."""
+def inspect_set(entries):
+    """Validate all directories and aggregate limits before decoding any member."""
+    checked = {}
+    total = count = 0
+    for key, entry in sorted(entries.items()):
+        try:
+            data = media.read_entry(entry, media.MAX_DAT)
+            members = dat.inspect(data)
+        except INPUT_ERRORS as error:
+            raise ArchiveError(f'{key}: invalid archive directory or extent') from error
+        missing = required_members(key) - {m.name.upper() for m in members}
+        if missing:
+            raise ArchiveError(f'{key}: missing required member {min(missing)}')
+        total += sum(m.size for m in members)
+        count += len(members)
+        if total > dat.DEFAULT_LIMITS.total_bytes or count > dat.DEFAULT_LIMITS.members:
+            raise ArchiveError(f'{key}: aggregate decoded size or member count exceeded')
+        checked[key] = (members, hashlib.sha256(data).digest())
+    return checked
+
+
+def process(entries, checked, staging=None):
     rows = []
-    for f in sorted(glob.glob(os.path.join(s2dir, "**", "*.DAT"), recursive=True)):
-        data = open(f, "rb").read()
+    for key, (members, digest) in checked.items():
         try:
-            members = scrdat.read_directory(data)
-        except ValueError:
-            continue
-        rel = os.path.relpath(f, s2dir)
-        for m in members:
-            head = b""
-            if extracted:
-                p = os.path.join(extracted, os.path.dirname(rel).upper(),
-                                 os.path.splitext(os.path.basename(f))[0].upper(), m.name)
-                if os.path.exists(p):
-                    with open(p, "rb") as h:
-                        head = h.read(8)
-            elif not m.compressed:
-                head = data[m.offset:m.offset + 8]
-            rows.append((os.path.relpath(f, s2dir), m.name, os.path.splitext(m.name)[1].upper(), m.packed, m.size,
-                         ("text " if m.text else "") + ("lzw" if m.compressed else "stored"), head.hex()))
-    with open(csv_path, "w", encoding="utf-8") as out:
-        out.write("archive,member,ext,packed,size,storage,magic\n")
-        for r in rows:
-            out.write("%s,%s,%s,%d,%d,%s,%s\n" % r)
-    by_ext = {}
-    for r in rows:
-        e = by_ext.setdefault(r[2], [0, 0, 0])
-        e[0] += 1
-        e[1] += r[3]
-        e[2] += r[4]
-    for ext, (n, packed, size) in sorted(by_ext.items(), key=lambda kv: -kv[1][2]):
-        print("%-5s %4d members  %8.1f MB unpacked  %8.1f MB stored" % (ext, n, size / 1e6, packed / 1e6))
-    print("%d members -> %s" % (len(rows), csv_path))
+            data = media.read_entry(entries[key], media.MAX_DAT)
+        except INPUT_ERRORS as error:
+            raise ArchiveError(f"{key}: cannot reread archive") from error
+        if hashlib.sha256(data).digest() != digest:
+            raise ArchiveError(f'{key}: archive changed after validation')
+        if staging:
+            directory = staging / key[:-4]
+            directory.mkdir(parents=True)
+        for index, m in enumerate(members, 1):
+            try:
+                content = dat.unpack(data, m)
+            except ValueError as error:
+                raise ArchiveError(f'{key}: cannot decode member {index} ({m.name})') from error
+            if staging:
+                with (directory / m.name).open('xb') as stream:
+                    stream.write(content)
+            storage = ('text ' if m.flags & 1 else '') + ('lzw' if m.flags & 2 else 'stored')
+            rows.append((key, m.name.upper(), Path(m.name).suffix.upper(), m.packed, m.size,
+                         storage, content[:8].hex(), hashlib.sha256(content).hexdigest()))
+    return rows
+
+
+def run(source, target=None, *, select=None, extract=False):
+    source = dat.checked_path(source)
+    if extract and target is None:
+        raise ArchiveError("Extraction requires an output directory")
+    if target is not None:
+        target = dat.checked_path(target)
+        if target.exists() or target.is_relative_to(source) or source.is_relative_to(target):
+            raise ArchiveError('Choose a new output outside the source')
+    with media.open_media(source) as (files, disc_audio):
+        result = media.identify(files, select, disc_audio)
+        if result.selected is None:
+            raise ArchiveError(result.message)
+        entries = resource_entries(files, result.selected.root)
+        checked = inspect_set(entries)
+        if extract:
+            with dat.Transaction(target, 'archives') as tx:
+                rows = process(entries, checked, tx.staging)
+                tx.commit()
+        else:
+            rows = process(entries, checked)
+            if target:
+                with target.open('x', newline='', encoding='utf-8') as stream:
+                    writer = csv.writer(stream, lineterminator='\n')
+                    writer.writerow(('archive', 'member', 'ext', 'packed', 'size', 'storage', 'magic', 'sha256'))
+                    writer.writerows(rows)
+        print(f'{len(checked)} archives, {len(rows)} members, CD audio {result.selected.audio}')
+        return rows
 
 
 def main():
-    cmd = sys.argv[1]
-    if cmd == "list":
-        list_archive(sys.argv[2])
-    elif cmd == "extract-all":
-        extract_all(sys.argv[2], sys.argv[3])
-    elif cmd == "inventory":
-        inventory(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
-    else:
-        print(__doc__)
-        return 1
+    parser = argparse.ArgumentParser(description='Validate local Screamer 2 resources. Outputs must be new.')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('list').add_argument('source', type=Path)
+    for name in ('check', 'inventory', 'extract-all'):
+        p = commands.add_parser(name)
+        p.add_argument('source', type=Path)
+        p.add_argument('--select', help='Relative installation root when the source has multiple copies')
+        if name != 'check':
+            p.add_argument('target', type=Path)
+        if name == 'inventory':
+            p.add_argument('extracted', nargs='?', help='Legacy argument. Data is now checked directly.')
+    args = parser.parse_args()
+    try:
+        if args.command == 'list':
+            _, members, _ = dat.read_archive(args.source)
+            for i, member in enumerate(members, 1):
+                print(f'{i:4} {member.name:16} {member.packed:9} packed {member.size:9} decoded')
+        else:
+            run(args.source, getattr(args, 'target', None), select=args.select,
+                extract=args.command == 'extract-all')
+    except media.UnsafePath:
+        parser.exit(1, 'Unsafe source path or conflicting file names.\n')
+    except ArchiveError as error:
+        parser.exit(1, f'Archive validation failed: {error}\n')
+    except INPUT_ERRORS:
+        parser.exit(1, 'Unable to read media or write the selected output.\n')
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == '__main__':
+    main()

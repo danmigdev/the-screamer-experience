@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+class Json;
+
 std::string S1CarPart(int model);
 
 struct ContentCar
@@ -126,4 +128,8 @@ public:
     std::wstring HudFor(const std::wstring& trackFile) const;
     std::wstring PropsFor(const std::wstring& trackFile) const;
     std::string Summary() const; // "3 games, 50 tracks, 32 cars, 5 routes"
+
+private:
+    friend struct InstalledS2Reader;
+    bool ReadEntries(const std::wstring& file, const Json& data, std::string* error);
 };

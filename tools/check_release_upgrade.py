@@ -144,6 +144,77 @@ def seed_profile(profile):
     return profile_snapshot(profile)
 
 
+def exercise_slots(engine, scratch, profiles):
+    """Create real optional slots and repair one in a disposable installation."""
+    isolated = scratch/'slot check'
+    isolated.mkdir()
+    home = isolated/'home'
+    home.mkdir()
+    env = dict(os.environ, **{key: str(home) for key in ('APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'USERPROFILE')})
+    legacy = profile_snapshot(profiles/'default')
+    slots = profiles/'optional'
+    slots.mkdir()
+    # Management commands verify index membership without loading a race.
+    index = isolated/'index.json'
+    data = dict(format='openscreamer-content-index', games=[], tracks=[], cars=[])
+    for game in ('s1', 's2'):
+        track, car = game + '_island', game + '_blue'
+        (isolated/(track + '.scrm')).write_bytes(b'Invented catalogue target.')
+        data['games'].append(dict(id=game, tracks=[track], cars=[car]))
+        data['tracks'].append(dict(id=track, game=game, sets=[dict(file=track + '.scrm', cars=[car])]))
+        data['cars'].append(dict(id=car, game=game))
+    index.write_text(json.dumps(data), encoding='ascii')
+
+    def run(game, slot, *options, refusal=None):
+        args = [engine, '--content-index', index, '--profile-root', slots, '--profile-slot', str(slot),
+                '--profile-game', game, '--profile-track', game + '_island', '--profile-car', game + '_blue']
+        r = subprocess.run([*args, *options], cwd=isolated, env=env, capture_output=True, timeout=30,
+                           text=True, errors='replace', creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        require(profile_snapshot(profiles/'default') == legacy and not profile_snapshot(home),
+                'Optional command changed default profile files')
+        if refusal:
+            require(r.returncode != 0 and refusal in r.stderr, 'Expected visible refusal of incompatible slot')
+            return
+        require(r.returncode == 0, f'Profile command failed: {r.stderr[-500:]}')
+        return json.loads(r.stdout.splitlines()[-1])
+
+    require(not run('s2', 7, '--profile-show')['stored'] and not profile_snapshot(slots),
+            'Inspecting a new slot wrote files')
+    run('s1', 7, '--profile-set', '--profile-key', 'accelerate=Q', '--profile-vsync', 'off')
+    run('s2', 8, '--profile-set', '--profile-pad', 'brake=LB', '--profile-fullscreen', 'on')
+    other = profile_snapshot(profiles)
+    run('s2', 7, '--profile-set', '--profile-camera', 'interior', '--profile-key', 'accelerate=Z')
+    primary = slots/'slot-s2-7.json'
+    original = primary.read_bytes()
+    run('s2', 7, '--profile-set', '--profile-camera', 'orbit')
+    previous = slots/'slot-s2-7.json.previous'
+    require(previous.read_bytes() == original, 'Prior slot was not backed up')
+    require(run('s1', 7, '--profile-show')['controls']['accelerate']['key'] == ord('Q') and
+            run('s2', 8, '--profile-show')['graphics']['fullscreen'] and
+            run('s2', 7, '--profile-show')['camera'] == 'orbit', 'Incorrect game or slot after switch')
+
+    future = json.loads(original)
+    future['version'] += 1
+    primary.write_bytes(json.dumps(future, separators=(',', ':')).encode('ascii'))
+    before = profile_snapshot(profiles)
+    run('s2', 7, '--profile-set', '--profile-vsync', 'off', refusal='incompatible')
+    require(profile_snapshot(profiles) == before, 'Downgrade modified a save or backup')
+    damaged = original[:len(original)//2]
+    primary.write_bytes(damaged)
+    before = profile_snapshot(profiles)
+    run('s2', 7, '--profile-show', refusal='--profile-recover')
+    require(profile_snapshot(profiles) == before, 'Inspection repaired a save without confirmation')
+    restored = run('s2', 7, '--profile-recover')
+    require(restored['camera'] == 'interior' and restored['controls']['accelerate']['key'] == ord('Z')
+            and restored.get('message') and primary.read_bytes() == previous.read_bytes() == original
+            and (slots/'slot-s2-7.json.bak').read_bytes() == damaged, 'Slot repair lost data')
+    saved = profile_snapshot(profiles)
+    changed = {'optional/slot-s2-7.json' + suffix for suffix in ('', '.previous', '.bak')}
+    require({k: v for k, v in saved.items() if k not in changed} == other,
+            'Switching, downgrade or recovery changed unrelated files')
+    return saved
+
+
 def exercise(args, scratch):
     candidate = release(args.candidate, scratch, current=True)
     previous = release(args.previous, scratch, current=False)
@@ -207,8 +278,9 @@ def exercise(args, scratch):
     root = scratch/'upgrade test'
     baseline = install(previous, root, prior)
     verify('Previous release', root, previous, previous, baseline, prior, save_settings=True)
-    profile = root/'profiles/default'
-    saved = seed_profile(profile)
+    profile = root/'profiles'
+    seed_profile(profile/'default')
+    saved = exercise_slots(candidate/'bin/tse.exe', scratch, profile)
     updated = install(candidate, root, content)
     require(updated['previous'] == baseline['current'], 'Upgrade lost rollback selection')
     verify('Upgrade', root, candidate, candidate, updated, content)

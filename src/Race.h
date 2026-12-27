@@ -78,6 +78,7 @@ struct RaceOptions
     S1DrivingAssists s1Assists;
     bool s1Clocks = false;
     double s1LapToBeat = -1.0;
+    bool isolatedProfile = false; // opt-in local profiles never read or write the default player's files
     bool Enabled() const { return player || !host.empty() || !join.empty(); }
 };
 

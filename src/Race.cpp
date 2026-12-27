@@ -248,7 +248,7 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     }
     // Lap records (any race with a car of ours; autopilot and scripted laps only when the files
     // are given) and the time trial's ghost (single player).
-    if (!opt.trackFile.empty())
+    if (!opt.isolatedProfile && !opt.trackFile.empty())
     {
         recordKey_ = RecordBook::Key(opt.trackFile, opt.carModel);
         if (classicCar_) recordKey_ += "|classic"; // its own lap records and ghost
