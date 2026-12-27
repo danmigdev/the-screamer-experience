@@ -120,6 +120,13 @@ bytes unchanged. A fresh process reads the saved track, model, laps,
 port and direct address. Both relay forms keep the server out of those
 settings. See the [verification record](plans/20261227_205318_s2_mode_boundaries.md).
 
+The [ownership check](plans/20261227_215600_s2_standalone_ownership.md)
+also tests duplicate identities, missing or conflicting membership
+and a resolved pack path listed under two titles. Only unaffected S1
+fields remain selectable. A synthetic installed launcher passed all
+three offline control scripts with its saved settings intact. This
+check uses the menu index and cannot validate a raw track launch.
+
 ## Remaining verification
 
 Repeat [selector](../tests/menu/selector.txt), [multiplayer](../tests/menu/multiplayer.txt)
