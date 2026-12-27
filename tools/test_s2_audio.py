@@ -57,6 +57,104 @@ CUE = (b'FILE "INVENTED.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
        b' TRACK 03 AUDIO\n INDEX 01 00:02:00\n')
 
 
+class CueMetadataTests(unittest.TestCase):
+    def test_first_eligible_sector_and_virtual_gaps(self):
+        cue = CUE.replace(b'00:01:00', b'00:00:17').replace(
+            b'TRACK 03 AUDIO\n INDEX 01 00:02:00', b'TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:18')
+        result = sound.disc_index([3, 2, 4], cue.lower(), 19 * 2352)
+        self.assertEqual(result['tracks'], [dict(number=2, first_sector=17, sectors=1),
+                                            dict(number=3, first_sector=18, sectors=1)])
+        self.assertEqual(result['slots'], [3, 2, None])
+        self.assertEqual(result['status'], 'missing-tracks')
+        for start in range(17):
+            with self.subTest(start=start), self.assertRaises(ValueError):
+                sound.disc_index([2], cue.replace(b'00:00:17', f'00:00:{start:02}'.encode()), 19 * 2352)
+
+    def test_unsupported_layouts_and_indexes_have_no_audio_interval(self):
+        for before, after in (
+            (b'MODE1/2352', b'MODE1/2048'), (b'MODE1/2352', b'AUDIO'),
+            (b'03 AUDIO', b'03 MODE1/2352'), (b'03 AUDIO', b'04 AUDIO'),
+            (b'INDEX 01 00:00:00', b'INDEX 01 00:00:01'),
+            (b'INDEX 01 00:01:00', b'INDEX 00 00:00:70\n INDEX 01 00:01:00'),
+            (b'INDEX 01 00:01:00', b'INDEX 01 00:01:00\n INDEX 02 00:01:12'),
+            (b'00:01:00', b'00:01:75'), (b'00:01:00', b'00:60:00'),
+            (b'00:01:00', b'00:02:00'), (b'00:01:00', b'00:02:01'),
+            (b'PREGAP', b'PREGAP 00:00:01\n REM intervening note\n pregap'),
+        ):
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                sound.disc_index([2], CUE.replace(before, after), 160 * 2352)
+
+    def test_mapper_observes_cue_and_image_size_limits(self):
+        maximum = media.MAX_SOURCE // 2352 * 2352
+        cue = CUE + b'REM ' + b'x' * (media.MAX_CUE - len(CUE) - 4)
+        self.assertEqual(sound.disc_index([2], cue, maximum)['status'], 'indexed')
+        for data, size in ((cue + b'x', maximum), (CUE, maximum + 2352), (CUE, 0), (CUE, -2352)):
+            with self.subTest(length=len(data), size=size), self.assertRaises(ValueError):
+                sound.disc_index([2], data, size)
+
+    def test_optional_companions_are_metadata_only(self):
+        def image(size):
+            return media.Entry('CD/Invented.bin', size, lambda: self.fail('unexpected image read'))
+
+        def cue(data):
+            return media.Entry('CD/Disc.cue', len(data), lambda: data)
+
+        present = {'cd/disc.cue': cue(CUE), 'cd/invented.bin': image(160 * 2352)}
+        duplicate = CUE.replace(b'PREGAP', b'pregap 00:00:01\n PREGAP')
+        for files, expected in (
+            ({}, 'missing'), ({'cd/disc.cue': cue(CUE)}, 'missing'),
+            ({**present, 'cd/other.cue': cue(CUE)}, 'ambiguous'),
+            ({**present, 'cd/disc.cue': cue(CUE.split(b' TRACK 02')[0])}, 'missing'),
+            ({**present, 'cd/disc.cue': cue(duplicate)}, 'invalid'),
+            ({**present, 'cd/invented.bin': image((media.MAX_SOURCE // 2352 + 1) * 2352)}, 'invalid'),
+            (present, 'indexed'),
+        ):
+            with self.subTest(expected=expected):
+                result = sound._disc(None, files, '', None, media._audio(files, ''), [2, 3])
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(result['slots'], [2, 3] if expected == 'indexed' else [None, None])
+                if expected != 'indexed':
+                    self.assertEqual(result['tracks'], [])
+
+    def test_changed_index_cannot_redirect_a_selected_image(self):
+        cue = media.Entry('sample.cue', len(CUE), lambda: CUE)
+        with mock.patch.object(media, '_sibling', return_value=Path('sample.cue')) as sibling, \
+                mock.patch.object(media, '_file', return_value=cue):
+            result = sound._disc('sample.bin', {}, '', 'indexed', 'indexed', [2])
+            self.assertEqual(result, dict(status='invalid', tracks=[], slots=[None]))
+            sibling.assert_called_once_with(Path('sample.bin'), 'sample.cue')
+
+    def test_damaged_reread_preserves_unassigned_slots(self):
+        for failure in (ValueError(), OSError(), zipfile.BadZipFile()):
+            with self.subTest(error=type(failure)), mock.patch.object(media, 'read_entry', side_effect=failure):
+                result = sound._disc(None, {'cd/disc.cue': None}, '', None, 'indexed', [2, 2])
+                self.assertEqual(result, dict(status='invalid', tracks=[], slots=[None, None]))
+
+    def test_command_keeps_bank_when_companion_changes_after_discovery(self):
+        readings = iter([CUE, CUE.replace(b'INDEX 01', b'INDEX 00')])
+        files = {
+            'cd/disc.cue': media.Entry('CD/Disc.cue', len(CUE), lambda: next(readings)),
+            'cd/invented.bin': media.Entry('CD/Invented.bin', 160 * 2352, lambda: self.fail('image read')),
+            'data/sound.dat': media.Entry('DATA/SOUND.DAT', 1, lambda: b'X'),
+            'data/game.dat': media.Entry('DATA/GAME.DAT', 1, lambda: b'Y'),
+        }
+        selected = media.Candidate('.', media._audio(files, ''))
+        self.assertEqual(selected.audio, 'indexed')
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(media, 'open_media', return_value=contextlib.nullcontext((files, None))), \
+                mock.patch.object(media, 'identify', return_value=media.Result('ok', '', selected=selected)), \
+                mock.patch.object(sound, 'sound_bank', return_value={'verified': True}), \
+                mock.patch.object(sound, 'disc_order', return_value=[2] * 7), \
+                mock.patch('sys.argv', ['s2_audio.py', 'invented-source']), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(sound.main(), 1)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report['bank'], {'verified': True})
+        self.assertEqual(report['disc']['status'], 'invalid')
+        self.assertEqual(report['disc']['slots'], [None] * 7)
+        self.assertNotIn('invented-source', stderr.getvalue())
+
+
 class InventoryTests(unittest.TestCase):
     def test_reference_fields_and_engine_indices(self):
         result = sound.sound_bank(bank())
