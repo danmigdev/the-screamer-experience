@@ -30,6 +30,7 @@ MODULES = [
     'test_s2_generation',
     'test_s2_generate',
     'test_s2_gpu_packs',
+    'test_s2_product_sources',
     'test_s2_setup',
     'test_cockpit_shape', 'test_s2_fleet',
     'test_cockpit_samples',
