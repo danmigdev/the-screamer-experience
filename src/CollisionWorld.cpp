@@ -180,6 +180,7 @@ void CollisionWorld::Build(const BuildInput& in)
     QueryPerformanceCounter(&t0);
     walls_.clear();
     surfaces_.clear();
+    surfaceEntries_.clear();
     fordSheets_.clear();
     stats_ = Stats{};
     if (!in.vertices || !in.indices || in.keepNear.empty()) return;
@@ -290,6 +291,7 @@ void CollisionWorld::Build(const BuildInput& in)
             if (s2)
             {
                 const uint8_t id = tags->faceIds[(t - in.range.indexStart) / 3];
+                if (traceSurfaceEntries_) surfaceEntries_.push_back(id);
                 if (id >= tags->entries.size()) continue;
                 const auto& tag = tags->entries[id];
                 if (tag.cls == SurfaceClass::Water && tag.kind >= 0 && (tag.flags & kSurfaceVerge))
@@ -393,9 +395,11 @@ void CollisionWorld::Build(const BuildInput& in)
                 }
             }
             if (keep != i) surfaces_[keep] = f;
+            if (!surfaceEntries_.empty()) surfaceEntries_[keep] = surfaceEntries_[i];
             ++keep;
         }
         surfaces_.resize(keep);
+        if (!surfaceEntries_.empty()) surfaceEntries_.resize(keep);
     }
 
     // Thin steep faces lying on the road (seam skirts of banked planes, kerb lips) are not
@@ -443,6 +447,7 @@ void CollisionWorld::Merge(const std::vector<std::pair<const CollisionWorld*, XM
     QueryPerformanceCounter(&t0);
     walls_.clear();
     surfaces_.clear();
+    surfaceEntries_.clear(); // different source tables cannot share local entry numbers
     fordSheets_.clear();
     stats_ = Stats{};
     float xa = 1e30f, za = 1e30f, xb = -1e30f, zb = -1e30f;
@@ -518,8 +523,9 @@ void CollisionWorld::Query(const Grid& g, float xa, float za, float xb, float zb
         }
 }
 
-bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLOAT3* normal) const
+bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLOAT3* normal, int* entry) const
 {
+    if (entry) *entry = -1;
     int i0, k0, i1, k1;
     if (!surfaceGrid_.CellRange(x, z, x, z, i0, k0, i1, k1)) return false;
     const size_t cell = size_t(k0) * surfaceGrid_.nx + i0;
@@ -542,6 +548,7 @@ bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLO
             best = h;
             found = true;
             if (normal) *normal = f.n;
+            if (entry && !surfaceEntries_.empty()) *entry = surfaceEntries_[surfaceGrid_.items[j]];
         }
     }
     if (found) y = best;

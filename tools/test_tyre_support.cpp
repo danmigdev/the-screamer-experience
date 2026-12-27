@@ -624,6 +624,46 @@ void CheckFordSupport()
     Expect(playerGround() > .17f, "a player still drives on static bridge planks");
 }
 
+void CheckWheelSurfaceEntries()
+{
+    Fixture road;
+    road.Quad(-2, 0, -2, 2, 0);
+    road.Quad(-2, 0, -2, 2, .15f);
+    for (size_t i = 4; i < 8; ++i)
+    {
+        road.vertices[i].pattern = kPatternAtlasAlpha;
+        road.vertices[i].color = (kFlipbookAlpha << 24) | 0x10001u;
+    }
+    road.Quad(0, 2, -2, 2, 0);
+    road.Quad(0, 2, -2, 2, 1);
+    SurfaceData tags;
+    tags.game = 2;
+    tags.perFace = true;
+    tags.trackTriangles = 8;
+    tags.faceIds = {1, 1, 2, 2, 0, 0, 3, 3};
+    tags.entries.resize(4);
+    tags.entries[1].cls = SurfaceClass::Water;
+    tags.entries[1].kind = 0;
+    tags.entries[1].flags = kSurfaceVerge;
+    tags.entries[2].flags = kSurfaceOffroad | kSurfaceDerived;
+    road.Build(&tags);
+    Expect(!road.world.HasSurfaceEntries(), "ordinary collision worlds do not retain diagnostic IDs");
+    road.world.TraceSurfaceEntries();
+    road.Build(&tags);
+    float height = 0;
+    int entry = 8;
+    auto sample = [&](float x, float y) {
+        return road.world.SurfaceHeight(x, .2f, y, height, nullptr, &entry);
+    };
+    Expect(sample(-1, .15f) && entry == 1 && height == 0, "the decorative sheet has no wheel sample");
+    Expect(sample(1, .9f) && entry == 3 && height == 1, "the upper road keeps its ID after pruning");
+    Expect(sample(1, .1f) && entry == 0 && height == 0, "entry zero differs from missing ground");
+    Expect(!sample(9, 0) && entry == -1, "a missed wheel probe clears its previous ID");
+    tags.perFace = false;
+    road.Build(&tags);
+    Expect(sample(1, .9f) && entry == -1, "a rebuild without aligned tags clears prior IDs");
+}
+
 void CheckLedge()
 {
     Fixture shoulder;
@@ -949,6 +989,7 @@ void CheckCrest()
 
 int main()
 {
+    CheckWheelSurfaceEntries();
     CheckPlayerVerge();
     CheckWheelArch();
     CheckFrontPresentation();
