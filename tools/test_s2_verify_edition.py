@@ -1,0 +1,151 @@
+"""Strict edition checks with one invented day circuit and two different rosters."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from PIL import Image
+
+from test_s2_verify import gates, write_sources, write_synthetic_hd, write_track
+import s2_verify_edition as edition
+import scrm_io
+
+
+class EditionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.out = self.root / "output"
+        self.gates = self.root / "measured.json"
+        self.day = self.root / "S2MAP8D.scrm"
+        self.other = self.root / "S2MAP8D_cars2.scrm"
+        self.enterContext(mock.patch.multiple(edition.s2_track, TRACKS={"MAP8": ("test",)},
+                                              OPTIONAL_ARCHIVES={"MAP8H11.DAT"}))
+        self.enterContext(mock.patch.multiple(edition.s2_cars, DEFAULT_CARS=[(9, 1)],
+                                              TEAMS={9: "test"}, MODELS={1: "test"}))
+        write_sources(self.root)
+        for path, model in ((self.day, "s2_91"), (self.other, "s2_92")):
+            scene = write_track(path)
+            scene.parts[1][0] = model + "_body"
+            scrm_io.save_scrm(scene, path)
+
+    def check_run(self, *, measured=None, hd=False, error=None):
+        args = [str(self.root), str(self.root), str(self.out)]
+        if measured is None:
+            args.append("--structure-only")
+        else:
+            self.gates.write_text(json.dumps(measured), encoding="utf-8")
+            args.extend(["--gates", str(self.gates)])
+        if hd:
+            args.append("--require-hd")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = edition.main(args)
+        report = json.loads((self.out / "edition.json").read_bytes())
+        self.assertEqual(code, int(error is not None), report)
+        self.assertEqual(report["failed"], bool(code))
+        if error is not None:
+            self.assertIn(error, json.dumps(report))
+        return report
+
+    def test_require_both_rosters_in_recipe_order(self):
+        report = self.check_run()
+        self.assertEqual(report["scope"], "structure only")
+        self.assertEqual(report["optional_absent"], ["S2MAP8N"])
+        self.assertEqual([r["gates"] for r in report["entries"]], ["SKIP", "SKIP"])
+        self.other.write_bytes(self.day.read_bytes())
+        self.check_run(error="unexpected car identities")
+        self.other.unlink()
+        rows = self.check_run(error="missing required export")["entries"]
+        self.assertEqual([r["cpu"] for r in rows], ["PASS", "FAIL"])
+
+    def test_unknown_or_partial_optional_layout_is_not_an_omission(self):
+        self.other.rename(self.root / "S2MAP9N.scrm")
+        self.check_run(error="unknown export identifier")
+        (self.root / "S2MAP9N.scrm").rename(self.other)
+        Path(edition.s2_track.gfx_dir(self.root, "MAP8", True, 2)).mkdir()
+        self.check_run(error="day-only circuit")
+
+    def test_rosters_cannot_disagree_on_a_valid_track_or_duplicate_an_owner(self):
+        scene = scrm_io.load_scrm(self.other)
+        scene.vertices["pos"][0, 0] -= 1
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="different track geometry")
+        scene.vertices["pos"][0, 0] += 1
+        scene.paths[1][8, 0] += 0.1
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="different track geometry or racing lines")
+        scene.parts.append(scene.parts[1].copy())
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="duplicate body for owner")
+
+    def test_orphan_pane_mask_cannot_hide_in_an_optional_layout(self):
+        Image.new("L", (1, 1)).save(self.root / "S2MAP8N_hd_panes.png")
+        self.check_run(error="HD mask without export")
+
+    def test_broken_scene_does_not_hide_second_roster(self):
+        data = bytearray(self.day.read_bytes())
+        struct.pack_into("<I", data, data.index(b"SURF") + 24, 2)
+        self.day.write_bytes(data)
+        rows = self.check_run(error="SURF")["entries"]
+        self.assertEqual([r["cpu"] for r in rows], ["FAIL", "PASS"])
+        self.day.write_bytes(self.day.read_bytes()[:42])
+        self.check_run(error="invalid .scrm header")
+
+    def test_gates_are_complete_typed_and_forward(self):
+        e = gates()
+        rows = self.check_run(measured={"S2MAP8D": e})["entries"]
+        self.assertEqual([r["gates"] for r in rows], ["PASS", "PASS"])
+        self.check_run(measured={}, error="missing measured planes")
+        self.check_run(measured={"S2MAP8D": e, "S2MAP8N": e}, error="unexpected gate identifiers")
+        for key, bad in (("normal", [False, 1]), ("half_width", "20"), ("point", [28, None])):
+            broken = gates()
+            broken["finish"][key] = bad
+            self.check_run(measured={"S2MAP8D": broken}, error="finite numbers")
+        e["finish"]["normal"] = [0, -1]
+        self.check_run(measured={"S2MAP8D": e}, error="reversed finish")
+        e = gates()
+        e["checkpoints"].reverse()
+        self.check_run(measured={"S2MAP8D": e}, error="checkpoint order")
+
+    def test_hd_needs_the_matching_mask_and_unambiguous_metadata(self):
+        self.check_run(hd=True, error="missing S2MAP8D_hd.bin")
+        for name in ("S2MAP8D", "S2MAP8D_CARS2"):
+            write_synthetic_hd(self.root, name)
+            path = self.root / (name + "_hd_materials.json")
+            info = json.loads(path.read_bytes())
+            info["pane_mask"] = name + "_hd_panes.png"
+            path.write_text(json.dumps(info), encoding="utf-8")
+            mask = self.root / info["pane_mask"]
+            Image.new("L", info["atlas_size"]).save(mask)
+        self.assertEqual([r["hd"] for r in self.check_run(hd=True)["entries"]], ["PASS", "PASS"])
+        Image.new("L", (1, 1)).save(mask)
+        self.check_run(hd=True, error="invalid HD pane mask")
+        mask.unlink()
+        self.check_run(error="S2MAP8D_CARS2_hd_panes.png")
+        path.write_text('{"track": "wrong", ' + json.dumps(info)[1:], encoding="utf-8")
+        self.check_run(error="duplicate JSON key")
+
+    def test_nonzero_process_result_and_separate_timing_input(self):
+        command = [sys.executable, "-B", "-I", edition.__file__, str(self.root), str(self.root), str(self.out)]
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        result = subprocess.run(command + ["--structure-only"], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        report = self.out / "edition.json"
+        before = report.read_bytes()
+        self.assertTrue(json.loads(before)["failed"])
+        result = subprocess.run(command + ["--gates", str(report)], capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(report.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

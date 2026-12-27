@@ -1,0 +1,208 @@
+"""Verify both generated rosters for every supported English DOS layout.
+
+    python -B -I tools/s2/s2_verify_edition.py DATDIR TRACKDIR OUTDIR --gates FILE --require-hd
+
+Use --structure-only to omit independent timing evidence. The report then
+covers structure alone. Use s2_verify.py for previews and simulation.
+"""
+
+import argparse
+import contextlib
+from hashlib import sha256
+import io
+import json
+import math
+from pathlib import Path
+import sys
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import s2_verify  # sets up the same import paths as the pinned verifier
+import s2_cars
+import s2_checks
+import s2_generation
+import s2_scene_checks
+import s2_track
+import track_check
+
+
+def rosters():
+    first = s2_cars.DEFAULT_CARS
+    second = [(team, model) for team in s2_cars.TEAMS
+              for model in (*s2_cars.MODELS, len(s2_cars.MODELS) + 1) if (team, model) not in first]
+    return {suffix: {i: f"s2_{team}{model}" for i, (team, model) in enumerate(cars)}
+            for suffix, cars in (("", first), ("_CARS2", second))}
+
+
+def check_planes(paths, evidence):
+    # Do not let NumPy turn flags or strings into measured coordinates.
+    if not isinstance(evidence["checkpoints"], list):
+        raise ValueError("expected an ordered checkpoint list")
+    for plane in [evidence["finish"], *evidence["checkpoints"]]:
+        for key in ("point", "normal", "half_width"):
+            values = [plane[key]] if key == "half_width" else plane[key]
+            if not isinstance(values, list) or any(type(n) not in (int, float) or not math.isfinite(n)
+                                                   for n in values):
+                raise ValueError(f"expected finite numbers for {key}")
+    s2_checks.check_gates(paths, evidence)
+
+
+def check_pack(path, identifier, required):
+    # Generated scenes use _cars2, but the HD generator uppercases the stem.
+    stem = path.parent / identifier
+    mask = path.parent / (identifier + "_hd_panes.png")
+    status = s2_checks.check_hd(path, stem, required or mask.exists())
+    if status.startswith("SKIP"):
+        return "SKIP"
+    metadata = s2_generation.load(path.parent / (identifier + "_hd_materials.json"))
+    atlas = identifier + "_hd.png"
+    if (metadata["track"] != identifier or metadata["atlas"] != atlas
+            or metadata["pane_mask"] != mask.name):
+        raise ValueError("HD metadata points to a different export")
+    with Image.open(path.parent / atlas, formats=["PNG"]) as image:
+        size = image.size
+    with Image.open(mask, formats=["PNG"]) as panes:
+        if panes.size != size or panes.mode != "L":
+            raise ValueError("invalid HD pane mask")
+        panes.verify()
+    return "PASS"
+
+
+def check_roster(scene, owners):
+    models = {}
+    for name, _, count, kind, owner, *_ in scene.parts:
+        if kind == 1 and count:
+            if owner in models:
+                raise ValueError(f"duplicate body for owner {owner}")
+            models[owner] = name.removesuffix("_body")
+    if models != owners:
+        raise ValueError("unexpected car identities or owner order")
+
+
+def layout_signature(scene):
+    # Both rosters come from one prepared track. Compare the geometry in
+    # drawing order so the car mesh indices do not affect the comparison.
+    start, count = scene.track_range()
+    points = scene.vertices["pos"][scene.indices[start:start + count]]
+    return sha256(points).digest(), tuple(sha256(line).digest() for line in scene.paths)
+
+
+def check_entry(row, source, path, owners, gates, require_hd):
+    try:
+        if path is None:
+            raise ValueError("missing required export")
+        scene, animations = s2_checks.check_export(path, source)
+        check_roster(scene, owners)
+        s2_scene_checks.check_scene(scene, source[0])
+        row["animations"] = animations
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            valid = track_check.check(str(path), collision_floors=True)
+        row["geometry"] = log.getvalue().strip()
+        if not valid:
+            raise ValueError("track_check failed")
+        signature = layout_signature(scene)
+        row["cpu"] = "PASS"
+    except (Exception, SystemExit) as exc:
+        row["cpu"] = "FAIL"
+        row["errors"].append(f"CPU: {exc}")
+        return
+    try:
+        row["hd"] = check_pack(path, row["export"], require_hd)
+    except (Exception, SystemExit) as exc:
+        row["hd"] = "FAIL"
+        row["errors"].append(f"HD: {exc}")
+    if gates is not None:
+        try:
+            if row["layout"] not in gates:
+                raise ValueError("missing measured planes")
+            check_planes(scene.paths, gates[row["layout"]])
+            row["gates"] = "PASS"
+        except Exception as exc:
+            row["gates"] = "FAIL"
+            row["errors"].append(f"gates: {exc}")
+    return signature
+
+
+def verify(args, report):
+    entries = s2_verify.inventory(args)
+    files = {name: path for name, path, *_ in entries}
+    for path in args.trackdir.iterdir():
+        name = path.name.upper()
+        if name.startswith("S2MAP") and name.endswith("_HD_PANES.PNG"):
+            if not files.get(name.removesuffix("_HD_PANES.PNG")):
+                report["errors"].append(f"HD mask without export: {path.name}")
+    gates = s2_generation.load(args.gates) if args.gates else None
+    if args.gates and not isinstance(gates, dict):
+        raise ValueError("expected timing evidence by layout")
+    expected = rosters()
+    layouts = set()
+    for layout, _, track, night, absent in entries:
+        if layout.endswith("_CARS2"):
+            continue
+        if night and track + "H11.DAT" in s2_track.OPTIONAL_ARCHIVES:
+            if absent and layout + "_CARS2" not in files:
+                report["optional_absent"].append(layout)
+            else:
+                report["errors"].append(f"{layout}: unexpected input for a day-only circuit")
+            continue
+        layouts.add(layout)
+        try:
+            source = s2_checks.check_sources(args.datdir, track, night)
+            problem = None
+        except (Exception, SystemExit) as exc:
+            problem = f"source: {exc}"
+        signatures = set()
+        for suffix, owners in expected.items():
+            name = layout + suffix
+            row = dict(layout=layout, export=name, cpu="SKIP", hd="SKIP", gates="SKIP", errors=[])
+            if problem:
+                row["cpu"] = "FAIL"
+                row["errors"].append(problem)
+            else:
+                signature = check_entry(row, source, files.get(name), owners, gates, args.require_hd)
+                if signature is not None:
+                    signatures.add(signature)
+            report["entries"].append(row)
+        if len(signatures) > 1:
+            report["errors"].append(f"{layout}: rosters have different track geometry or racing lines")
+    if not layouts:
+        report["errors"].append("no required layouts")
+    if gates is not None and gates.keys() - layouts:
+        report["errors"].append(f"unexpected gate identifiers {sorted(gates.keys() - layouts)}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("datdir", type=Path)
+    parser.add_argument("trackdir", type=Path)
+    parser.add_argument("outdir", type=Path)
+    parser.add_argument("--require-hd", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--structure-only", action="store_true")
+    mode.add_argument("--gates", type=Path)
+    parser.set_defaults(only=None)
+    args = parser.parse_args(argv)
+    output = args.outdir / "edition.json"
+    if args.gates and args.gates.resolve() == output.resolve():
+        parser.error("keep timing evidence separate from the report")
+    report = dict(scope="structure only" if args.structure_only else "structure and measured gates",
+                  require_hd=args.require_hd, optional_absent=[], entries=[], errors=[])
+    try:
+        verify(args, report)
+    except (OSError, ValueError) as exc:
+        report["errors"].append(str(exc))
+    for row in report["entries"]:
+        print(row["export"], "CPU", row["cpu"], "HD", row["hd"], "gates", row["gates"], *row["errors"])
+    for error in report["errors"]:
+        print(error, file=sys.stderr)
+    report["failed"] = bool(report["errors"] or any(row["errors"] for row in report["entries"]))
+    args.outdir.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(report["scope"], "FAIL" if report["failed"] else "PASS", output)
+    return int(report["failed"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
