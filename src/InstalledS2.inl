@@ -373,6 +373,12 @@ void InstallS2(const fs::path& root, const Options& opt, const S2Reporter& repor
         if (!fs::exists(slot))
         {
             fs::create_directories(root);
+            // S1 resumes a partial bootstrap only in its original bounded directory.
+            // Publish the first S2 workspace under the same root lock as S1 setup.
+            Lock publish(root, CREATE_NEW);
+            Require(!fs::exists(Child(root, ".installation-pending.json")) ||
+                    fs::is_regular_file(Child(root, "installation.json")),
+                    "Finish the interrupted S1 installation first or choose a separate S2 installation root.");
             const auto draft = Child(root, ".s2-root-" + Unique());
             Require(fs::create_directory(draft), "Cannot stage the S2 workspace");
             AtomicWrite(draft / "owner.json", Document("tse-s2-root"));

@@ -457,6 +457,10 @@ local paths, profile contents and original files.
 
 ### Interrupted staging
 
+When using the opt-in S2 setup, [finish S1 initialization first](S2_LOCAL_SETUP.md#sharing-a-destination-with-s1).
+If a previous S2 attempt already occupies the unfinished root, keep
+that workspace and retry S1 in a separate empty destination.
+
 Retrying the same stage inputs can finish interrupted receipt publication only when the finalized version, recovery receipt, input manifests, inventory and generated index match. It cannot overwrite an already receipted release. Valid pending initialization can also resume; unexpected unrelated files are not adopted. Failed staging remnants are retained for diagnosis, never automatically launched or broadly deleted.
 
 This protocol provides a bounded application-level transaction. It is not a security sandbox against another process with write access to the installation and is not a promise of recovery from every hardware/filesystem failure. Authenticity/signing and bootstrap servicing remain follow-up release work.
