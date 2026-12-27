@@ -112,6 +112,16 @@ between model sets. Wheel support and braking still require driving
 measurements. `--require-hd` requires a complete pack for
 every scene. The report lists omitted night variants separately.
 
+Compare successful CPU and HD reports by `layout` and `export`. Check
+that each supported layout has both model sets exactly once in each
+report and that the optional omissions agree. For each CPU pass,
+`export_sha256` identifies the exact `.scrm` file. Compare it with the
+matching receipt entry for that tier and roster. The two rosters may
+use different files. Their `layout_sha256` should match across rosters
+and tiers for the same layout. It covers triangle positions in drawing
+order and every racing line in order. Separate HD files, the source
+archives and the origin of timing measurements require their own checks.
+
 Use `--gates` with independently measured planes keyed by layout.
 Both model sets use the same reference. The [plane format](plans/20261226_123104_s2_track_verification.md#implementation-and-evidence)
 and [invented example](../tools/test_s2_verify.py) specify the coordinate

@@ -8,7 +8,7 @@ covers structure alone. Use s2_verify.py for previews and simulation.
 
 import argparse
 import contextlib
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import io
 import json
 import math
@@ -99,12 +99,21 @@ def check_roster(scene, owners):
         raise ValueError("unexpected car identities or owner order")
 
 
+def export_digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
 def layout_signature(scene):
     # Both rosters come from one prepared track. Compare the geometry in
     # drawing order so the car mesh indices do not affect the comparison.
     start, count = scene.track_range()
     points = scene.vertices["pos"][scene.indices[start:start + count]]
-    return sha256(points).digest(), tuple(sha256(line).digest() for line in scene.paths)
+    # One fixed-size digest per array keeps line boundaries unambiguous.
+    signature = sha256(sha256(points).digest())
+    for line in scene.paths:
+        signature.update(sha256(line).digest())
+    return signature.hexdigest()
 
 
 def surface_signature(surf, roads):
@@ -138,6 +147,7 @@ def check_entry(row, source, roads, path, owners, gates, require_hd):
     try:
         if path is None:
             raise ValueError("missing required export")
+        export = export_digest(path)
         scene, animations = s2_checks.check_export(path, source)
         check_roster(scene, owners)
         s2_scene_checks.check_scene(scene, source[0])
@@ -150,16 +160,19 @@ def check_entry(row, source, roads, path, owners, gates, require_hd):
         if not valid:
             raise ValueError("track_check failed")
         signature = layout_signature(scene)
-        row["cpu"] = "PASS"
+        try:
+            hd = check_pack(path, row["export"], require_hd)
+        except (Exception, SystemExit) as exc:
+            hd = "FAIL"
+            row["errors"].append(f"HD: {exc}")
+        # The CPU and pack checks reopen the scene independently.
+        if export_digest(path) != export:
+            raise ValueError("export changed during verification")
+        row.update(cpu="PASS", hd=hd, export_sha256=export, layout_sha256=signature)
     except (Exception, SystemExit) as exc:
         row["cpu"] = "FAIL"
         row["errors"].append(f"CPU: {exc}")
         return
-    try:
-        row["hd"] = check_pack(path, row["export"], require_hd)
-    except (Exception, SystemExit) as exc:
-        row["hd"] = "FAIL"
-        row["errors"].append(f"HD: {exc}")
     if gates is not None:
         try:
             if row["layout"] not in gates:
