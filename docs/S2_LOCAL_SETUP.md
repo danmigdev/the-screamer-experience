@@ -100,6 +100,11 @@ Both model sets use the same reference. The [plane format](plans/20261226_123104
 and [invented example](../tools/test_s2_verify.py) specify the coordinate
 system and checkpoint order. If measurements are unavailable, explicitly
 choose `--structure-only`. Its timing checks are marked `SKIP`.
+With `--gates`, compare `gate_reference_sha256` in the report to the
+independently reviewed file. Each passing entry records the number of
+lines and checkpoints checked per line. A path running along the finite
+width of a gate has no unique crossing and fails. The digest identifies
+the supplied file. The reviewer must establish its measurement source.
 Use separate installed race and visual checks for driving and appearance.
 
 ## Which index can be opened
