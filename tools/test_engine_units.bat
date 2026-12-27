@@ -82,6 +82,10 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\window_timing_test.cpp" ^
    /Fe"%OUT%\window_timing_test.exe" || exit /b 1
 "%OUT%\window_timing_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\camera_history_test.cpp" ^
+   /Fe"%OUT%\camera_history_test.exe" || exit /b 1
+"%OUT%\camera_history_test.exe" || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /MP4 /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\high_beam_test.cpp" "%ROOT%\src\Environment.cpp" ^
    "%ROOT%\src\Common.cpp" ^
