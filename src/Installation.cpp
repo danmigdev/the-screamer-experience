@@ -29,6 +29,21 @@
 
 #pragma comment(lib, "bcrypt.lib")
 
+#ifdef TSE_S2_SETUP
+// Only the installer may decode a verified candidate before it becomes current.
+struct InstalledS2Reader
+{
+    static ContentIndex Read(const std::wstring& file, const Json& data)
+    {
+        ContentIndex result;
+        std::string error;
+        if (!result.ReadEntries(file, data, &error))
+            throw std::runtime_error("S2 index failed verification. Repair with --install-s2. " + error);
+        return result;
+    }
+};
+#endif
+
 namespace
 {
 namespace fs = std::filesystem;
@@ -127,7 +142,7 @@ fs::path Child(const fs::path& root, const std::string& relative)
     return path;
 }
 
-std::string Hash(const fs::path& path)
+std::string Hash(const fs::path& path, const std::function<void()>& poll = {})
 {
     NoReparse(path);
     Require(fs::is_regular_file(path), "Required file missing: " + path.u8string());
@@ -144,6 +159,7 @@ std::string Hash(const fs::path& path)
     unsigned char buffer[65536];
     while (input)
     {
+        if (poll) poll();
         input.read(reinterpret_cast<char*>(buffer), sizeof(buffer));
         const auto count = input.gcount();
         if (count) Require(BCryptHashData(h.hash, buffer, ULONG(count), 0) >= 0, "SHA256 failed");
@@ -275,12 +291,13 @@ struct SetupInstall
     }
 };
 
-void Verify(const fs::path& root, const std::vector<File>& files, SetupInstall* setup = nullptr)
+void Verify(const fs::path& root, const std::vector<File>& files, SetupInstall* setup = nullptr,
+            const std::function<void()>& poll = {})
 {
     for (const auto& file : files)
     {
         const auto path = Child(root, file.path);
-        Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path) == file.hash,
+        Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path, poll) == file.hash,
                 "Missing, changed or incompatible file: " + file.path);
         if (setup) setup->Next();
     }
@@ -1566,13 +1583,13 @@ void StoreCue(const fs::path& root, const fs::path& cue)
 } // namespace
 
 #ifdef TSE_S2_SETUP
-bool VerifyInstalledS2Index(const std::wstring& file, std::string* error)
+bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error)
 {
     try
     {
         const auto path = Root(file);
         Require(path.filename() == L"content-index.json", "Invalid S2 installation index");
-        VerifyS2Folder(path.parent_path());
+        index = LoadSelectedS2(path.parent_path()).index;
         return true;
     }
     catch (const std::exception& e)

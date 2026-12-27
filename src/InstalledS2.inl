@@ -82,7 +82,7 @@ struct S2ProgressReader
 
 // A staged index is identified by its receipt. Bind the receipt to this
 // build's complete worker and check the actual files even on direct loads.
-Json VerifyS2Folder(const fs::path& version)
+Json VerifyS2Folder(const fs::path& version, const S2Reporter* report, const std::function<void()>& poll)
 {
     const auto receipt = Child(version, "receipt.json");
     Require(Hash(receipt) == version.filename().u8string(), "S2 receipt changed. Run setup again.");
@@ -106,7 +106,12 @@ Json VerifyS2Folder(const fs::path& version)
                 "Incomplete S2 GPU provenance. Reimport the matching offline HD and GPU outputs.");
     const auto files = Files(info["files"], false);
     Require(Contains(files, "content-index.json"), "Missing S2 index receipt");
-    Verify(version, files);
+    InstallProgress progress = [report](const char* stage, size_t done, size_t total) {
+        if (report) (*report)(stage, done, total);
+    };
+    SetupInstall verification{progress, {}};
+    verification.Start("Checking installed files", files.size());
+    Verify(version, files, &verification, poll);
     std::set<std::string> expected = {"receipt.json"};
     for (const auto& file : files) expected.insert(file.path);
     for (const auto& item : fs::recursive_directory_iterator(version))
@@ -120,43 +125,91 @@ Json VerifyS2Folder(const fs::path& version)
     return info;
 }
 
-void CheckS2Index(const fs::path& version, const S2Reporter& report)
+struct VerifiedS2
 {
+    ContentIndex index;
+    Json receipt;
+};
+
+// Setup checks a new version while the old one is still selected. Every other
+// caller also has to establish that this version is the active selection.
+VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const std::function<void()>& poll)
+{
+    auto receipt = VerifyS2Folder(version, report, poll);
     const auto indexPath = Child(version, "content-index.json");
     // A missing marker must never turn an installed index into an
     // unchecked development file.
     Json raw;
-    Require(Json::ReadFile(indexPath.wstring(), raw) && raw["s2_install"].Number() == 1, "Invalid installed S2 index");
-    ContentIndex index;
-    std::string error;
-    if (!index.Load(indexPath.wstring(), &error))
-        throw std::runtime_error("S2 index failed verification. Repair with --install-s2. " + error);
-    const auto receipt = Read(Child(version, "receipt.json"), "tse-s2-staged");
+    Require(Json::ReadFile(indexPath.wstring(), raw) && raw["format"].String() == "openscreamer-content-index" &&
+            raw["version"].Number() == 1 && raw["s2_install"].Number() == 1 &&
+            raw["routes"].Size() == 0 && !raw.Has("world_map") && !raw.Has("s1_frontend"),
+            "Invalid installed S2 index. Repair with --install-s2.");
+    auto index = InstalledS2Reader::Read(indexPath.wstring(), raw);
     const bool hd = receipt["tier"].String() != "cpu";
-    Require(index.games.size() == 1 && index.Game("s2") && index.routes.empty() && index.frontEnd.empty() &&
+    const auto* game = index.Game("s2");
+    Require(index.games.size() == 1 && game &&
+            raw["tracks"].Size() == index.tracks.size() && raw["cars"].Size() == index.cars.size() &&
             int(index.tracks.size()) == receipt["tracks"].Int() && int(index.cars.size()) == receipt["cars"].Int(),
             "Invalid S2 index coverage");
+    auto complete = [](const std::vector<size_t>& entries, size_t count) {
+        return entries.size() == count && std::set<size_t>(entries.begin(), entries.end()).size() == count;
+    };
+    const auto& listed = raw["games"][size_t(0)];
+    Require(listed["tracks"].Size() == index.tracks.size() && complete(game->tracks, index.tracks.size()) &&
+            listed["cars"].Size() == index.cars.size() && complete(game->cars, index.cars.size()),
+            "Incomplete S2 game roster");
     const auto files = Files(receipt["files"], false);
-    std::set<std::string> roster;
+    std::set<std::string> roster, layouts, scenes;
     for (const auto& car : index.cars)
         Require(car.game == "s2" && !car.id.empty() && roster.insert(car.id).second, "Invalid S2 vehicle");
-    for (const auto& track : index.tracks)
+    for (size_t i = 0; i < index.tracks.size(); ++i)
     {
-        Require(track.game == "s2" && track.sets.size() == 2, "Missing S2 track or roster");
+        // The general loader tolerates unresolved files in loose development
+        // indices. A published list must describe exactly the sets we loaded.
+        const auto& track = index.tracks[i];
+        Require(track.game == "s2" && layouts.insert(track.id).second && track.sets.size() == 2 &&
+                raw["tracks"][i]["sets"].Size() == track.sets.size(),
+                "Missing or duplicate S2 track or roster");
         std::set<std::string> cars;
         for (const auto& group : track.sets)
         {
             const auto path = Root(group.file);
             const auto name = path.lexically_relative(version).generic_u8string();
-            Require(group.hd == hd && Within(path, version / L"tracks") && Contains(files, name),
+            Require(!group.cars.empty() && group.hd == hd && Lower(path.extension().u8string()) == ".scrm" &&
+                    Within(path, version / L"tracks") &&
+                    Contains(files, name) && scenes.insert(Lower(name)).second,
                     "S2 track or tier does not match the receipt");
             for (const auto& id : group.cars)
                 Require(cars.insert(id).second, "Duplicate S2 car selection");
         }
         Require(cars == roster, "Incomplete S2 car selection");
     }
-    report("Verified " + std::to_string(index.tracks.size()) + " layouts and " +
-               std::to_string(index.cars.size()) + " cars (" + receipt["tier"].String() + ")");
+    if (report)
+        (*report)("Verified " + std::to_string(index.tracks.size()) + " layouts and " +
+                  std::to_string(index.cars.size()) + " cars (" + receipt["tier"].String() + ")");
+    return {std::move(index), std::move(receipt)};
+}
+
+VerifiedS2 LoadSelectedS2(const fs::path& version, const S2Reporter* report = nullptr,
+                          const std::function<void()>& poll = {})
+{
+    const auto versions = version.parent_path();
+    const auto slot = versions.parent_path();
+    Require(versions.filename() == L"versions" && slot.filename() == L"s2-local",
+            "Not an installed S2 version. Run --install-s2.");
+    Read(Child(slot, "owner.json"), "tse-s2-root");
+    auto selection = [&] {
+        auto state = Read(Child(slot, "current.json"), "tse-s2-selection");
+        Require(state["id"].String() == version.filename().u8string(),
+                "This S2 version is no longer selected. Run --install-s2-check.");
+        return state["tier"].String();
+    };
+    const auto tier = selection();
+    auto result = CheckS2Index(version, report, poll);
+    // A runtime load does not hold the setup writer lock while hashing.
+    Require(tier == result.receipt["tier"].String() && selection() == tier,
+            "S2 selection changed or has the wrong tier. Run --install-s2-check.");
+    return result;
 }
 
 std::wstring S2CancelName(const std::string& id)
@@ -183,6 +236,14 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
         report(""); // Allow cancellation even while the worker is quiet.
         Require(WaitForSingleObject(signal.value, 0) == WAIT_TIMEOUT,
                 "S2 setup cancelled. Previous content retained. Repeat --install-s2 to resume.");
+    };
+    auto finish = [&](const char* stage) {
+        check();
+        // Stop accepting new CLI cancellation requests when the window
+        // disables cancellation, before changing the selected version.
+        CloseHandle(signal.value);
+        signal.value = nullptr;
+        report(stage, 0, 0, true);
     };
     report("Checking private Python and worker");
     fs::path python;
@@ -219,16 +280,16 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
             {
                 const auto folder = Child(slot, "versions/" + ReleaseId(prior["id"]));
                 report("Checking the previous installation");
-                CheckS2Index(folder, report);
-                const auto info = Read(Child(folder, "receipt.json"), "tse-s2-staged");
-                if (info["tier"].String() == prior["tier"].String())
-                {
-                    reuse = info["archives"].String();
-                    args += L" --reuse " + Quote(Utf8ToWide(reuse));
-                }
+                const auto priorVersion = LoadSelectedS2(folder, &report, check);
+                reuse = priorVersion.receipt["archives"].String();
+                args += L" --reuse " + Quote(Utf8ToWide(reuse));
             }
         }
-        catch (const std::exception&) { report("Previous S2 content needs repair"); }
+        catch (const std::exception&)
+        {
+            check(); // Cancellation must not trigger repair.
+            report("Previous S2 content needs repair");
+        }
     }
     report("Looking for Screamer 2 installations");
     S2ProgressReader log{work / L"generation.log"};
@@ -241,7 +302,7 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     if (!reuse.empty() && fs::is_regular_file(work / "reuse.json"))
     {
         Require(Read(work / "reuse.json", "tse-s2-reuse")["archives"].String() == reuse, "S2 source mismatch");
-        report("Reused the verified installation. No content was replaced.", 0, 0, true);
+        finish("Reused the verified installation. No content was replaced.");
         return;
     }
     const auto candidate = Child(work, "candidate");
@@ -257,12 +318,11 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     const auto version = Child(versions, digest);
     fs::rename(candidate, version);
     report("Checking installed bytes and runtime index");
-    CheckS2Index(version, report);
-    check();
+    CheckS2Index(version, &report, check);
     Json state = Document("tse-s2-selection");
     state.Set("id", digest);
     state.Set("tier", info["tier"]);
-    report("Selecting verified content", 0, 0, true);
+    finish("Selecting verified content");
     AtomicWrite(pointer, state);
     report("Prepared local content. The S2 selector stays disabled.");
 }
@@ -319,9 +379,7 @@ void InstallS2(const fs::path& root, const Options& opt, const S2Reporter& repor
         return;
     }
     const auto version = Child(slot, "versions/" + ReleaseId(state["id"]));
-    CheckS2Index(version, report);
-    Require(Read(Child(version, "receipt.json"), "tse-s2-staged")["tier"].String() == state["tier"].String(),
-            "S2 selection tier does not match");
+    LoadSelectedS2(version, &report);
     std::printf("%s\n", state.Dump(2).c_str());
     std::fflush(stdout);
 }

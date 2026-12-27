@@ -76,3 +76,17 @@ Use `--install-s2-check` to recheck the selected receipt, complete file inventor
 ```
 
 Detaching clears the S2 selection and retains the files. The S1 pointer, preferences, profiles and installed versions are separate. No command here adds a playable title to the shipped menu or removes user files.
+
+## Which index can be opened
+
+Use the version selected by `s2-local/current.json`. A direct launch
+checks the owner, selected version and quality tier, verifies the receipt
+and files, and checks each layout against the complete vehicle list.
+Setup can verify a new version while the previous one remains active.
+The new version becomes usable only after setup selects it.
+
+An old path can therefore stop working after a repair, a change of
+tier or a detach. Run `--install-s2-check` with the same installation
+root. If the check succeeds, update the path to the selected index. If
+the selection is missing or damaged, run setup again. Editing the
+selection or copying an old index into a new version can invalidate it.

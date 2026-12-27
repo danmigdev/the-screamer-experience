@@ -35,5 +35,5 @@ void SetInstalledMusicCue(const std::filesystem::path& root, const std::filesyst
 bool HandleInstallation(int argc, wchar_t** argv, int& exitCode);
 
 #ifdef TSE_S2_SETUP
-bool VerifyInstalledS2Index(const std::wstring& file, std::string* error);
+bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error);
 #endif
