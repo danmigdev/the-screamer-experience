@@ -58,6 +58,92 @@ CUE = (b'FILE "INVENTED.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
 
 
 class CueMetadataTests(unittest.TestCase):
+    def report(self, source, standalone, cue=CUE, order=None, sectors=160):
+        # Stand in for intake's data verification. Only CUE text can be read here.
+        def deny():
+            self.fail('unexpected image or sample read')
+
+        files = {
+            'cd/disc.cue': media.Entry('CD/Disc.cue', len(cue), lambda: cue),
+            'cd/invented.bin': media.Entry('CD/Invented.bin', 160 * 2352, deny),
+            'data/sound.dat': media.Entry('DATA/SOUND.DAT', 1, deny),
+            'data/game.dat': media.Entry('DATA/GAME.DAT', 1, deny),
+        }
+        selected = media.Candidate('.', standalone or media._audio(files, ''))
+        read = media.read_entry
+
+        def metadata(entry, limit):
+            if entry.name.endswith('.DAT'):
+                return mock.sentinel.table
+            return read(entry, limit)
+
+        opened = False
+
+        @contextlib.contextmanager
+        def intake(path):
+            nonlocal opened
+            opened = True
+            yield files, standalone
+
+        def descriptor(path):
+            if path.suffix.casefold() == '.bin':
+                self.assertEqual(path.name.casefold(), 'invented.bin')
+                return media.Entry(path.name, (sectors if opened else 160) * 2352, deny)
+            data = cue if opened else CUE
+            if standalone == 'missing':
+                data = data.split(b' TRACK 02')[0]
+            return media.Entry(path.name, len(data), lambda: data)
+
+        with mock.patch.object(media, 'open_media', intake), mock.patch.object(media, '_local') as local, \
+                mock.patch.object(media, 'identify', return_value=media.Result('ok', '', selected=selected)), \
+                mock.patch.object(media, '_file', side_effect=descriptor), \
+                mock.patch.object(media, '_sibling', side_effect=lambda path, name: Path(name)), \
+                mock.patch.object(media, 'read_entry', side_effect=metadata), \
+                mock.patch.object(sound, 'sound_bank', return_value={'verified': True}), \
+                mock.patch.object(sound, 'disc_order', return_value=order or [2] * 7):
+            local.return_value.is_dir.return_value = False
+            result = sound.inventory(source)
+        self.assertEqual(result['bank'], {'verified': True})
+        return result['disc']
+
+    def test_inventory_separates_data_track_and_index_from_playback(self):
+        for source, standalone, status in (
+            ('fixture.zip', None, 'indexed'), ('folder', None, 'indexed'),
+            ('disc.iso', 'missing', 'missing'), ('disc.cue', 'missing', 'missing'),
+            ('disc.cue', 'indexed', 'indexed'), ('invented.bin', 'indexed', 'indexed'),
+        ):
+            with self.subTest(source=source, standalone=standalone):
+                result = self.report(source, standalone)
+                self.assertEqual(result['status'], status)
+                self.assertEqual(result['slots'], [2 if status == 'indexed' else None] * 7)
+                self.assertEqual(result['data_track_checked'], standalone is not None)
+                self.assertEqual(result['index_validated'], status == 'indexed')
+                self.assertEqual(result['format_source'], 'cd-da-standard')
+                self.assertIs(result['playback_verified'], False)
+
+    def test_incomplete_or_damaged_indexes_never_verify_playback(self):
+        partial = self.report('fixture.zip', None, order=[2] * 6 + [4])
+        self.assertEqual(partial['status'], 'missing-tracks')
+        self.assertEqual(partial['slots'], [2] * 6 + [None])
+        self.assertTrue(partial['index_validated'])
+        self.assertFalse(partial['data_track_checked'] or partial['playback_verified'])
+        failed = self.report('disc.cue', 'indexed', CUE.replace(b'INDEX 01', b'INDEX 00'))
+        self.assertEqual(failed['status'], 'invalid')
+        self.assertEqual(failed['slots'], [None] * 7)
+        self.assertTrue(failed['data_track_checked'])
+        self.assertFalse(failed['index_validated'] or failed['playback_verified'])
+
+    def test_changed_standalone_metadata_cannot_assign_slots_after_intake(self):
+        for cue, sectors in ((CUE.replace(b'INVENTED.bin', b'REPLACED.bin'), 160),
+                             (CUE.replace(b'00:01:00', b'00:01:01'), 160), (CUE, 161)):
+            for source in ('disc.cue', 'invented.bin'):
+                with self.subTest(source=source, sectors=sectors):
+                    result = self.report(source, 'indexed', cue, sectors=sectors)
+                    self.assertEqual(result['status'], 'invalid')
+                    self.assertEqual(result['slots'], [None] * 7)
+                    self.assertEqual(result['tracks'], [])
+                    self.assertFalse(result['index_validated'] or result['playback_verified'])
+
     def test_first_eligible_sector_and_virtual_gaps(self):
         cue = CUE.replace(b'00:01:00', b'00:00:17').replace(
             b'TRACK 03 AUDIO\n INDEX 01 00:02:00', b'TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:18')
@@ -152,6 +238,8 @@ class CueMetadataTests(unittest.TestCase):
         self.assertEqual(report['bank'], {'verified': True})
         self.assertEqual(report['disc']['status'], 'invalid')
         self.assertEqual(report['disc']['slots'], [None] * 7)
+        self.assertFalse(report['disc']['data_track_checked'] or report['disc']['index_validated'])
+        self.assertIs(report['disc']['playback_verified'], False)
         self.assertNotIn('invented-source', stderr.getvalue())
 
 
