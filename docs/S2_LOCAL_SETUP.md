@@ -110,6 +110,36 @@ width of a gate has no unique crossing and fails. The digest identifies
 the supplied file. The reviewer must establish its measurement source.
 Use separate installed race and visual checks for driving and appearance.
 
+## Inspect wheel samples
+
+The opt-in build can add a local CSV beside a headless physics trace.
+Use a prepared S2 scene with aligned per-face tags and a new output
+path outside the installed version.
+
+```powershell
+& $exe --track $scene --sim-only 12 --music off --physics-trace .\work\probe.bin --wheel-surface-trace
+python -B -I tools/s2/s2_wheel_samples.py .\work\probe.bin --cars 10 --seconds 12
+```
+
+Both `probe.bin` and `probe.bin.surfaces.csv` must be new. Keep both files
+private and require both commands to exit successfully. Supply the
+intended grid size and duration to the checker, independent of how much
+was written. The example uses ten automatic cars and the normal initial
+clock. Add `--race-clock` to the checker for a scripted race with the
+standard countdown. Interrupted writes can leave partial files.
+
+Join the CSV to the binary trace by zero-based frame and car. Each
+`time_s` value round-trips the binary frame time. Corner numbers 0 to 3
+mean front left, front right, rear left and rear right. The `on` field
+is the suspension support flag in the binary trace.
+
+`centre_entry` is the SURF index beneath the physical wheel centre.
+`tread_entry` is the index at the tread sample with the greatest road
+height relative to the sampled point. Both refer to the current scene's
+table. Zero is its unclassified entry. A missing probe is `-1` even if
+the suspension still reports support. These observations can differ
+at an edge. They do not measure forces or applied grip.
+
 ## Which index can be opened
 
 Use the version selected by `s2-local/current.json`. A direct launch

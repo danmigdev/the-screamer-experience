@@ -272,7 +272,10 @@ public:
     const std::vector<ContactEvent>& Contacts() const { return contacts_; }
     // --physics-trace FILE: every Update() appends the poses as drawn and their measured contact
     // with the world (tyres vs road, bodies vs bodies and walls) to FILE (src/PhysicsTrace.cpp).
-    void OpenTrace(const std::wstring& path, bool displayWheels = false, int renderFrames = 0);
+    void OpenTrace(const std::wstring& path, bool displayWheels = false, int renderFrames = 0, bool exclusive = false);
+    void TraceSurfaceEntries() { world_.TraceSurfaceEntries(); } // before loading the track
+    bool OpenWheelSurfaceTrace(const std::wstring& path);
+    bool FinishWheelSurfaceTrace();
     SceneCounters TimingCounters() const;
     // --physics-legacy (set before Load): the collision branch's first round, for before / after
     // comparisons: chassis on a rigid road plane with the wheels fixed to it, lateral moves without
@@ -797,6 +800,8 @@ private:
     // overlap has been measured, but they can share the input projection.
     struct TraceScratch
     {
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> surfaces{nullptr, &std::fclose};
+        size_t surfaceFrame = 0, surfaceRows = 0;
         std::unique_ptr<char[]> fileBuffer; // owned until the stream closes
         std::vector<TraceModel> models;
         std::vector<float> record;

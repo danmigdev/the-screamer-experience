@@ -139,6 +139,7 @@ struct Options
     int crashSlot = -1;     // put --player-car in this scripted AI role
     double simOnly = 0.0;   // > 0: simulate this many seconds without window or GPU, then exit
     bool traceDisplayWheels = false;
+    bool traceWheelSurfaces = false;
     std::wstring physicsTrace; // per-frame poses and contact measurements (src/PhysicsTrace.cpp)
     bool physicsLegacy = false; // the collision branch's first round (before / after comparisons)
     float orbitRadius = 0.0f, orbitHeight = 0.0f; // --orbit R H (0 = default)
@@ -400,6 +401,9 @@ void PrintUsage()
         "                           (with --player / --host / --join: the race, in real time when networked)\n"
         "  --wheel-view-trace FILE  like --physics-trace with displayed wheel positions for clearance checks\n"
         "  --physics-trace FILE     write every frame's car poses and contact measurements to FILE\n"
+#ifdef TSE_S2_SETUP
+        "  --wheel-surface-trace    add FILE.surfaces.csv for headless S2 wheel observations\n"
+#endif
         "  --physics-legacy         first-round collisions: rigid road plane, wheels fixed to the chassis\n"
         "  --orbit R H              orbit camera radius and height in metres (default 5.8 1.7)\n"
         "  --camera-pitch DEG       chase / orbit / trackside view raised by DEG (sky, moon, stars)\n"
@@ -532,6 +536,9 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         if (a == L"--destruction" && next(v)) { o.destruction = v; continue; }
         if (a == L"--playoffs") { o.playoffs = true; continue; }
         if (a == L"--circuit-rule" && next(v)) { o.circuitRule = v; continue; }
+#ifdef TSE_S2_SETUP
+        if (a == L"--wheel-surface-trace") { o.traceWheelSurfaces = true; continue; }
+#endif
         // The S1 front end's options (S1-072), outside the chain below (the compiler's nesting limit).
         if (a == L"--s1-intro")
         {
@@ -903,6 +910,14 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         return false;
     }
     const bool standalone = o.split || !o.race.host.empty() || !o.race.join.empty() || !o.destruction.empty();
+    if (o.traceWheelSurfaces && (o.physicsTrace.empty() || o.traceDisplayWheels || o.physicsLegacy ||
+        !(o.simOnly > 0) || !std::isfinite(o.simOnly) || o.track.empty() || !o.course.empty() ||
+        !o.routeSet.empty() || !o.trackPack.empty() || !o.carPacks.empty() || standalone || o.s1Intro ||
+        !o.s1Replay.empty() || !o.headlessDump.empty() || !o.holeCheck.empty()))
+    {
+        LogError("--wheel-surface-trace needs a local S2 --track, --sim-only and --physics-trace FILE");
+        return false;
+    }
     if (standalone && !o.track.empty() && !StandaloneTrackAllowed(o.track))
     {
         LogError("Standalone modes require a readable track roster without Screamer 2 cars");
@@ -2433,6 +2448,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     else if (!opt.track.empty() || !opt.trackPack.empty())
     {
         auto s = std::make_unique<ScreamerScene>();
+        if (opt.traceWheelSurfaces) s->TraceSurfaceEntries();
         s->physicsLegacy_ = opt.physicsLegacy; // before Load: it cleans the racing lines
         if (opt.opponents >= 0) s->maxCars_ = size_t(opt.opponents) + 1; // --opponents (front end)
         s->dashboardFree_ = opt.race.effects.vertical;
@@ -2550,7 +2566,11 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         s->crashTest_ = opt.crashTest;
         s->logContacts_ = opt.verbose;
         s->hideThrusterLamps_ = opt.effects; // the effects draw the Bullet's flame
-        if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace, opt.traceDisplayWheels, opt.frames);
+        if (opt.traceWheelSurfaces)
+        {
+            if (!s->OpenWheelSurfaceTrace(opt.physicsTrace)) return 1;
+        }
+        else if (!opt.physicsTrace.empty()) s->OpenTrace(opt.physicsTrace, opt.traceDisplayWheels, opt.frames);
         if (opt.orbitRadius > 0.0f)
         {
             s->orbitRadius_ = opt.orbitRadius;
@@ -2802,6 +2822,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (course) course->LogSummary();
         if (screamer)
         {
+            if (opt.traceWheelSurfaces && !screamer->FinishWheelSurfaceTrace()) exitCode = 1;
             // Every car's body as drawn stays on its chassis (the suspension's heave: a few cm).
             const ScreamerScene::BodyCheck& bc = screamer->GetBodyCheck();
             const bool ok = bc.over == 0;

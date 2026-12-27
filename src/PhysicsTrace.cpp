@@ -100,13 +100,68 @@ float PolyOverlap(const Outline& a, const Outline& b)
 }
 } // namespace
 
-void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels, int renderFrames)
+bool ScreamerScene::OpenWheelSurfaceTrace(const std::wstring& path)
+{
+    if (!world_.HasSurfaceEntries() || models_.empty() || cars_.empty())
+    {
+        LogError("Wheel surface tracing requires an S2 track with aligned per-face tags");
+        return false;
+    }
+    for (size_t k = 0; k < cars_.size(); ++k)
+    {
+        int count = 0, mask = 0;
+        for (const Wheel& w : models_[k % models_.size()].wheels)
+        {
+            if (w.spins) continue;
+            ++count;
+            mask |= 1 << ((w.front ? 0 : 2) + (w.offset.x > 0 ? 0 : 1));
+        }
+        if (count != 4 || mask != 15)
+        {
+            LogError("Wheel surface tracing requires a tyre at every corner of car %zu", k);
+            return false;
+        }
+    }
+    // Both files must be new. Check the binary path before creating a
+    // sidecar, then use exclusive creation even if the path changes.
+    std::FILE* out = nullptr;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES ||
+        _wfopen_s(&out, (path + L".surfaces.csv").c_str(), L"wbx") != 0 || !out)
+    {
+        LogError("Wheel observations require new, writable physics and surface trace paths.");
+        return false;
+    }
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(out, &std::fclose);
+    if (std::fprintf(out, "frame,time_s,car,corner,on,centre_entry,tread_entry\n") < 0 || std::fflush(out) != 0)
+    {
+        LogError("Cannot write the wheel surface trace header");
+        return false;
+    }
+    OpenTrace(path, false, 0, true);
+    if (!trace_) return false;
+    traceScratch_->surfaces = std::move(file);
+    return true;
+}
+
+bool ScreamerScene::FinishWheelSurfaceTrace()
+{
+    if (!traceScratch_ || !traceScratch_->surfaces) return false;
+    auto& scratch = *traceScratch_;
+    const size_t expected = scratch.surfaceFrame * cars_.size() * 4;
+    const bool ok = expected && scratch.surfaceRows == expected &&
+                    std::fflush(trace_) == 0 && !std::ferror(trace_) && !std::ferror(scratch.surfaces.get());
+    if (std::fclose(scratch.surfaces.release()) == 0 && ok) return true;
+    LogError("Incomplete physics or wheel surface trace (%zu of %zu wheel samples written)", scratch.surfaceRows, expected);
+    return false;
+}
+
+void ScreamerScene::OpenTrace(const std::wstring& path, bool displayWheels, int renderFrames, bool exclusive)
 {
     traceDisplayWheels_ = displayWheels;
     if (trace_ && std::fclose(trace_) != 0) LogError("Failed to finish the physics trace");
     trace_ = nullptr;
     traceScratch_.reset();
-    if (_wfopen_s(&trace_, path.c_str(), L"wb") != 0 || !trace_)
+    if (_wfopen_s(&trace_, path.c_str(), exclusive ? L"wbx" : L"wb") != 0 || !trace_)
     {
         LogError("Cannot write the physics trace %s", WideToUtf8(path).c_str());
         return;
@@ -306,6 +361,7 @@ void ScreamerScene::TraceFrame()
             const XMVECTOR centre = XMVector3TransformCoord(XMVectorZero(), W);
             t[0] = XMVectorGetX(centre), t[1] = XMVectorGetY(centre), t[2] = XMVectorGetZ(centre);
             float pen = -1e9f, hLo = 1e9f, hHi = -1e9f;
+            int centreEntry = -1, treadEntry = -1;
             for (int a = -6; a <= 6; ++a)
             {
                 const float ang = float(a) * (XM_PI / 24.0f); // +-45 deg around the bottom
@@ -316,20 +372,27 @@ void ScreamerScene::TraceFrame()
                     // The road the tyre stands on: the face nearest to the tyre's bottom (a point of
                     // the tread up its arc must not pick a plane lying above the road there).
                     float h;
-                    if (!world_.SurfaceHeight(XMVectorGetX(q), XMVectorGetZ(q), t[1] - rad, h)) continue;
+                    int entry;
+                    if (!world_.SurfaceHeight(XMVectorGetX(q), XMVectorGetZ(q), t[1] - rad, h, nullptr,
+                                              scratch.surfaces ? &entry : nullptr)) continue;
+                    if (scratch.surfaces && h - XMVectorGetY(q) > pen) treadEntry = entry;
                     pen = std::max(pen, h - XMVectorGetY(q));
                     if (std::abs(a) <= 3) hLo = std::min(hLo, h), hHi = std::max(hHi, h);
                 }
             }
             float ground = t[1] - rad;
             XMFLOAT3 nrm = {0, 1, 0};
-            world_.SurfaceHeight(t[0], t[2], t[1] - rad, ground, &nrm);
+            world_.SurfaceHeight(t[0], t[2], t[1] - rad, ground, &nrm, scratch.surfaces ? &centreEntry : nullptr);
             t[3] = pen > -1e8f ? pen : 0.0f;
             t[4] = ground;
             t[5] = hHi > hLo ? hHi - hLo : 0.0f;
             t[6] = nrm.y;
             t[7] = TraceTravel(k, size_t(corner));
             t[8] = TraceOnGround(k, size_t(corner)) ? 1.0f : 0.0f;
+            // Nine significant digits round-trip the exact float32 PTRC clock.
+            if (scratch.surfaces && std::fprintf(scratch.surfaces.get(), "%zu,%.9g,%zu,%d,%d,%d,%d\n",
+                scratch.surfaceFrame, rec[0], k, corner, int(t[8]), centreEntry, treadEntry) > 0)
+                ++scratch.surfaceRows;
         }
         f += 4 * 9;
 
@@ -387,6 +450,7 @@ void ScreamerScene::TraceFrame()
     traceSubsteps_ = 0;
     QueryPerformanceCounter(&measured);
     std::fwrite(rec.data(), sizeof(float), rec.size(), trace_);
+    if (scratch.surfaces) ++scratch.surfaceFrame;
     QueryPerformanceCounter(&written);
     scratch.measureTicks += measured.QuadPart - start.QuadPart;
     scratch.writeTicks += written.QuadPart - measured.QuadPart;

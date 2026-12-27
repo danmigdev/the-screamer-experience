@@ -23,7 +23,7 @@ MODULES = [
     'test_s1_replay', 'test_s1_attack', 'test_s1_challenges', 'test_props_rules', 'test_plants_rules',
     'test_cockpit_gauges', 'test_materials_rules',
     'test_car_checks',
-    'test_s2_driving_probe', 'test_s2_opponent_probe',
+    'test_s2_driving_probe', 'test_s2_opponent_probe', 'test_s2_wheel_samples',
     'test_s2_audio',
     'test_cockpit_hood',
     'test_s2_scene_checks', 'test_s2_verify_edition',

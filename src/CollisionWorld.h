@@ -36,8 +36,12 @@ public:
 
     // Road height at (x, z): of the faces above/below that point, the one closest to yRef
     // within [yRef - 2.5, yRef + 1.5] (so bridges overhead and roads below are ignored).
-    // normal (optional): upward unit normal of that face.
-    bool SurfaceHeight(float x, float z, float yRef, float& y, DirectX::XMFLOAT3* normal = nullptr) const;
+    // normal (optional): upward unit normal of that face. When requested before
+    // Build, entry is its aligned S2 SURF entry, or -1 without an observation.
+    void TraceSurfaceEntries() { traceSurfaceEntries_ = true; }
+    bool HasSurfaceEntries() const { return !surfaceEntries_.empty(); }
+    bool SurfaceHeight(float x, float z, float yRef, float& y, DirectX::XMFLOAT3* normal = nullptr,
+                       int* entry = nullptr) const;
     // The lowest flat face over (x, z) between yLo and yHi (a roof, a bridge deck or an overhang
     // above the road); false if none.
     bool SurfaceAbove(float x, float z, float yLo, float yHi, float& y) const;
@@ -135,6 +139,8 @@ private:
 
     std::vector<WallFace> walls_;
     std::vector<SurfaceFace> surfaces_;
+    bool traceSurfaceEntries_ = false;
+    std::vector<uint8_t> surfaceEntries_; // aligned with retained faces only during wheel tracing
     std::vector<uint32_t> fordSheets_;
     Grid wallGrid_, surfaceGrid_;
     mutable std::vector<uint32_t> stamp_; // de-duplication of faces spanning several cells
