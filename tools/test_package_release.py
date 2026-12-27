@@ -123,6 +123,42 @@ class GenerationPayloadTests(unittest.TestCase):
 
 
 class ReleaseUpgradeTests(unittest.TestCase):
+    def test_changed_zip_fails_before_extraction_and_keeps_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root/'source'
+            source.mkdir()
+            archive = source/'candidate.zip'
+            with ZipFile(archive, 'x') as output:
+                output.writestr('title.txt', b'Invented package')
+            checksum = upgrade.digest(archive)
+            (source/'SHA256SUMS.txt').write_text(f'{checksum}  {archive.name}', encoding='ascii')
+            upgrade.reject_changed_zip(source, root)
+            self.assertEqual(upgrade.digest(archive), checksum)
+            self.assertNotEqual(upgrade.digest(root/'changed package'/archive.name), checksum)
+            self.assertFalse((root/'changed package/candidate').exists())
+
+    def test_failed_profile_comparison_still_restores_the_inactive_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            inactive = root/'versions/first/version.json'
+            inactive.parent.mkdir(parents=True)
+            inactive.write_bytes(b'{"example": 1}')
+            state = dict(current=dict(id='second'), previous=dict(id='first', sha256=upgrade.digest(inactive)))
+            (root/'current.json').write_text(json.dumps(state), encoding='ascii')
+            (root/'installation.json').write_bytes(b'{}')
+            (root/'tse.exe').write_bytes(b'invented launcher')
+            profiles = root/'profiles'
+            profiles.mkdir()
+            slot = profiles/'slot.json'
+            slot.write_bytes(b'{"original": true}')
+            saved = upgrade.profile_snapshot(profiles)
+            with self.assertRaisesRegex(ValueError, 'changed a player profile'):
+                with upgrade.changed_inactive_manifest(root, state, saved):
+                    self.assertNotEqual(upgrade.digest(inactive), state['previous']['sha256'])
+                    slot.write_bytes(b'{"unexpected": true}')
+            self.assertEqual(upgrade.digest(inactive), state['previous']['sha256'])
+
     def test_rollback_requires_the_previous_receipt_and_generated_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

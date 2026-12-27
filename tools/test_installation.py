@@ -197,7 +197,7 @@ class InstallationTests(unittest.TestCase):
         self.assertNotIn('current', status)
 
     def test_activate_update_rollback_preserves_profiles_and_originals(self):
-        from check_release_upgrade import exercise_slots, profile_snapshot
+        from check_release_upgrade import changed_inactive_manifest, exercise_slots, profile_snapshot
 
         before = digest(self.originals/'MAP1.DAT')
         self.stage(); self.activate()
@@ -211,9 +211,18 @@ class InstallationTests(unittest.TestCase):
         self.activate('r2')
         self.assertEqual(self.state()['previous']['id'], 'r1')
         self.assertEqual(profile_snapshot(profile.parent), saved)
+        with changed_inactive_manifest(self.root.resolve(), self.state(), saved):
+            rejected = self.call('--install-rollback', exe=self.root/'tse.exe', success=False)
+            self.assertIn('Installed version manifest changed', rejected.stderr + rejected.stdout)
         self.call('--install-rollback', '--install-root', self.root)
         self.assertEqual(self.state()['current']['id'], 'r1')
         self.assertEqual(self.state()['previous']['id'], 'r2')
+        self.assertEqual(profile_snapshot(profile.parent), saved)
+        with changed_inactive_manifest(self.root.resolve(), self.state(), saved):
+            rejected = self.call('--install-activate', 'r2', exe=self.root/'tse.exe', success=False)
+            self.assertIn('Installed version manifest changed', rejected.stderr + rejected.stdout)
+        self.call('--install-activate', 'r2', exe=self.root/'tse.exe')
+        self.assertEqual(self.state()['current']['id'], 'r2')
         self.assertEqual(profile_snapshot(profile.parent), saved)
         self.assertEqual(digest(self.originals/'MAP1.DAT'), before)
         self.call('--install-check', exe=self.root/'tse.exe')
