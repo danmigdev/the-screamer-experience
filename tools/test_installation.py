@@ -13,8 +13,10 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 EXE = Path(os.environ['TSE_INSTALL_TEST_EXE']).resolve() if os.environ.get('TSE_INSTALL_TEST_EXE') else None
+S2_EXE = Path(os.environ['TSE_S2_SETUP_TEST_EXE']).resolve() if os.environ.get('TSE_S2_SETUP_TEST_EXE') else None
 
 
 def digest(path):
@@ -226,6 +228,118 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(profile_snapshot(profile.parent), saved)
         self.assertEqual(digest(self.originals/'MAP1.DAT'), before)
         self.call('--install-check', exe=self.root/'tse.exe')
+
+    def s2_operation(self, operation, *args, success=True):
+        with mock.patch.dict(os.environ, APPDATA=str(self.base), LOCALAPPDATA=str(self.base)):
+            return self.call(operation, '--install-root', self.root, *args, exe=S2_EXE, success=success)
+
+    def seed_s2(self):
+        from test_s2_setup import NativeSetup
+
+        fixture = NativeSetup()
+        fixture.slot = self.root/'s2-local'
+        index = fixture.candidate('mixed')
+        write_json(fixture.slot/'owner.json', dict(format='tse-s2-root', schema=1))
+        fixture.select(index)
+        self.s2_operation('--install-s2-check')
+
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_s2_workspace_cannot_prevent_a_pending_s1_retry(self):
+        from check_release_upgrade import profile_snapshot
+
+        self.root.mkdir()
+        write_json(self.root/'.installation-pending.json',
+                   dict(format='tse-initialisation-pending', schema=1, bootstrap_sha256=digest(EXE)))
+        (self.root/'tse.exe').write_bytes(b'Interrupted bootstrap copy.')
+        before = profile_snapshot(self.root)
+        failed = self.s2_operation('--install-s2', '--originals', self.originals, success=False)
+        self.assertIn('Finish the interrupted S1 installation', failed.stdout + failed.stderr)
+        self.assertEqual(profile_snapshot(self.root), before)
+        self.assertFalse((self.root/'s2-local').exists())
+        self.stage(); self.activate()
+        self.call('--install-check', exe=self.root/'tse.exe')
+        # Once S1 is initialized, S2 can stage its workspace. The isolated
+        # user has no private toolchain, so the first attempt stops there.
+        selected = profile_snapshot(self.root)
+        failed = self.s2_operation('--install-s2', '--originals', self.originals, success=False)
+        self.assertIn('Private Python is missing', failed.stdout + failed.stderr)
+        self.assertTrue((self.root/'s2-local/owner.json').is_file())
+        self.assertEqual({k: v for k, v in profile_snapshot(self.root).items() if not k.startswith('s2-local/')},
+                         selected)
+        self.call('--install-check', exe=self.root/'tse.exe')
+
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_s2_workspace_respects_existing_s1_lock(self):
+        self.root.mkdir()
+        lock = self.root/'.install.lock'
+        lock.write_bytes(b'Existing lock')
+        failed = self.s2_operation('--install-s2', '--originals', self.originals, success=False)
+        self.assertIn('Another installation operation is active', failed.stdout + failed.stderr)
+        self.assertEqual(lock.read_bytes(), b'Existing lock')
+        self.assertFalse((self.root/'s2-local').exists())
+
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_existing_s2_workspace_remains_usable_after_separate_s1_retry(self):
+        from check_release_upgrade import profile_snapshot
+
+        self.seed_s2()
+        write_json(self.root/'.installation-pending.json',
+                   dict(format='tse-initialisation-pending', schema=1, bootstrap_sha256=digest(EXE)))
+        old = self.root
+        before = profile_snapshot(old)
+        self.stage(success=False)
+        self.root = self.base/'separate installation'
+        self.stage(); self.activate()
+        self.call('--install-check', exe=self.root/'tse.exe')
+        self.call('--install-s2-check', '--install-root', old, exe=S2_EXE)
+        self.assertEqual(profile_snapshot(old), before)
+
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_detach_s2_during_interrupted_s1_publication_preserves_both_profiles(self):
+        from check_release_upgrade import exercise_slots, profile_snapshot, seed_profile
+
+        self.stage(); self.activate()
+        self.seed_s2()
+        profiles = self.root/'profiles'
+        (profiles/'default/ghosts').mkdir(parents=True)
+        write_json(profiles/'default/settings.json', dict(audio=dict(enhanced_audio=False)))
+        seed_profile(profiles/'default')
+        saved = exercise_slots(EXE, self.base, profiles)
+        self.assertEqual(len(saved), 12)
+
+        # Interrupt publication after the complete second version has been staged.
+        receipts, held = self.root/'staged', self.root/'held-receipts'
+        receipts.rename(held)
+        receipts.write_text('Temporary filesystem obstruction.')
+        self.stage('r2', success=False)
+        self.assertTrue((self.root/'versions/r2/.stage-receipt.json').is_file())
+        self.assertEqual(profile_snapshot(profiles), saved)
+        self.s2_operation('--install-s2-check')
+        before = profile_snapshot(self.root)
+        self.s2_operation('--install-s2-detach')
+        self.s2_operation('--install-s2-check', success=False)
+        slot = self.root/'s2-local'
+        self.assertNotIn('id', json.loads((slot/'current.json').read_bytes()))
+        after = profile_snapshot(self.root)
+        self.assertNotEqual(before.pop('s2-local/current.json'), after.pop('s2-local/current.json'))
+        self.assertEqual(after, before)
+        detached = profile_snapshot(slot)
+
+        receipts.unlink(); held.rename(receipts)
+        self.assertTrue(json.loads(self.stage('r2').stdout)['recovered'])
+        steps = self.base/'menu.txt'
+        steps.write_text('expect key s1\nexpect command none\n')
+        for action, expected in (((), 'r1'), (('--install-activate', 'r2'), 'r2'),
+                                 (('--install-rollback',), 'r1'), (('--install-activate', 'r2'), 'r2')):
+            with self.subTest(action=action):
+                if action:
+                    self.call(*action, exe=self.root/'tse.exe')
+                self.assertEqual(self.state()['current']['id'], expected)
+                self.call('--install-check', exe=self.root/'tse.exe')
+                menu = self.call('--menu-test', steps, exe=self.root/'tse.exe')
+                self.assertIn('0 failed', menu.stdout)
+                self.assertEqual(profile_snapshot(profiles), saved)
+                self.assertEqual(profile_snapshot(slot), detached)
 
     def test_installed_menu_tests_leave_the_player_profile_alone(self):
         self.stage(); self.activate()

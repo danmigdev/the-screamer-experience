@@ -77,6 +77,20 @@ Use `--install-s2-check` to recheck the selected receipt, complete file inventor
 
 Detaching clears the S2 selection and retains the files. The S1 pointer, preferences, profiles and installed versions are separate. No command here adds a playable title to the shipped menu or removes user files.
 
+### Sharing a destination with S1
+
+For a shared root, finish S1 installation first. If S1 setup stopped
+during initialization, retry it with the original build before starting
+S2 there. Wait for any active installer to finish. You can also choose
+a separate S2 destination.
+
+If an earlier S2 attempt has already created `s2-local` inside an
+unfinished S1 root, keep the folder and any profiles intact. S1 can
+refuse to initialize that nonempty directory. Install S1 in another
+empty destination and use `--install-s2-check` on the original root
+to check any selected S2 version. Detaching S2 retains its workspace
+and cannot turn that root into an empty installation directory.
+
 ## Verify the generated layouts
 
 For a developer review, use the matching extracted archive tree and
