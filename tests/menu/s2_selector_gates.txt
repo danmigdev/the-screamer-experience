@@ -14,14 +14,31 @@ expect screen THE SCREAMER EXPERIENCE
 expect command none
 click-key settings
 expect screen SETTINGS
+accept
+expect screen GRAPHICS
 back
+held-back 3
+expect screen SETTINGS
+expect key graphics
+back
+held-back 3
 expect key settings
 held-accept 3
 expect screen THE SCREAMER EXPERIENCE
 expect key settings
 accept
 expect screen SETTINGS
-back
+accept
+expect screen GRAPHICS
+erase
+held-erase 3
+expect screen SETTINGS
+expect key graphics
+erase
+held-erase 3
+expect screen THE SCREAMER EXPERIENCE
+expect key settings
+expect command none
 back
 expect key quit
 click-key s2
