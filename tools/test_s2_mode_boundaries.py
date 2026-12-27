@@ -21,6 +21,15 @@ MODES = (
 )
 
 
+def destruction_events():
+    for venue in ('stadium', 'docks', 'bowl'):
+        yield ('--destruction', venue)
+        yield ('--destruction', venue, '--playoffs')
+    for venue in ('cross', 'merge'):
+        for rule in ('penalty', 'qualify'):
+            yield ('--destruction', venue, '--circuit-rule', rule)
+
+
 @unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to the native build')
 class ModeBoundaries(unittest.TestCase):
     def setUp(self):
@@ -219,6 +228,48 @@ class ModeBoundaries(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn('Unsupported or incomplete profile option', result.stderr)
                 self.assertFalse(profiles.exists())
+
+    def test_destruction_cannot_modify_an_explicit_s2_profile(self):
+        track = next(t for t in self.data['tracks'] if t['game'] == 's2')
+        profiles = self.root/'profiles'
+        profiles.mkdir()
+        args = [EXE, '--profile-root', profiles, '--profile-slot', '3', '--profile-game', 's2',
+                '--profile-track', track['id'], '--profile-car', track['sets'][0]['cars'][0],
+                '--content-index', self.index]
+
+        def run(*options):
+            return subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=10)
+
+        initial = run('--profile-set', '--profile-vsync', 'off')
+        self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+        before = {p: p.read_bytes() for p in profiles.iterdir()}
+        self.assertTrue(before)
+        for event in destruction_events():
+            with self.subTest(event=event):
+                result = run('--profile-set', '--profile-vsync', 'on', *event)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('Unsupported or incomplete profile option', result.stderr)
+                self.assertEqual({p: p.read_bytes() for p in profiles.iterdir()}, before)
+        after = run('--profile-show')
+        self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
+        self.assertEqual(json.loads(after.stdout.splitlines()[-1]), json.loads(initial.stdout.splitlines()[-1]))
+
+    def test_incompatible_destruction_rules_stop_before_scene_load(self):
+        # A placeholder file cannot run a scene. Require the option error, not a loader error.
+        records = self.root/'records.json'
+        records.write_bytes(b'Unrelated records')
+        before = self.settings.read_bytes(), records.read_bytes()
+        pack = self.root/self.data['tracks'][0]['sets'][0]['file']
+        args = [EXE, '--track', pack, '--sim-only', '1', '--settings', self.settings, '--records', records]
+        for event in destruction_events():
+            conflict = ('--playoffs',) if '--circuit-rule' in event else ('--circuit-rule', 'penalty')
+            for extra, message in ((conflict, 'Combat circuits require'), (('--opponents', '0'), '--destruction needs')):
+                with self.subTest(event=event, extra=extra):
+                    result = subprocess.run([*args, *event, *extra], cwd=self.root, capture_output=True,
+                                            text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(message, result.stdout + result.stderr)
+                    self.assertEqual((self.settings.read_bytes(), records.read_bytes()), before)
 
     def test_existing_offline_controls(self):
         for mixed in (True, False):
