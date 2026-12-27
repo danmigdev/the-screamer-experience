@@ -4,13 +4,17 @@ The English DOS installation starts with a team choice and initials before
 the player reaches a room with five destinations. Leaving a race has three
 different outcomes depending on which destination started it.
 
-This is a partial observation record for #345, Phase 3.01, dated 2026-12-26.
-The initial validation target for #344 is English DOS. This check covers
-one supplied installation with its matching disc image. It does not qualify
-other editions or change the selector. No engine comparison was made.
+This baseline for [#345](https://github.com/danmigdev/the-screamer-experience/issues/345)
+covers 26–27 December 2026. The [approved scope](S2_SCOPE.md) is English DOS.
+The observations cover one supplied installation with its matching disc
+image. Other editions remain unverified. The selector is unchanged and
+there was no engine comparison.
 The [historical export](plans/20261129_110954_screamer2.md) describes
 content. The [frozen script](../tests/menu/frozen/time_trial_s2.txt) enters
 through World. Neither establishes the original's navigation.
+
+See the [milestone decision](plans/20261227_131128_s2_flow_evidence.md#milestone-decision)
+and [15-second review](images/s2-3-01-review.mp4) for the scope of this evidence.
 
 ## What was checked
 
@@ -125,6 +129,22 @@ input. Confirm the intended row visually, especially on blinking choices.
 | Settings, Down eight times, Enter | A five-place records table with event, track and lap context. No times were populated and the playback action was dimmed. Esc returned to the top of settings. Another Esc returned to the room at settings. | #366, #368 |
 | Room, Right three times, Enter | Three entries for local competition, network and serial play. Enter on the first produced stacked team selectors. Right changed only the upper selector. Esc returned to the three entries, then Esc to the room. No link was opened. | #389, #391 |
 
+### Settings after a clean exit
+
+From the top row press Down once. Each Enter changed the detail level
+in place. Four presses took it from the highest level to the lowest,
+then the middle, highest and lowest again. Move Down five times and
+press Enter to enable damage. Down once more and Enter disabled music.
+After moving Down twice and Up once, Esc to the room and Enter
+reopened settings with all three changes.
+
+Leave settings, back out through the team selector to DOS and relaunch
+on a copy of that drive. Accept the same team and initials and return
+to settings. All three choices persisted. Starting at the lowest detail
+level, Enter three times went through the middle and highest levels
+and back to the lowest. This checks visible selections only. Rendering,
+collision response and sound need separate comparisons.
+
 ## Races and returns
 
 | Mode from the first room destination | Entry with Enter on each confirmed choice | Pause and exit |
@@ -133,6 +153,48 @@ input. Confirm the intended row visually, especially on blinking choices.
 | League, Right once | Trophy cards, season introduction, circuit and terrain preview, car selection, then a standard setup or one of four custom slots. See the retirement test below. | Three actions appeared. Restart was absent from this pause menu. The middle action opened a disc panel over the race. Esc from the panel returned to driving. The last action counted the round and opened the standings. |
 | Timed event, Right twice | Circuit preview with surface and difficulty, car, setup, then a choice between three laps and an open run. Right in the fresh circuit picker moved from England to Egypt to California and stopped there. The fixed-length choice on California led to a solo HUD with lap and timing fields. | Four actions including restart. The last returned to car selection. Esc then returned to the same circuit, the room at the timed event, and the team screen on successive presses. |
 | Open timed run | On England, confirm the first car and standard setup. Press Right at the length choice and Enter. The loading view omitted the two record fields. The race showed current and best lap times, two columns of five timing rows and no fixed-lap fraction. | Esc showed the same four pause actions as the fixed-length timed event. |
+
+### Custom setup and pause in a timed event
+
+Choose England and the first car. Move Down from standard setup to the
+first custom slot. A six-icon summary appears beside the list. Press
+Enter. The action row now offers the two run lengths and a third
+action for editing. Right once and Enter started an open run. In the
+league the editor is one step from the race action.
+
+1. With the car stationary, press Esc, Down twice and Enter. A disc
+   panel replaced the pause list over the dimmed road. Right moved the
+   highlight from the play symbol to the eject symbol. The lap clock
+   stayed at 7.45 seconds. Esc went straight back to the road with the
+   clock advancing. Esc and Enter on the first pause action also resumed
+   driving. No disc control was activated.
+2. Esc, Down three times and Enter returned to car choice. Confirm the
+   car again. The first custom slot was still selected. Move Down and
+   back Up, then confirm the slot. Move Right **twice** from the fixed
+   length and press Enter to edit.
+3. Enter on the steering icon opens a five-position panel. Right then
+   Esc closed it. Reopening it showed the original middle position.
+   Left and Enter selected one step below it.
+4. Visit the other icons with Right, Down, Left, Down and Right. At
+   each, press Enter to inspect the panel and Esc to dismiss it.
+   In order these control braking, tyre pressure, tyre type, front
+   suspension and rear suspension. Tyre type showed three tread choices.
+   Each other panel showed five positions. From rear suspension move
+   Down to the spanner and press Enter to save. The list returned
+   with the lower steering value in the first slot. Down to the second
+   slot showed the middle value. Up restored the first slot's lower value.
+5. Reopen the editor for the first slot. Press Enter on steering,
+   then Right and Enter to select the middle position. Pressing Enter
+   again showed that edit. Esc closed the panel. Another Esc focused
+   the exit icon and Enter
+   returned to the list. The slot still showed the saved lower value.
+   Successive Esc presses reached the car, circuit, room at the timed
+   event, team selector and DOS.
+6. Relaunch on a copy of that drive. Repeat the path to the same car.
+   Down from standard setup showed the saved lower steering position
+   in the first slot. Down again showed the middle position in the
+   second. Back out three times, move Left to registration and enter
+   the first league. The same car opened with that second slot selected.
 
 ### Timed laps and records
 
@@ -219,6 +281,16 @@ cycled single race, league, timed event and back to single race. For
 the timed event the length changed to three laps. Both its lap and
 total tables were empty after leaving this open run.
 
+**Exit instead of retry.** On another fresh profile repeat the fixed
+run without steering. The summary showed 7:25.28 overall and 2:25.74
+for the lap. From the five-place table, Right and Enter returned to
+car selection. Esc returned to England and Esc again to the room at
+the timed event. Go Right twice to settings and open records. From
+the time field, Right and Enter twice selected the timed total. Left
+and Enter selected lap times. Both tables showed the corresponding
+summary time in first place with playback dimmed. The results were
+visible without starting a retry.
+
 ### First league failure and progression
 
 1. At registration move Right through the trophy cards. The first four
@@ -239,6 +311,42 @@ total tables were empty after leaving this open run.
    the final report showed a failure message. Another Enter returned to the
    trophy cards with the next tier still locked. Esc returned to registration
    in the room. The totals describe this withdrawal sequence only.
+
+### A tie after withdrawals and a relaunch
+
+Continue from the [timed setup check](#custom-setup-and-pause-in-a-timed-event).
+On the opening league car, confirm the second custom slot. Esc from
+the action row and Up returned to the first slot with its saved steering
+change. Press Enter twice to start. Stay stationary through the countdown
+and retire as above. Keep the same car and slot for all four races.
+
+Label the rival emblems X, Y and Z in the order of the first report of
+this run. Read down the reports after each withdrawal, tracking the
+emblems across rows. The player was fourth with zero points throughout.
+
+| Report | First | Second | Third |
+|---|---|---|---|
+| 1 | X 10 | Y 6 | Z 3 |
+| 2 | X 20 | Z 9 | Y 9 |
+| 3 | X 30 | Y 15 | Z 12 |
+| Final | X 33 | Z 22 | Y 21 |
+
+At nine points Z appeared above Y despite having been below Y in the
+first report. The previous order is therefore **not always retained**
+when totals are equal. Compare the [two ties after completed races](#four-completed-rounds-and-two-ties).
+No player tie was observed. Rivals' results varied between withdrawal
+runs. Repeat the inputs to check the branch, without requiring these
+particular totals.
+
+Enter twice from the final report passed through failure and returned
+to the cards. Right and Enter left the second card selected and locked.
+Esc three times returned through registration and the team choice to
+DOS. On **two separate copies of that same drive**, accept the team and
+initials and return to registration. Both opened with the second card
+still highlighted and unavailable. On one copy, Enter left it there.
+Left and Enter started the first league introduction again. Enter
+advanced to England. Esc from that opening preview went straight to
+the cards. Compare the [confirmation after a round](#confirming-a-league-exit).
 
 ### A completed round followed by withdrawals
 
@@ -300,9 +408,15 @@ occupied separate first and second rows. After Finland, C and B
 occupied separate second and third rows. Both pairs kept their order
 from the previous standings. In each case the lower-ranked rival won
 the latest race and had the shorter sum of displayed times (C 3:28.01
-against A 3:33.77, then B 7:46.08 against C 7:52.63). These examples
-do not establish the general ordering rule or how a player tie affects
-qualification.
+against A 3:33.77, then B 7:46.08 against C 7:52.63).
+
+Both pairs also had identical counts by finishing place. After Egypt,
+A and C each had a win and a third. At the end, C and B each had a
+win, two seconds and a third. In both ties the higher row belonged to
+the earlier winner. Taken alone, these two completed-race ties cannot
+distinguish a comparison of wins or placings followed by another rule
+from preservation of the prior order. The [withdrawal example](#a-tie-after-withdrawals-and-a-relaunch)
+rules out always keeping that order. Neither tie involved the player.
 
 On Egypt a wrong-direction warning appeared after wall contact.
 It was visible at 2:50.85 and absent by 2:57.52. The race continued
@@ -470,17 +584,40 @@ The lap table had playback dimmed.
    result under the earlier initials. This separates the race length,
    the last records filter and the name on an existing result.
 
+## Coverage limits
+
+The distinction below applies to the English DOS screens reached in
+these runs. The [scope decision](S2_SCOPE.md) identifies the edition.
+
+| Screen or path | Observed limit | Evidence |
+|---|---|---|
+| League pause | Restart absent from the three actions | [Mode comparison](#races-and-returns) |
+| Timed finish | Playback absent from the two actions | [Both finish choices](#timed-laps-and-records) |
+| Timed records | Playback present but disabled on the observed totals and laps | [Records checks](#timed-laps-and-records) |
+| Single-race records | Playback available for a saved total, disabled on the lap table | [Single-race repeat](#single-race-repeat) |
+| Second league | Card present, locked after failure even when reselected at startup | [Two relaunches](#a-tie-after-withdrawals-and-a-relaunch) |
+| Local multiplayer | Reached the two team selectors and backed out. No linked session attempted | [Room navigation](#navigation) |
+
 ## What still needs observation
+
+Every observed first season ended with the player in fourth place.
+The [league rules task](https://github.com/danmigdev/the-screamer-experience/issues/365)
+in 3.04 owns the winning run, the screens after qualification and the
+exact boundary tests. Add those observations here when the player
+qualifies. The following questions remain open.
 
 | Unverified question | Repeat procedure | Milestone and owner |
 |---|---|---|
-| Other installations and languages | Repeat the opening and relaunch checks with each approved edition. | 3.01 #344, 3.02 #347 and #351 |
+| Launcher coverage and other editions | Repeat the five room destinations, a finish and a relaunch on the three other launchers. Start a separate table for each newly approved installation or language. | 3.02 #351, 3.04 #361, 3.10 #399 |
 | Intro edges and other idle screens | Record uninterrupted startup to the first interactive frame. Compare with the return from initials and idle on a different room destination. | 3.04 #361 |
 | Unlocked teams and course choices | Repeat the pickers after progression and compare the visible lineup and day/night choices. | 3.03 #360, 3.04 #362, 3.07 #379 |
-| Control devices, workshop values and retention | Repeat with another input device. Change one setup or settings value per run and check after returning, starting a race and relaunching. | 3.04 #363, 3.05 #370 |
+| Device and setup effects | Repeat with a second input device. Vary one panel per run and compare the same slot on another car and team, after a race and after relaunch. Check the effect of detail and damage separately. | 3.04 #363, 3.05 #370 and #372, 3.06 #378 |
 | Other finishes, timeout and penalties | Compare a podium finish with the observed single-race result. Test time limits where supported, HUD warnings and resets separately. | 3.04 #364 and #367, 3.05 #372 |
 | Moving cameras, night and water | Compare the chase view at matched speeds, check a night start and observe a verified water crossing when those routes are available. | 3.06 #375–#377 |
-| Successful seasons and tie handling | Repeat with changed placings and a tie involving the player. Observe qualifying boundaries and test unlocks after relaunch. | 3.04 #365 |
-| Timed records, ghosts and replay | Compare the ghost's full lap with the recorded drive. Check poses and times, equal and invalid laps, replacement after a faster run and the exit action at the finish. Follow every challenge revealed by progression. | 3.04 #366 and #368 |
+| Promotion and later screens | Finish ahead of rivals. Capture the final report, every subsequent prompt and the next card. Follow newly opened tiers to completion. Record the return to registration and repeat after a normal exit. | 3.04 #365 |
+| Qualification, ties and team bonuses | Compare adjacent final ranks and ties involving the player. Vary previous order and number of wins separately. Check rewards on the same team, another team and a clean profile. | 3.04 #365, 3.07 #379 |
+| Retry, skip and resume | Leave before and after a scored round. Compare cancellation, confirmation, relaunch and any offered retry or skip. Record changes in points, costs and the next preview. | 3.02 #351, 3.04 #365 |
+| Timed records and ghosts | Compare a ghost's full lap with the recorded drive. Check equal and invalid laps, a faster replacement, a full table and any new challenge revealed by progression. | 3.04 #366 |
+| Replay controls and limits | Compare a full playback with the original race clock and camera changes. Check early exit, long recordings and unavailable playback. Use invented recordings for public tests of invalid input. | 3.04 #368 |
 | Multiplayer beyond team selection | Confirm both choices with independent controls and check the return path. Record network and serial screens separately only in an authorized isolated environment. | 3.08 #389, #391 and #392 |
 | Sound and disc behaviour | Repeat the same transitions with a private listening setup and owned media. Compare cue onsets and volume persistence separately from visual timing. No audio claim is made here. | 3.09 #394–#398 |
