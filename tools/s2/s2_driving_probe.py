@@ -41,33 +41,39 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def capture(path, *, rendered=False):
+def read_trace(path, cars, samples, required):
+    """Return a complete PTRC recording, first frame offset and byte stride."""
     # ptrace.load also reads interrupted captures for diagnosis. A repeat
     # requires the exact frame count, including the final advance.
     with path.open("rb") as stream:
         header = stream.read(20)
         if len(header) != 20:
             raise ValueError("incomplete PTRC header")
-        magic, version, cars, fields, size = struct.unpack("<4s4I", header)
-        if (magic, version, cars) != (b"PTRC", 1, 1) or not fields:
-            raise ValueError("expected a single-car PTRC v1 trace")
-        stride = 4 * (fields + 1)
-        if path.stat().st_size != 20 + size + stride * (SAMPLES + int(rendered)):
+        magic, version, count, fields, size = struct.unpack("<4s4I", header)
+        if (magic, version, count) != (b"PTRC", 1, cars) or not fields:
+            grid = "single-car" if cars == 1 else f"{cars}-car"
+            raise ValueError(f"expected a {grid} PTRC v1 trace")
+        stride = 4 * (cars * fields + 1)
+        if path.stat().st_size != 20 + size + stride * samples:
             raise ValueError("incomplete frame or unexpected sample count")
         names = stream.read(size).split(b"\0")
         if len(names) != fields + 1 or names[-1] or not all(names[:-1]) or len(set(names)) != len(names):
             raise ValueError("invalid or duplicate field names")
     trace = ptrace.load(path)
-    if not set(FIELDS) <= trace["idx"].keys() or not np.isfinite(trace["d"]).all():
+    if not set(required) <= trace["idx"].keys() or not np.isfinite(trace["d"]).all():
         raise ValueError("missing or nonfinite measurements")
+    return trace, 20 + size, stride
+
+
+def capture(path, *, rendered=False):
     start = int(rendered)
+    trace, offset, stride = read_trace(path, 1, SAMPLES + start, FIELDS)
     raw = path.read_bytes()
     full_hash = hashlib.sha256(raw).hexdigest()
     if rendered:
         # Lighting setup calls Update(0) once before the rendered race loop.
         # Account for that one frozen pose only if the entire first record
         # is repeated at the start of the countdown.
-        offset = 20 + size
         if (trace["t"][0] != 0 or
                 raw[offset:offset + stride] != raw[offset + stride:offset + 2 * stride]):
             raise ValueError("unexpected rendered setup pose")
