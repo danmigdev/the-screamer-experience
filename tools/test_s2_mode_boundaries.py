@@ -1,0 +1,148 @@
+"""Offline standalone menu and explicit-profile guards, using invented content only."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from test_s1_front_flow import EXE, REPO, write_index
+
+
+MODES = (
+    ('split', '--split-screen', ''),
+    ('host', '--host', '28765'),
+    ('join', '--join', 'direct.test:28766'),
+    ('online', '--match', 'relay.test:28767'),
+    ('online', '--match', 'relay.test:28767/trial'),
+    ('destruction', '--destruction', 'stadium'),
+)
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to the native build')
+class ModeBoundaries(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='mode checks ')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.index = write_index(self.root/'index.json', None, ('MAP1', 'MAP2'))
+        self.data = json.loads(self.index.read_text(encoding='utf-8'))
+        self.data['cars'].append(dict(id='spare', game='s1', part='auto01', title='SPARE'))
+        self.data['games'][0]['cars'].append('spare')
+        for track in self.data['tracks'][:2]:
+            track['sets'][0]['cars'].append('spare')
+        self.settings = self.root/'settings.json'
+        self.last = dict(game='s1', laps=8, host_port=28765, join_address='direct.test:28766',
+                         s1=dict(track='s1_map2', car='spare'), s2=dict(track='dormant', car='parked'))
+        self.settings.write_text(json.dumps(dict(last=self.last)), encoding='utf-8')
+
+    def menu(self, steps, *, reload=True):
+        script = self.root/'steps.txt'
+        script.write_text(('reload-settings\n' if reload else '') + steps, encoding='utf-8')
+        self.index.write_text(json.dumps(self.data), encoding='utf-8')
+        result = subprocess.run([EXE, '--menu-test', script, '--content-index', self.index, '--settings', self.settings],
+                                cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('0 failed', result.stdout + result.stderr)
+
+    def test_missing_or_foreign_field_leaves_no_standalone_entry(self):
+        before = self.settings.read_bytes()
+        for grid, cars in ((1, ['s1_c1']), (3, []), (3, ['unknown']), (3, ['s2_c1']), (3, ['s1_c1', 's2_c1'])):
+            with self.subTest(grid=grid, cars=cars):
+                for track in self.data['tracks'][:2]:
+                    track['grid'] = grid
+                    track['sets'][0]['cars'] = cars
+                self.menu('expect key s1\nexpect enabled s2 no\nexpect no-key multi\n'
+                          'expect no-key destruction\nselect s2\nexpect key s1\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
+        self.data['tracks'] = [t for t in self.data['tracks'] if t['game'] == 's2']
+        self.menu((REPO/'tests/menu/s2_only_setup.txt').read_text(encoding='utf-8') + '\nexpect command none\n')
+        self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_cancel_draft_preserves_nondefault_choices(self):
+        before = self.settings.read_bytes()
+        self.menu("""
+            select multi
+            accept
+            select host
+            accept
+            expect row PORT = 28765
+            select track
+            left
+            select car
+            left
+            select laps
+            right
+            select port
+            erase 5
+            expect enabled start no
+            back
+            select join
+            accept
+            expect row HOST ADDRESS = direct.test:28766
+            select address
+            erase 40
+            expect enabled start no
+            back
+            back
+            expect key multi
+            expect command none
+        """)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.menu('expect setting last.s1.track s1_map2\nexpect setting last.s1.car spare\n'
+                  'expect setting last.laps 8\nexpect setting last.host_port 28765\n'
+                  'expect setting last.join_address direct.test:28766\n')
+
+    def test_ineligible_saved_field_is_absent_and_back_keeps_it_dormant(self):
+        before = self.settings.read_bytes()
+        track = self.data['tracks'][1]
+        for grid, cars in ((1, ['spare']), (3, ['unknown']), (3, ['spare', 's2_c1'])):
+            with self.subTest(grid=grid, cars=cars):
+                track['grid'] = grid
+                track['sets'][0]['cars'] = cars
+                self.menu('select multi\naccept\nselect host\naccept\nexpect row TRACK = TRACK MAP1\n'
+                          'select track\naccept\nexpect rows 1\nback\nback\nback\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_each_standalone_request_keeps_the_s1_field_and_direct_address(self):
+        # A foreign car invalidates the first field even though its track is marked S1.
+        self.data['tracks'][0]['sets'][0]['cars'].append('s2_c1')
+        for mode, flag, value in MODES:
+            with self.subTest(mode=mode, value=value):
+                if mode == 'destruction':
+                    steps = 'select destruction\naccept\n'
+                else:
+                    steps = ('select multi\naccept\nselect ' + mode + '\naccept\nselect track\naccept\n'
+                             'expect rows 1\nback\nexpect row TRACK = TRACK MAP2\n')
+                if mode == 'online':
+                    steps += 'select address\nerase 48\ntype ' + value + '\n'
+                self.menu(steps + 'expect row CAR = SPARE\nselect start\naccept\nexpect command launch\n'
+                          f'expect kind {mode}\nexpect arg {flag} {value}\nexpect arg --track MAP2.scrm\n'
+                          'expect arg --player-car 1\nexpect no-arg --driving-data\nexpect command none\n')
+                saved = json.loads(self.settings.read_text(encoding='utf-8'))['last']
+                self.assertEqual({key: saved[key] for key in self.last}, self.last)
+                self.assertNotIn('relay.test', self.settings.read_text(encoding='utf-8'))
+
+    def test_explicit_s2_profile_refuses_standalone_options_before_opening_a_slot(self):
+        profiles = self.root/'profiles'
+        for mode, flag, value in MODES:
+            with self.subTest(mode=mode, value=value):
+                # The profile command's option allowlist rejects these before loading any content.
+                args = [EXE, '--profile-show', '--profile-root', profiles, '--profile-slot', '1',
+                        '--profile-game', 's2', '--profile-track', 'sample', '--profile-car', 'example',
+                        '--content-index', self.index, flag]
+                result = subprocess.run(args + ([value] if value else []), cwd=self.root,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('Unsupported or incomplete profile option', result.stderr)
+                self.assertFalse(profiles.exists())
+
+    def test_existing_offline_controls(self):
+        for mixed in (True, False):
+            if not mixed:
+                self.data['games'] = [game for game in self.data['games'] if game['id'] == 's1']
+                for key in ('tracks', 'cars'):
+                    self.data[key] = [item for item in self.data[key] if item['game'] == 's1']
+            for script in ('selector', 'multiplayer', 'destruction'):
+                with self.subTest(script=script, mixed=mixed):
+                    self.menu((REPO/f'tests/menu/{script}.txt').read_text(encoding='utf-8'), reload=False)

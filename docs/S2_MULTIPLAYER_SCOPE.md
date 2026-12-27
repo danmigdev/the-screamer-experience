@@ -50,10 +50,11 @@ offline race, score, progression or save.
 | Named relay, #393 | A room suffix groups names case-insensitively. Try different names and a full or started room. | Try identical names across games and a missing car. Require no fallback to automatic matching. |
 | [Destruction](../src/DestructionMatch.cpp), #390 | `--destruction` uses installed S1 cars. Exercise arena survival, playoff advancement and penalty and qualifying circuit rules. | Try a mixed index, missing model and direct venue launch for each format. Verify separate results and unchanged S1 brackets. |
 
-Two checks need particular care. `Frontend::BuildLaunch` can fall back to
-set and model zero when car lookup fails. A direct `--track` launch in
-[main.cpp](../src/main.cpp) bypasses the selector. Verify eligibility at
-both boundaries before treating an exclusion as enforced.
+The [frontend](../src/Frontend.cpp) checks the S1 field at the selector,
+in the picker and when building a standalone request. A missing selected
+car now stops that request before any settings are saved. A direct
+`--track` launch in [main.cpp](../src/main.cpp) bypasses the selector
+and still needs a separate review.
 
 ## Conditions for reconsidering an extension
 
@@ -91,15 +92,41 @@ entered S1 first-run setup. The [setup regression](../tests/menu/s2_only_setup.t
 checks that screen and the absence of the seven launch rows there. Revisit
 this expectation with the activation decision in #350 and #361.
 
+### Current decision evidence
+
+The [offline regression](../tools/test_s2_mode_boundaries.py) checks
+requests and option parsing with invented content. Each standalone row
+below also has a negative test. Supplying the corresponding option to
+an explicit S2 profile query must fail before a slot is created. These
+checks do not approve or exclude any future mode.
+
+| Route | Current evidence | Open decision or check |
+|---|---|---|
+| Original local | Two selectors observed, S2 title disabled | Independent controls, views and race rules |
+| Original network | Choice observed, S2 title disabled | Roles and linked play |
+| Original serial | Choice observed, S2 title disabled | Setup and interrupted links |
+| Standalone split | S1 field and selected model in the request | Seat eligibility and child startup |
+| Direct host | S1 field, selected model and saved port | Grid agreement before binding |
+| Direct join | S1 field, selected model and saved direct address | Session compatibility and refusal |
+| Automatic relay | S1 request with a server and no room | Pairing, timeouts and cancellation |
+| Named relay | S1 request with a room, direct address retained | Room matching and refusal |
+| Destruction | First eligible S1 field, saved racing preferences retained | Direct venue launches and results |
+
+With one valid S1 field, a second layout containing an S2 car is
+absent from the standalone choices. No eligible field means neither
+standalone entry appears. Cancelling a changed draft or backing out
+after a previously saved field becomes unavailable leaves the settings
+bytes unchanged. A fresh process reads the saved track, model, laps,
+port and direct address. Both relay forms keep the server out of those
+settings. See the [verification record](plans/20261227_205318_s2_mode_boundaries.md).
+
 ## Remaining verification
 
 Repeat [selector](../tests/menu/selector.txt), [multiplayer](../tests/menu/multiplayer.txt)
 and [Destruction](../tests/menu/destruction.txt) with S1 alone and with both
-games installed. Repeat without an eligible S1 field and check both entries
-stay unavailable. Seed nondefault S1 track, car, laps, host port and join
-address. Compare [saved values](../src/Settings.cpp) after cancellation,
-refusal and restart. Keep the online endpoint in frontend memory, separate
-from the saved direct address.
+games installed on the eventual release candidate. Confirm the synthetic
+results with full installations and compare [saved values](../src/Settings.cpp)
+after cancellation, refusal and restart.
 
 [Relay tests](../tools/test_race_lobby.py) cover grouping and departures.
 The [engine check](../tools/check_s1_multiplayer.py) exercises direct and
