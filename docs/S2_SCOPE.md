@@ -27,12 +27,20 @@ The [earlier investigation](plans/20261129_110954_screamer2.md) describes the ca
 3. Group vehicle files by team and model slot. Require the matching model, material table and colour-specific palette in every available combination. Keep bonus identities independent. Count the disc index separately and verify language on screen using a fresh profile.
 4. Report missing categories, unexpected duplication and observed counts. Keep all source files, generated data, captures, original text and private paths outside the contribution.
 
+## Mode decision on 27 December 2026
+
+The owner approved the [Phase 3 mode table](S2_MULTIPLAYER_SCOPE.md).
+Original local play stays under review. Original network and serial
+links are deferred. S2 is excluded from standalone split screen,
+direct host and join, automatic matchmaking, named rooms and Destruction.
+Preserve the existing S1 entries, settings and progression.
+
 ## Delivery boundaries
 
 | Area | Required before acceptance | Optional or excluded |
 | --- | --- | --- |
 | Original flow and driving | Measure startup, menus, rules, timing, controls, unlocks, driving, opponents, cameras and sound using owned copies. Resolve or explicitly disposition each gap. | Generated racing lines and legacy World scripts are insufficient evidence. No translated original code or embedded data. |
-| Presentation and extra modes | Preserve original choices and make hardware fallback, readability and responsiveness testable. | HD additions, higher tiers, Destruction and expanded multiplayer require decisions separate from original feature coverage. |
+| Presentation and extra modes | Preserve original choices and make hardware fallback, readability and responsiveness testable. | HD additions and higher tiers require separate decisions. The mode table records standalone exclusions and outstanding original observations. |
 | Installation and release | Launch through `tse.exe`, generate locally, preserve existing content and profiles, support repair and rollback. Verify release builds, full runs, replay, physical input and independent human review. | No original or derived game content in source or public artifacts. No inherited distribution clearance, target date or version. |
 
 The shipped reference is commit `c8bc9ae9dfd843c6bd40c7dc1217a3fec9a0ebab`. Use the [Screamer 1 checks](S1_RELEASE_CHECKS.md) for historical methodology and the public release for artifact identity. #346 owns regression tests. #399 through #405 own the installed matrix, latency, frame pacing, endurance, upgrades, package review and release verification. Close Phase 3 only after reconciling all ten milestones, including recorded deferrals and the [distribution review](DISTRIBUTION_POLICY.md) for the actual package.

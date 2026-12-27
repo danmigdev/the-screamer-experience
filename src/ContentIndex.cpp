@@ -21,6 +21,27 @@ std::string S1CarPart(int model)
     return name;
 }
 
+bool StandaloneTrackAllowed(const std::wstring& file)
+{
+    // Check the part table before starting a split child or opening a lobby.
+    // s2_export.add_cars prefixes every vehicle draw, even in a renamed pack.
+    // Scenery names and the file name carry no roster information.
+    std::ifstream input(file, std::ios::binary);
+    uint32_t header[15] = {};
+    input.read(reinterpret_cast<char*>(header), sizeof(header));
+    if (!input || std::memcmp(header, "SCRM", 4) || (header[1] != 4 && header[1] != 5) ||
+        !header[4] || header[4] > 100000) return false;
+    for (uint32_t i = 0; i < header[4]; ++i)
+    {
+        uint32_t part[16] = {};
+        input.read(reinterpret_cast<char*>(part), sizeof(part));
+        if (!input) return false;
+        const uint32_t kind = part[10];
+        if (kind >= 1 && kind <= 5 && !std::memcmp(part, "s2_", 3)) return false;
+    }
+    return true;
+}
+
 namespace
 {
 std::wstring DirOf(const std::wstring& path)
