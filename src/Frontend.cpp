@@ -119,6 +119,26 @@ std::string GameShort(const std::string& id)
     return "WORLD";
 }
 
+bool StandaloneMode(const std::string& mode)
+{
+    return mode == "host" || mode == "join" || mode == "online" || mode == "split" || mode == "destruction";
+}
+
+// Each standalone choice needs its own S1 field, even when another layout is usable.
+bool StandaloneField(const ContentIndex& index, const ContentTrack& track)
+{
+    if (track.game != "s1" || track.grid < 2) return false;
+    bool hasCar = false;
+    for (const auto& set : track.sets)
+        for (const auto& id : set.cars)
+        {
+            const auto* car = index.Car(id);
+            if (id.empty() || !car || car->game != "s1") return false;
+            hasCar = true;
+        }
+    return hasCar;
+}
+
 std::wstring W(const std::string& s) { return Utf8ToWide(s); }
 std::wstring W(int v) { return std::to_wstring(v); }
 std::wstring W(float v)
@@ -820,8 +840,13 @@ void Frontend::MoveFocus(int d)
 std::vector<int> Frontend::DraftTracks() const
 {
     std::vector<int> out;
+    const bool standalone = StandaloneMode(draft_.mode);
     for (size_t k = 0; k < index_->tracks.size(); ++k)
-        if (draft_.section == "world" || index_->tracks[k].game == draft_.section) out.push_back(int(k));
+    {
+        const auto& track = index_->tracks[k];
+        if (standalone && !StandaloneField(*index_, track)) continue;
+        if (draft_.section == "world" || track.game == draft_.section) out.push_back(int(k));
+    }
     return out;
 }
 
@@ -945,7 +970,9 @@ LaunchRequest Frontend::BuildLaunch()
     if (!t) return r;
     size_t set = 0;
     int model = 0;
-    if (!t->FindCar(draft_.car, set, model))
+    const bool found = t->FindCar(draft_.car, set, model);
+    if (StandaloneMode(draft_.mode) && (!found || !StandaloneField(*index_, *t))) return {};
+    if (!found)
     {
         set = 0;
         model = 0;
@@ -1798,8 +1825,8 @@ std::vector<MenuRow> Frontend::TitleRows() const
         if (!NeedsSetup()) rows.push_back(Button("s1", "SCREAMER", hint, true, "1995"));
         else rows.push_back(Button("setup", "FIRST-RUN SETUP", "Find and check your copy of Screamer (1995)"));
     }
-    const bool field = std::any_of(index_->tracks.begin(), index_->tracks.end(), [](const ContentTrack& track) {
-        return track.game == "s1" && track.grid >= 2 && !track.AllCars().empty();
+    const bool field = std::any_of(index_->tracks.begin(), index_->tracks.end(), [this](const ContentTrack& track) {
+        return StandaloneField(*index_, track);
     });
     if (!NeedsSetup() && field)
         rows.push_back(Button("destruction", "DESTRUCTION", "A single-player contest. Keep your car running to win.", true, "NEW"));
@@ -2694,8 +2721,6 @@ void Frontend::Activate(const MenuRow& row)
             // remember a championship track, lap count, record or ghost.
             for (int i : DraftTracks())
             {
-                const auto& t = index_->tracks[size_t(i)];
-                if (t.grid < 2 || t.AllCars().empty()) continue;
                 draft_.track = i;
                 const auto cars = DraftCars();
                 if (std::find(cars.begin(), cars.end(), draft_.car) == cars.end()) draft_.car = cars.front();
