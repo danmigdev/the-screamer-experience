@@ -18,13 +18,13 @@
 
 namespace
 {
-bool FocusRow(Frontend& fe, const std::string& key)
+bool FocusRow(Frontend& fe, const std::string& key, MenuAction action = MenuAction::Point)
 {
     const auto rows = fe.Rows();
     for (size_t i = 0; i < rows.size(); ++i)
         if (rows[i].key == key)
         {
-            fe.Handle(MenuEvent{MenuAction::Point, 0, int(i), 0});
+            fe.Handle(MenuEvent{action, 0, int(i), 0});
             return true;
         }
     return false;
@@ -257,9 +257,10 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 for (const MenuEvent& e : ScriptEvents(t)) fe.Handle(e);
             LogInfo("Menu test: played %zu timed lines of %s", timed.size(), l.arg.c_str());
         }
-        else if (l.verb == "select") // focus the row of this key (as the mouse would): keys, not words
+        else if (l.verb == "select" || l.verb == "click-key") // mouse input by key, including disabled rows
         {
-            if (!FocusRow(fe, l.arg)) fail(l, "no row with that key");
+            if (!FocusRow(fe, l.arg, l.verb == "select" ? MenuAction::Point : MenuAction::Click))
+                fail(l, "no row with that key");
         }
         else if (l.verb == "select-label") // focus the first row with this label (track pickers)
         {
@@ -513,7 +514,7 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                 const std::string got = fe.Focus() >= 0 && size_t(fe.Focus()) < rows.size() ? rows[size_t(fe.Focus())].key : "";
                 if (got != rest) fail(l, "focus is on key '" + got + "'");
             }
-            else if (what == "enabled" || what == "no-key") // expect enabled KEY yes|no  |  expect no-key KEY
+            else if (what == "enabled" || what == "no-key" || what == "hint")
             {
                 const std::string key = w.size() > 1 ? w[1] : "";
                 const MenuRow* found = nullptr;
@@ -525,6 +526,10 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
                     if (found) fail(l, "the row exists");
                 }
                 else if (!found) fail(l, "no row with that key");
+                else if (what == "hint")
+                {
+                    if (w.size() < 3 || found->hint != rest.substr(key.size() + 1)) fail(l, "hint is " + found->hint);
+                }
                 else if (found->enabled != (w.size() > 2 && w[2] == "yes")) fail(l, found->enabled ? "enabled" : "disabled");
             }
             else if (what == "backdrop" || what == "no-backdrop") // the next menu session's backdrop command line

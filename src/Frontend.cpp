@@ -3062,8 +3062,10 @@ void Frontend::Handle(const MenuEvent& e)
         return;
     }
     if (stack_.empty() || Screen() == ScreenId::Loading || Screen() == ScreenId::S1Loading) return;
+    // Returning to the selector with Enter held must not activate the focused title or quit.
     if (e.repeat && e.action == MenuAction::Accept &&
-        (Screen() == ScreenId::FirstRun || Screen() == ScreenId::Pause || Screen() == ScreenId::CockpitSetup)) return;
+        (Screen() == ScreenId::Title || Screen() == ScreenId::FirstRun ||
+         Screen() == ScreenId::Pause || Screen() == ScreenId::CockpitSetup)) return;
     if (Screen() == ScreenId::FirstRun && setup_.Downloading())
     {
         if (e.action == MenuAction::Back) setup_.cancelDownload = true;
@@ -3348,7 +3350,8 @@ bool LoadMenuScript(const std::wstring& path, std::vector<MenuScriptLine>& lines
         const size_t a = l.arg.find_first_not_of(" \t");
         l.arg = a == std::string::npos ? std::string() : l.arg.substr(a);
         while (!l.arg.empty() && (l.arg.back() == ' ' || l.arg.back() == '\t' || l.arg.back() == '\r')) l.arg.pop_back();
-        static const char* counted[] = {"up", "down", "left", "right", "accept", "back", "pause", "prev", "next", "erase"};
+        static const char* counted[] = {"up", "down", "left", "right", "accept", "back", "pause", "prev", "next", "erase",
+                                        "held-accept"};
         for (const char* c : counted)
             if (l.verb == c && !l.arg.empty() && std::isdigit(static_cast<unsigned char>(l.arg[0]))) l.count = std::atoi(l.arg.c_str());
         lines.push_back(l);
@@ -3380,11 +3383,12 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l)
         for (int i = 0; i < std::max(1, l.count); ++i) out.push_back(MenuEvent{a, 0, -1, 0});
         return out;
     }
-    // A held arrow key: its auto-repeats (not new presses), count of them.
-    if (v == "held-left" || v == "held-right")
+    // A held key produces repeats, as distinct from several fresh presses.
+    if (v == "held-left" || v == "held-right" || v == "held-accept")
     {
+        const auto action = v == "held-accept" ? MenuAction::Accept : v == "held-left" ? MenuAction::Left : MenuAction::Right;
         for (int i = 0; i < std::max(1, l.count); ++i)
-            out.push_back(MenuEvent{v == "held-left" ? MenuAction::Left : MenuAction::Right, 0, -1, 0, true});
+            out.push_back(MenuEvent{action, 0, -1, 0, true});
         return out;
     }
     if (v == "bind-key" || v == "bind-pad")
