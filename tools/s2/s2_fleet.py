@@ -45,6 +45,7 @@ class Material:
     kind: int
     count: int
     changes: tuple
+    intact_controls: tuple = ()
 
 
 def materials(data, palette, high):
@@ -93,7 +94,12 @@ def materials(data, palette, high):
         # combinations of the other bits, e.g. a lamp on a damaged panel.
         changes = tuple(name for bit, name in enumerate(STATE_BITS) if count == STATES and any(
             frames[state] != frames[state ^ (1 << bit)] for state in range(STATES)))
-        result[offset] = Material(kind, count, changes)
+        # CarMaterials.lamp compares intact states 0 and 1. A change only
+        # after damage cannot establish that role or a spinning hub.
+        intact = tuple(name for bit, name in enumerate(STATE_BITS)
+                       if count == STATES and name in ("brake", "front_blur", "rear_blur")
+                       and frames[0] != frames[1 << bit])
+        result[offset] = Material(kind, count, changes, intact)
     if not result:
         raise ValueError("empty material table")
     return result
@@ -125,12 +131,12 @@ def lod_roles(parts, table, level):
         if not hub and not (x and z):
             body.append(i)
             glazing.update(ref for ref in refs if table[ref].kind == export_track.MAT_REFLECTION)
-            brake.update(ref for ref in refs if "brake" in table[ref].changes)
+            brake.update(ref for ref in refs if "brake" in table[ref].intact_controls)
             continue
         if not all(min(axis) < 0 < max(axis) for axis in axes[1:]):
             raise ValueError(f"block {i}: wheel geometry misses pivot")
         if hub:
-            if not any({"front_blur", "rear_blur"}.intersection(table[ref].changes) for ref in refs):
+            if not any({"front_blur", "rear_blur"}.intersection(table[ref].intact_controls) for ref in refs):
                 raise ValueError(f"block {i}: hub without blur states")
             if mesh.position == (0, 0, 0):
                 unplaced.append(i)
@@ -180,6 +186,11 @@ def inspect_variant(datdir, team, model, night, high):
         small = materials(read(".WLB"), palette, False)
         if {k: (v.kind, v.count) for k, v in small.items()} != {k: (v.kind, v.count) for k, v in table.items()}:
             raise ValueError("WLB and MLB material roles differ")
+        # WLB can simplify damage. Match the intact controls at each
+        # material offset without comparing addresses across tables.
+        for ref, mat in table.items():
+            if small[ref].intact_controls != mat.intact_controls:
+                raise ValueError(f"material {ref}: WLB and MLB intact controls differ")
     obj = s2_3d.parse_object(read(".3DX"))
     roles = []
     for level, parts in enumerate(obj.lods):
