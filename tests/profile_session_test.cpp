@@ -106,6 +106,12 @@ static bool Test(const fs::path& dir)
     alternate[11] = L"gold";
     CHECK(run(alternate, {L"--player"}) && out.drivingData == (dir / "drive.json").wstring());
     CHECK(run(base, {L"--player"}) && out.drivingData.empty());
+    // A local S2 start cannot request timed modes or the shared records and ghost files.
+    CHECK(!run(base, {L"--player", L"--time-trial"}) && out.raceArgs.empty());
+    CHECK(!run(base, {L"--player", L"--ghost", L"on"}) && out.raceArgs.empty());
+    CHECK(!run(base, {L"--player", L"--ghost-dir", (dir / "ghosts").wstring()}) && out.raceArgs.empty());
+    CHECK(!run(base, {L"--player", L"--records", records.wstring()}) && out.raceArgs.empty());
+    CHECK(Bytes(file) == second && Bytes(previous) == first && Bytes(records) == "previous records");
     CHECK(run(alternate, {L"--profile-set", L"--profile-camera", L"orbit"}) && out.settings.vsync);
     const auto sibling = Bytes(dir / "slot-s1-7.json");
     CHECK(!sibling.empty() && Bytes(file) == second);

@@ -86,6 +86,27 @@ static bool Test(const fs::path& dir)
     CHECK(attached.Find(a) && attached.Find(b) && attached.Find(a)->Dump() == race.Dump());
     CHECK(attached.Find(b)->Dump() == otherResult.Dump() && !attached.Find(total));
     CHECK(!attached.Find(foreign) && !other.Find(a) && !first.Find(foreign));
+    // Invented event keys exercise storage boundaries only. The caller supplies eligibility.
+    const std::vector<ProfileStore::Entry> keys{a, total, {"s2", "trial|island|blue|5|lap"},
+                                               {"s2", "practice|island|blue|3|lap"}};
+    ProfileStore timed(dir, "s2", 11, keys);
+    for (size_t i = 0; i < keys.size(); ++i)
+    {
+        Json value = Json::MakeObject();
+        value.Set("record", 100 + int(i));
+        CHECK(timed.Set(keys[i], value));
+    }
+    CHECK(timed.Save());
+    ProfileStore filtered(dir, "s2", 11, {total});
+    CHECK(!filtered.Find(a) && !filtered.Set(a, race) && filtered.Find(total));
+    CHECK(filtered.Set(total, otherResult) && filtered.Save());
+    ProfileStore restored(dir, "s2", 11, keys);
+    for (size_t i = 0; i < keys.size(); ++i)
+    {
+        const auto* entry = restored.Find(keys[i]);
+        CHECK(entry && (*entry)["record"].Int() == (i == 1 ? 3456 : 100 + int(i)));
+    }
+    CHECK(attached.Find(a)->Dump() == race.Dump() && !attached.Find(total));
     CHECK(!ProfileStore(dir, "../s2", 7, {}).Save() && !ProfileStore(dir, "s2", 7, {a, a}).Save());
     const auto complete = Bytes(file);
     CHECK(attached.Set(total, race) && BlockReplacement(attached, file));
