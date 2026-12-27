@@ -2,6 +2,11 @@
 
 #include "SaveFile.h"
 
+bool ProfileStore::ValidCamera(const std::string& camera)
+{
+    return camera == "chase" || camera == "static" || camera == "orbit" || camera == "interior";
+}
+
 namespace
 {
 using savefile::State;
@@ -12,6 +17,29 @@ bool ValidId(const std::string& id)
 {
     return !id.empty() && id.size() <= 160 &&
            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|:") == std::string::npos;
+}
+
+bool ValidPreferences(const Json& prefs)
+{
+    return prefs.IsObject() && !prefs.Has("unlock") && !prefs.Has("difficulty") &&
+           !prefs.Has("record") && !prefs.Has("camera");
+}
+
+bool ValidProgress(const std::string& id, const Json& value)
+{
+    if (!value.IsObject()) return false;
+    // A developer start establishes catalogue membership, never career eligibility.
+    if (id.rfind("local|", 0) == 0)
+        return value.Size() == 1 && ProfileStore::ValidCamera(value["camera"].String());
+    for (const auto& field : value.Members())
+    {
+        if (field.first == "unlock" && field.second.IsBool()) continue;
+        if (field.first == "difficulty" && ValidId(field.second.String())) continue;
+        const double n = field.second.Number(-1);
+        if (field.first == "record" && n >= 0 && n <= UINT_MAX && n == unsigned(n)) continue;
+        return false;
+    }
+    return true;
 }
 
 bool Folder(const std::filesystem::path& folder)
@@ -61,17 +89,22 @@ State Read(const std::wstring& path, std::string& bytes)
     return ok ? State::Valid : State::Unreadable;
 }
 
-State Decode(const std::string& bytes, const std::string& game, unsigned slot, Json& value)
+State Decode(const std::string& bytes, const std::string& game, unsigned slot, Json& value,
+             std::string* message = nullptr)
 {
     Json j;
     if (!Json::Parse(bytes, j)) return State::Damaged;
     if (j["format"].String() != "tse-player-slot" || j["version"].Number() != 1 ||
         j["game"].String() != game || j["slot"].Number(-1) != slot) return State::Incompatible;
     // Reject ambiguous duplicate fields and encodings this writer does not produce.
-    if (j.Size() != 6 || !j["preferences"].IsObject() || !j["entries"].IsObject() ||
+    if (j.Size() != 6 || !ValidPreferences(j["preferences"]) || !j["entries"].IsObject() ||
         j["entries"].Size() > kEntries || j.Dump(0) != bytes) return State::Incompatible;
     for (const auto& pair : j["entries"].Members())
-        if (!ValidId(pair.first) || !pair.second.IsObject()) return State::Incompatible;
+        if (!ValidId(pair.first) || !ValidProgress(pair.first, pair.second))
+        {
+            if (message) *message = "Incompatible camera or progress in the save or backup. Both files were left untouched.";
+            return State::Incompatible;
+        }
     value = std::move(j);
     return State::Valid;
 }
@@ -100,7 +133,7 @@ ProfileStore::ProfileStore(const std::filesystem::path& folder, std::string game
     const auto backup = Read(path_ + L".previous", previous_);
     Json old;
     if (backup == savefile::State::Unreadable || current == savefile::State::Unreadable ||
-        (backup == savefile::State::Valid && Decode(previous_, game_, slot, old) != savefile::State::Valid)) return;
+        (backup == savefile::State::Valid && Decode(previous_, game_, slot, old, &message_) != savefile::State::Valid)) return;
     if (current == savefile::State::Missing && backup == savefile::State::Missing)
     {
         document_ = Json::MakeObject();
@@ -115,7 +148,7 @@ ProfileStore::ProfileStore(const std::filesystem::path& folder, std::string game
     else
     {
         missing_ = current == savefile::State::Missing;
-        const auto decoded = missing_ ? savefile::State::Missing : Decode(original_, game_, slot, document_);
+        const auto decoded = missing_ ? savefile::State::Missing : Decode(original_, game_, slot, document_, &message_);
         if (decoded == savefile::State::Incompatible) return;
         if (decoded != savefile::State::Valid)
         {
@@ -143,7 +176,7 @@ const Json* ProfileStore::Find(const Entry& entry) const
 
 bool ProfileStore::Set(const Entry& entry, const Json& progress)
 {
-    if (!Writable() || !Allowed(entry) || !progress.IsObject()) return false;
+    if (!Writable() || !Allowed(entry) || !ValidProgress(entry.id, progress)) return false;
     auto entries = document_["entries"];
     if (entries.Size() >= kEntries && !entries.Has(entry.id)) return false;
     entries.Set(entry.id, progress);
@@ -153,7 +186,7 @@ bool ProfileStore::Set(const Entry& entry, const Json& progress)
 
 bool ProfileStore::SetPreferences(const Json& preferences)
 {
-    if (!Writable() || !preferences.IsObject()) return false;
+    if (!Writable() || !ValidPreferences(preferences)) return false;
     document_.Set("preferences", preferences);
     return true;
 }
@@ -176,13 +209,30 @@ bool ProfileStore::Publish(bool repair)
     std::string disk, backup;
     if (!Folder(std::filesystem::path(path_).parent_path()) || Read(path_, disk) != expected || disk != original_ ||
         Read(backupPath, backup) != existingBackup || backup != previous_) return false;
-    if (state_ == Status::Ready)
+    if (state_ == Status::Ready && bytes == original_) { message_.clear(); return true; }
+    const bool rotate = state_ == Status::Ready;
+    if (rotate)
     {
-        if (bytes == original_) { message_.clear(); return true; }
+        if (GetFileAttributesW(path_.c_str()) & FILE_ATTRIBUTE_READONLY) return false;
         if (!Replace(backupPath, original_, previous_, existingBackup, false)) return false;
-        previous_ = original_;
     }
-    if (!Replace(path_, bytes, original_, expected, repair && !missing_)) return false;
+    if (!Replace(path_, bytes, original_, expected, repair && !missing_))
+    {
+        // A primary can be readable but held open against replacement.
+        // Do not discard an older recovery point on that failed update.
+        if (rotate)
+        {
+            const bool restored = existingBackup == File::Valid
+                ? Replace(backupPath, previous_, original_, File::Valid, false)
+                : Folder(std::filesystem::path(path_).parent_path()) &&
+                  Read(path_, disk) == File::Valid && disk == original_ &&
+                  Read(backupPath, backup) == File::Valid && backup == original_ && DeleteFileW(backupPath.c_str());
+            if (!restored)
+                message_ = "Could not update this profile or restore its earlier backup. Keep both files and reload.";
+        }
+        return false;
+    }
+    if (rotate) previous_ = original_;
     original_ = bytes;
     state_ = Status::Ready;
     missing_ = false;

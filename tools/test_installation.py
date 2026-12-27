@@ -197,21 +197,24 @@ class InstallationTests(unittest.TestCase):
         self.assertNotIn('current', status)
 
     def test_activate_update_rollback_preserves_profiles_and_originals(self):
+        from check_release_upgrade import exercise_slots, profile_snapshot
+
         before = digest(self.originals/'MAP1.DAT')
         self.stage(); self.activate()
         profile = self.root/'profiles/default'
         profile.mkdir(parents=True)
         save = profile/'save.bin'
         save.write_bytes(b'Persistent player progress.\n')
-        saved = digest(save)
+        saved = exercise_slots(EXE, self.base, profile.parent)
         self.stage('r2')
         self.assertEqual(self.state()['current']['id'], 'r1')
         self.activate('r2')
         self.assertEqual(self.state()['previous']['id'], 'r1')
+        self.assertEqual(profile_snapshot(profile.parent), saved)
         self.call('--install-rollback', '--install-root', self.root)
         self.assertEqual(self.state()['current']['id'], 'r1')
         self.assertEqual(self.state()['previous']['id'], 'r2')
-        self.assertEqual(digest(save), saved)
+        self.assertEqual(profile_snapshot(profile.parent), saved)
         self.assertEqual(digest(self.originals/'MAP1.DAT'), before)
         self.call('--install-check', exe=self.root/'tse.exe')
 

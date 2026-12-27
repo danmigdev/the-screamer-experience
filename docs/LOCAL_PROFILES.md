@@ -23,6 +23,34 @@ Change `--profile-game` to `s1` or `s2` and choose matching IDs. Change the unsi
 
 Profile sessions leave the usual settings, records, career, replay and ghost paths alone. Pass no separate file overrides or unrelated launch switches. An installed S2 index needs an engine built with the installation verifier. Use the engine binary and its matching index. A launcher that injects default profile arguments is incompatible with this command.
 
+## What belongs to a slot
+
+The file `slot-<game>-<number>.json` carries a matching game and slot
+number in version 1 of `tse-player-slot`. The engine checks both before
+writing. A mismatched or newer slot stays in place. There is no automatic
+conversion from the [default S1 files](INSTALLATION.md#profile-locations-and-migration)
+or an original save. Keep those files when changing versions.
+
+Controls and display choices apply to one game and slot. The camera
+belongs to the indexed track and car under `local|<track>|<car>`. A local
+session cannot award progress. An absent track or car leaves the choice
+on disk. Use its original ID again after restoring the content.
+
+For game integrations, `ProfileStore` accepts a list of eligible entries
+at open time. Entries outside that list remain on disk but cannot be
+read or changed through the entry API. Supply separate stable IDs for
+each event, layout, lap count, record type or other distinction required
+by the rules. A game entry may hold a boolean unlock, a difficulty ID
+and an unsigned 32-bit record value. Its owner defines the unit and
+eligibility. There is no CLI for granting awards or changing records.
+
 ## Recovery
 
 A successful update keeps the prior valid slot as `.previous`. If the command reports a missing or damaged slot with a recoverable backup, review the message. Run `.\tse.exe @entry --profile-recover` to confirm restoration. A damaged primary is retained as a separate `.bak` file. No other command repairs a save. If the file or backup is incompatible, keep it and use a compatible build. A single save with no prior backup cannot be reconstructed. After a write failure, check folder access and free space, then reload with `--profile-show`.
+
+The engine validates saved entries before applying an override. A new
+camera choice cannot replace an incompatible saved one. If another
+program blocks the final replacement, the writer attempts to restore
+the previous backup. If that rollback also fails, it reports both
+failures. Keep the files together and close any program holding them
+open before inspecting the slot again.
