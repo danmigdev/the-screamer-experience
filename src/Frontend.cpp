@@ -1812,13 +1812,12 @@ std::vector<MenuRow> Frontend::Rows() const
     return {};
 }
 
-// The game selector (S1-071, owner option B): the four games and the settings they share. Screamer 2,
-// Rally and Screamer World are frozen (Screamer 1995 first): shown, greyed, the focus skips them, so a
+// The game selector (S1-071, owner option B): the four games and the settings they share.
+// Screamer 2, Rally and Screamer World are greyed and skipped by the focus.
 // Multiplayer has a separate route so World can remain unavailable.
 std::vector<MenuRow> Frontend::TitleRows() const
 {
     std::vector<MenuRow> rows;
-    const char* missing = "Original game data required.";
     {
         const char* hint = S1Original() ? "The original game: its intro over the attract race, then its own menus"
                                         : "The remaster's S1 races (this content has no original front end: regenerate it)";
@@ -1830,14 +1829,16 @@ std::vector<MenuRow> Frontend::TitleRows() const
     });
     if (!NeedsSetup() && field)
         rows.push_back(Button("destruction", "DESTRUCTION", "A single-player contest. Keep your car running to win.", true, "NEW"));
-    for (const char* id : {"s2", "rally"})
-    {
-        const ContentGame* g = index_->Game(id);
-        const size_t tracks = g ? g->tracks.size() : 0;
-        const std::string title = std::string(id) == "s2" ? "SCREAMER 2" : "SCREAMER RALLY";
-        rows.push_back(Button(id, title, tracks ? "Frozen while Screamer 1995 comes first" : missing,
-                              false, std::string(id) == "s2" ? "1996" : "1997"));
-    }
+    // A separate installation can exist outside this menu's index.
+    const ContentGame* s2 = index_->Game("s2");
+    const bool listed = s2 && std::any_of(s2->tracks.begin(), s2->tracks.end(), [this](size_t k) {
+        return index_->tracks[k].game == "s2" && !index_->tracks[k].sets.empty();
+    });
+    rows.push_back(Button("s2", "SCREAMER 2", listed ? "Launch disabled in this build."
+                         : "Launch disabled in this build. No S2 tracks listed.", false, "1996"));
+    const ContentGame* rally = index_->Game("rally");
+    rows.push_back(Button("rally", "SCREAMER RALLY", rally && !rally->tracks.empty()
+                         ? "Frozen while Screamer 1995 comes first" : "Original game data required.", false, "1997"));
     rows.push_back(Button("world", "SCREAMER WORLD", index_->tracks.empty() && index_->routes.empty()
                               ? "Export original game data to unlock races and routes"
                               : "Frozen while Screamer 1995 comes first: World Tour and races across games",

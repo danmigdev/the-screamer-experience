@@ -40,13 +40,21 @@ class FirstRunTests(unittest.TestCase):
 
         script = Path(__file__).resolve().parents[1]/'tests/menu/s2_selector_gates.txt'
         data = json.loads(write_index(self.index, None).read_text(encoding='utf-8'))
-        self.menu('expect hint s2 Frozen while Screamer 1995 comes first\n' + script.read_text(encoding='utf-8'))
+        steps = script.read_text(encoding='utf-8')
+        missing = 'expect hint s2 Launch disabled in this build. No S2 tracks listed.\n'
+        self.menu('expect hint s2 Launch disabled in this build.\n' + steps)
         # An indexed but missing pack must count as missing content.
         track = next(t for t in data['tracks'] if t['game'] == 's2')
         pack = self.root/track['sets'][0]['file']
         pack.rename(self.root/'withheld.scrm')
-        self.menu('expect hint s2 Original game data required.\n' + script.read_text(encoding='utf-8'))
+        self.menu(missing + steps)
         (self.root/'withheld.scrm').rename(pack)
+        # A stale S2 entry pointing at a present S1 layout cannot satisfy that row.
+        stale = json.loads(self.index.read_text(encoding='utf-8'))
+        section = next(g for g in stale['games'] if g['id'] == 's2')
+        section['tracks'] = [next(t['id'] for t in stale['tracks'] if t['game'] == 's1')]
+        self.index.write_text(json.dumps(stale), encoding='utf-8')
+        self.menu(missing + steps)
         for key in ('tracks', 'cars'):
             data[key] = [item for item in data[key] if item['game'] == 's2']
         data['games'] = [game for game in data['games'] if game['id'] == 's2']
@@ -59,6 +67,7 @@ class FirstRunTests(unittest.TestCase):
             back
             expect key setup
             expect enabled s2 no
+            expect hint s2 Launch disabled in this build.
             click-key s2
             held-accept 3
             expect key setup
@@ -67,6 +76,34 @@ class FirstRunTests(unittest.TestCase):
             expect screen FIRST-RUN SETUP
             expect command none
         """)
+
+    def test_selector_notice_is_visible_before_focus(self):
+        from PIL import Image, ImageChops
+        from test_s1_front_flow import write_index
+
+        data = json.loads(write_index(self.index, None).read_text(encoding='utf-8'))
+        track = next(t for t in data['tracks'] if t['game'] == 's2')
+
+        def title(name):
+            target = self.root/name
+            result = subprocess.run([EXE, '--menu-preview', target, '--content-index', self.index,
+                                     '--width', '800', '--height', '600', '--force-raster', '--no-streamline'],
+                                    cwd=self.root, env=dict(os.environ, LOCALAPPDATA=str(self.root), APPDATA=str(self.root)),
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with Image.open(target/'02_title_static_800x600.png') as image:
+                return image.convert('RGB')
+
+        present = title('listed')
+        (self.root/track['sets'][0]['file']).rename(self.root/'withheld.scrm')
+        changed = ImageChops.difference(present, title('missing')).getbbox()
+        self.assertIsNotNone(changed)
+        # The third 66-unit title row at half scale. Keep the year and neighbouring controls unchanged.
+        x0, y0, x1, y1 = changed
+        self.assertGreaterEqual(x0, 55)
+        self.assertLess(x1, 330)
+        self.assertGreaterEqual(y0, 232)
+        self.assertLessEqual(y1, 249)
 
     def test_not_found_and_back_to_selector(self):
         self.menu("""

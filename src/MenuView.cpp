@@ -634,9 +634,17 @@ void MenuView::Build(OverlayFrame& out, const FontAtlas& font, const Frontend& f
         Box box = {l.L - 20 * s, y0, right + 40 * s, y1, int(i), 0.0f, 0.0f};
         if (r.kind == MenuRow::Kind::Button)
         {
+            // Disabled titles cannot take focus. Keep the S2 notice visible inside its existing row.
+            const bool notice = title && r.key == "s2" && !r.enabled;
             float ls = labelSize;
             const std::string lab = p.Fit(display_, r.label, ls, l.colW - 150 * s, 0.02f);
-            p.TextC(display_, lab, x + 18 * s, yc, ls, tc, 0.0f, 0.02f, sel ? 0.0f : 0.5f, 0.12f);
+            p.TextC(display_, lab, x + 18 * s, notice ? yc - 10 * s : yc, ls, tc, 0.0f, 0.02f, sel ? 0.0f : 0.5f, 0.12f);
+            if (notice)
+            {
+                float fs = 24 * s;
+                const auto text = p.Fit(body_, r.hint, fs, l.colW - 150 * s);
+                p.TextC(body_, text, x + 18 * s, yc + 19 * s, fs, A(kDim, alpha));
+            }
             if (!r.value.empty())
                 p.TextC(body_, r.value, right - 10 * s, yc + 2 * s, 24 * s, sel ? A(kInk, 0.8f * alpha) : A(kDim, alpha), 1.0f, 0.12f,
                         sel ? 0.0f : 0.5f);
