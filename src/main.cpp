@@ -318,6 +318,7 @@ void PrintUsage()
 #ifdef TSE_S2_SETUP
         "  --install-s2-ui         open the local setup window, optionally prefill the same paths and tier\n"
         "  --install-s2            prepare a separate local S2 index with --install-root DIR --originals SOURCE\n"
+        "                          [--s2-select ROOT] choose a listed relative installation inside SOURCE\n"
         "                          [--s2-tier cpu|offline-hd|gpu] [--local-content PREPARED]\n"
         "                          gpu requires offline HD PREPARED and --s2-gpu-overlay DIR\n"
         "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"

@@ -27,6 +27,12 @@ Choose your own installation folder, installation ZIP or disc image as the sourc
 
 The same paths and tier used below can prefill the window. Opening it makes no installation changes. If a private tool is missing, run the offline toolchain command above and retry.
 
+### Choosing the source
+
+The initial supported layout is the English DOS installation or its matching disc. Choose a directory, ZIP, ISO, or a single-file MODE1/2352 BIN with its matching CUE. Setup reads the source in place. If **Prepare** finds multiple installations, choose one under **Source copy** and press **Prepare** again. The list shows paths inside the source. Editing the original source clears the choice.
+
+An optional CD audio notice does not block preparation. To supply an audio index, select the CUE file with the matching BIN beside it. A folder or ZIP can also contain the pair in a single `CD` directory under the installation or beside it. Detection checks the index and image size only. It does not import or play music. If the selected disc itself is unreadable, supply an intact pair or use the installed directory. For a wrong game or invalid archives, choose a complete Screamer 2 copy.
+
 ## Command line
 
 The following example uses a local ZIP. The English DOS version is the initial tested source. Source discovery and archive validation run before generation.
@@ -35,6 +41,8 @@ The following example uses a local ZIP. The English DOS version is the initial t
 & $exe --install-s2 --install-root .\qa-install --originals .\originals.zip --s2-tier cpu
 & $exe --install-s2-check --install-root .\qa-install
 ```
+
+If several copies match, setup stops and lists the possible `--s2-select` arguments. Repeat the command with one of them, for example `--s2-select "Backups/Install A"`. Use the displayed relative path with forward slashes. A dot means the top level. Matching ignores case. An unlisted choice stops setup and leaves any previous selection in place.
 
 For offline bicubic HD use `--s2-tier offline-hd`. Both tiers run without GPU enhancement. CPU is the default. Progress includes archive decoding, the selected generation units, staged file counts and final checks. Raw diagnostics stay under `s2-local/attempt-*/generation.log`. Keep that directory private.
 

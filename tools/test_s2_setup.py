@@ -1,7 +1,9 @@
 """Checks for isolated S2 setup. No game media or user installation required."""
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import zipfile
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -111,9 +114,76 @@ class Staging(unittest.TestCase):
         archives = mock.Mock()
         archives.media.identify.return_value.selected.root = "."
         archives.inspect_set.return_value = {"x": ([], b"one"), "y": ([], b"two")}
-        first = worker.check_archives(archives, {}, None)[2]
+        first = worker.check_archives(archives, {}, None, ".")[2]
         archives.inspect_set.return_value["y"] = ([], b"changed")
-        self.assertNotEqual(first, worker.check_archives(archives, {}, None)[2])
+        self.assertNotEqual(first, worker.check_archives(archives, {}, None, ".")[2])
+
+
+@unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
+class MediaSelection(unittest.TestCase):
+    def setUp(self):
+        from test_s2_archives import container, s2dat
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.source = self.folder / "copies.zip"
+        self.files = {name: container(*(sorted(s2dat.required_members(name)) or ["SAMPLE.RAW"]))
+                      for name in s2dat.media.REQUIRED}
+
+    def pack(self, roots):
+        with zipfile.ZipFile(self.source, "w") as archive:
+            for root, files in roots.items():
+                for name, data in files.items():
+                    archive.writestr(root + "/" + name.lower(), data)
+
+    def invoke(self, *args, gpu=False, ok=False):
+        if gpu:
+            script, options = gpu_setup, ["--prepared", "offline", "--overlay", "overlay"]
+        else:
+            script, options = worker, ["--tier", "cpu", "--cache", "cache"]
+        argv = [script.__file__, "--originals", str(self.source), *options, *args]
+        out, err = io.StringIO(), io.StringIO()
+        # Discovery and archive reuse do not need a private generation toolchain.
+        with (contextlib.chdir(self.folder), mock.patch.object(sys, "argv", argv),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err),
+              mock.patch.object(worker.pin, "verify_lock", return_value="fixture")):
+            self.assertEqual(script.main(), 0 if ok else 1, err.getvalue())
+        self.assertNotIn(str(self.folder), out.getvalue())
+        events = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual(events[0]["event"], "media")
+        return events
+
+    def test_choice_precedes_generation_and_gpu_import(self):
+        self.pack({"Zed": self.files, "-First/Città": self.files})
+        for gpu in (False, True):
+            event, = self.invoke(gpu=gpu)
+            self.assertEqual(event["status"], "choose")
+            self.assertEqual([x["root"] for x in event["choices"]], ["-First/Città", "Zed"])
+            rejected, = self.invoke("--select=../Zed", gpu=gpu)
+            self.assertEqual(rejected["status"], "bad-choice")
+        self.assertEqual(list(self.folder.iterdir()), [self.source])
+
+    def test_reuse_matches_only_chosen_archives_and_reports_missing_audio(self):
+        from test_s2_archives import container
+        self.pack({"Zed": {**self.files, "ANIMS/OTHER.DAT": container("OTHER.BIN")},
+                   "-First/Città": self.files})
+        stamp = worker.pin.key({name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()})
+        events = self.invoke("--select=-first/città", "--reuse", stamp, ok=True)
+        self.assertEqual(events[0]["selected"], dict(root="-First/Città", audio="missing"))
+        self.assertEqual(json.loads((self.folder / "reuse.json").read_bytes())["archives"], stamp)
+        self.assertFalse((self.folder / "candidate").exists())
+
+    def test_wrong_game_unsafe_and_corrupt_data_stop_setup(self):
+        for status, files in (("wrong-game", {"other.dat": b"unrelated"}),
+                              ("unsafe-path", {**self.files, "../escape": b"unsafe"}),
+                              ("invalid-data", {**self.files, "DATA/GAME.DAT": b"short"})):
+            self.pack({"copy": files})
+            event, = self.invoke()
+            self.assertEqual(event["status"], status)
+        self.pack({"copy": {**self.files, "ANIMS/OTHER.DAT": b"short"}})
+        events = self.invoke()
+        self.assertEqual(events[-1]["event"], "invalid-archive")
+        self.assertEqual(list(self.folder.iterdir()), [self.source])
 
 
 @unittest.skipUnless(INTEGRATED, "requires the S2 dependency stack")
@@ -313,10 +383,49 @@ class NativeSetup(unittest.TestCase):
         self.current = self.root / "current.json"
         self.current.write_bytes(b"existing S1 selection")
 
-    def call(self, *args, ok=False):
-        result = subprocess.run([ENGINE, *args], cwd=self.root, timeout=30, capture_output=True,
+    def call(self, *args, ok=False, timeout=30):
+        result = subprocess.run([ENGINE, *args], cwd=self.root, timeout=timeout, capture_output=True,
                                 env=dict(os.environ, LOCALAPPDATA=str(self.root), APPDATA=str(self.root)))
         self.assertEqual(result.returncode, 0 if ok else 1, (result.stdout, result.stderr))
+        self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
+        return result.stdout + result.stderr
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("TSE_PYTHON_ARCHIVES"), "offline Python archives")
+    def test_native_source_choices_and_recovery(self):
+        from test_s2_media import installation
+        self.call("--install-python", "--python-archives", Path(os.environ["TSE_PYTHON_ARCHIVES"]).resolve(),
+                  ok=True, timeout=180)
+        source = self.root / "copies.zip"
+        # Discovery signatures alone must never pass the full archive checks.
+        with zipfile.ZipFile(source, "w") as archive:
+            for root in ("Zed", "-First/Città"):
+                for name, data in installation().items():
+                    archive.writestr(root + "/" + name, data)
+        args = ("--install-root", self.root, "--originals", source)
+        options = self.call("--install-s2", *args, timeout=90).decode()
+        self.assertIn('--s2-select "-First/Città"', options)
+        self.assertIn('--s2-select "Zed"', options)
+        with SetupWindow(ENGINE, self.root, *args) as ui:
+            ui.command(1)
+            ui.wait(lambda: "Choose a listed" in ui.text(), timeout=90)
+            self.assertEqual(ui.send(4216, 0x146), 2)  # CB_GETCOUNT
+            ui.command(1)
+            ui.wait(lambda: "Choose a source" in ui.text())
+            ui.send(4216, 0x14E, 0)  # CB_SETCURSEL
+            self.assertEqual(ui.text(4216), "-First/Città")
+            ui.command(1)
+            ui.wait(lambda: "Invalid game data" in ui.text(), timeout=90)
+            self.assertIn("matching BIN", ui.text(4217))
+            other = self.root / "different title"
+            other.mkdir()
+            ui.enter(4202, other)
+            self.assertIn("Automatic", ui.text(4216))
+            self.assertEqual(ui.text(4217), "")
+            ui.command(1)
+            ui.wait(lambda: "Wrong game" in ui.text(), timeout=90)
+            ui.command(2)
+            self.assertEqual(ui.process.wait(timeout=10), 1)
+        self.assertFalse((self.slot / "current.json").exists())
         self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
 
     @unittest.skipUnless(os.name == "nt", "Windows setup")
@@ -350,11 +459,14 @@ class NativeSetup(unittest.TestCase):
         source = self.root / "source folder"
         source.mkdir()
         with SetupWindow(ENGINE, self.root, "--install-root", self.root, "--originals", source,
-                         "--local-content", source) as ui:
+                         "--local-content", source, "--s2-select", "Nested/Città") as ui:
             self.assertEqual(ui.text(4202), str(source))
             self.assertEqual(ui.text(4205), str(self.root))
             self.assertEqual(ui.text(4209), str(source))
             self.assertEqual(ui.send(4207, 0xF0), 1)
+            self.assertEqual(ui.text(4216), "Nested/Città")
+            ui.enter(4202, self.root / "other")
+            self.assertIn("Automatic", ui.text(4216))
             ui.command(2)
             self.assertEqual(ui.process.wait(timeout=10), 1)
         self.assertEqual(self.current.read_bytes(), b"existing S1 selection")
@@ -390,6 +502,10 @@ class NativeSetup(unittest.TestCase):
         self.call("--install-s2", "--install-root", self.root)
         self.call("--install-s2", "--install-root", self.root, "--originals", self.root)
         self.call("--install-s2-check", "--install-root", self.root, "--s2-tier", "cpu")
+        self.call("--install-s2-check", "--install-root", self.root, "--s2-select", ".")
+        self.call("--install-s2-ui", "--s2-select", ".")
+        self.call("--install-s2", "--install-root", self.root, "--originals", self.root,
+                  "--s2-select", "one", "--s2-select", "two")
         self.assertFalse(self.slot.exists())
 
     def test_does_not_adopt_unowned_directory(self):
