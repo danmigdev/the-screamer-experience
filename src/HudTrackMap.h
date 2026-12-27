@@ -38,6 +38,21 @@ struct HudTrackMap
     }
 
     template<class Draw>
+    void ForEachMarker(const std::vector<DirectX::XMFLOAT3>& cars, size_t follow, Draw draw) const
+    {
+        if (cars.empty()) return;
+        // Match telemetry when the grid shrinks. Keep the followed marker visible at crossings.
+        follow = std::min(follow, cars.size() - 1);
+        auto marker = [&](size_t i) {
+            const auto p = Project(cars[i]);
+            if (std::isfinite(p.x) && std::isfinite(p.y)) draw(p, i == follow);
+        };
+        for (size_t i = cars.size(); i-- > 0;)
+            if (i != follow) marker(i);
+        marker(follow);
+    }
+
+    template<class Draw>
     void ForEachSegment(const std::vector<DirectX::XMFLOAT3>& line, Draw draw) const
     {
         const size_t step = std::max<size_t>(1, line.size() / 220);
