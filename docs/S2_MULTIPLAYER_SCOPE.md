@@ -1,9 +1,12 @@
-# Screamer 2 multiplayer scope for review
+# Screamer 2 multiplayer scope
 
-**Proposal for #389, Phase 3.08.** Keep Screamer 2 multiplayer and Destruction
-unavailable pending maintainer review. Measure local play first. Track
-all three English DOS choices as unresolved until verified or explicitly
-excluded. Optional extensions earn no original completion credit.
+**Owner decision for #389, Phase 3.08, 27 December 2026.** Keep original
+local play under review and defer the original network and serial links.
+Exclude Screamer 2 from all six standalone routes below for this phase.
+Keep existing Screamer 1 modes available with their saved preferences.
+The [decision](plans/20261227_222622_s2_mode_decision.md) leaves the
+public Screamer 2 selector disabled. Deferred choices and optional
+extensions earn no original completion credit.
 
 ## What the original established
 
@@ -14,9 +17,9 @@ only the upper selection. Esc returned to the choices, then Esc to the room.
 Settings included an untested multiplayer rival option. No link or
 multiplayer race was started.
 
-| Original choice | Proposed disposition | Evidence needed before deciding |
+| Original choice | Phase 3 decision | Evidence needed for further review |
 |---|---|---|
-| Local | Candidate for two players, #391. A stacked picker alone cannot establish the race view. | Confirm each player separately. Try duplicate teams, locked cars, a missing second input and rivals off/on. Compare views, handling, pause, finish order, scoring, rematch and return across two clean profiles. |
+| Local | Under review in #391. A stacked picker alone cannot establish the race view. | Confirm each player separately. Try duplicate teams, locked cars, a missing second input and rivals off/on. Compare views, handling, pause, finish order, scoring, rematch and return across two clean profiles. |
 | Network | Defer original link support, #392. | In a separately authorized isolated setup, record the available roles, driver limits, car restrictions, start conditions and result on both ends. Try an absent peer and cancellation. |
 | Serial | Defer separately, #392. | Record setup and Back with no link. With a permitted pair, compare settings, start, interrupted link, outcome and return. Do not infer the network rules from this choice. |
 
@@ -26,7 +29,7 @@ rules and persistence open. While deferred, verify each unavailable choice
 cannot launch, open a connection or change the profile. Check Back returns
 to the originating menu.
 
-## Standalone modes and proposed Screamer 2 exclusions
+## Standalone modes and Screamer 2 exclusions
 
 At `c8bc9ae`, [Frontend.cpp](../src/Frontend.cpp) requires a usable Screamer 1
 (S1) field for the separate multiplayer and Destruction entries. Both start
@@ -35,13 +38,14 @@ use arcade handling by default with up to seven drivers limited by grid size.
 They award no championship progress. Destruction is a separate single-player
 contest. Keep both entries independent of Screamer 2 (S2) and World.
 
-**Proposed exclusion for every row.** Admit no S2 or mixed roster, car,
-track or variant. Run the S1 control, then try excluded content through
+**S2 is excluded from every row.** Admit no S2 or mixed roster, car,
+track or variant. No S2 driver, handling option, score or progression
+is eligible. Run the S1 control, then try excluded content through
 the menu, a stale selection and a direct launch. Require refusal before
 creating a session, child process or contest. Check for no substitute car,
 offline race, score, progression or save.
 
-| Route | Existing S1 control to preserve | S2 proposal and additional negative check |
+| Route | Existing S1 control to preserve | How to verify the S2 exclusion |
 |---|---|---|
 | [Standalone split](../src/SplitScreen.cpp), #391 | `--split-screen` runs two views via loopback host and client. Check arrows against WASD and a controller. Remove the controller and check input isolation. Esc closes both. | Try one S2 seat. Neither child should start. |
 | Direct host, #392 | `--host` starts UDP. Enter or pad Start begins countdown. Verify AI in free slots. | Reject an S2 grid before binding, even with automatic start. |
@@ -52,9 +56,12 @@ offline race, score, progression or save.
 
 The [frontend](../src/Frontend.cpp) checks the S1 field at the selector,
 in the picker and when building a standalone request. A missing selected
-car now stops that request before any settings are saved. A direct
-`--track` launch in [main.cpp](../src/main.cpp) bypasses the selector
-and still needs a separate review.
+car stops that request before any settings are saved. For direct
+`--track` launches, [main.cpp](../src/main.cpp) checks the
+[scene part table](../src/ContentIndex.cpp) before dispatch. It refuses
+unreadable tables and generated S2 car parts even in renamed scenes or
+mixed fields. This check covers the project's vehicle naming convention.
+It cannot establish the provenance of arbitrary edited scenes.
 
 ## Conditions for reconsidering an extension
 
@@ -92,15 +99,17 @@ entered S1 first-run setup. The [setup regression](../tests/menu/s2_only_setup.t
 checks that screen and the absence of the seven launch rows there. Revisit
 this expectation with the activation decision in #350 and #361.
 
-### Current decision evidence
+### Evidence for the approved scope
 
 The [offline regression](../tools/test_s2_mode_boundaries.py) checks
 requests and option parsing with invented content. Each standalone row
 below also has a negative test. Supplying the corresponding option to
-an explicit S2 profile query must fail before a slot is created. These
-checks do not approve or exclude any future mode.
+an explicit S2 profile query must fail before a slot is created.
+The [direct argument checks](plans/20261227_222622_s2_mode_decision.md)
+use a menu script as a safe destination for accepted requests. They
+exercise all six routes without starting a session.
 
-| Route | Current evidence | Open decision or check |
+| Route | Current evidence | Remaining check |
 |---|---|---|
 | Original local | Two selectors observed, S2 title disabled | Independent controls, views and race rules |
 | Original network | Choice observed, S2 title disabled | Roles and linked play |
@@ -125,7 +134,7 @@ also tests duplicate identities, missing or conflicting membership
 and a resolved pack path listed under two titles. Only unaffected S1
 fields remain selectable. A synthetic installed launcher passed all
 three offline control scripts with its saved settings intact. This
-check uses the menu index and cannot validate a raw track launch.
+check uses the menu index independently of the direct argument tests.
 
 ## Remaining verification
 

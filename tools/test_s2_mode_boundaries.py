@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -169,6 +170,41 @@ class ModeBoundaries(unittest.TestCase):
                 saved = json.loads(self.settings.read_text(encoding='utf-8'))['last']
                 self.assertEqual({key: saved[key] for key in self.last}, self.last)
                 self.assertNotIn('relay.test', self.settings.read_text(encoding='utf-8'))
+
+    def test_direct_standalone_options_check_the_field_before_dispatch(self):
+        # If argument validation succeeds, route to an offline script instead
+        # of ever opening a socket or starting a split child in this test.
+        script = self.root/'offline.txt'
+        script.write_text('expect key s1\n', encoding='utf-8')
+        field = self.root/'renamed.scrm'
+        before = self.settings.read_bytes()
+
+        def table(*parts, version=5):
+            return (struct.pack('<4s4I40x', b'SCRM', version, 3, 3, len(parts)) +
+                    b''.join(struct.pack('<32s4I16x', name, 0, 3, kind, i)
+                             for i, (name, kind) in enumerate(parts)))
+
+        def check(data, *flags, allowed=False):
+            field.write_bytes(data)
+            result = subprocess.run([EXE, '--track', field, *flags, '--menu-test', script,
+                                     '--content-index', self.index, '--settings', self.settings],
+                                    cwd=self.root, capture_output=True, text=True, timeout=10)
+            log = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0 if allowed else 1, log)
+            self.assertIn('0 failed' if allowed else 'without Screamer 2 cars', log)
+            self.assertEqual(self.settings.read_bytes(), before)
+
+        local = (b'auto00', 1)
+        foreign = (b's2_99_body', 1)
+        for mode, flag, value in MODES:
+            with self.subTest(mode=mode, value=value):
+                flags = [flag, value] if value else [flag]
+                check(table(foreign), *flags)
+                check(table(local, foreign), *flags)
+                check(table((b's2_scenery', 0), local, version=4), *flags, allowed=True)
+        check(table(local, (b's2_99_lamps', 4)), '--host', '28765', '--autostart', '1')
+        check(table(local, foreign)[:-1], '--split-screen')
+        check(table(foreign), allowed=True)
 
     def test_explicit_s2_profile_refuses_standalone_options_before_opening_a_slot(self):
         profiles = self.root/'profiles'

@@ -902,6 +902,12 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
         LogError("--headless-dump needs --track and --frames N");
         return false;
     }
+    const bool standalone = o.split || !o.race.host.empty() || !o.race.join.empty() || !o.destruction.empty();
+    if (standalone && !o.track.empty() && !StandaloneTrackAllowed(o.track))
+    {
+        LogError("Standalone modes require a readable track roster without Screamer 2 cars");
+        return false;
+    }
     return true;
 }
 

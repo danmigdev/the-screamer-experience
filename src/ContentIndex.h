@@ -15,6 +15,9 @@ class Json;
 
 std::string S1CarPart(int model);
 
+// Direct standalone races can name a scene without a loaded menu index.
+bool StandaloneTrackAllowed(const std::wstring& file);
+
 struct ContentCar
 {
     std::string id;    // e.g. s1_auto00
