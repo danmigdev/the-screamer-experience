@@ -938,7 +938,7 @@ void Renderer::ReloadScene(const IScene& scene)
     blasByMesh_.clear();
     initMeshCount_.clear();
     lateBlas_.clear();
-    resetHistory_ = true;
+    ResetHistory();
     LogInfo("Scene reloaded: %zu vertices, %zu indices, HD %s", scene.Vertices().size(), scene.Indices().size(),
             hdAvailable_ ? "on" : "off");
 }
@@ -1342,7 +1342,7 @@ UpscaleMode Renderer::SetMode(UpscaleMode mode)
     CreateTargets(rw, rh, useDlss);
     mode_ = mode;
     dlssActive_ = useDlss;
-    resetHistory_ = true;
+    ResetHistory();
     jitterIndex_ = 0;
     LogInfo("Mode %s: render %ux%u -> output %ux%u", UpscaleModeName(mode_), renderW_, renderH_, W, H);
     return mode_;
@@ -1480,7 +1480,8 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     const float aspect = float(W) / float(H) * (cam.pixelAspect > 0.0f ? cam.pixelAspect : 1.0f);
     const XMMATRIX proj = XMMatrixPerspectiveFovLH(cam.fovY, aspect, kFarZ, kNearZ); // reversed-Z
     const XMMATRIX viewProj = view * proj;
-    const XMMATRIX prevViewProj = hasPrevCamera_ ? XMLoadFloat4x4(&prevViewProj_) : viewProj;
+    const auto history = cameraHistory_.Sample(time, cam.eye, viewProj);
+    const XMMATRIX& prevViewProj = history.prevViewProj;
     const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
 
     // ---- Jitter (only when DLSS consumes it) ---------------------------------------------
@@ -1580,7 +1581,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     }
     // Animated crowd: the 8 cars nearest to the camera, with their previous positions (motion
     // vectors of the previous pose); a car seen for the first time has no motion.
-    fc.crowd = XMFLOAT4(time, hasCrowdLast_ ? crowdLastTime_ : time, 0.0f, crowdAnimation ? 1.0f : 0.0f);
+    fc.crowd = XMFLOAT4(time, history.prevTime, 0.0f, crowdAnimation ? 1.0f : 0.0f);
     if (const std::vector<XMFLOAT3>* cars = scene.CrowdCars())
     {
         std::vector<std::pair<float, uint32_t>> order;
@@ -1597,18 +1598,14 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         {
             const uint32_t k = order[j].second;
             const XMFLOAT3& p = (*cars)[k];
-            const XMFLOAT3& q = (hasCrowdLast_ && k < crowdLastCars_.size()) ? crowdLastCars_[k] : p;
+            const XMFLOAT3& q = (!history.cut && k < crowdLastCars_.size()) ? crowdLastCars_[k] : p;
             fc.crowdCars[j] = XMFLOAT4(p.x, p.y, p.z, 1.0f);
             fc.crowdPrevCars[j] = XMFLOAT4(q.x, q.y, q.z, 1.0f);
         }
         fc.crowd.z = static_cast<float>(n);
         if (!preparing) crowdLastCars_ = *cars;
     }
-    if (!preparing)
-    {
-        crowdLastTime_ = time;
-        hasCrowdLast_ = true;
-    }
+    else if (!preparing) crowdLastCars_.clear();
     fc.water = XMFLOAT4(waterfalls.enabled ? 1.0f : 0.0f, waterfalls.flow, waterfalls.foam, waterfalls.ripple);
     // y: the sky pass draws the scene's screen backdrop (z, w: the u range of its 4:3 core) instead of the sky.
     fc.anim = XMFLOAT4(animateTextures ? 1.0f : 0.0f, backdrop_ ? 1.0f : 0.0f, backdropCore0_, backdropCore1_);
@@ -1758,7 +1755,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         if (ownView && !glassInset) setCabin((item.flags & kDrawCameraCar) != 0, opaque);
         ObjectConstants oc;
         oc.world = item.DisplayWorld();
-        oc.prevWorld = item.DisplayWorld(true);
+        oc.prevWorld = history.cut ? oc.world : item.DisplayWorld(true);
         oc.tint = item.tint;
         // Cabin: w packs the seat-back z (-5..5 m) and the half width in cm: z + 10 * cm.
         oc.surface = XMFLOAT4(item.reflect, item.cabin.x, item.cabin.y,
@@ -1857,8 +1854,8 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         cmd->ResourceBarrier(1, &toUav);
 
         const XMMATRIX invProj = XMMatrixInverse(nullptr, proj);
-        const XMMATRIX clipToPrevClip = invViewProj * prevViewProj;
-        const XMMATRIX prevClipToClip = XMMatrixInverse(nullptr, clipToPrevClip);
+        const XMMATRIX clipToPrevClip = history.cut ? XMMatrixIdentity() : invViewProj * prevViewProj;
+        const XMMATRIX prevClipToClip = history.cut ? XMMatrixIdentity() : XMMatrixInverse(nullptr, clipToPrevClip);
         const XMMATRIX invView = XMMatrixInverse(nullptr, view);
 
         DlssFrameInputs in;
@@ -1889,7 +1886,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         in.aspect = aspect;
         in.jitterX = jx * jitterSignDlss;
         in.jitterY = jy * jitterSignDlss;
-        in.reset = resetHistory_;
+        in.reset = history.cut;
 
         const bool ok = dlss_->Evaluate(in, preparing);
 
@@ -1904,19 +1901,15 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     // Motion blur from the render-size motion vectors and depth, bloom, lens effects; the final
     // composite replaces the blit in the colour view. Not on a frame whose DLSS evaluation failed
     // (the colour it reads would be stale).
+    if (history.cut) postFx.ResetHistory();
     const bool post = debugView == DebugView::Color && postFx.Active() && colorSource == (dlssActive_ ? 1u : 0u);
     PostFxFrame pf;
     if (post)
     {
         pf.cmd = cmd;
-        const float dtPost = time - postLastTime_;
-        pf.frameDt = hasPrevCamera_ && dtPost > 0.0f ? dtPost : 0.0f;
-        pf.cut = resetHistory_ || !hasPrevCamera_; // camera cuts: the motion vectors span the cut
-        if (pf.frameDt > 0.0f)
-        {
-            const float ex = cam.eye.x - postLastEye_.x, ey = cam.eye.y - postLastEye_.y, ez = cam.eye.z - postLastEye_.z;
-            pf.cameraSpeed = std::sqrt(ex * ex + ey * ey + ez * ez) / pf.frameDt;
-        }
+        pf.frameDt = time - history.prevTime;
+        pf.cut = history.cut;
+        pf.cameraSpeed = history.cameraSpeed;
         // Painted S2 lighting is already in the scene. The extra night
         // bloom is for actual darkness from the time-of-day simulation.
         pf.night = hasEnv_ ? std::max(env_.darkness, env_.trackNight - lights_.paintedLight) : 0.0f;
@@ -1924,8 +1917,6 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         pf.frame = static_cast<uint32_t>(dev_->FrameNumber());
         postFx.Record(pf); // tile max, neighbour max, bloom pyramid (compute)
     }
-    postLastTime_ = time;
-    postLastEye_ = cam.eye;
 
     // ---- Final blit to the back buffer -----------------------------------------------------
     // Streamline does not restore command list state in manual-hooking mode; everything
@@ -2123,9 +2114,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         cmd->ResourceBarrier(1, &b);
     }
 
-    XMStoreFloat4x4(&prevViewProj_, viewProj);
-    hasPrevCamera_ = true;
-    resetHistory_ = false;
+    cameraHistory_.Commit(time, cam.eye, viewProj);
 }
 
 bool Renderer::ReadCapture(std::vector<uint8_t>& rgba, UINT& width, UINT& height)

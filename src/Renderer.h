@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include "CameraHistory.h"
 #include "Device.h"
 #include "Environment.h"
 #include "PostFx.h"
@@ -79,7 +80,7 @@ public:
     static bool WritePng(const std::wstring& path, const std::vector<uint8_t>& rgba, UINT width, UINT height);
     bool SaveScreenshot(const std::wstring& path);
 
-    void ResetHistory() { resetHistory_ = true; }
+    void ResetHistory() { cameraHistory_.Reset(); }
     // The scene's screen backdrop (IScene::Backdrop) is another picture now (the original S1 menu's screens): uploads
     // it again. Waits for the GPU first; call it between frames (it happens at a screen change, under a fade).
     void RefreshBackdrop(const IScene& scene);
@@ -315,19 +316,12 @@ private:
     UINT renderW_ = 0, renderH_ = 0;
     UpscaleMode mode_ = UpscaleMode::Off;
     bool dlssActive_ = false;
-    bool resetHistory_ = true;
     bool fallbackRequested_ = false;
     uint32_t jitterIndex_ = 0;
 
-    bool hasPrevCamera_ = false;
-    DirectX::XMFLOAT4X4 prevViewProj_ = {};
-    // Post-processing: last frame's time and eye (frame time, camera speed).
-    float postLastTime_ = 0.0f;
-    DirectX::XMFLOAT3 postLastEye_ = {};
-    // Animated crowd: last frame's car positions (by car) and time, for the previous pose.
+    CameraHistory cameraHistory_;
+    // Animated crowd: last frame's car positions (by car), for the previous pose.
     std::vector<DirectX::XMFLOAT3> crowdLastCars_;
-    float crowdLastTime_ = 0.0f;
-    bool hasCrowdLast_ = false;
 
     bool screenshotRequested_ = false;
     bool screenshotPending_ = false;

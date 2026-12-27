@@ -3409,7 +3409,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         usingRaceView = race->SelectS1Camera(raceView.Camera(), true);
         hud.radarZoom = raceView.radar;
     }
-    uint32_t cameraResets = s1Keys ? race->CameraResets() : 0;
+    uint32_t cameraResets = race ? race->CameraResets() : 0;
 
     // Retain the posts, art, replay metadata and track resources from the first start.
     // The frontend has already chosen the next lap to beat and the ghost's grid place.
@@ -4169,8 +4169,13 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         {
             const bool hideCar = usingRaceView && !s1ShowReplay && drawCamera == CameraMode::Chase &&
                                  (!endCamera || !s1Flow.camera.Arrived()) && race->HideS1CameraCar(endCamera);
-            if (renderer.hideCameraCar != hideCar || cameraResets != race->CameraResets()) renderer.ResetHistory();
+            if (renderer.hideCameraCar != hideCar) renderer.ResetHistory();
             renderer.hideCameraCar = hideCar;
+        }
+        // A recovery can snap the chase camera in any race, regardless of the active view controls.
+        if (race && cameraResets != race->CameraResets())
+        {
+            renderer.ResetHistory();
             cameraResets = race->CameraResets();
         }
         if (s1Attract)

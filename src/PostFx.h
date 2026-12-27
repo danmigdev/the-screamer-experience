@@ -100,6 +100,9 @@ public:
     void BeginMask(ID3D12GraphicsCommandList* cmd, D3D12_CPU_DESCRIPTOR_HANDLE dsv);
     void EndMask(ID3D12GraphicsCommandList* cmd);
 
+    // The shutter interval and speed for chromatic aberration belong to this shot.
+    void ResetHistory() { dtAverage_ = speedAverage_ = 0.0f; }
+
     // After DLSS: tile max, neighbour max, bloom pyramid (compute). Sets its own heap.
     void Record(const PostFxFrame& f);
     // Composite into the bound render target (back buffer, viewport set). Sets its own heap and
