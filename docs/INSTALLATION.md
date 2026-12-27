@@ -440,6 +440,23 @@ leaves an older root executable in place.
 6. Activation verifies against that saved receipt and all file identities, then atomically replaces one `current.json` document containing both current and previous references. Pointer-write failure leaves the old selection intact.
 7. Rollback revalidates the previous version before changing selection. If it is damaged, rollback fails without selecting it. Saves remain in the persistent profile directory.
 
+### If a switch fails
+
+If rollback or activation reports `Installed version manifest changed`, close
+the game and run `tse.exe --install-check` from the installation root. This
+checks the version that stayed selected. If it passes, you can still start
+that version normally. The check does not validate the rejected destination.
+
+Keep `profiles/default/` and any [optional slot folders](LOCAL_PROFILES.md)
+together with their backups. Leave the version manifests, staged receipts
+and `current.json` alone. To install a fresh version, use a verified package
+and your own source files. If its ZIP differs from the published checksum,
+discard that copy before extracting it. If the selected version also fails
+verification, keep the exact error and the version IDs for support. Omit
+local paths, profile contents and original files.
+
+### Interrupted staging
+
 Retrying the same stage inputs can finish interrupted receipt publication only when the finalized version, recovery receipt, input manifests, inventory and generated index match. It cannot overwrite an already receipted release. Valid pending initialization can also resume; unexpected unrelated files are not adopted. Failed staging remnants are retained for diagnosis, never automatically launched or broadly deleted.
 
 This protocol provides a bounded application-level transaction. It is not a security sandbox against another process with write access to the installation and is not a promise of recovery from every hardware/filesystem failure. Authenticity/signing and bootstrap servicing remain follow-up release work.

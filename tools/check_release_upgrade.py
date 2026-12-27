@@ -5,8 +5,10 @@ A sibling package/ extraction, if present, must match the archive. Keep the two 
 packages, generated content and original files separate from the disposable QA workspace.
 Use --previous-content to install an older recipe first, then upgrade to --content.
 The two receipts must refer to inputs available under --originals.
+The checks deliberately alter a disposable ZIP and each inactive test manifest.
 """
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -73,6 +75,26 @@ def release(folder, scratch, *, current):
     return package
 
 
+def reject_changed_zip(folder, scratch):
+    """Keep the original checksum and change only a disposable archive copy."""
+    damaged = scratch/'changed package'
+    damaged.mkdir()
+    archive, = folder.glob('*.zip')
+    shutil.copyfile(folder/'SHA256SUMS.txt', damaged/'SHA256SUMS.txt')
+    target = damaged/archive.name
+    with archive.open('rb') as src, target.open('xb') as dst:
+        shutil.copyfileobj(src, dst, length=1024 * 1024)
+        dst.write(b'QA change')
+    try:
+        release(damaged, damaged, current=True)
+    except ValueError as exc:
+        require('ZIP and SHA256SUMS.txt disagree' in str(exc) and not (damaged/'candidate').exists(),
+                'Changed ZIP did not fail before extraction on its checksum')
+        print('Changed candidate ZIP refused before extraction', flush=True)
+        return
+    raise ValueError('Changed candidate ZIP accepted')
+
+
 def copy_inputs(source, target, records):
     # Windows TEMP can spell the parent with an 8.3 alias. Compare canonical paths.
     source = source.resolve(strict=True)
@@ -130,6 +152,37 @@ def verify_content(label, version, installed, content):
 
 def profile_snapshot(profile):
     return {p.relative_to(profile).as_posix(): digest(p) for p in profile.rglob('*') if p.is_file()}
+
+
+@contextmanager
+def changed_inactive_manifest(root, state, saved):
+    """Invalidate only the disposable switch target. Restore it even on a failed check."""
+    target = state['previous']
+    version = root/'versions'/target['id']
+    path = version/'version.json'
+    require(target['id'] != state['current']['id'] and path.resolve(strict=True) == path
+            and path.parent.parent == root/'versions' and path.stat().st_nlink == 1
+            and digest(path) == target['sha256'], 'Expected a separate inactive test version')
+    pointer = root/'current.json'
+    require(json.loads(pointer.read_bytes()) == state, 'Unexpected active version before switch')
+    controls = {p: digest(p) for p in (pointer, root/'installation.json', root/'tse.exe')}
+
+    def unchanged():
+        require(all(digest(p) == sha for p, sha in controls.items()),
+                'Refused switch changed the selection, installation metadata or launcher')
+        require(profile_snapshot(root/'profiles') == saved, 'Refused switch changed a player profile')
+
+    unchanged()
+    original = path.read_bytes()
+    changed = original + b'\n'
+    try:
+        path.write_bytes(changed)
+        yield unchanged
+        unchanged()
+        require(path.read_bytes() == changed, 'Refused switch modified its destination')
+    finally:
+        path.write_bytes(original)
+    require(digest(path) == target['sha256'], 'Failed to restore the inactive test manifest')
 
 
 def seed_profile(profile):
@@ -217,6 +270,7 @@ def exercise_slots(engine, scratch, profiles):
 
 def exercise(args, scratch):
     candidate = release(args.candidate, scratch, current=True)
+    reject_changed_zip(args.candidate, scratch)
     previous = release(args.previous, scratch, current=False)
     require(digest(candidate/'bin/tse.exe') != digest(previous/'bin/tse.exe'),
             'Choose different engines to exercise launcher replacement')
@@ -228,10 +282,14 @@ def exercise(args, scratch):
         (scratch/key).mkdir()
         env[key] = str(scratch/key)
 
-    def call(engine, *options):
+    def call(engine, *options, refusal=None):
         proc = subprocess.run([engine, *options], cwd=scratch, env=env, capture_output=True,
                               text=True, errors='replace', timeout=600,
                               creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        if refusal:
+            require(proc.returncode == 1 and refusal in proc.stdout + proc.stderr,
+                    f'{options[0]} did not refuse the changed manifest as expected')
+            return
         require(proc.returncode == 0, f'{options[0]} failed: {proc.stdout[-600:]} {proc.stderr[-600:]}')
         return proc.stdout
 
@@ -285,11 +343,19 @@ def exercise(args, scratch):
     require(updated['previous'] == baseline['current'], 'Upgrade lost rollback selection')
     verify('Upgrade', root, candidate, candidate, updated, content)
     require(profile_snapshot(profile) == saved, 'Upgrade changed the player profile')
+    with changed_inactive_manifest(root, updated, saved) as unchanged:
+        call(root/'tse.exe', '--install-rollback', refusal='Installed version manifest changed')
+        unchanged()
+        verify('After refused rollback', root, candidate, candidate, updated, content)
     rolled = json.loads(call(root/'tse.exe', '--install-rollback'))
     require(rolled['current'] == baseline['current'] and rolled['previous'] == updated['current'],
             'Rollback did not exchange active and previous releases')
     verify('Rollback', root, previous, candidate, rolled, prior)
     require(profile_snapshot(profile) == saved, 'Rollback changed the player profile')
+    with changed_inactive_manifest(root, rolled, saved) as unchanged:
+        call(root/'tse.exe', '--install-activate', updated['current']['id'], refusal='Installed version manifest changed')
+        unchanged()
+        verify('After refused reactivation', root, previous, candidate, rolled, prior)
     restored = json.loads(call(root/'tse.exe', '--install-activate', updated['current']['id']))
     require(restored == updated, 'Reactivation did not restore the upgrade selection')
     verify('Reactivation', root, candidate, candidate, restored, content)
