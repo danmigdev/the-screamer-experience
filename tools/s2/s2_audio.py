@@ -148,9 +148,22 @@ def disc_order(game):
 def disc_index(order, cue, size):
     """Use physical INDEX 01 offsets. A declared PREGAP adds no bytes to the BIN."""
     order = _audio_tracks(order)
-    if type(size) is not int:
+    if type(size) is not int or not 0 < size <= s2_media.MAX_SOURCE:
         raise ValueError('Invalid disc byte count')
+    if not isinstance(cue, (bytes, bytearray)) or not 0 < len(cue) <= s2_media.MAX_CUE:
+        raise ValueError('Invalid cue byte count')
     _, starts = s2_disc.parse_cue(cue)
+    # The intake parser ignores virtual gaps. Two declarations for the
+    # same track are ambiguous even when the physical starts are valid.
+    seen_gap = False
+    for line in cue.decode('latin-1').splitlines():
+        directive = line.lstrip().upper()
+        if directive.startswith('TRACK'):
+            seen_gap = False
+        elif directive.startswith('PREGAP'):
+            if seen_gap:
+                raise ValueError('Repeated track pregap')
+            seen_gap = True
     sectors, partial = divmod(size, 2352)
     # Even the minimum supported ISO must include its descriptor at LBA 16.
     data_end = starts[1] if len(starts) > 1 else sectors
@@ -167,37 +180,41 @@ def disc_index(order, cue, size):
     return dict(status=status, tracks=tracks, slots=slots)
 
 
-def _disc(source, files, prefix, disc_audio, state, order):
-    def unavailable(reason):
-        return dict(status=reason, tracks=[], slots=[None] * len(order))
-
-    if state != 'indexed':
-        return unavailable(state)
+def _disc_metadata(source, files, prefix, disc_audio):
     if disc_audio is not None:
         # A standalone disc has already passed #347's data-track check.
         path = Path(source)
         cue = path if path.suffix.casefold() == '.cue' else s2_media._sibling(path, path.stem + '.cue')
         data = s2_media.read_entry(s2_media._file(cue), s2_media.MAX_CUE)
         image, _ = s2_disc.parse_cue(data)
-        size = s2_media._sibling(cue, image).stat().st_size
-    else:
-        # For an installation, inspect only the companion CUE and BIN size.
-        # The catalog has already checked path safety and uniqueness.
-        parent = prefix.rstrip('/').rpartition('/')[0]
-        folders = {prefix.rstrip('/'), prefix + 'cd', (parent + '/' if parent else '') + 'cd'}
-        cue, = [name for name in files if name.endswith('.cue') and name.rpartition('/')[0] in folders]
-        data = s2_media.read_entry(files[cue], s2_media.MAX_CUE)
-        image, _ = s2_disc.parse_cue(data)
-        folder, sep, _ = cue.rpartition('/')
-        image_entry = files.get(folder + sep + image.casefold())
-        if not image_entry:
-            return unavailable('missing')
-        size = image_entry.size
+        if path.suffix.casefold() == '.bin' and image.casefold() != path.name.casefold():
+            raise ValueError('Disc index no longer matches the selected image')
+        return data, s2_media._file(s2_media._sibling(cue, image)).size
+    # For an installation, inspect only the companion CUE and BIN size.
+    # The catalog has already checked path safety and uniqueness.
+    parent = prefix.rstrip('/').rpartition('/')[0]
+    folders = {prefix.rstrip('/'), prefix + 'cd', (parent + '/' if parent else '') + 'cd'}
+    cue, = [name for name in files if name.endswith('.cue') and name.rpartition('/')[0] in folders]
+    data = s2_media.read_entry(files[cue], s2_media.MAX_CUE)
+    image, _ = s2_disc.parse_cue(data)
+    folder, sep, _ = cue.rpartition('/')
+    image_entry = files.get(folder + sep + image.casefold())
+    return data, image_entry.size if image_entry else None
+
+
+def _disc(source, files, prefix, disc_audio, state, order):
+    def unavailable(reason):
+        return dict(status=reason, tracks=[], slots=[None] * len(order))
+
+    if state != 'indexed':
+        return unavailable(state)
     try:
+        data, size = _disc_metadata(source, files, prefix, disc_audio)
+        if size is None:
+            return unavailable('missing')
         return disc_index(order, data, size)
-    except ValueError:
-        # A companion can pass the intake size check but place its first
-        # audio index inside the required data descriptor.
+    except (OSError, ValueError, zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError):
+        # A damaged or changed companion must not discard the bank report.
         return unavailable('invalid')
 
 
