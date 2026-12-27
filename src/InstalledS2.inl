@@ -8,12 +8,38 @@ struct S2Reporter
 
     void operator()(const std::string& stage, size_t done = 0, size_t total = 0, bool final = false) const
     {
-        if (feedback) return feedback(stage, done, total, final);
+        if (feedback.progress) return feedback.progress(stage, done, total, final);
         if (stage.empty()) return;
         std::fprintf(stderr, "Screamer 2 | %s", stage.c_str());
         if (total) std::fprintf(stderr, " | %zu/%zu | %zu remaining", done, total, total - done);
         std::fputc('\n', stderr);
         std::fflush(stderr);
+    }
+
+    void Media(const Json& result) const
+    {
+        const auto& status = result["status"].String();
+        if (status == "choose" || status == "bad-choice")
+        {
+            std::vector<std::wstring> roots;
+            for (const auto& choice : result["choices"].Items())
+                roots.push_back(Utf8ToWide(choice["root"].String()));
+            if (feedback.media)
+            {
+                feedback.media(roots, {});
+                throw std::runtime_error("Choose a listed installation, then press Prepare.");
+            }
+            // A long list of nested roots can exceed the normal error log buffer.
+            for (const auto& root : roots) (*this)("--s2-select " + WideToUtf8(Quote(root)));
+            throw std::runtime_error(result["message"].String() + " Repeat with one of the listed --s2-select options.");
+        }
+        Require(status == "ok", (status == "wrong-game" ? "Wrong game. " : "") + result["message"].String());
+        const auto& audio = result["selected"]["audio"].String();
+        if (audio == "indexed") return;
+        const std::string notice = "Optional CD audio is " + audio +
+            ". To detect it, select the CUE file with its matching BIN in the same folder.";
+        if (feedback.media) feedback.media({}, notice);
+        else (*this)(notice);
     }
 };
 
@@ -33,6 +59,13 @@ struct S2ProgressReader
             Json message;
             if (line.empty() || line.front() != '{' || !Json::Parse(line, message)) continue;
             const auto& event = message["event"].String();
+            if (event == "media")
+            {
+                report.Media(message);
+                continue;
+            }
+            if (event == "invalid-archive")
+                throw std::runtime_error("Invalid game data. Choose a complete, undamaged Screamer 2 installation or disc.");
             const int total = message["total"].Int(), done = message["completed"].Int();
             if (total <= 0 || done < 0 || done > total) continue;
             if (event == "sources") report("Checking source archives");
@@ -56,7 +89,12 @@ Json VerifyS2Folder(const fs::path& version)
     const auto info = Read(receipt, "tse-s2-staged");
     const auto& tier = info["tier"].String();
     const bool gpu = tier == "gpu";
-    Require(info["game"].String() == "s2" && info["worker"].String() == (gpu ? kS2ArchiveId : kS2WorkerId) &&
+    // The pre-selection workers produced the same staged files and receipts.
+    // Accept those exact builds only, with the same recipe and full file checks.
+    const auto previous = gpu ? "1f8284e46aa5081986d26dc03233a64a135d6ed15a4ca0ef0e46064eb871f39c"
+                              : "42c3c35feb8ea651768d7918c2f4b019736fd7a6e8b647672fdab1216d471cea";
+    const auto& worker = info["worker"].String();
+    Require(info["game"].String() == "s2" && (worker == (gpu ? kS2ArchiveId : kS2WorkerId) || worker == previous) &&
             info["recipe"].String() == (gpu ? kS2GpuRecipe : kS2OfflineRecipe) &&
             (gpu || tier == "cpu" || tier == "offline-hd") && info["tracks"].Int() > 0 && info["cars"].Int() > 0,
             "Stale S2 content. Rerun --install-s2 with the current tools.");
@@ -167,6 +205,7 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
     const bool gpu = tier == L"gpu";
     std::wstring args = gpu ? L"-u worker/tools/s2/s2_gpu_setup.py" : L"-u worker/tools/s2/s2_setup.py";
     args += L" --originals " + Quote(source.wstring());
+    if (!opt.selection.empty()) args += L" " + Quote(L"--select=" + opt.selection);
     args += gpu ? L" --overlay " + Quote(Root(opt.gpuOverlay).wstring()) : L" --tier " + tier;
     args += prepared.empty() ? L" --cache " + Quote(cache.wstring()) : L" --prepared " + Quote(prepared.wstring());
     const auto pointer = Child(slot, "current.json");
@@ -191,7 +230,7 @@ void PrepareS2(const fs::path& slot, const Options& opt, const S2Reporter& repor
         }
         catch (const std::exception&) { report("Previous S2 content needs repair"); }
     }
-    report(prepared.empty() ? "Starting generation" : "Checking prepared outputs");
+    report("Looking for Screamer 2 installations");
     S2ProgressReader log{work / L"generation.log"};
     const DWORD code = generation_process::Execute(python, work, args, log.file, [&] { check(); log.Poll(report); });
     if (gpu)

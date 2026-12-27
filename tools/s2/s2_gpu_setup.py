@@ -90,7 +90,8 @@ def prepare(args):
     identity = provenance(previous, overlay, *gpu.verify_tools(HERE.parent))
     # Keep the existing worker and its receipt identity unchanged for earlier
     # CPU/offline installations. The GPU import never generates or probes a GPU.
-    offline.prepare(argparse.Namespace(originals=args.originals, tier="offline-hd", prepared=prepared))
+    offline.prepare(argparse.Namespace(originals=args.originals, select=args.select,
+                                       tier="offline-hd", prepared=prepared))
     candidate = Path.cwd() / "candidate"
     path = candidate / "receipt.json"
     previous_path = Path.cwd() / "offline-receipt.json"
@@ -100,7 +101,7 @@ def prepare(args):
     if pin.key(snapshot(root)) != receipt["snapshot"] or pin.key(snapshot(prepared)) != receipt["prepared"]:
         raise ValueError("GPU or offline snapshot changed during setup")
     with s2dat.media.open_media(args.originals) as (files, audio):
-        if offline.check_archives(s2dat, files, audio)[2] != receipt["archives"]:
+        if offline.check_archives(s2dat, files, audio, args.select)[2] != receipt["archives"]:
             raise ValueError("source changed during GPU setup")
     offline.write_json(path, receipt)
 
@@ -109,12 +110,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("originals", "prepared", "overlay"):
         parser.add_argument("--" + name, type=Path, required=True)
-    try:
-        prepare(parser.parse_args())
-        return 0
-    except (Exception, SystemExit) as exc:
-        print("S2 GPU import failed:", exc, file=sys.stderr)
-        return 1
+    return offline.run(parser, prepare)
 
 
 if __name__ == "__main__":

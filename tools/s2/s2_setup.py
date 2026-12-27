@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from dataclasses import asdict
 from pathlib import Path
 import shutil
 import sys
@@ -94,8 +95,18 @@ def stage(tracks, version, snapshot):
                 tracks=len(index["tracks"]), cars=len(index["cars"]), files=records)
 
 
-def check_archives(archives, files, audio):
-    result = archives.media.identify(files, disc_audio=audio)
+def select_source(source, select):
+    import s2dat
+    result = s2dat.media.probe(source, select)
+    # Only the probe's public diagnostics and relative names belong in the UI.
+    print(pin.canonical(dict(event="media", **asdict(result))), flush=True)
+    if result.selected is None:
+        raise ValueError(result.message)
+    return result.selected.root
+
+
+def check_archives(archives, files, audio, select):
+    result = archives.media.identify(files, select, audio)
     if result.selected is None:
         raise ValueError(result.message)
     entries = archives.resource_entries(files, result.selected.root)
@@ -113,7 +124,7 @@ def prepare(args):
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         data, table = Path(temp) / "data", Path(temp) / "inventory.csv"
         with s2dat.media.open_media(source) as (files, audio):
-            entries, checked, stamp = check_archives(s2dat, files, audio)
+            entries, checked, stamp = check_archives(s2dat, files, audio, args.select)
             if not args.prepared and stamp == args.reuse:
                 write_json(Path("reuse.json"), dict(format="tse-s2-reuse", schema=1, archives=stamp))
                 return
@@ -147,9 +158,26 @@ def prepare(args):
         progress("recheck")
         # A long run must not publish after the selected installation changes.
         with s2dat.media.open_media(source) as (files, audio):
-            if check_archives(s2dat, files, audio)[2] != stamp:
+            if check_archives(s2dat, files, audio, args.select)[2] != stamp:
                 raise ValueError("source changed during setup")
         write_json(version / "receipt.json", staged)
+
+
+def run(parser, prepare_worker):
+    import s2dat
+    parser.add_argument("--select", help="Relative installation root within the selected media")
+    try:
+        args = parser.parse_args()
+        # Bind even an automatic match to the same root for all subsequent reads.
+        args.select = select_source(args.originals, args.select)
+        prepare_worker(args)
+        return 0
+    except s2dat.ArchiveError as exc:
+        progress("invalid-archive")
+        print("S2 archive validation failed:", exc, file=sys.stderr)
+    except (Exception, SystemExit) as exc:
+        print("S2 setup failed:", exc, file=sys.stderr)
+    return 1
 
 
 def main():
@@ -160,12 +188,7 @@ def main():
     outputs = parser.add_mutually_exclusive_group(required=True)
     outputs.add_argument("--cache", type=Path)
     outputs.add_argument("--prepared", type=Path)
-    try:
-        prepare(parser.parse_args())
-        return 0
-    except (Exception, SystemExit) as exc:
-        print("S2 setup failed:", exc, file=sys.stderr)
-        return 1
+    return run(parser, prepare)
 
 
 if __name__ == "__main__":

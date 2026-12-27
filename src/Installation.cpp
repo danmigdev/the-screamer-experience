@@ -1439,7 +1439,7 @@ struct Options
 {
     std::wstring operation, argument, root, content, originals, archives, resources;
 #ifdef TSE_S2_SETUP
-    std::wstring tier, gpuOverlay;
+    std::wstring tier, gpuOverlay, selection;
 #endif
 };
 
@@ -1455,6 +1455,12 @@ Options Parse(int argc, wchar_t** argv)
         else if (a == L"--originals") out.originals = take(i);
 #ifdef TSE_S2_SETUP
         else if (a == L"--s2-gpu-overlay") out.gpuOverlay = take(i);
+        else if (a == L"--s2-select")
+        {
+            Require(out.selection.empty(), "Choose just one S2 installation");
+            out.selection = take(i);
+            Require(!out.selection.empty(), "Choose a listed relative installation root");
+        }
         else if (a == L"--s2-tier")
         {
             out.tier = take(i);
@@ -1496,6 +1502,8 @@ Options Parse(int argc, wchar_t** argv)
     Require(out.gpuOverlay.empty() || (out.tier == L"gpu" &&
             (out.operation == L"--install-s2" || out.operation == L"--install-s2-ui")),
             "--s2-gpu-overlay requires S2 setup with --s2-tier gpu");
+    Require(out.selection.empty() || ((out.operation == L"--install-s2" || out.operation == L"--install-s2-ui") &&
+            !out.originals.empty()), "--s2-select requires S2 setup with --originals");
     if (out.operation == L"--install-s2-ui") return out;
     Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2 or --install-s2-ui");
     if (out.operation.rfind(L"--install-s2", 0) == 0)
@@ -1762,13 +1770,14 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
 #ifdef TSE_S2_SETUP
             if (opt.operation == L"--install-s2-ui")
             {
-                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content, opt.gpuOverlay},
+                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content, opt.gpuOverlay, opt.selection},
                     [](const S2Request& input, const S2Feedback& feedback) {
                         Options request;
                         request.operation = L"--install-s2";
                         request.originals = input.originals;
                         request.content = input.content;
                         request.gpuOverlay = input.gpuOverlay;
+                        request.selection = input.selection;
                         request.tier = input.tier;
                         InstallS2(Root(input.root), request, {feedback});
                     });

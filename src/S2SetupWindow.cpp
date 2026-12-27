@@ -58,11 +58,12 @@ struct Window
     HFONT title = nullptr;
     std::thread worker;
     bool complete = false;
+    std::vector<std::wstring> choices, pendingChoices;
 
     // The worker never touches controls. Cancellation and the transition to
     // publication share a lock so only one can win, even with queued clicks.
     std::mutex mutex;
-    std::wstring message;
+    std::wstring message, audio;
     int percent = 0;
     bool cancel = false, finishing = false;
 
@@ -106,12 +107,39 @@ struct Window
     {
         std::unique_lock<std::mutex> guard(mutex);
         const auto text = message;
+        const auto notice = audio;
         const int position = percent;
         const bool canCancel = !cancel && !finishing;
         guard.unlock();
         SetDlgItemTextW(dialog, IDC_S2_STATUS, text.c_str());
+        SetDlgItemTextW(dialog, IDC_S2_AUDIO, notice.c_str());
         SendDlgItemMessageW(dialog, IDC_S2_BAR, PBM_SETPOS, position, 0);
         EnableWindow(GetDlgItem(dialog, IDCANCEL), !worker.joinable() || canCancel);
+    }
+
+    void SetChoices(HWND dialog, std::vector<std::wstring> roots, bool prefill = false)
+    {
+        choices = std::move(roots);
+        const HWND list = GetDlgItem(dialog, IDC_S2_SELECTION);
+        SendMessageW(list, CB_RESETCONTENT, 0, 0);
+        if (choices.empty())
+            SendMessageW(list, CB_ADDSTRING, 0, LPARAM(L"Automatic for a single installation"));
+        // Two nested copies may only differ at the end of a long path.
+        const auto dc = GetDC(list);
+        const auto previous = SelectObject(dc, HFONT(SendMessageW(list, WM_GETFONT, 0, 0)));
+        LONG width = 0;
+        for (const auto& root : choices)
+        {
+            SendMessageW(list, CB_ADDSTRING, 0, LPARAM(root.c_str()));
+            SIZE size{};
+            if (GetTextExtentPoint32W(dc, root.c_str(), int(root.size()), &size))
+                width = std::max(width, size.cx);
+        }
+        SelectObject(dc, previous);
+        ReleaseDC(list, dc);
+        SendMessageW(list, CB_SETHORIZONTALEXTENT, width + 8, 0);
+        if (choices.empty() || prefill) SendMessageW(list, CB_SETCURSEL, 0, 0);
+        EnableWindow(list, !choices.empty() && !complete);
     }
 
     void OverlayControls(HWND dialog, bool busy)
@@ -128,11 +156,15 @@ struct Window
         OverlayControls(dialog, busy);
         for (int id = IDC_S2_SOURCE; id <= IDC_S2_BROWSE; ++id)
             EnableWindow(GetDlgItem(dialog, id), !busy && !complete);
+        EnableWindow(GetDlgItem(dialog, IDC_S2_SELECTION), !busy && !complete && !choices.empty());
+        const bool choosing = !busy && !complete && !choices.empty() &&
+                              SendDlgItemMessageW(dialog, IDC_S2_SELECTION, CB_GETCURSEL, 0, 0) == CB_ERR;
         SetDlgItemTextW(dialog, IDCANCEL, busy ? L"Cancel" : L"Close");
-        SetDlgItemTextW(dialog, IDOK, busy ? L"Working..." : complete ? L"Done" : L"&Retry");
+        SetDlgItemTextW(dialog, IDOK, busy ? L"Working..." : complete ? L"Done" : choosing ? L"&Prepare" : L"&Retry");
         EnableWindow(GetDlgItem(dialog, IDOK), !busy);
         ShowWindow(GetDlgItem(dialog, IDCANCEL), complete ? SW_HIDE : SW_SHOW);
-        SendMessageW(dialog, WM_NEXTDLGCTL, WPARAM(GetDlgItem(dialog, busy ? IDCANCEL : IDOK)), TRUE);
+        const int focus = busy ? IDCANCEL : choosing ? IDC_S2_SELECTION : IDOK;
+        SendMessageW(dialog, WM_NEXTDLGCTL, WPARAM(GetDlgItem(dialog, focus)), TRUE);
     }
 
     void Start(HWND dialog)
@@ -141,7 +173,7 @@ struct Window
         S2Request request{Field(dialog, IDC_S2_ROOT), Field(dialog, IDC_S2_SOURCE),
                           gpu ? L"gpu" :
                           IsDlgButtonChecked(dialog, IDC_S2_HD) == BST_CHECKED ? L"offline-hd" : L"cpu",
-                          Field(dialog, IDC_S2_PREPARED), gpu ? Field(dialog, IDC_S2_OVERLAY) : L""};
+                          Field(dialog, IDC_S2_PREPARED), gpu ? Field(dialog, IDC_S2_OVERLAY) : L"", {}};
         if (request.root.empty() || request.originals.empty())
         {
             const bool source = request.originals.empty();
@@ -150,16 +182,37 @@ struct Window
             SendMessageW(dialog, WM_NEXTDLGCTL, WPARAM(GetDlgItem(dialog, source ? IDC_S2_SOURCE : IDC_S2_ROOT)), TRUE);
             return;
         }
+        if (!choices.empty())
+        {
+            const auto index = SendDlgItemMessageW(dialog, IDC_S2_SELECTION, CB_GETCURSEL, 0, 0);
+            if (size_t(index) >= choices.size())
+            {
+                SetDlgItemTextW(dialog, IDC_S2_STATUS, L"Choose a source copy to continue.");
+                SendMessageW(dialog, WM_NEXTDLGCTL, WPARAM(GetDlgItem(dialog, IDC_S2_SELECTION)), TRUE);
+                return;
+            }
+            request.selection = choices[size_t(index)];
+        }
         cancel = finishing = false;
+        pendingChoices.clear();
+        audio.clear();
         percent = 0;
         message = L"Checking setup paths...";
         worker = std::thread([this, dialog, request] {
             bool success = false;
             try
             {
-                prepare(request, [&](const std::string& label, size_t done, size_t total, bool final) {
+                S2Feedback feedback;
+                feedback.progress = [&](const std::string& label, size_t done, size_t total, bool final) {
                     Report(dialog, label, done, total, final);
-                });
+                };
+                feedback.media = [&](const std::vector<std::wstring>& roots, const std::string& notice) {
+                    std::lock_guard<std::mutex> guard(mutex);
+                    pendingChoices = roots;
+                    audio = Utf8ToWide(notice);
+                    PostMessageW(dialog, kUpdate, 0, 0);
+                };
+                prepare(request, feedback);
                 success = true;
             }
             catch (const std::exception& e)
@@ -189,6 +242,8 @@ INT_PTR CALLBACK Dialog(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         window->title = CreateFontIndirectW(&font);
         SendDlgItemMessageW(dialog, IDC_S2_TITLE, WM_SETFONT, WPARAM(window->title), TRUE);
         SetDlgItemTextW(dialog, IDC_S2_SOURCE, window->initial.originals.c_str());
+        if (window->initial.selection.empty()) window->SetChoices(dialog, {});
+        else window->SetChoices(dialog, {window->initial.selection}, true);
         SetDlgItemTextW(dialog, IDC_S2_ROOT, window->initial.root.c_str());
         SetDlgItemTextW(dialog, IDC_S2_PREPARED, window->initial.content.c_str());
         SetDlgItemTextW(dialog, IDC_S2_OVERLAY, window->initial.gpuOverlay.c_str());
@@ -219,6 +274,8 @@ INT_PTR CALLBACK Dialog(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {
         window->worker.join();
         window->complete = w != 0;
+        if (!window->cancel && !window->pendingChoices.empty())
+            window->SetChoices(dialog, std::move(window->pendingChoices));
         window->percent = window->complete ? 100 : 0;
         window->Refresh(dialog);
         window->Controls(dialog, false);
@@ -228,6 +285,15 @@ INT_PTR CALLBACK Dialog(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {
         if (!busy) DestroyWindow(dialog);
         else if (window->RequestCancel()) window->Refresh(dialog);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND && !busy && LOWORD(w) == IDC_S2_SOURCE && HIWORD(w) == EN_CHANGE)
+    {
+        window->SetChoices(dialog, {});
+        window->audio.clear();
+        SetDlgItemTextW(dialog, IDC_S2_AUDIO, L"");
+        SetDlgItemTextW(dialog, IDC_S2_STATUS, L"Select your own game files and a writable installation folder.");
+        SetDlgItemTextW(dialog, IDOK, L"&Prepare");
         return TRUE;
     }
     if (msg != WM_COMMAND || busy || HIWORD(w) != BN_CLICKED) return FALSE;
