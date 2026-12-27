@@ -57,6 +57,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The comparison uses the PR base and the v1.0.0 source on this runner.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
@@ -79,6 +82,19 @@ jobs:
           python tools\content\pack_build.py --all content || exit /b 1
           build\release\bin\tse.exe --check-pack content\build\tracks\cc0_greenhill_ring.scpk || exit /b 1
           build\release\bin\tse.exe --check-pack content\build\cars\cc0_roadster.scpk --track-pack content\build\tracks\cc0_greenhill_ring.scpk || exit /b 1
+
+      - name: Preserve released CLI traces and pinned generation recipes
+        shell: cmd
+        env:
+          RELEASE: c8bc9ae9dfd843c6bd40c7dc1217a3fec9a0ebab
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if not defined BASE set "BASE=%RELEASE%"
+          git worktree add --detach work/released "%RELEASE%" || exit /b 1
+          pushd work\released || exit /b 1
+          call build.bat release || exit /b 1
+          popd
+          python tools\check_release_baseline.py --base "%BASE%" --reference work\released\build\release\bin\tse.exe
 
       - name: Native tests
         shell: cmd
