@@ -161,7 +161,8 @@ VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const
     const auto files = Files(receipt["files"], false);
     std::set<std::string> roster, layouts, scenes;
     for (const auto& car : index.cars)
-        Require(car.game == "s2" && !car.id.empty() && roster.insert(car.id).second, "Invalid S2 vehicle");
+        Require(car.game == "s2" && !car.part.empty() && car.id == "s2_" + Lower(car.part) &&
+                roster.insert(car.id).second, "Invalid S2 vehicle");
     for (size_t i = 0; i < index.tracks.size(); ++i)
     {
         // The general loader tolerates unresolved files in loose development
@@ -170,17 +171,32 @@ VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const
         Require(track.game == "s2" && layouts.insert(track.id).second && track.sets.size() == 2 &&
                 raw["tracks"][i]["sets"].Size() == track.sets.size(),
                 "Missing or duplicate S2 track or roster");
+        // scan_s2 derives the ID, both scene stems and the sky from the
+        // same lighting choice. Captions need not be unique or in English.
+        const auto stem = Lower(track.base) + (track.variant == "night" ? "n" : "d");
+        Require(track.base.size() > 2 && track.base.rfind("S2", 0) == 0 &&
+                (track.variant == "day" || track.variant == "night") &&
+                raw["tracks"][i]["sky"].String() == track.variant && track.id == "s2_" + stem.substr(2),
+                "S2 lighting differs from the selected layout");
         std::set<std::string> cars;
         for (const auto& group : track.sets)
         {
             const auto path = Root(group.file);
             const auto name = path.lexically_relative(version).generic_u8string();
-            Require(!group.cars.empty() && group.hd == hd && Lower(path.extension().u8string()) == ".scrm" &&
+            const auto scene = Lower(name);
+            Require(!group.cars.empty() && group.cars.size() <= 16 && group.hd == hd &&
+                    (scene == "tracks/" + stem + ".scrm" || scene == "tracks/" + stem + "_cars2.scrm") &&
                     Within(path, version / L"tracks") &&
-                    Contains(files, name) && scenes.insert(Lower(name)).second,
+                    Contains(files, name) && scenes.insert(scene).second,
                     "S2 track or tier does not match the receipt");
+            std::vector<std::string> bodies;
             for (const auto& id : group.cars)
-                Require(cars.insert(id).second, "Duplicate S2 car selection");
+            {
+                const auto* car = index.Car(id);
+                Require(car && cars.insert(id).second, "Missing or duplicate S2 car selection");
+                bodies.push_back(car->part + "_body");
+            }
+            ReadTrackInfo(path, bodies);
         }
         Require(cars == roster, "Incomplete S2 car selection");
     }

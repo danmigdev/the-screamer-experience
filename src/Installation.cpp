@@ -526,7 +526,9 @@ struct TrackInfo
     std::set<int> bodies;
 };
 
-TrackInfo ReadTrackInfo(const fs::path& path)
+// Installed S2 lookup needs only the fixed header and part table. Model
+// indices in these sets are the positions in the generated car list.
+TrackInfo ReadTrackInfo(const fs::path& path, const std::vector<std::string>& expectedBodies = {})
 {
     std::ifstream input(path, std::ios::binary);
     uint32_t header[15] = {};
@@ -543,18 +545,34 @@ TrackInfo ReadTrackInfo(const fs::path& path)
     info.lines = header[7];
     info.atlasWidth = header[5];
     info.atlasHeight = header[6];
-    Require(header[4] <= 100000, "Too many track parts");
+    const bool checkOwners = !expectedBodies.empty();
+    Require(header[4] <= (checkOwners ? 4096u : 100000u), "Too many track parts");
     for (uint32_t part = 0; part < header[4]; ++part)
     {
         uint32_t record[16] = {};
         input.read(reinterpret_cast<char*>(record), sizeof(record));
         Require(input && uint64_t(record[8]) + record[9] <= header[3], "Invalid track part range");
         if (!record[10]) info.trackIndices = record[9];
-        if (record[10] == 1 && record[11] < s1car::kSpecialModel && record[9] && record[9] % 3 == 0)
+        if (checkOwners && record[10] == 1)
+        {
+            const auto owner = record[11];
+            Require(owner < expectedBodies.size() && info.bodies.insert(int(owner)).second &&
+                    record[9] && record[9] % 3 == 0, "Invalid or duplicate S2 model owner");
+            const auto& body = expectedBodies[owner];
+            Require(body.size() < 32 && !std::memcmp(record, body.c_str(), body.size() + 1),
+                    "S2 car order differs from installed model owners");
+        }
+        else if (record[10] == 1 && record[11] < s1car::kSpecialModel && record[9] && record[9] % 3 == 0)
         {
             const auto name = S1CarPart(int(record[11]));
             if (!std::memcmp(record, name.c_str(), name.size() + 1)) info.bodies.insert(int(record[11]));
         }
+    }
+    if (checkOwners)
+    {
+        Require(header[1] == 5 && info.trackIndices && info.bodies.size() == expectedBodies.size(),
+                "Incomplete S2 scene or model set");
+        return info;
     }
     input.seekg(std::streamoff(offset));
     for (uint32_t line = 0; line < info.lines; ++line)
