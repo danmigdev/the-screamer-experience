@@ -3152,7 +3152,8 @@ void Frontend::Handle(const MenuEvent& e)
     }
     if (Screen() == ScreenId::S1Career)
     {
-        if (!e.repeat) CareerInput(e.action);
+        // Escape has always reached career preparation even on a keyboard repeat.
+        if (!e.repeat || e.action == MenuAction::Back) CareerInput(e.action);
         return;
     }
     if (Screen() == ScreenId::S1Car)
@@ -3291,6 +3292,10 @@ void Frontend::Handle(const MenuEvent& e)
         }
         [[fallthrough]];
     case MenuAction::Back:
+        // A held Escape or Backspace must not leave the next settings page or
+        // move the selector to Quit. Editable rows have handled Erase above.
+        if (e.repeat && (Screen() == ScreenId::Title || Screen() == ScreenId::Options ||
+                         Screen() == ScreenId::OptionsPage)) break;
         if (Screen() == ScreenId::FirstRun && setup_.phase == SetupReport::Phase::Confirm)
         {
             autoInstall_ = AutoInstall::None;
@@ -3400,7 +3405,7 @@ bool LoadMenuScript(const std::wstring& path, std::vector<MenuScriptLine>& lines
         l.arg = a == std::string::npos ? std::string() : l.arg.substr(a);
         while (!l.arg.empty() && (l.arg.back() == ' ' || l.arg.back() == '\t' || l.arg.back() == '\r')) l.arg.pop_back();
         static const char* counted[] = {"up", "down", "left", "right", "accept", "back", "pause", "prev", "next", "erase",
-                                        "held-accept"};
+                                        "held-accept", "held-back", "held-erase"};
         for (const char* c : counted)
             if (l.verb == c && !l.arg.empty() && std::isdigit(static_cast<unsigned char>(l.arg[0]))) l.count = std::atoi(l.arg.c_str());
         lines.push_back(l);
@@ -3417,27 +3422,20 @@ std::vector<MenuEvent> ScriptEvents(const MenuScriptLine& l)
     const std::string& v = l.verb;
     if (v == "up") a = MenuAction::Up;
     else if (v == "down") a = MenuAction::Down;
-    else if (v == "left") a = MenuAction::Left;
-    else if (v == "right") a = MenuAction::Right;
-    else if (v == "accept") a = MenuAction::Accept;
-    else if (v == "back") a = MenuAction::Back;
+    else if (v == "left" || v == "held-left") a = MenuAction::Left;
+    else if (v == "right" || v == "held-right") a = MenuAction::Right;
+    else if (v == "accept" || v == "held-accept") a = MenuAction::Accept;
+    else if (v == "back" || v == "held-back") a = MenuAction::Back;
     else if (v == "pause") a = MenuAction::Pause;
     else if (v == "settings") a = MenuAction::Settings;
     else if (v == "cockpit-pause") a = MenuAction::CockpitPause;
     else if (v == "prev") a = MenuAction::PagePrev;
     else if (v == "next") a = MenuAction::PageNext;
-    else if (v == "erase") a = MenuAction::Erase;
+    else if (v == "erase" || v == "held-erase") a = MenuAction::Erase;
     if (a != MenuAction::None)
     {
-        for (int i = 0; i < std::max(1, l.count); ++i) out.push_back(MenuEvent{a, 0, -1, 0});
-        return out;
-    }
-    // A held key produces repeats, as distinct from several fresh presses.
-    if (v == "held-left" || v == "held-right" || v == "held-accept")
-    {
-        const auto action = v == "held-accept" ? MenuAction::Accept : v == "held-left" ? MenuAction::Left : MenuAction::Right;
-        for (int i = 0; i < std::max(1, l.count); ++i)
-            out.push_back(MenuEvent{action, 0, -1, 0, true});
+        const bool repeat = v.compare(0, 5, "held-") == 0;
+        for (int i = 0; i < std::max(1, l.count); ++i) out.push_back(MenuEvent{a, 0, -1, 0, repeat});
         return out;
     }
     if (v == "bind-key" || v == "bind-pad")
