@@ -245,6 +245,53 @@ class FleetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong owner for part extra"):
             fleet.check_set(path, [cid], {cid: car["part"]}, {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))]})
 
+    def test_draw_ranges_belong_to_the_expected_model_and_role(self):
+        entries = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
+        parts = {entry["id"]: entry["part"] for entry in entries}
+        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in parts}
+        path = self.root / "sample.scrm"
+        scene = generated(path, entries)
+
+        def check():
+            scrm_io.save_scrm(scene, path)
+            fleet.check_set(path, list(parts), parts, pivots)
+
+        body, lamp, bonus_body, bonus_hub = scene.parts[1], scene.parts[2], scene.parts[11], scene.parts[-1]
+        for role, target in ((body, bonus_hub), (lamp, body), (lamp, scene.parts[0])):
+            previous = role[1]
+            role[1] = target[1]
+            with self.subTest(role=role[0], target=target[0]), self.assertRaisesRegex(ValueError, "index range"):
+                check()
+            role[1] = previous
+        # A swap remains disjoint and covers every index but changes the model.
+        body[1], bonus_body[1] = bonus_body[1], body[1]
+        with self.assertRaisesRegex(ValueError, "index range"):
+            check()
+        body[1], bonus_body[1] = bonus_body[1], body[1]
+        body[2] += 3
+        body[1] -= 3
+        with self.assertRaisesRegex(ValueError, "index range"):
+            check()
+
+    def test_scenery_before_the_cars_and_reordered_part_records(self):
+        car = fleet.identity(2, 3)
+        path = self.root / "sample.scrm"
+        cid = car["id"]
+
+        def check(extra):
+            scene = generated(path, [car])
+            scene.indices = np.concatenate((scene.indices, scene.indices[:extra]))
+            for record in scene.parts:
+                if record[3]:
+                    record[1] += extra
+            scene.parts.reverse()
+            scrm_io.save_scrm(scene, path)
+            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))]})
+
+        check(3)
+        with self.assertRaisesRegex(ValueError, "index range"):
+            check(1)
+
 
 if __name__ == "__main__":
     unittest.main()
