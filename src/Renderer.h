@@ -4,6 +4,7 @@
 #include "CameraHistory.h"
 #include "Device.h"
 #include "Environment.h"
+#include "GpuTimings.h"
 #include "PostFx.h"
 #include "RendererBeam.h"
 #include "Scene.h"
@@ -141,6 +142,7 @@ public:
     // Post-processing after DLSS (src/PostFx.*): motion blur, bloom, vignette, chromatic
     // aberration, grain; settings from the command line and keys (K, J, U). Colour view only.
     PostFx postFx;
+    GpuTimings gpuTimings;
 
 private:
     void RecordFrame(const IScene& scene, float time, const MirrorInset* inset, UINT slot, bool preparing);

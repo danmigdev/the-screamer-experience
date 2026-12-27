@@ -1,5 +1,6 @@
 #include "WindowTiming.h"
 #include "FrameStalls.h"
+#include "GpuTimings.h"
 #include "TraceBuffer.h"
 
 #include <cassert>
@@ -8,6 +9,21 @@
 
 int main()
 {
+    GpuTimings gpu;
+    assert(!gpu.Pending());
+    // Counter values can exceed the exact integer range of double. Subtract first.
+    constexpr UINT64 tick = UINT64(1) << 60;
+    UINT64 stamps[GpuTimings::Count] = {tick, tick + 10, tick + 10, tick + 15, tick + 17, tick + 25};
+    GpuTimings::Durations msGpu;
+    assert(GpuTimings::Decode(stamps, 2000, msGpu));
+    const GpuTimings::Durations expectedGpu{5, 0, 2.5, 1, 4};
+    assert(msGpu == expectedGpu);
+    assert(!GpuTimings::Decode(stamps, 0, msGpu));
+    stamps[GpuTimings::Post] = tick + 9;
+    assert(!GpuTimings::Decode(stamps, 2000, msGpu));
+    UINT64 empty[GpuTimings::Count] = {};
+    assert(!GpuTimings::Decode(empty, 2000, msGpu));
+
     constexpr size_t limit = 64 * 1024 * 1024;
     static_assert(TraceBufferBytes(0, 7, 16) == 0);
     static_assert(TraceBufferBytes(-1, 7, 16) == 0);

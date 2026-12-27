@@ -360,6 +360,7 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
 
 void Renderer::Shutdown()
 {
+    gpuTimings = {};
     beamCasters_.clear();
     beamTrack_.groups.clear();
     beamStatsLogged_ = false;
@@ -1534,6 +1535,8 @@ void Renderer::Render(const IScene& scene, float time, const MirrorInset* inset)
 void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* inset, UINT slot, bool preparing)
 {
     ID3D12GraphicsCommandList* cmd = dev_->Cmd();
+    const bool measure = !preparing && gpuTimings.Pending();
+    if (measure) gpuTimings.Mark(cmd, GpuTimings::Start);
     const UINT W = dev_->Width(), H = dev_->Height();
     if (stages_) stages_->Update(cmd, cmd4_.Get(), dev_->FrameNumber()); // streamed slots, BLAS (Staged.h)
 
@@ -1911,6 +1914,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     }
     FinishSceneTargets(cmd);
     if (preparing && !dlssActive_) return;
+    if (measure) gpuTimings.Mark(cmd, GpuTimings::Scene);
 
     // ---- DLSS ----------------------------------------------------------------------------
     uint32_t colorSource = 0;
@@ -1962,6 +1966,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         if (ok) colorSource = 1;
         else fallbackRequested_ = true;
     }
+    if (measure) gpuTimings.Mark(cmd, GpuTimings::Upscale);
 
     // ---- Post-processing after DLSS (src/PostFx.cpp): DLSS took the sharp scene ------------------
     // Motion blur from the render-size motion vectors and depth, bloom, lens effects; the final
@@ -1983,6 +1988,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         pf.frame = static_cast<uint32_t>(dev_->FrameNumber());
         postFx.Record(pf); // tile max, neighbour max, bloom pyramid (compute)
     }
+    if (measure) gpuTimings.Mark(cmd, GpuTimings::Post);
 
     // ---- Final blit to the back buffer -----------------------------------------------------
     // Streamline does not restore command list state in manual-hooking mode; everything
@@ -2026,6 +2032,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         cmd->DrawInstanced(3, 1, 0, 0);
     }
+    if (measure) gpuTimings.Mark(cmd, GpuTimings::Composite);
 
     if (effects_)
     {
@@ -2180,6 +2187,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
         cmd->ResourceBarrier(1, &b);
     }
 
+    if (measure) gpuTimings.Finish(cmd);
     cameraHistory_.Commit(time, cam.eye, viewProj);
 }
 
