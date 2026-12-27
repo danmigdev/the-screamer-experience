@@ -236,30 +236,45 @@ def check_set(path, ids, parts, pivots):
     if header["version"] != 5 or header["model_by_owner"] != expected:
         raise ValueError(f"{path.name}: preview order differs from generated model owners")
     # Read only v5 part records. read_header has checked part count, ranges and file size.
-    roles = {(1, "body"), (4, "lamps")} | {(2, k) for k in CORNERS} | {(3, k + "_hub") for k in CORNERS}
-    missing = {(i, kind, prefix + "_" + suffix) for i, prefix in expected.items() for kind, suffix in roles}
+    # add_cars appends one contiguous index range per model. Keep the order
+    # of car_parts here, independent of how the part records are arranged.
+    roles = [(1, "body"), (4, "lamps")]
+    for corner in sorted(CORNERS):
+        roles.extend(((2, corner), (3, corner + "_hub")))
+    draws = dict.fromkeys((i, kind, prefix + "_" + suffix)
+                          for i, prefix in expected.items() for kind, suffix in roles)
     centres = {i: {} for i in expected}
+    other_end = 0
     with path.open("rb") as stream:
         head = stream.read(60)
-        for _ in range(struct.unpack_from("<I", head, 16)[0]):
+        index_end, part_count = struct.unpack_from("<2I", head, 12)
+        for _ in range(part_count):
             record = stream.read(64)
-            count, kind, owner = struct.unpack_from("<3I", record, 36)
+            start, count, kind, owner = struct.unpack_from("<4I", record, 32)
             # The engine accepts both 4 and 5 as lamp draws. A later kind 5
             # would replace the S2 exporter's verified kind 4 for this owner.
             if kind not in (1, 2, 3, 4, 5):
+                if count:
+                    other_end = max(other_end, start + count)
                 continue
             name = record[:32].split(b"\0", 1)[0].decode("latin-1")
             key = (owner, kind, name)
-            if not count or key not in missing:
+            if not count or key not in draws or draws[key] is not None:
                 raise ValueError(f"{path.name}: empty, duplicate or wrong owner for part {name}")
-            missing.remove(key)
+            draws[key] = start, count
             if kind in (2, 3):
                 wheel = name[len(expected[owner]) + 1:].removesuffix("_hub")
                 position = struct.unpack_from("<3f", record, 48)
                 if centres[owner].setdefault(wheel, position) != position:
                     raise ValueError(f"{path.name}: tyre and hub pivots differ at {name}")
-    if missing:
-        raise ValueError(f"{path.name}: missing part {min(missing)[2]}")
+    # Additional scenery can occupy indices between the track and the cars.
+    for (_, _, name), draw in reversed(draws.items()):
+        if draw is None:
+            raise ValueError(f"{path.name}: missing part {name}")
+        start, count = draw
+        if start % 3 or start + count != index_end or start < other_end:
+            raise ValueError(f"{path.name}: incorrect index range for part {name}")
+        index_end = start
     for owner, cid in enumerate(ids):
         if centres[owner] not in pivots[cid]:
             raise ValueError(f"{path.name}: wheel pivots differ from source for {cid}")
