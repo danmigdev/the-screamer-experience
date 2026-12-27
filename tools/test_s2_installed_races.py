@@ -180,6 +180,103 @@ class RaceReports(unittest.TestCase):
         races.publish(folder / "case.json", races.checkpoint(self.inputs, row))
         return row
 
+    def receipts(self, change=None):
+        paths = []
+        for i, recorded in enumerate(self.inputs["tiers"]):
+            tier = recorded["selection"]["tier"]
+            folder = self.root / tier
+            folder.mkdir(exist_ok=True)
+            groups, files = [], []
+            for name in ("amber", "blue"):
+                stem = "tracks/" + name
+                groups.append(dict(file=stem + ".scrm", hd=bool(i), cars=[name]))
+                files.append(dict(path=stem + ".scrm", size=5, sha256="d" * 64))
+                if i:
+                    for suffix in ("_hd.png", "_hd.bin"):
+                        files.append(dict(path="tracks/" + name.upper() + suffix, size=6, sha256="e" * 64))
+            index = dict(format="openscreamer-content-index", version=1, s2_install=1,
+                         games=[dict(id="s2", tracks=["grid"], cars=["amber", "blue"])],
+                         cars=[dict(id=c, game="s2") for c in ("amber", "blue")],
+                         tracks=[dict(id="grid", game="s2", sets=groups)])
+            receipt = dict(format="tse-s2-staged", schema=1, tier=tier, game="s2", tracks=1, cars=2,
+                           archives="a" * 64, files=files)
+            if change and i:
+                change(groups, receipt)
+            races.publish(folder / "content-index.json", index)
+            raw = (folder / "content-index.json").read_bytes()
+            recorded["index_sha256"] = races.digest(raw)
+            files.append(dict(path="content-index.json", size=len(raw), sha256=recorded["index_sha256"]))
+            paths.append(folder / "receipt.json")
+            races.publish(paths[-1], receipt)
+            recorded["selection"]["id"] = races.digest(paths[-1].read_bytes())
+        races.publish(self.root / "inputs.json", self.inputs)
+        for i, row in enumerate(self.total["cases"]):
+            row["owner"] = 0
+            races.publish(self.root / str(i) / "case.json", races.checkpoint(self.inputs, row))
+        races.publish(self.root / "results.json", self.total)
+        return paths
+
+    def test_receipt_report_requires_bound_index_and_real_owner(self):
+        paths = self.receipts()
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(reports.main([str(self.root), "--expected", str(self.expected),
+                                           "--receipts", *map(str, paths)]), 0)
+        check = json.loads(stdout.getvalue())["receipt_check"]
+        self.assertEqual((check["paired"], check["undocumented_pairs"]), (2, 2))
+        self.first["owner"] = 1
+        races.publish(self.root / "0/case.json", races.checkpoint(self.inputs, self.first))
+        races.publish(self.root / "results.json", self.total)
+        self.assertTrue(reports.summary(self.root, self.expected)["passed"])
+        report = reports.summary(self.root, self.expected, paths)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["receipt_check"]["unmatched_checkpoints"], 1)
+        index = paths[1].with_name("content-index.json")
+        index.write_bytes(index.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "recorded run"):
+            reports.summary(self.root, self.expected, paths)
+
+    def test_incomplete_receipts_and_unrelated_archives(self):
+        def duplicate(groups, receipt):
+            groups[1]["cars"] = ["amber"]
+
+        report = reports.summary(self.root, self.expected, self.receipts(duplicate))
+        self.assertFalse(report["passed"])
+        hd = report["receipt_check"]["tiers"][1]
+        self.assertEqual((hd["duplicates"], hd["missing"], hd["available"]), (1, 1, 0))
+        paths = self.receipts(lambda groups, receipt: receipt["files"].pop())
+        hd = reports.summary(self.root, self.expected, paths)["receipt_check"]["tiers"][1]
+        self.assertEqual(hd["invalid"], 1)
+        paths = self.receipts(lambda groups, receipt: receipt["files"][0].update(sha256="0" * 64))
+        report = reports.summary(self.root, self.expected, paths)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["receipt_check"]["different_assignments"], 1)
+        for change in (lambda g, r: r["files"].append(r["files"][0]), lambda g, r: r.update(archives="0" * 64)):
+            with self.assertRaises(ValueError):
+                reports.summary(self.root, self.expected, self.receipts(change))
+
+    def test_observed_variants_never_count_as_automatic_finishes(self):
+        paths = self.receipts()
+        observations = self.root / "observations.json"
+        row = dict(track="grid", car="blue", mode="trial", gearbox="gear-a", difficulty="level-b",
+                   unlock="path-x", evidence="observation-7")
+        data = dict(archives="a" * 64, cases=[row, dict(row, gearbox="gear-b", unlock="path-y")])
+        races.publish(observations, data)
+        report = reports.summary(self.root, self.expected, paths, observations)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["finished"], 4)
+        cases = report["receipt_check"]["observed_cases"]
+        self.assertEqual((cases["planned"], cases["undocumented_pairs"], cases["skipped"]), (2, 1, 2))
+        self.assertEqual((cases["attempted"], cases["finished"]), (0, 0))
+        data["cases"].extend([dict(row, evidence="other"), dict(row, car="unknown"), dict(row, unlock="")])
+        races.publish(observations, data)
+        report = reports.summary(self.root, self.expected, paths, observations)
+        cases = report["receipt_check"]["observed_cases"]
+        self.assertFalse(report["passed"])
+        self.assertEqual((cases["duplicates"], cases["invalid"]), (1, 2))
+        with self.assertRaisesRegex(ValueError, "both receipts"):
+            reports.summary(self.root, self.expected, observations=observations)
+
     def test_incomplete_run_needs_checkpoints_and_final_report(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(reports.main([str(self.root), "--expected", str(self.expected)]), 1)
