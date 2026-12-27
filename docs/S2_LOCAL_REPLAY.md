@@ -25,4 +25,9 @@ Version 1 keeps the exact track and car pack SHA-256, player identity within tha
 
 The engineering limits are 1,800 seconds including the countdown, ten cars, 256 MiB per file and one million events of each kind. An unsupported version, unavailable or changed pack, wrong selection, damaged stream or recording that ends before the finish produces an error and a nonzero exit. Keep the existing file. Select its matching pack and compatible build, or capture a new run under another name.
 
+Even a recording with a valid checksum can contain an unusable chassis
+pose or a contact with an inconsistent target. The reader rejects these
+before playback. A [refused request](plans/20261227_220540_s2_replay_integrity.md)
+releases the pack so the same process can retry with a corrected selection.
+
 For the historical observations and outstanding differences see [the S2 inventory](S2_ORIGINAL_FLOW_INVENTORY.md#single-race-finish-and-replay) and [the verification report](plans/20261226_185149_s2_replay_diagnostics.md).

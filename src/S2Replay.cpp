@@ -7,6 +7,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -86,13 +87,23 @@ bool Valid(const S1ReplayCar& c, size_t cars)
         const float length2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         return length2 > 0.25f && length2 < 4.0f;
     };
-    return axis(c.fwd) && axis(c.right) && axis(c.up);
+    if (!axis(c.fwd) || !axis(c.right) || !axis(c.up)) return false;
+    // Three nonzero axes can still collapse onto the same plane.
+    const auto& f = c.fwd;
+    const auto& r = c.right;
+    const auto& u = c.up;
+    const float volume = f[0] * (r[1] * u[2] - r[2] * u[1]) +
+                         f[1] * (r[2] * u[0] - r[0] * u[2]) +
+                         f[2] * (r[0] * u[1] - r[1] * u[0]);
+    return std::abs(volume) > std::numeric_limits<float>::epsilon();
 }
 
 bool Valid(const ContactEvent& contact, size_t cars)
 {
-    return contact.carA < cars && (contact.carB == UINT32_MAX || contact.carB < cars) &&
-           contact.type <= 2 && Finite<8>(&contact.position);
+    const bool wall = contact.carB == UINT32_MAX;
+    // A scrape can involve either target. An impact identifies which one.
+    return contact.carA < cars && contact.carA != contact.carB && (wall || contact.carB < cars) &&
+           (contact.type == 2 || contact.type == (wall ? 1u : 0u)) && Finite<8>(&contact.position);
 }
 
 bool Valid(const S1ReplayProp& prop)
@@ -186,6 +197,7 @@ bool Same(const S1Replay& a, const S1Replay& b)
 bool SaveNew(const std::wstring& file, const std::wstring& pack, const Identity& player,
              const S1Replay& poses, std::string& error)
 {
+    error.clear();
     if (fs::path(file).extension() != L".s2rp" || GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES ||
         GetLastError() != ERROR_FILE_NOT_FOUND)
         return Failure(error, "Choose a new .s2rp file in an existing folder. Existing recordings are never replaced.");
@@ -225,6 +237,7 @@ bool SaveNew(const std::wstring& file, const std::wstring& pack, const Identity&
 
 bool Open(const std::wstring& file, const std::wstring& pack, Recording& result, std::string& error)
 {
+    error.clear();
     result = {};
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     const std::streamoff length = input.tellg();
@@ -241,9 +254,12 @@ bool Open(const std::wstring& file, const std::wstring& pack, Recording& result,
     return true;
 }
 
-bool Prepare(const std::vector<std::wstring>& args, Request& result, std::string& error)
+bool Prepare(const std::vector<std::wstring>& args, Request& out, std::string& error)
 {
-    result = {};
+    error.clear();
+    out = {};
+    // A refused selection must release the pack and leave no partial playback or output.
+    Request result;
     const std::set<std::wstring> flags = {L"--player", L"--autopilot", L"--verify-s2-replay", L"--no-hd",
         L"--no-hud", L"--force-raster", L"--no-streamline", L"--no-vsync"};
     const std::set<std::wstring> values = {L"--track", L"--player-car", L"--player-slot", L"--opponents", L"--laps",
@@ -339,6 +355,7 @@ bool Prepare(const std::vector<std::wstring>& args, Request& result, std::string
         result.args.push_back(pair.first);
         if (!pair.second.empty()) result.args.push_back(pair.second);
     }
+    out = std::move(result);
     return true;
 }
 }
