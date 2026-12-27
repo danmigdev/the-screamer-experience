@@ -24,6 +24,33 @@ NOTICES = {
 
 
 class GenerationPayloadTests(unittest.TestCase):
+    def test_release_checks_both_workers_before_creating_output(self):
+        standard = {'tools/generate.py': b'# invented generator\n'}
+        optional = {'tools/s2/s2_setup.py': b'# invented optional setup\n'}
+        s1, s2 = generation_zip(standard), generation_zip(optional)
+        other = generation_zip({'tools/preview.py': b'# invented development utility\n'})
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(package_release, 'generation_files', return_value=standard), \
+                patch('build_s2_payload.files', return_value={}) as offline, \
+                patch('build_s2_payload.gpu_files', return_value=optional):
+            package_release.check_generation_payloads(b'engine', b'setup' + s1)
+            offline.assert_not_called()
+            package_release.check_generation_payloads(b'engine' + s2, s2 + b'setup' + s1)
+            engine = Path(temp) / 'tse.exe'
+            output = Path(temp) / 'dist'
+            for case, app, setup in (
+                ('engine only', s2, b''), ('setup only', b'', s2), ('stale pair', other, other),
+                ('duplicate', s2 * 2, s2), ('mixed', s2, other), ('wrong engine', other, s2),
+                ('extra worker', s2, s2 + other), ('unexpected preview', other, b''),
+                ('extra standard worker', s1, b''),
+            ):
+                with self.subTest(case=case):
+                    engine.write_bytes(b'engine' + app)
+                    engine.with_name('tse-setup.exe').write_bytes(b'setup' + s1 + setup)
+                    with self.assertRaisesRegex(ValueError, 'generation payload'):
+                        package_release.package('v0.0.1', output, engine)
+                    self.assertFalse(output.exists())
+
     def test_exact_locked_sources_and_recipes(self):
         payload = generation_zip(generation_files())
         self.assertEqual(payload, generation_zip(generation_files()))
@@ -241,6 +268,22 @@ class PackageTests(unittest.TestCase):
         sha = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.assertEqual((self.root / 'SHA256SUMS.txt').read_bytes(),
                          f'{sha}  the-screamer-experience-v0.0.1-win64.zip\r\n'.encode('ascii'))
+
+    def test_current_zip_rejects_extra_worker_even_with_matching_checksum(self):
+        extra = generation_zip({'tools/preview.py': b'# invented development utility\n'})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / 'source'
+            source.mkdir()
+            changed = source / self.path.name
+            with ZipFile(self.path) as original, ZipFile(changed, 'x') as output:
+                for name in original.namelist():
+                    data = original.read(name)
+                    output.writestr(name, data + extra if name == 'bin/tse.exe' else data)
+            (source / 'SHA256SUMS.txt').write_text(f'{upgrade.digest(changed)}  {changed.name}', encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'generation payload'):
+                upgrade.release(source, root, current=True)
+            self.assertFalse((root / 'candidate').exists())
 
     def test_optional_install(self):
         with ZipFile(self.path) as archive:

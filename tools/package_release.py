@@ -18,6 +18,27 @@ NOTICE_HASHES = {
 }
 
 
+def check_generation_payloads(engine, setup):
+    s1 = generation_zip(generation_files())
+    if setup.count(s1) != 1:
+        raise ValueError('tse-setup.exe must contain one current generation payload. Rebuild before packaging.')
+
+    def has_archive(data):
+        # A ZIP local header and its central directory survive embedding in a PE.
+        return b'PK\x03\x04' in data and b'PK\x01\x02' in data
+
+    # The standard build has no other workers. In the opt-in build both
+    # executables carry the same S2 archive, separate from the S1 setup ZIP.
+    remaining = engine, setup.replace(s1, b'', 1)
+    if not any(has_archive(data) or b'tools/s2/s2_setup.py' in data for data in remaining):
+        return
+    from build_s2_payload import files, gpu_files
+    s2 = generation_zip(gpu_files(files()))
+    for data in remaining:
+        if data.count(s2) != 1 or has_archive(data.replace(s2, b'', 1)):
+            raise ValueError('Unexpected generation payload. Rebuild the engine and setup together.')
+
+
 def package(version, output, engine):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('Expected a version tag like v0.2.0')
@@ -34,14 +55,14 @@ def package(version, output, engine):
     for name, source in files.items():
         if not source.is_file() or not source.stat().st_size:
             raise ValueError(f'Missing or empty release file: {name}')
-        if name in NOTICE_HASHES or name == 'bin/tse-setup.exe':
+        if name in NOTICE_HASHES or name in ('bin/tse.exe', 'bin/tse-setup.exe'):
             # Write exactly the verified bytes, even if an SDK refresh or rebuild starts later.
             checked[name] = source.read_bytes()
             if name in NOTICE_HASHES:
                 if hashlib.sha256(checked[name]).hexdigest() != NOTICE_HASHES[name]:
                     raise ValueError(f'Incorrect release notice: {name}. Check the dependency version.')
-            elif checked[name].count(generation_zip(generation_files())) != 1:
-                raise ValueError('tse-setup.exe must contain one current generation payload. Rebuild before packaging.')
+            elif name == 'bin/tse-setup.exe':
+                check_generation_payloads(checked['bin/tse.exe'], checked[name])
     output.mkdir(parents=True, exist_ok=True)
     path = output / f'the-screamer-experience-{version}-win64.zip'
     with ZipFile(path, 'x', ZIP_DEFLATED) as archive:

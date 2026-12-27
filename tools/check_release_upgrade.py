@@ -20,8 +20,7 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from build_generation_payload import generation_files, generation_zip
-from package_release import NOTICE_HASHES, ROOT
+from package_release import NOTICE_HASHES, ROOT, check_generation_payloads
 
 
 def require(condition, message):
@@ -56,8 +55,7 @@ def release(folder, scratch, *, current):
         for name in ('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md'):
             require(files[name] == (ROOT/name).read_bytes(), f'Stale package file {name}')
         require(files['Install-DLSS.ps1'] == (ROOT/'tools/install-dlss.ps1').read_bytes(), 'Stale DLSS installer')
-        require(files['bin/tse-setup.exe'].count(generation_zip(generation_files())) == 1,
-                'Wrong embedded generation payload')
+        check_generation_payloads(files['bin/tse.exe'], files['bin/tse-setup.exe'])
     package = folder/'package'
     if package.exists():
         require({p.relative_to(package).as_posix() for p in package.rglob('*') if p.is_file()} == expected,
