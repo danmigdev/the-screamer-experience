@@ -157,9 +157,10 @@ class FleetTests(unittest.TestCase):
         scene = generated(path, entries)
         pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in ids}
         group = dict(file=path.name, cars=ids)
-        index = dict(format="openscreamer-content-index", version=1, games=[dict(id="s2", cars=ids)],
+        index = dict(format="openscreamer-content-index", version=1,
+                     games=[dict(id="s2", cars=ids, tracks=["loop"])],
                      cars=[dict(game="s2", title="same", **e) for e in entries],
-                     tracks=[dict(game="s2", sets=[group])])
+                     tracks=[dict(game="s2", id="loop", sets=[group])])
         manifest = self.root / "catalogue.json"
 
         def check():
@@ -190,6 +191,59 @@ class FleetTests(unittest.TestCase):
         index["cars"][1]["id"] = ids[0]
         with self.assertRaisesRegex(ValueError, "duplicate"):
             check()
+
+    def test_each_layout_has_one_selection_per_car_including_bonus(self):
+        entries = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
+        ids = [e["id"] for e in entries]
+        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in ids}
+        tracks = []
+        for layout in ("east", "west"):
+            groups = []
+            for i, car in enumerate(entries):
+                path = self.root / f"{layout}{i}.scrm"
+                generated(path, [car])
+                groups.append(dict(file=path.name, cars=[car["id"]]))
+            tracks.append(dict(game="s2", id=layout, sets=groups))
+        game = dict(id="s2", cars=ids, tracks=["west", "east"])
+        index = dict(format="openscreamer-content-index", version=1, games=[game],
+                     cars=[dict(game="s2", **e) for e in entries], tracks=tracks)
+        manifest = self.root / "catalogue.json"
+
+        def check():
+            manifest.write_text(json.dumps(index), encoding="utf-8")
+            return fleet.check_index(manifest, entries, pivots)
+
+        self.assertEqual(check(), 4)
+        west = tracks[1]["sets"]
+        bonus = west.pop()
+        with self.assertRaisesRegex(ValueError, "west: missing generated cars"):
+            check()
+        west.append(bonus)
+        west.append(tracks[0]["sets"][1])
+        with self.assertRaisesRegex(ValueError, "west: duplicate generated cars"):
+            check()
+        west.pop()
+        for listed in (["east"], ["east", "east"], ["east", "other"]):
+            game["tracks"] = listed
+            with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, "track catalogue"):
+                check()
+        game["tracks"] = ["east", "west"]
+        for key, cid in (("cars", ids[0]), ("tracks", "east")):
+            index[key].append(dict(game="other", id=cid))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "another game"):
+                check()
+            index[key].pop()
+
+    def test_extra_lamp_draw_cannot_replace_the_validated_part(self):
+        car = fleet.identity(2, 3)
+        path = self.root / "sample.scrm"
+        scene = generated(path, [car])
+        scene.parts.append(["extra", len(scene.indices), 3, 5, 0, (0, 0, 0), 0])
+        scene.indices = np.concatenate((scene.indices, scene.indices[:3]))
+        scrm_io.save_scrm(scene, path)
+        cid = car["id"]
+        with self.assertRaisesRegex(ValueError, "wrong owner for part extra"):
+            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))]})
 
 
 if __name__ == "__main__":

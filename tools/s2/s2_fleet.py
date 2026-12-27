@@ -2,8 +2,9 @@
 
     python -I tools/s2/s2_fleet.py DATDIR [--index CONTENT.json] [--json]
 
-DATDIR contains the validated unpacked archives. The optional JSON report contains
-source references and role indices for local verification. Keep it private.
+DATDIR contains the validated unpacked archives. Each indexed layout must
+offer the complete fleet exactly once across its sets. Eligibility is a
+separate check. Keep the optional source and role report private.
 """
 
 import argparse
@@ -243,7 +244,9 @@ def check_set(path, ids, parts, pivots):
         for _ in range(struct.unpack_from("<I", head, 16)[0]):
             record = stream.read(64)
             count, kind, owner = struct.unpack_from("<3I", record, 36)
-            if kind not in (1, 2, 3, 4):
+            # The engine accepts both 4 and 5 as lamp draws. A later kind 5
+            # would replace the S2 exporter's verified kind 4 for this owner.
+            if kind not in (1, 2, 3, 4, 5):
                 continue
             name = record[:32].split(b"\0", 1)[0].decode("latin-1")
             key = (owner, kind, name)
@@ -273,22 +276,39 @@ def check_index(index, entries, pivots):
     games = [g for g in data["games"] if g["id"] == "s2"]
     if len(games) != 1 or len(games[0]["cars"]) != len(parts) or set(games[0]["cars"]) != parts.keys():
         raise ValueError("incomplete or duplicate fleet in game catalogue")
-    seen = set()
+    tracks = [track for track in data["tracks"] if track["game"] == "s2"]
+    layouts = {track["id"] for track in tracks}
+    listed = games[0]["tracks"]
+    if (not layouts or len(layouts) != len(tracks) or not isinstance(listed, list)
+            or any(not isinstance(key, str) or not key for key in listed)
+            or len(listed) != len(layouts) or set(listed) != layouts):
+        raise ValueError("incomplete or duplicate S2 track catalogue")
+    # ContentIndex looks up identifiers across titles. A foreign record using
+    # an S2 identifier can make the generated choice ambiguous at runtime.
+    for rows, ids in ((data["cars"], parts), (data["tracks"], layouts)):
+        if any(row["game"] != "s2" and row["id"] in ids for row in rows):
+            raise ValueError("another game reuses an S2 identifier")
     count = 0
-    for track in data["tracks"]:
-        if track["game"] != "s2":
-            continue
+    for track in tracks:
+        layout = track["id"]
+        seen = set()
         if not track["sets"]:
-            raise ValueError("S2 track without a model set")
+            raise ValueError(f"{layout}: S2 track without a model set")
         for group in track["sets"]:
             name = Path(group["file"])
             if name.anchor or name.suffix.lower() != ".scrm":
                 raise ValueError("expected a relative SCRM path")
-            check_set(index.parent / name, group["cars"], parts, pivots)
-            seen.update(group["cars"])
+            ids = group["cars"]
+            if not isinstance(ids, list) or not ids:
+                raise ValueError(f"{layout}: empty or invalid model set")
+            repeated = seen.intersection(ids)
+            if repeated:
+                raise ValueError(f"{layout}: duplicate generated cars: {sorted(repeated)}")
+            check_set(index.parent / name, ids, parts, pivots)
+            seen.update(ids)
             count += 1
-    if seen != parts.keys():
-        raise ValueError(f"missing generated cars: {sorted(parts.keys() - seen)}")
+        if seen != parts.keys():
+            raise ValueError(f"{layout}: missing generated cars: {sorted(parts.keys() - seen)}")
     return count
 
 
