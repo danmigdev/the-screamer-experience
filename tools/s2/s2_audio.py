@@ -68,18 +68,23 @@ def _number(token, tag):
     return int(token[1:], 16 if tag == 'x' else 10)
 
 
-def _samples(rows, raw):
+class UnresolvedSample(ValueError):
+    """Only the fixed table name and row number are safe to report."""
+
+
+def _samples(table, rows, raw):
     if len(rows) % 2:
         raise ValueError('Incomplete sound reference')
     seen = set()
     samples = []
-    for record, fmt in zip(rows[::2], rows[1::2]):
+    for row, (record, fmt) in enumerate(zip(rows[::2], rows[1::2]), 1):
         if len(record) != 5 or len(fmt) != 4 or not record[0].startswith('s'):
             raise ValueError('Malformed sound reference')
-        name = record[0][1:].upper()
-        if name not in raw:
-            raise ValueError('Missing RAW member')
-        index, size = raw[name]
+        # DAT names are ASCII. Latin-1 case folding can alias a different name.
+        name = record[0][1:]
+        if not name.isascii() or name.upper() not in raw:
+            raise UnresolvedSample(f'Unresolved RAW reference in {table} row {row}')
+        index, size = raw[name.upper()]
         sample, loop_length, repeats, volume = (_number(x, 'x') for x in record[1:])
         rate, bits, channel_code, format_code = (_number(x, 'd') for x in fmt)
         if sample in seen or not 0 <= sample <= 65535:
@@ -89,28 +94,38 @@ def _samples(rows, raw):
             raise ValueError('Unsupported RAW declaration')
         if not 0 <= loop_length <= size or not -1 <= repeats <= 65535 or not 0 <= volume <= 65535:
             raise ValueError('Invalid sample loop or level')
+        # A length alone does not establish a loop start or audible behaviour.
+        extent = 'zero' if not loop_length else 'full' if loop_length == size else 'partial'
         samples.append(dict(id=sample, member=index, bytes=size, rate_hz=rate, bits=bits,
                             channel_code=channel_code, format_code=format_code,
-                            loop_length=loop_length, loop_count=repeats, volume=volume))
+                            loop_length=loop_length, loop_extent=extent, loop_count=repeats, volume=volume))
     return samples
 
 
 def sound_bank(data):
     members = _directory(data)
     raw = {}
+    ranges = {}
     for index, (name, entry) in enumerate(members.items()):
         if name.endswith('.RAW'):
             if entry.flags != 0:
                 raise ValueError('Expected stored RAW samples')
             raw[name] = index, entry.size
-    tables = {name: _samples(_section(data, members, name, 'SOUND_DATA'), raw) for name in TABLES}
+            ranges[index] = dict(member=index, first_byte=entry.offset,
+                                 end_byte_exclusive=entry.offset + entry.size, references=[])
+    tables = {}
+    for name in TABLES:
+        rows = _samples(name, _section(data, members, name, 'SOUND_DATA'), raw)
+        tables[name] = rows
+        for row in rows:
+            ranges[row['member']]['references'].append(dict(table=name, id=row['id']))
     # The historical car inventory identifies the first eight GAME rows as
     # engine references. Preserve the observed order without assigning cars.
     engines = [row['member'] for row in tables['GAME.DTR'][:8]]
     if len(engines) < 8:
         raise ValueError('Incomplete engine references')
-    referenced = {row['member'] for rows in tables.values() for row in rows}
-    return dict(raw_members=len(raw), referenced_members=len(referenced),
+    referenced = sum(bool(span['references']) for span in ranges.values())
+    return dict(raw_members=len(raw), referenced_members=referenced, raw_ranges=list(ranges.values()),
                 engine_references=engines, tables=tables)
 
 
@@ -219,6 +234,9 @@ def main():
     args = parser.parse_args()
     try:
         report = inventory(args.source, args.select)
+    except UnresolvedSample as exc:
+        print(exc, file=sys.stderr)
+        return 1
     except (OSError, ValueError, zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError):
         print('Check the selected Screamer 2 data, sound tables and disc index.', file=sys.stderr)
         return 1

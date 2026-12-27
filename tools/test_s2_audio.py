@@ -29,13 +29,14 @@ def reference(number):
     return f'sping{number}.raw x{number:x} x0 x-1 x1f\nd16000 d8 d0 d0\n'.encode()
 
 
-def bank(*, change=None, omit=None, broken_size=False):
+def bank(*, change=None, omit=None, broken_size=False, extra=()):
     entries = []
     for number in range(8):
         if omit != number:
             # A short invented square pulse for size accounting, plus a silent sample.
             raw = b'\x80' * 24 if number == 0 else (b'\x40' * 3 + b'\xc0' * 3) * 4
             entries.append(stored(f'PING{number}.RAW', raw))
+    entries.extend(extra)
     for name in sound.TABLES:
         rows = b''.join(reference(i) for i in range(8 if name == 'GAME.DTR' else 1))
         data = b'SOUND_DATA\n* invented fields\n' + rows + b'END_LIST\n'
@@ -64,8 +65,49 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result['engine_references'], list(range(8)))
         self.assertEqual(result['tables']['MENU.DTR'][0], dict(
             id=0, member=0, bytes=24, rate_hz=16000, bits=8, channel_code=0, format_code=0,
-            loop_length=0, loop_count=-1, volume=31))
+            loop_length=0, loop_extent='zero', loop_count=-1, volume=31))
         self.assertEqual(len(result['tables']), 9)
+
+    def test_ranges_reconcile_shared_and_unused_members_without_reading_samples(self):
+        extra = [stored('UNUSED.RAW', b'\x80' * 5)]
+        raw_end = 8 * 24 + 5
+
+        class Guard(bytes):
+            def __getitem__(self, key):
+                first = key.indices(len(self))[0] if isinstance(key, slice) else key % len(self)
+                if first < raw_end:
+                    raise AssertionError('Attempted to read a sample')
+                return super().__getitem__(key)
+
+        result = sound.sound_bank(Guard(bank(extra=extra)))
+        self.assertEqual((result['raw_members'], result['referenced_members']), (9, 8))
+        spans = result['raw_ranges']
+        self.assertEqual(len(spans), 9)
+        self.assertEqual(spans[0], dict(member=0, first_byte=0, end_byte_exclusive=24,
+                                        references=[dict(table=t, id=0) for t in sound.TABLES]))
+        self.assertEqual(spans[8], dict(member=8, first_byte=192, end_byte_exclusive=raw_end,
+                                        references=[]))
+        self.assertEqual(spans[7]['references'], [dict(table='GAME.DTR', id=7)])
+
+    def test_loop_extent_is_relative_to_member_size_and_independent_of_count(self):
+        for token, extent in ((b'x0', 'zero'), (b'x17', 'partial'), (b'x18', 'full')):
+            with self.subTest(token=token):
+                data = bank(change=(b'x0 x-1', token + b' x0'))
+                row = sound.sound_bank(data)['tables']['GAME.DTR'][0]
+                self.assertEqual((row['loop_extent'], row['loop_count']), (extent, 0))
+
+    def test_unresolved_reference_reports_only_known_table_and_row(self):
+        # Latin-1 sharp s uppercases to two ASCII letters.
+        extra = [stored('FLSS.RAW', b'\x80')]
+        alias = bank(change=(b'sping4.raw', b'sfl\xdf.raw'), extra=extra)
+        for data in (alias, bank(omit=4)):
+            with self.assertRaisesRegex(ValueError, r'^Unresolved RAW reference in GAME\.DTR row 5$'):
+                sound.sound_bank(data)
+        stderr = io.StringIO()
+        with mock.patch.object(sound, 'inventory', lambda *args: sound.sound_bank(alias)), \
+                mock.patch('sys.argv', ['s2_audio.py', 'private-source']), contextlib.redirect_stderr(stderr):
+            self.assertEqual(sound.main(), 1)
+        self.assertEqual(stderr.getvalue(), 'Unresolved RAW reference in GAME.DTR row 5\n')
 
     def test_corrupt_lengths_and_missing_references(self):
         for data in (bank()[:-1], bank(omit=4), bank(broken_size=True)):
