@@ -128,14 +128,36 @@ bool StandaloneMode(const std::string& mode)
 bool StandaloneField(const ContentIndex& index, const ContentTrack& track)
 {
     if (track.game != "s1" || track.grid < 2) return false;
+    // A first match is ambiguous if another section claims the same identity.
+    const auto unique = [](const auto& items, const std::string& id) {
+        return std::count_if(items.begin(), items.end(), [&](const auto& item) { return item.id == id; }) == 1;
+    };
+    const auto listed = [&](size_t position, auto member) {
+        for (const auto& game : index.games)
+        {
+            const auto& entries = game.*member;
+            if (std::count(entries.begin(), entries.end(), position) != (game.id == "s1" ? 1 : 0)) return false;
+        }
+        return true;
+    };
+    if (!unique(index.games, track.game) || !unique(index.tracks, track.id) ||
+        !listed(size_t(&track - index.tracks.data()), &ContentGame::tracks)) return false;
     bool hasCar = false;
     for (const auto& set : track.sets)
+    {
+        // The launch passes only the resolved pack path to the race.
+        for (const auto& other : index.tracks)
+            if (other.game != track.game)
+                for (const auto& foreign : other.sets)
+                    if (!_wcsicmp(set.file.c_str(), foreign.file.c_str())) return false;
         for (const auto& id : set.cars)
         {
             const auto* car = index.Car(id);
-            if (id.empty() || !car || car->game != "s1") return false;
+            if (id.empty() || !car || car->game != "s1" || !unique(index.cars, id) ||
+                !listed(size_t(car - index.cars.data()), &ContentGame::cars)) return false;
             hasCar = true;
         }
+    }
     return hasCar;
 }
 

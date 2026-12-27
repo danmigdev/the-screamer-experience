@@ -1,4 +1,5 @@
 """Offline standalone menu and explicit-profile guards, using invented content only."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,52 @@ class ModeBoundaries(unittest.TestCase):
         self.data['tracks'] = [t for t in self.data['tracks'] if t['game'] == 's2']
         self.menu((REPO/'tests/menu/s2_only_setup.txt').read_text(encoding='utf-8') + '\nexpect command none\n')
         self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_ambiguous_game_or_car_hides_both_standalone_entries(self):
+        source = self.data
+        before = self.settings.read_bytes()
+        for case in ('duplicate game', 'duplicate car', 'missing car link', 'foreign car link', 'repeated car link'):
+            with self.subTest(case=case):
+                self.data = deepcopy(source)
+                games, cars = self.data['games'], self.data['cars']
+                if case == 'duplicate game':
+                    games.append(dict(games[0]))
+                elif case == 'duplicate car':
+                    cars.append(dict(cars[0], game='s2'))
+                elif case == 'missing car link':
+                    games[0]['cars'].remove('spare')
+                elif case == 'foreign car link':
+                    games[1]['cars'].append('spare')
+                else:
+                    games[0]['cars'].append('spare')
+                self.menu('expect key s1\nexpect enabled s2 no\nexpect no-key multi\n'
+                          'expect no-key destruction\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_only_the_conflicting_layout_is_excluded(self):
+        source = self.data
+        before = self.settings.read_bytes()
+        for case in ('duplicate layout', 'missing link', 'foreign link', 'repeated link', 'shared pack'):
+            with self.subTest(case=case):
+                self.data = deepcopy(source)
+                games, tracks = self.data['games'], self.data['tracks']
+                layout = tracks[1]['id']
+                if case == 'duplicate layout':
+                    tracks.append(dict(tracks[2], id=layout))
+                elif case == 'missing link':
+                    games[0]['tracks'].remove(layout)
+                elif case == 'foreign link':
+                    games[1]['tracks'].append(layout)
+                elif case == 'repeated link':
+                    games[0]['tracks'].append(layout)
+                else:
+                    # The other title references the S1 pack with different spelling.
+                    tracks[2]['sets'][0]['file'] = './Map2.SCRM'
+                self.menu('select multi\naccept\nselect host\naccept\nexpect row TRACK = TRACK MAP1\n'
+                          'select track\naccept\nexpect rows 1\nback\nback\nback\nexpect command none\n'
+                          'select destruction\naccept\nselect start\naccept\nexpect command launch\n'
+                          'expect kind destruction\nexpect arg --track MAP1.scrm\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
 
     def test_cancel_draft_preserves_nondefault_choices(self):
         before = self.settings.read_bytes()

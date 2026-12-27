@@ -46,12 +46,12 @@ def make_cd(directory, polarity=1):
     return cue
 
 
-def synthetic_track(version=5, *, side=10., models=(0,)):
-    header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, len(models), 1, 1, 1, 0, *([0.0]*6))
+def synthetic_track(version=5, *, side=10., models=(0,), paths=1):
+    header = b'SCRM'+struct.pack('<I6II6f', version, 3, 3, len(models), 1, 1, paths, 0, *([0.0]*6))
     part = b''.join(struct.pack('<32s4I4f', f'auto{i:02d}'.encode(), 0, 3, 1, i, 0, 0, 0, -5) for i in models)
     points = [(0.,0.,0.),(side,0.,0.),(side,0.,side),(0.,0.,side)]
     path = struct.pack('<I',len(points))+b''.join(struct.pack('<4f',*p,0.) if version==5 else struct.pack('<3f',*p) for p in points)
-    return header+part+bytes(3*48)+struct.pack('<3I',0,1,2)+b'\0\0\0\xff'+path
+    return header+part+bytes(3*48)+struct.pack('<3I',0,1,2)+b'\0\0\0\xff'+path*paths
 
 
 def synthetic_cockpit(models=(0,)):
@@ -260,6 +260,22 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(index['tracks'][0]['lines'], 1)
         self.assertAlmostEqual(index['tracks'][0]['length_m'], 40.0)
         self.assertEqual(index['cars'][0]['title'], 'CAR 1')   # no front-end pack: the neutral title
+
+    def test_installed_standalone_requests_keep_the_player_settings(self):
+        (self.content/'MAP1.scrm').write_bytes(synthetic_track(paths=3))
+        self.local['files'][0] = record(self.content, 'MAP1.scrm')
+        self.stage()
+        self.activate()
+        settings = self.root/'profiles/default/settings.json'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        write_json(settings, dict(last=dict(host_port=28765, join_address='direct.test:28766', laps=8)))
+        before = settings.read_bytes()
+        scripts = Path(__file__).resolve().parents[1]/'tests/menu'
+        for name in ('selector', 'multiplayer', 'destruction'):
+            with self.subTest(script=name):
+                result = self.call('--menu-test', scripts/f'{name}.txt', exe=self.root/'tse.exe')
+                self.assertIn('0 failed', result.stdout)
+                self.assertEqual(settings.read_bytes(), before)
 
     def test_invalid_racing_line_metadata_is_rejected(self):
         for field in ('zero_paths','bad_extent','nan_point'):
