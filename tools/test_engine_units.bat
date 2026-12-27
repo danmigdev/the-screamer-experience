@@ -119,4 +119,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /DUNICODE /D_UNICODE /I"%ROOT%\src" ^
    /Fo"%OUT%\\" "%ROOT%\tests\render_fallback_test.cpp" ^
    /Fe"%OUT%\render_fallback_test.exe" || exit /b 1
 "%OUT%\render_fallback_test.exe" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MD /I"%ROOT%\src" ^
+   /Fo"%OUT%\\" "%ROOT%\tests\hud_track_map_test.cpp" ^
+   /Fe"%OUT%\hud_track_map_test.exe" || exit /b 1
+"%OUT%\hud_track_map_test.exe" || exit /b 1
 exit /b 0

@@ -1,4 +1,5 @@
 #include "Overlay.h"
+#include "HudTrackMap.h"
 #include "RaceHud.h" // RaceHudInfo: the race's countdown for the start lights
 
 #include <algorithm>
@@ -234,29 +235,15 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
     const auto& line = scene.MapLine();
     if (!course && line.size() > 8)
     {
-        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
-        for (const XMFLOAT3& p : line)
-        {
-            x0 = std::min(x0, p.x);
-            x1 = std::max(x1, p.x);
-            z0 = std::min(z0, p.z);
-            z1 = std::max(z1, p.z);
-        }
         const float size = 230.0f * s;
-        const float k = size / std::max(x1 - x0, z1 - z0);
-        const float ox = m + (size - (x1 - x0) * k) * 0.5f;
-        const float oy = by - size + (size - (z1 - z0) * k) * 0.5f;
-        auto map = [&](const XMFLOAT3& p) { return XMFLOAT2(ox + (p.x - x0) * k, oy + (z1 - p.z) * k); };
+        const auto map = HudTrackMap::Fit(line, m, by - size, size);
+        if (!map) return;
         Box(out, font, m * 0.5f, by - size - m * 0.5f, m + size + m * 0.5f, by + m * 0.5f, panel);
         const float th = 2.2f * s;
-        const size_t step = std::max<size_t>(1, line.size() / 220);
-        for (size_t i = 0; i < line.size(); i += step)
-        {
-            const XMFLOAT2 a = map(line[i]);
-            const XMFLOAT2 b = map(line[(i + step) % line.size()]);
+        map->ForEachSegment(line, [&](XMFLOAT2 a, XMFLOAT2 b) {
             const float dx = b.x - a.x, dy = b.y - a.y;
             const float len = std::sqrt(dx * dx + dy * dy);
-            if (len < 1e-3f) continue;
+            if (len < 1e-3f) return;
             const float nx = -dy / len * th, ny = dx / len * th;
             const FontAtlas::Glyph& g = font.Get(char(127));
             const float u = (g.u0 + g.u1) * 0.5f, v = (g.v0 + g.v1) * 0.5f;
@@ -266,11 +253,12 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
             const OverlayVertex q2 = {{a.x - nx, a.y - ny, 0}, {u, v}, c};
             const OverlayVertex q3 = {{b.x - nx, b.y - ny, 0}, {u, v}, c};
             out.hud.insert(out.hud.end(), {q0, q1, q2, q1, q3, q2});
-        }
+        });
         const auto& cars = scene.CarPositions();
         for (size_t i = cars.size(); i-- > 0;)
         {
-            const XMFLOAT2 p = map(cars[i]);
+            const XMFLOAT2 p = map->Project(cars[i]);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
             const float r = (i == 0 ? 7.0f : 5.0f) * s;
             Box(out, font, p.x - r, p.y - r, p.x + r, p.y + r,
                 i == 0 ? XMFLOAT4(1.0f, 0.15f, 0.1f, 1.0f) : XMFLOAT4(1.0f, 0.85f, 0.2f, 1.0f));
