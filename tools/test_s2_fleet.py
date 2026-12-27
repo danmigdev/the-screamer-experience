@@ -17,14 +17,18 @@ import s2_fleet as fleet
 import scrm_io
 
 
-def table(high=False):
-    """Two tiny synthetic tiles. The last state is the only one with a different address."""
+BRAKE, FRONT_BLUR, REAR_BLUR = 1, 2, 64
+
+
+def table(high=False, *, controls=BRAKE | FRONT_BLUR, damaged=True):
+    """Invented intact on/off frames and an optional final damaged frame."""
     width = 32 if high else 16
     record = 2 * width
     tile = record + 8 + 4 * fleet.STATES
-    frames = [tile] * fleet.STATES
-    frames[-1] += 1
-    data = bytearray(tile + 2)
+    frames = [tile + bool(state & controls) for state in range(fleet.STATES)]
+    if damaged:
+        frames[-1] = tile + 2
+    data = bytearray(tile + 3)
     struct.pack_into("<4i", data, width, fleet.export_track.MAT_REFLECTION, record, 0, 0)
     struct.pack_into("<2i", data, record, len(frames), 0)
     struct.pack_into(f"<{len(frames)}i", data, record + 8, *frames)
@@ -76,14 +80,51 @@ class FleetTests(unittest.TestCase):
 
     def test_all_state_combinations_and_last_damaged_frame(self):
         for high, step in ((False, 16), (True, 32)):
-            data, palette = table(high)
-            self.assertEqual(fleet.materials(data, palette, high)[step].changes, fleet.STATE_BITS)
+            data, palette = table(high, controls=0)
+            material = fleet.materials(data, palette, high)[step]
+            self.assertEqual(material.changes, fleet.STATE_BITS)
+            self.assertEqual(material.intact_controls, ())
             data.pop()
             with self.assertRaisesRegex(ValueError, "frame 127"):
                 fleet.materials(data, palette, high)
             struct.pack_into("<i", data, step * 2, 3)
             with self.assertRaisesRegex(ValueError, "frame count"):
                 fleet.materials(data, palette, high)
+
+    def test_damage_only_changes_cannot_satisfy_intact_roles(self):
+        for controls, missing in ((FRONT_BLUR, "brake lamp"), (BRAKE, "hub without blur")):
+            data, palette = table(controls=controls)
+            materials = fleet.materials(data, palette, False)
+            # The last frame changes with every bit, even when the intact pair is identical.
+            self.assertEqual(materials[16].changes, fleet.STATE_BITS)
+            lamp = fleet.s2_cars.CarMaterials(data, palette, 0).lamp(16)
+            self.assertEqual(lamp is not None, controls == BRAKE)
+            for level in (0, 1):
+                with self.subTest(missing=missing, level=level), self.assertRaisesRegex(ValueError, missing):
+                    fleet.lod_roles(blocks(), materials, level)
+        # A vehicle can use one blur flag for all four wheels.
+        materials = fleet.materials(*table(controls=BRAKE | REAR_BLUR), False)
+        self.assertEqual(len(fleet.lod_roles(blocks(), materials, 0)["hubs"]), 4)
+
+    def test_reduced_table_may_simplify_damage_but_must_preserve_controls(self):
+        folder = Path(fleet.s2_cars.car_dir(self.root, 1))
+        folder.mkdir(parents=True)
+        data, palette = table()
+        (folder / "AUTO1.MLB").write_bytes(data)
+        (folder / "AUTO1.COL").write_bytes(palette)
+        (folder / "AUTO1.3DX").write_bytes(b"synthetic object")
+        obj = fleet.s2_3d.Object3D(1, len(blocks()))
+        obj.lods = [blocks(), blocks(), blocks()[:1]]
+        reduced = folder / "AUTO1.WLB"
+        with mock.patch.object(fleet.s2_3d, "parse_object", return_value=obj):
+            reduced.write_bytes(table(damaged=False)[0])
+            variant, _, _ = fleet.inspect_variant(self.root, 1, 1, False, False)
+            self.assertEqual(len(variant["lods"]), 3)
+            for controls in (BRAKE, FRONT_BLUR, BRAKE | REAR_BLUR):
+                with self.subTest(controls=controls):
+                    reduced.write_bytes(table(controls=controls)[0])
+                    with self.assertRaisesRegex(ValueError, "WLB.*controls"):
+                        fleet.inspect_variant(self.root, 1, 1, False, False)
 
     def test_palette_ownership_and_bounds(self):
         data, palette = table(True)
