@@ -3046,7 +3046,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     LogInfo("%s", PostFxSummary(renderer.postFx.settings).c_str());
     // A streamed course uses each leg's classic plants. The first leg's VEG1 is not shared.
     const auto* vegetation = screamer && !course ? screamer->Vegetation() : nullptr;
-    loading.Prepare([&] { renderer.Init(device, dlss, *scene, vegetation, !opt.noGrass); });
+    loading.Prepare([&] {
+        renderer.Init(device, dlss, *scene, vegetation, !opt.noGrass, opt.verbose || !opt.frameLog.empty());
+    });
     loading.Completed(LoadStep::Renderer);
     renderer.debugView = opt.view;
     renderer.textureFilter = !opt.nearestTexels;

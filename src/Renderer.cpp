@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "RendererInitClock.h"
 #include "Cockpit.h"
 #include "EnvDamage.h"
 #include "Flipbook.h"
@@ -232,9 +233,22 @@ const char* DebugViewName(DebugView v)
     }
 }
 
-void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
-                    const VegetationData* vegetation, bool grass)
+struct Renderer::PipelineSetup
 {
+    struct RayStates
+    {
+        ComPtr<ID3D12PipelineState> world, cabin;
+        double cullMs = 0.0, interiorMs = 0.0;
+    };
+
+    std::future<RayStates> rayTask;
+    double roots, beams, dispatch, scene, cull, interior, glass, glassRt, sky, blit, post;
+};
+
+void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
+                    const VegetationData* vegetation, bool grass, bool logTimings)
+{
+    RendererInitClock timer(logTimings);
     dev_ = &device;
     dlss_ = &dlss;
     ID3D12Device* d = dev_->Get();
@@ -255,7 +269,11 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
     hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     CHECK_HR(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&srvHeap_)));
 
-    CreatePipelines();
+    const double heaps = timer.Lap();
+    // Nothing below draws a frame. Let the ray task continue through the remaining
+    // uploads and builds. The local future also joins a running task on unwinding.
+    auto setup = CreatePipelines(logTimings);
+    const double pipelineSetup = timer.Lap();
     {
         const auto heap = HeapProps(D3D12_HEAP_TYPE_DEFAULT);
         const auto rd = Tex2DDesc(kDepthResFormat, 4 * kBeamWidth, 4 * kBeamHeight, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
@@ -281,7 +299,9 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
     }
     // Bake grass tiles and impostors before uploading the world. The long CPU-only bake
     // otherwise lets the device return to its idle clocks just before the first full draw.
-    if (vegetation) InitVegetation(*vegetation, scene, grass);
+    const double shadows = timer.Lap();
+    if (vegetation) InitVegetation(*vegetation, scene, grass, logTimings);
+    const double plants = timer.Lap();
     if (IStagedContent* staged = scene.Staged())
     {
         // Streamed content (coast-to-coast course): arenas, paged atlas and HD regions.
@@ -298,8 +318,10 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
         CreateAtlas(scene);
     }
     CreateSkyHd(scene); // t8: HD sky panorama, or a null descriptor
+    const double world = timer.Lap();
     if (dev_->SupportsInlineRaytracing() && scene.Unlit()) CreateRaytracing(scene);
     if (rtSupported_ && veg_) CreateVegetationRaytracing();
+    const double ray = timer.Lap();
     CreateDeform(scene); // car damage: vertex records, BLAS of deformed cars (RendererDamage.cpp)
     InitEnvDamage(scene); // environment damage: buffer edits, decals, trample map (RendererEnvDamage.cpp)
 
@@ -309,6 +331,31 @@ void Renderer::Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
     CHECK_HR(frameCb_->Map(0, &none, reinterpret_cast<void**>(&frameCbMapped_)));
     lightCb_ = CreateUploadBuffer(d, nullptr, kLightCbStride * Device::kFramesInFlight);
     CHECK_HR(lightCb_->Map(0, &none, reinterpret_cast<void**>(&lightCbMapped_)));
+    const double buffers = timer.Lap();
+
+    // Publish both windings together. A failure propagates before any frame can use them.
+    const bool rayTask = setup.rayTask.valid();
+    PipelineSetup::RayStates states;
+    if (rayTask)
+    {
+        states = setup.rayTask.get();
+        scenePsoCullRT_ = std::move(states.world);
+        interiorPsoRT_ = std::move(states.cabin);
+    }
+    if (logTimings)
+    {
+        const double wait = timer.Lap();
+        const double pipelines = pipelineSetup + wait;
+        LogInfo("[renderer-init] pipeline caller ms: roots=%.3f beams=%.3f dispatch=%.3f scene=%.3f cull=%.3f interior=%.3f "
+                "glass=%.3f glass-rt=%.3f sky=%.3f ray-wait=%.3f blit=%.3f post=%.3f",
+                setup.roots, setup.beams, setup.dispatch, setup.scene, setup.cull, setup.interior, setup.glass, setup.glassRt,
+                setup.sky, wait, setup.blit, setup.post);
+        if (rayTask)
+            LogInfo("[renderer-init] ray task ms (overlaps caller): cull=%.3f interior=%.3f", states.cullMs, states.interiorMs);
+        LogInfo("[renderer-init] wall ms: heaps=%.3f pipelines=%.3f shadows=%.3f vegetation=%.3f world=%.3f "
+                "ray-build=%.3f damage-buffers=%.3f total=%.3f",
+                heaps, pipelines, shadows, plants, world, ray, buffers, heaps + pipelines + shadows + plants + world + ray + buffers);
+    }
 }
 
 void Renderer::Shutdown()
@@ -380,8 +427,10 @@ void Renderer::Shutdown()
     srvHeap_.Reset();
 }
 
-void Renderer::CreatePipelines()
+Renderer::PipelineSetup Renderer::CreatePipelines(bool logTimings)
 {
+    RendererInitClock timer(logTimings);
+    PipelineSetup setup{};
     ID3D12Device* d = dev_->Get();
 
     // Scene: b0 = per-frame CBV, b1 = per-object root constants, t0 = texture atlas,
@@ -484,8 +533,10 @@ void Renderer::CreatePipelines()
         rs.pStaticSamplers = &sampler;
         blitRootSig_ = CreateRootSignature(d, rs);
     }
+    setup.roots = timer.Lap();
 
-    const D3D12_INPUT_ELEMENT_DESC layout[] = {
+    // The descriptor passed to the ray task points here after this function returns.
+    static const D3D12_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, pos), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, normal), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -522,25 +573,35 @@ void Renderer::CreatePipelines()
             if (FAILED(d->CreateGraphicsPipelineState(&beam, IID_PPV_ARGS(&beamOpaquePso_))))
                 LogWarn("Using the regular headlight pipeline for opaque geometry");
         }
+        setup.beams = timer.Lap();
         // The driver can take seconds to compile the inline ray queries on
         // first launch. Build both windings together while the calling thread
         // prepares the independent raster, glass and sky pipelines.
-        std::future<void> rayScene;
         if (dev_->SupportsInlineRaytracing())
         {
-            rayScene = std::async([this, d, rt = pd]() mutable {
+            setup.rayTask = std::async([device = ComPtr<ID3D12Device>(d), root = sceneRootSig_, rt = pd, logTimings]() mutable {
+                RendererInitClock task(logTimings);
+                PipelineSetup::RayStates result;
+                rt.pRootSignature = root.Get();
                 rt.PS = Bytecode(g_SceneRTPS, sizeof(g_SceneRTPS));
                 rt.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
-                CHECK_HR(d->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&scenePsoCullRT_)));
+                CHECK_HR(device->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&result.world)));
+                result.cullMs = task.Lap();
                 rt.RasterizerState.FrontCounterClockwise = TRUE;
-                CHECK_HR(d->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&interiorPsoRT_)));
+                CHECK_HR(device->CreateGraphicsPipelineState(&rt, IID_PPV_ARGS(&result.cabin)));
+                result.interiorMs = task.Lap();
+                return result;
             });
         }
+        setup.dispatch = timer.Lap();
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePso_)));
+        setup.scene = timer.Lap();
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK; // clockwise = front (D3D default)
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scenePsoCull_)));
+        setup.cull = timer.Lap();
         pd.RasterizerState.FrontCounterClockwise = TRUE;
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&interiorPso_)));
+        setup.interior = timer.Lap();
         pd.RasterizerState.FrontCounterClockwise = FALSE;
         pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
 
@@ -569,11 +630,13 @@ void Renderer::CreatePipelines()
             c1.DestBlendAlpha = D3D12_BLEND_ONE;
             c1.BlendOpAlpha = D3D12_BLEND_OP_ADD;
             CHECK_HR(d->CreateGraphicsPipelineState(&gd, IID_PPV_ARGS(&glassPso_)));
+            setup.glass = timer.Lap();
             if (dev_->SupportsInlineRaytracing())
             {
                 gd.PS = Bytecode(g_GlassRTPS, sizeof(g_GlassRTPS));
                 CHECK_HR(d->CreateGraphicsPipelineState(&gd, IID_PPV_ARGS(&glassPsoRT_)));
             }
+            setup.glassRt = timer.Lap();
         }
 
         pd.VS = Bytecode(g_SkyVS, sizeof(g_SkyVS));
@@ -582,7 +645,7 @@ void Renderer::CreatePipelines()
         pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL; // only where depth is still cleared
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&skyPso_)));
-        if (rayScene.valid()) rayScene.get(); // the input layout remains in scope
+        setup.sky = timer.Lap();
     }
 
     {
@@ -594,10 +657,13 @@ void Renderer::CreatePipelines()
         pd.RTVFormats[0] = Device::kBackBufferFormat;
         CHECK_HR(d->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&blitPso_)));
     }
+    setup.blit = timer.Lap();
 
     // Post-processing (src/PostFx.cpp); its camera-car mask redraws scene geometry.
     postFx.Init(*dev_, sceneRootSig_.Get(), Bytecode(g_SceneVS, sizeof(g_SceneVS)), {layout, _countof(layout)},
                 kDepthDsvFormat);
+    setup.post = timer.Lap();
+    return setup;
 }
 
 namespace
