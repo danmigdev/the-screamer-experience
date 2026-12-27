@@ -77,6 +77,31 @@ Use `--install-s2-check` to recheck the selected receipt, complete file inventor
 
 Detaching clears the S2 selection and retains the files. The S1 pointer, preferences, profiles and installed versions are separate. No command here adds a playable title to the shipped menu or removes user files.
 
+## Verify the generated layouts
+
+For a developer review, use the matching extracted archive tree and
+the `tracks` folder of a prepared build. Keep the report directory
+outside both inputs. Use Python with the pinned dependencies.
+
+```powershell
+python -B -I tools/s2/s2_verify_edition.py .\data .\cpu\tracks .\work\check-cpu --structure-only
+python -B -I tools/s2/s2_verify_edition.py .\data .\offline-hd\tracks .\work\check-hd --require-hd --gates .\work\planes.json
+```
+
+Each command writes `edition.json` in the specified output directory.
+Check the exit status and the report scope. A structural pass covers
+both model sets for each supported layout. It checks the source pairs,
+road and grid, animation and surface references, matching track geometry
+and any adjacent HD packs. `--require-hd` requires a complete pack for
+every scene. The report lists omitted night variants separately.
+
+Use `--gates` with independently measured planes keyed by layout.
+Both model sets use the same reference. The [plane format](plans/20261226_123104_s2_track_verification.md#implementation-and-evidence)
+and [invented example](../tools/test_s2_verify.py) specify the coordinate
+system and checkpoint order. If measurements are unavailable, explicitly
+choose `--structure-only`. Its timing checks are marked `SKIP`.
+Use separate installed race and visual checks for driving and appearance.
+
 ## Which index can be opened
 
 Use the version selected by `s2-local/current.json`. A direct launch
