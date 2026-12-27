@@ -34,6 +34,7 @@ MODULES = [
     'test_cockpit_samples',
     'test_shadow_clearance',
     'test_s2_coverage',
+    'test_s2_view_pairs',
     'test_s2_installed_smoke',
     'test_s2_installed_races',
     'test_s2_instruments',
