@@ -146,6 +146,19 @@ class InstalledRaces(unittest.TestCase):
                 file.write_text(json.dumps(row))
                 with self.assertRaisesRegex(ValueError, "stale case"):
                     races.run(*params, True)
+                previous = (dst / "results.json").read_bytes()
+                win = dict(self.result, position=1)
+                short = dict(win, frames=win["frames"] - 1)
+                retry = dict(slot=1, matched=True, races=[win, win])
+                for attempts in ([dict(slot=0, matched=True, races=[short, short])],
+                                 [dict(slot=0, matched=True, races=[win])],
+                                 [dict(slot=0, matched=False, races=[{"error": "failed"}, win]), retry]):
+                    with self.subTest(attempts=attempts):
+                        bad = dict(row["result"], attempts=attempts)
+                        file.write_text(json.dumps(races.checkpoint(inputs, bad)))
+                        with self.assertRaises(ValueError):
+                            races.run(*params, True)
+                        self.assertEqual((dst / "results.json").read_bytes(), previous)
             exe.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "different inputs"):
                 races.run(*params, True)

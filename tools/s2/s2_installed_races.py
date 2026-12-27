@@ -36,6 +36,58 @@ def checkpoint(inputs, row):
     return dict(result=row, checksum=digest(encoded))
 
 
+def sha(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def seconds(value):
+    return type(value) in (float, int) and value > 0 and math.isfinite(value)
+
+
+def read_case(path, inputs, key):
+    """Check the same replay and retry evidence on resume and during reconciliation."""
+    saved = read(path)
+    row = saved['result']
+    if (checkpoint(inputs, row) != saved or (row['track'], row['car']) != key
+            or type(row['owner']) is not int or not 0 <= row['owner'] <= 15):
+        raise ValueError('changed or stale case')
+    attempts = row['attempts']
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= 2:
+        raise ValueError('Missing or unexpected attempt')
+    for slot, attempt in enumerate(attempts):
+        runs = attempt['races']
+        if (type(attempt['slot']) is not int or attempt['slot'] != slot
+                or not isinstance(runs, list) or len(runs) != 2):
+            raise ValueError('Expected both tiers for the same grid position')
+        # A smoke trace has no timed laps, final position or full replay.
+        for race in runs:
+            if 'error' in race:
+                if set(race) != {'error'} or not isinstance(race['error'], str):
+                    raise ValueError('Conflicting race outcome')
+                continue
+            if (not all(sha(race[k]) for k in ('trace', 'final', 'summary'))
+                    or type(race['position']) is not int or not 1 <= race['position'] <= 4
+                    or not seconds(race['finish']) or not isinstance(race['lap_times'], list)
+                    or len(race['lap_times']) != inputs['laps'] or not all(map(seconds, race['lap_times']))
+                    or type(race['frames']) is not int or race['frames'] <= 0
+                    or type(race['poses']) is not int or race['poses'] != 4 * race['frames']
+                    or type(race['peak_mm']) not in (int, float) or not 0 <= race['peak_mm'] <= 250):
+                raise ValueError('Incomplete race result')
+            # Keep the runner's rounding allowances for printed times and
+            # the three-second countdown in its 60 Hz replay frame count.
+            if (abs(sum(race['lap_times']) - race['finish']) > (inputs['laps'] + 1) * .006
+                    or abs(race['frames'] / 60 - 3 - race['finish']) > .023):
+                raise ValueError('Inconsistent finish, lap times or replay duration')
+        matched = 'error' not in runs[0] and runs[0] == runs[1]
+        if attempt['matched'] is not matched:
+            raise ValueError('Inconsistent comparison')
+    first = attempts[0]
+    won = first['matched'] and first['races'][0]['position'] == 1
+    if (len(attempts) == 1) != won or row['passed'] is not all(a['matched'] for a in attempts):
+        raise ValueError('Inconsistent retry or pair status')
+    return row
+
+
 def publish(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as file:
         json.dump(data, file, indent=2, allow_nan=False)
@@ -174,10 +226,11 @@ def run(exe, roots, expected, out, jobs, laps, resume, hd_tier="offline-hd"):
         folder = out / str(i)
         result = folder / "case.json"
         if resume and result.is_file():
-            stored = read(result)
-            row = stored["result"]
-            if (stored != checkpoint(identity, row)
-                    or (row["track"], row["car"], row["owner"]) != (*key, cases[0][key][1])):
+            try:
+                row = read_case(result, identity, key)
+            except (TypeError, KeyError, OverflowError) as error:
+                raise ValueError("invalid race checkpoint") from error
+            if row["owner"] != cases[0][key][1]:
                 raise ValueError("changed or stale case")
             return row
         folder.mkdir(exist_ok=True)
