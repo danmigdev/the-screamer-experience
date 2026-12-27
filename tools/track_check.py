@@ -48,19 +48,27 @@ class Surface:
 
     CELL = 4.0
 
-    def __init__(self, s, min_up=0.5):
+    def __init__(self, s, min_up=0.5, *, collision_floors=False):
         start, count = s.track_range()
         tri = s.indices[start:start + count].reshape(-1, 3)
         P = s.vertices["pos"][tri].astype(np.float64)
         n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
-        ln = np.linalg.norm(n, axis=1) + 1e-12
+        ln = np.linalg.norm(n, axis=1)
         pattern = s.vertices["pattern"][tri[:, 0]] & 0xFF
-        keep = (np.abs(n[:, 1]) / ln > min_up) & (pattern != 6)  # no see-through foliage
         # Not the ground fill (feat/glitch-fixes; vertex colour alpha 254 on every corner, bit 14
         # clear), as in the engine's collision world: it is no road, and since its street-level
         # revision it lies within 0.25 m of some roads' sides (a leg's bank read off it: 2-1).
         corner = s.vertices[tri]
-        keep &= ~np.all(((corner["color"] >> 24) == 254) & ((corner["pattern"] & 0x4000) == 0), axis=1)
+        if collision_floors:
+            # CollisionWorld accepts support before testing opacity on steep walls.
+            # This includes horizontal cutouts such as planks. Exclude spectators
+            # and water, and use the same area, incline and ground-fill rules.
+            keep = (ln >= 2e-5) & (np.abs(n[:, 1]) >= 0.6 * ln) & (pattern != 9) & (pattern != 11)
+            fill = ((corner["pattern"][:, 0] & 0x4000) == 0) & np.all((corner["color"] >> 24) == 254, axis=1)
+        else:
+            keep = (np.abs(n[:, 1]) / (ln + 1e-12) > min_up) & (pattern != 6)  # no see-through foliage
+            fill = np.all(((corner["color"] >> 24) == 254) & ((corner["pattern"] & 0x4000) == 0), axis=1)
+        keep &= ~fill
         self.P = P[keep]
         lo = np.floor(self.P[:, :, [0, 2]].min(axis=1) / self.CELL).astype(np.int64)
         hi = np.floor(self.P[:, :, [0, 2]].max(axis=1) / self.CELL).astype(np.int64)
@@ -126,11 +134,11 @@ def is_open(paths):
     return float(np.linalg.norm(p[-1, :3] - p[0, :3])) > 20.0
 
 
-def check(path, step=3, exe=None, shots=None, laps=False):
+def check(path, step=3, exe=None, shots=None, laps=False, *, collision_floors=False):
     s = load_scrm(path)
     problems = []
     cars = min(len(s.paths), MAX_CARS)
-    surf = Surface(s)
+    surf = Surface(s, collision_floors=collision_floors)
     open_lines = is_open(s.paths)
     nlines = len(s.paths) if open_lines else cars
 

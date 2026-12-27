@@ -1,0 +1,34 @@
+#include <windows.h>
+#include "S2SetupIds.h"
+
+IDD_S2_SETUP DIALOGEX 0, 0, 376, 354
+STYLE DS_SETFONT | DS_CENTER | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "The Screamer Experience  /  Local setup"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "    Screamer 2    /    Local content", IDC_S2_TITLE, 0, 0, 376, 33, SS_CENTERIMAGE
+    LTEXT           "Prepare a private copy for testing. The game selector stays disabled.", -1, 15, 41, 350, 13
+    LTEXT           "&Original game folder, installation ZIP or disc image", -1, 15, 62, 348, 12
+    EDITTEXT        IDC_S2_SOURCE, 15, 76, 226, 16, ES_AUTOHSCROLL
+    PUSHBUTTON      "&File...", IDC_S2_FILE, 246, 75, 52, 18
+    PUSHBUTTON      "Fol&der...", IDC_S2_FOLDER, 303, 75, 58, 18
+    LTEXT           "Source cop&y", -1, 15, 102, 70, 13
+    COMBOBOX        IDC_S2_SELECTION, 87, 100, 274, 118, CBS_DROPDOWNLIST | WS_HSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Installation folder", -1, 15, 122, 348, 12
+    EDITTEXT        IDC_S2_ROOT, 15, 136, 283, 16, ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...", IDC_S2_DEST, 303, 135, 58, 18
+    LTEXT           "Prepared content (GPU import requires offline HD here)", -1, 15, 158, 348, 12
+    EDITTEXT        IDC_S2_PREPARED, 15, 172, 283, 16, ES_AUTOHSCROLL
+    PUSHBUTTON      "B&rowse...", IDC_S2_BROWSE, 303, 171, 58, 18
+    AUTORADIOBUTTON "&CPU  /  Standard", IDC_S2_CPU, 15, 196, 101, 14, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Offline &HD  /  Bicubic", IDC_S2_HD, 123, 196, 122, 14
+    AUTORADIOBUTTON "&GPU  /  Import", IDC_S2_GPU, 254, 196, 105, 14
+    LTEXT           "Matching GPU overlay folder", -1, 15, 215, 348, 12, WS_GROUP
+    EDITTEXT        IDC_S2_OVERLAY, 15, 229, 283, 16, ES_AUTOHSCROLL
+    PUSHBUTTON      "Br&owse...", IDC_S2_OVERLAY_BROWSE, 303, 228, 58, 18
+    CONTROL         "", IDC_S2_BAR, "msctls_progress32", WS_GROUP, 15, 254, 346, 8
+    LTEXT           "Select your own game files and a writable installation folder.", IDC_S2_STATUS, 15, 268, 346, 26, SS_NOPREFIX
+    LTEXT           "", IDC_S2_AUDIO, 15, 294, 346, 26, SS_NOPREFIX
+    PUSHBUTTON      "Close", IDCANCEL, 201, 322, 74, 21, WS_GROUP
+    DEFPUSHBUTTON   "&Prepare", IDOK, 281, 322, 80, 21
+END

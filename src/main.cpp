@@ -34,6 +34,7 @@
 #include "MenuPointer.h"
 #include "MenuView.h"
 #include "Records.h"
+#include "ProfileSession.h"
 #include "S1Intro.h"     // the original S1 intro: timeline (S1-072 increment 1)
 #include "S1Attract.h"   // the original S1 attract cameras (S1-072 increment 2)
 #include "S1FrontView.h" // its logos and credits, the S1 main page, on the overlay
@@ -241,6 +242,7 @@ struct Options
     std::wstring menuPreview;    // --menu-preview DIR: CPU previews of every screen, no window
     std::wstring menuBackdrop;   // --menu-preview-backdrop FILE: the image behind the previews
     std::wstring settingsFile;   // --settings FILE (default %APPDATA%\TheScreamerExperience\settings.json)
+    const FrontendSettings* profileSettings = nullptr; // owned by the explicit local session in wmain
     std::wstring contentIndex;   // --content-index FILE (default work\content_index.json, ...)
     std::wstring resultsPreview; // --results-preview FILE.png: --sim-only player race, results screen
     int opponents = -1;          // --opponents N: AI cars (cars = N + 1; -1 = every racing line)
@@ -311,6 +313,16 @@ void PrintUsage()
         "  --install-rollback      validate and return to the previous version; keep profiles\n"
         "  --install-check         verify the selected installed version without starting graphics\n"
         "  --install-status        report installation selection without starting graphics\n"
+#ifdef TSE_S2_SETUP
+        "  --install-s2-ui         open the local setup window, optionally prefill the same paths and tier\n"
+        "  --install-s2            prepare a separate local S2 index with --install-root DIR --originals SOURCE\n"
+        "                          [--s2-select ROOT] choose a listed relative installation inside SOURCE\n"
+        "                          [--s2-tier cpu|offline-hd|gpu] [--local-content PREPARED]\n"
+        "                          gpu requires offline HD PREPARED and --s2-gpu-overlay DIR\n"
+        "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"
+        "  --install-s2-cancel     cancel preparation before publication under --install-root DIR\n"
+        "  --install-s2-detach     deselect the local S2 index without erasing any files\n"
+#endif
         "  --track FILE.scrm        original Screamer track exported by tools/export_track.py\n"
         "  --course FILE            coast-to-coast course.txt (tools/route_builder.py): legs, forks, clock\n"
         "  --course-player           drive the course car (optional --autopilot or --input-script FILE)\n"
@@ -476,6 +488,11 @@ void PrintUsage()
         "  --menu-script FILE       timed menu input: 'seconds action', actions up down left right accept back\n"
         "                           pause prev next erase, type TEXT, autopilot (the next race drives itself)\n"
         "  --settings FILE          settings file (default %%APPDATA%%\\TheScreamerExperience\\settings.json)\n"
+        "  --profile-root DIR --profile-slot N --profile-game s1|s2 --content-index FILE\n"
+        "    --profile-track ID --profile-car ID   local choices for this indexed entry, no records or awards\n"
+        "    --profile-show | --profile-recover | --player | --autopilot [--sim-only SECONDS]\n"
+        "    --profile-set [--profile-key ACTION=KEY] [--profile-pad ACTION=BUTTON]\n"
+        "      [--profile-camera chase|static|orbit|interior] [--profile-vsync on|off] [--profile-fullscreen on|off]\n"
         "  --content-index FILE     content index (tools/content_index.py; default work\\content_index.json, then\n"
         "                           work\\agent_frontend\\content_index.json)\n"
         "  --menu-test FILE         headless: run a scripted menu test (tests\\menu\\*.txt), no window or GPU\n"
@@ -2645,7 +2662,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         // The content's classic S1 driving data (src/DrivingChoice.*): a race started with a content
         // index (the installed tse.exe passes its version's) and without --driving-data takes the
         // data the index lists for its track file. The menus pass --driving-data themselves.
-        if (opt.race.drivingData.empty() && !opt.contentIndex.empty())
+        // Explicit profiles already looked this up in the verified index, including the empty result.
+        if (!opt.race.isolatedProfile && opt.race.drivingData.empty() && !opt.contentIndex.empty())
         {
             ContentIndex index;
             std::string err;
@@ -2909,6 +2927,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         if (course) course->SetWindow(hwnd, settings);
     };
     if (link) configureDriving(link->fe->Settings());
+    else if (opt.profileSettings) configureDriving(*opt.profileSettings);
     else if (race || course || match)
     {
         FrontendSettings settings;
@@ -5246,7 +5265,26 @@ int wmain(int argc, wchar_t** argv)
     int installationExitCode = 0;
     if (HandleInstallation(argc, argv, installationExitCode)) return installationExitCode;
     Options opt;
-    if (!ParseArgs(argc, argv, opt)) return 1;
+    profiles::Session profile;
+    const bool explicitSlot = std::any_of(argv + 1, argv + argc, [](const wchar_t* a) {
+        return std::wcsncmp(a, L"--profile-", 10) == 0;
+    });
+    if (explicitSlot)
+    {
+        if (!profiles::Prepare(std::vector<std::wstring>(argv + 1, argv + argc), profile))
+        {
+            std::fprintf(stderr, "Profile: %s\n", profile.message.c_str());
+            return 1;
+        }
+        std::printf("%s\n", profile.message.c_str());
+        std::fflush(stdout);
+        if (profile.raceArgs.empty()) return 0;
+        if (!ParseArgList(profile.raceArgs, opt)) return 1;
+        opt.profileSettings = &profile.settings;
+        opt.race.drivingData = profile.drivingData;
+        opt.race.isolatedProfile = true;
+    }
+    else if (!ParseArgs(argc, argv, opt)) return 1;
     if (!opt.checkPack.empty())
         return CheckContentPack(opt.checkPack, opt.track, opt.trackPack, opt.carPacks,
                                 opt.seconds > 0.0 ? opt.seconds : 60.0);

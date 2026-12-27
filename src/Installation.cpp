@@ -11,6 +11,10 @@
 #include "Json.h"
 #include "Music.h"
 #include "ToolchainSetup.h"
+#ifdef TSE_S2_SETUP
+#include "GenerationProcess.h"
+#include "S2SetupWindow.h"
+#endif
 
 #include <bcrypt.h>
 #include <filesystem>
@@ -24,6 +28,21 @@
 #include <cctype>
 
 #pragma comment(lib, "bcrypt.lib")
+
+#ifdef TSE_S2_SETUP
+// Only the installer may decode a verified candidate before it becomes current.
+struct InstalledS2Reader
+{
+    static ContentIndex Read(const std::wstring& file, const Json& data)
+    {
+        ContentIndex result;
+        std::string error;
+        if (!result.ReadEntries(file, data, &error))
+            throw std::runtime_error("S2 index failed verification. Repair with --install-s2. " + error);
+        return result;
+    }
+};
+#endif
 
 namespace
 {
@@ -123,7 +142,7 @@ fs::path Child(const fs::path& root, const std::string& relative)
     return path;
 }
 
-std::string Hash(const fs::path& path)
+std::string Hash(const fs::path& path, const std::function<void()>& poll = {})
 {
     NoReparse(path);
     Require(fs::is_regular_file(path), "Required file missing: " + path.u8string());
@@ -140,6 +159,7 @@ std::string Hash(const fs::path& path)
     unsigned char buffer[65536];
     while (input)
     {
+        if (poll) poll();
         input.read(reinterpret_cast<char*>(buffer), sizeof(buffer));
         const auto count = input.gcount();
         if (count) Require(BCryptHashData(h.hash, buffer, ULONG(count), 0) >= 0, "SHA256 failed");
@@ -271,12 +291,13 @@ struct SetupInstall
     }
 };
 
-void Verify(const fs::path& root, const std::vector<File>& files, SetupInstall* setup = nullptr)
+void Verify(const fs::path& root, const std::vector<File>& files, SetupInstall* setup = nullptr,
+            const std::function<void()>& poll = {})
 {
     for (const auto& file : files)
     {
         const auto path = Child(root, file.path);
-        Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path) == file.hash,
+        Require(fs::is_regular_file(path) && fs::file_size(path) == file.size && Hash(path, poll) == file.hash,
                 "Missing, changed or incompatible file: " + file.path);
         if (setup) setup->Next();
     }
@@ -1434,6 +1455,9 @@ int Launch(const fs::path& root, int argc, wchar_t** argv)
 struct Options
 {
     std::wstring operation, argument, root, content, originals, archives, resources;
+#ifdef TSE_S2_SETUP
+    std::wstring tier, gpuOverlay, selection;
+#endif
 };
 
 Options Parse(int argc, wchar_t** argv)
@@ -1446,6 +1470,26 @@ Options Parse(int argc, wchar_t** argv)
         if (a == L"--install-root") out.root = take(i);
         else if (a == L"--local-content") out.content = take(i);
         else if (a == L"--originals") out.originals = take(i);
+#ifdef TSE_S2_SETUP
+        else if (a == L"--s2-gpu-overlay") out.gpuOverlay = take(i);
+        else if (a == L"--s2-select")
+        {
+            Require(out.selection.empty(), "Choose just one S2 installation");
+            out.selection = take(i);
+            Require(!out.selection.empty(), "Choose a listed relative installation root");
+        }
+        else if (a == L"--s2-tier")
+        {
+            out.tier = take(i);
+            Require(out.tier == L"cpu" || out.tier == L"offline-hd" || out.tier == L"gpu", "Choose cpu, offline-hd or gpu");
+        }
+        else if (a == L"--install-s2" || a == L"--install-s2-ui" || a == L"--install-s2-check" ||
+                 a == L"--install-s2-cancel" || a == L"--install-s2-detach")
+        {
+            Require(out.operation.empty(), "Choose one installation operation");
+            out.operation = a;
+        }
+#endif
         else if (a == L"--python-archives")
         {
             out.archives = take(i);
@@ -1471,6 +1515,23 @@ Options Parse(int argc, wchar_t** argv)
     Require(!out.operation.empty(), "Choose an installation operation");
     Require(out.archives.empty() || out.operation == L"--install-python", "--python-archives needs --install-python");
     Require(out.resources.empty() || out.operation == L"--install-realesrgan", "--realesrgan-files needs --install-realesrgan");
+#ifdef TSE_S2_SETUP
+    Require(out.gpuOverlay.empty() || (out.tier == L"gpu" &&
+            (out.operation == L"--install-s2" || out.operation == L"--install-s2-ui")),
+            "--s2-gpu-overlay requires S2 setup with --s2-tier gpu");
+    Require(out.selection.empty() || ((out.operation == L"--install-s2" || out.operation == L"--install-s2-ui") &&
+            !out.originals.empty()), "--s2-select requires S2 setup with --originals");
+    if (out.operation == L"--install-s2-ui") return out;
+    Require(out.tier.empty() || out.operation == L"--install-s2", "--s2-tier requires --install-s2 or --install-s2-ui");
+    if (out.operation.rfind(L"--install-s2", 0) == 0)
+    {
+        Require(!out.root.empty(), "S2 setup requires an explicit --install-root");
+        if (out.operation == L"--install-s2")
+            Require(!out.originals.empty(), "S2 setup requires --originals");
+        else
+            Require(out.originals.empty() && out.content.empty(), "Use --install-root alone for this S2 operation");
+    }
+#endif
     if (out.operation == L"--install-python" || out.operation == L"--install-realesrgan")
         Require(out.root.empty() && out.content.empty() && out.originals.empty(), "Tools use their own per-user folder");
     if (out.operation == L"--install-generated")
@@ -1478,6 +1539,10 @@ Options Parse(int argc, wchar_t** argv)
                 "--install-generated needs --install-root, --local-content and --originals");
     return out;
 }
+#ifdef TSE_S2_SETUP
+#include "InstalledS2.inl"
+#endif
+
 // A GOG installation can have DATA and GFX under SCREAMER with a sibling cd folder.
 // Never scan a whole drive, descend recursively or choose between two playable discs.
 fs::path FindSetupCd(const fs::path& source)
@@ -1516,6 +1581,24 @@ void StoreCue(const fs::path& root, const fs::path& cue)
     AtomicWrite(marker, metadata);
 }
 } // namespace
+
+#ifdef TSE_S2_SETUP
+bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error)
+{
+    try
+    {
+        const auto path = Root(file);
+        Require(path.filename() == L"content-index.json", "Invalid S2 installation index");
+        index = LoadSelectedS2(path.parent_path()).index;
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        if (error) *error = e.what();
+        return false;
+    }
+}
+#endif
 
 std::wstring ResolveS1PropsPath(const ContentIndex* index, const std::wstring& trackFile)
 {
@@ -1701,6 +1784,23 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
         else
         {
             const auto opt = Parse(argc, argv);
+#ifdef TSE_S2_SETUP
+            if (opt.operation == L"--install-s2-ui")
+            {
+                exitCode = RunS2SetupWindow({opt.root, opt.originals, opt.tier, opt.content, opt.gpuOverlay, opt.selection},
+                    [](const S2Request& input, const S2Feedback& feedback) {
+                        Options request;
+                        request.operation = L"--install-s2";
+                        request.originals = input.originals;
+                        request.content = input.content;
+                        request.gpuOverlay = input.gpuOverlay;
+                        request.selection = input.selection;
+                        request.tier = input.tier;
+                        InstallS2(Root(input.root), request, {feedback});
+                    });
+                return true;
+            }
+#endif
             if (opt.operation == L"--install-python" || opt.operation == L"--install-realesrgan")
             {
                 if (opt.operation == L"--install-python")
@@ -1718,6 +1818,10 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode)
                 return true;
             }
             const auto root = Root(opt.root.empty() ? ownRoot : fs::path(opt.root));
+#ifdef TSE_S2_SETUP
+            if (opt.operation.rfind(L"--install-s2", 0) == 0) InstallS2(root, opt);
+            else
+#endif
             if (opt.operation == L"--install-stage") Stage(root, Root(opt.argument), Root(opt.content), Root(opt.originals));
             else if (opt.operation == L"--install-generated")
             {

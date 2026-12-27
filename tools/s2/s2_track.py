@@ -65,6 +65,16 @@ def has_night(datdir, track):
     return os.path.isdir(gfx_dir(datdir, track, night=True))
 
 
+# Both night archives are absent for these layouts in the measured edition.
+# A partial pair is always an error, even on a normally day-only circuit.
+OPTIONAL_ARCHIVES = {"MAP5H11.DAT", "MAP7H11.DAT"}
+
+
+def optional_night_absent(datdir, track):
+    return track + "H11.DAT" in OPTIONAL_ARCHIVES and not any(
+        os.path.exists(gfx_dir(datdir, track, True, i)) for i in (1, 2))
+
+
 def parse_mmp(buf):
     """Returns (instances (lists 0 and 1, scrmap.Instance), centre points [(heading, x, z)],
     walls [(angle, x0, z0, x1, z1, x2, z2)])."""
