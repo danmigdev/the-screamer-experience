@@ -5,7 +5,9 @@
 Only the selected edition's text metadata is decoded. No samples, songs or
 programs are loaded for playback. An invalid companion index fails the check
 but still reports the bank. Missing optional tracks leave unassigned slots.
-Keep inventory results local.
+Slots describe the declared index only. The data-track check applies to a
+standalone source, never to a size-only companion. CD-DA format values are
+standard parameters. No inventory result verifies playback. Keep it local.
 """
 import argparse
 from collections import Counter
@@ -180,16 +182,21 @@ def disc_index(order, cue, size):
     return dict(status=status, tracks=tracks, slots=slots)
 
 
-def _disc_metadata(source, files, prefix, disc_audio):
-    if disc_audio is not None:
-        # A standalone disc has already passed #347's data-track check.
-        path = Path(source)
-        cue = path if path.suffix.casefold() == '.cue' else s2_media._sibling(path, path.stem + '.cue')
-        data = s2_media.read_entry(s2_media._file(cue), s2_media.MAX_CUE)
-        image, _ = s2_disc.parse_cue(data)
-        if path.suffix.casefold() == '.bin' and image.casefold() != path.name.casefold():
-            raise ValueError('Disc index no longer matches the selected image')
-        return data, s2_media._file(s2_media._sibling(cue, image)).size
+def _standalone_metadata(path, selected=None):
+    cue = path if path.suffix.casefold() == '.cue' else s2_media._sibling(path, path.stem + '.cue')
+    data = s2_media.read_entry(s2_media._file(cue), s2_media.MAX_CUE)
+    if selected is not None and data != selected[0]:
+        raise ValueError('Disc index changed during inspection')
+    image, _ = s2_disc.parse_cue(data)
+    if path.suffix.casefold() == '.bin' and image.casefold() != path.name.casefold():
+        raise ValueError('Disc index no longer matches the selected image')
+    size = s2_media._file(s2_media._sibling(cue, image)).size
+    if selected is not None and size != selected[1]:
+        raise ValueError('Disc size changed during inspection')
+    return data, size
+
+
+def _companion_metadata(files, prefix):
     # For an installation, inspect only the companion CUE and BIN size.
     # The catalog has already checked path safety and uniqueness.
     parent = prefix.rstrip('/').rpartition('/')[0]
@@ -202,14 +209,17 @@ def _disc_metadata(source, files, prefix, disc_audio):
     return data, image_entry.size if image_entry else None
 
 
-def _disc(source, files, prefix, disc_audio, state, order):
+def _disc(source, files, prefix, disc_audio, state, order, selected=None):
     def unavailable(reason):
         return dict(status=reason, tracks=[], slots=[None] * len(order))
 
     if state != 'indexed':
         return unavailable(state)
     try:
-        data, size = _disc_metadata(source, files, prefix, disc_audio)
+        if disc_audio is not None:
+            data, size = _standalone_metadata(Path(source), selected)
+        else:
+            data, size = _companion_metadata(files, prefix)
         if size is None:
             return unavailable('missing')
         return disc_index(order, data, size)
@@ -220,6 +230,12 @@ def _disc(source, files, prefix, disc_audio, state, order):
 
 def inventory(source, select=None):
     """Read one selected source. Never combine tables from separate installations."""
+    # Intake verifies a standalone data track but returns no CUE identity.
+    # Compare its metadata before and after the check, without reading audio.
+    selected = None
+    path = Path(source)
+    if path.suffix.casefold() in ('.cue', '.bin') and not s2_media._local(path).is_dir():
+        selected = _standalone_metadata(path)
     with s2_media.open_media(source) as (files, disc_audio):
         result = s2_media.identify(files, select, disc_audio)
         if not result.selected:
@@ -232,15 +248,17 @@ def inventory(source, select=None):
 
         bank = sound_bank(read('data/sound.dat'))
         order = disc_order(read('data/game.dat'))
-        disc = _disc(source, files, prefix, disc_audio, result.selected.audio, order)
+        disc = _disc(source, files, prefix, disc_audio, result.selected.audio, order, selected)
         setup = {}
         if prefix + 'config/setup.dat' in files:
             names = _directory(read('config/setup.dat'))
             setup = Counter(Path(name).suffix for name in names if name.endswith(('.BNK', '.HMP', '.RAW')))
-        # Standard CD-DA format. Indexes alone cannot establish that a companion
-        # image contains this edition or that the referenced tracks are audible.
-        disc.update(sectors_per_second=75, rate_hz=44100, channels=2, bits=16,
-                    data_track_checked=disc_audio == 'indexed')
+        # A standalone source passes intake's data-track checks even when
+        # no audio is indexed. A ZIP or folder supplies only companion metadata.
+        disc.update(sectors_per_second=75, rate_hz=44100, channels=2, bits=16, format_source='cd-da-standard',
+                    data_track_checked=disc_audio is not None,
+                    index_validated=disc['status'] in ('indexed', 'missing-tracks'),
+                    playback_verified=False)
         return dict(bank=bank, disc_order=order, disc=disc, setup_only=setup)
 
 
