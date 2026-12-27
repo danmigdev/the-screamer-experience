@@ -54,14 +54,14 @@ size_t PickAdapter(const std::vector<Candidate>& candidates, int adapterOverride
 }
 } // namespace
 
-bool Device::FindRenderOutput(int adapterOverride, RECT& desktopRect, std::wstring& adapterName)
+bool Device::FindRenderOutput(int adapterOverride, RECT& desktopRect, GpuAdapterInfo& adapter)
 {
     ComPtr<IDXGIFactory6> factory;
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) return false;
     const auto candidates = EnumerateAdapters(factory.Get(), false);
     if (candidates.empty()) return false;
     const Candidate& c = candidates[PickAdapter(candidates, adapterOverride)];
-    adapterName = c.info.name;
+    adapter = c.info;
     ComPtr<IDXGIOutput> output;
     if (FAILED(c.adapter->EnumOutputs(0, &output))) return false; // no display on this GPU
     DXGI_OUTPUT_DESC od = {};

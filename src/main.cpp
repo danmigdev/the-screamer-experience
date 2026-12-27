@@ -2912,13 +2912,13 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         // (e.g. the iGPU of a hybrid laptop) gets every frame through a cross-adapter copy, which
         // was measured to drop one frame every ~1.75 s here.
         RECT renderOutput = {};
-        std::wstring renderGpu;
+        GpuAdapterInfo renderGpu;
         const bool onRenderGpu = Device::FindRenderOutput(opt.adapter, renderOutput, renderGpu);
         if (onRenderGpu)
-            LogInfo("Window placed on the monitor of %s", WideToUtf8(renderGpu).c_str());
+            LogInfo("Window placed on the monitor of %s", WideToUtf8(renderGpu.name).c_str());
         else
             LogWarn("%s drives no monitor: frames are copied to another GPU's display (possible stutter)",
-                    WideToUtf8(renderGpu).c_str());
+                    WideToUtf8(renderGpu.name).c_str());
         platform->hwnd = CreateAppWindow(opt.width, opt.height, onRenderGpu ? &renderOutput : nullptr, opt.fullscreen, opt.splitParent, opt.race.splitSeat);
 
         // Streamline must be initialized before the device is created.
@@ -2926,7 +2926,9 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         // The driver can take hundreds of milliseconds to open. Service the window
         // during setup, keeping swap-chain creation on the thread that owns the HWND.
         loading.Prepare([&] {
-            if (!opt.noStreamline) sl.Initialize(GetExecutableDir(), opt.verbose);
+            // DLSS is the only requested plugin. On hybrid systems the selected
+            // renderer can differ from both the preferred GPU and the display.
+            if (!opt.noStreamline && renderGpu.IsNvidia()) sl.Initialize(GetExecutableDir(), opt.verbose);
 
             DeviceCallbacks callbacks;
             callbacks.forceRaster = opt.forceRaster;
@@ -2941,7 +2943,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
             platform->device.InitAdapter(opt.adapter, opt.debugLayer, callbacks);
         }, link != nullptr);
         platform->device.InitDisplay(platform->hwnd, opt.waitable);
-        LogInfo("DLSS status: %s", opt.noStreamline ? "disabled by --no-streamline" : sl.Status().c_str());
+        LogInfo("DLSS status: %s", opt.noStreamline ? "disabled by --no-streamline" :
+                !renderGpu.IsNvidia() ? "unavailable on selected adapter" : sl.Status().c_str());
         platform->ready = true;
         if (link) loading.Begin(platform->device, LoadingScreen::View::Start);
     }
