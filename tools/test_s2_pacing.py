@@ -17,7 +17,9 @@ class PacingEvidence(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def run_folder(self, name="sample", *, gpu=True, first=100.0, trace=b"sample trace", **overrides):
+    def run_folder(self, name="sample", *, gpu=True, first=100.0, trace=b"sample trace",
+                   adapter="0: Invented Adapter", mode="Off", render="800x600", output="800x600",
+                   stamps=(0, .01, .02, .03, .04), **overrides):
         root = self.root / name
         root.mkdir()
         (root / "frames.csv").write_text(f"frame,sim_s,frame_ms\n1,0.01,{first}\n2,0.02,12\n3,0.03,14\n")
@@ -25,13 +27,17 @@ class PacingEvidence(unittest.TestCase):
         (root / "resources.csv").write_text(
             f"s,privateMiB,workingMiB,handles{extra[0]},cpuMs\n0.1,22,32,14{extra[1]},8\n"
             f"0.15,20,30,17{extra[1]},14\n0.22,19,32,17{extra[2]},38\n0.3,18,42,18{extra[2]},40\n")
-        (root / "run.log").write_text("[info]  Race geometry in local video memory: 2.5 MiB\n")
+        (root / "run.log").write_text(f"[info]  Using adapter {adapter}\n"
+                                      "[info]  Race geometry in local video memory: 2.5 MiB\n"
+                                      f"[info]  Mode {mode}: render {render} -> output {output}\n"
+                                      f"[info]  Rendered 4 frames, final mode {mode}, render {render}\n")
         record = dict(engine="f" * 64, driver="10.45", frames=4, split=False, peak_handles=18, peak_private=22,
                       times_ms=dict(median=14, p99=first, max=first), stalls=[[1, first]] if first > 100 else [],
                       render_window_s=[0.11, 0.27], trace=None)
         if trace is not None:
             names = trace + b"\0"
-            trace = struct.pack("<4s4I", b"PTRC", 1, 1, 1, len(names)) + names + bytes(5 * 8)
+            trace = struct.pack("<4s4I", b"PTRC", 1, 1, 1, len(names)) + names
+            trace += b"".join(struct.pack("<ff", t, 0) for t in stamps)
             (root / "race.ptrc").write_bytes(trace)
             record.update(trace=hashlib.sha256(trace).hexdigest())
         record.update(overrides)
@@ -122,6 +128,70 @@ class PacingEvidence(unittest.TestCase):
         summary.write_text(json.dumps(record))
         with self.assertRaisesRegex(ValueError, "incomplete"):
             pacing.capture(run)
+
+    def test_driver_adapter_and_output_mismatch_survive_matching_traces(self):
+        run = self.run_folder()
+        other = self.run_folder("changed", driver="10.46", adapter="1: Other Adapter", render="900x700", output="900x700")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(pacing.main([str(run), "--compare", str(other)]), 1)
+        self.assertNotIn("Other Adapter", output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertTrue(report["traces_match"])
+        self.assertEqual(report["mismatches"], ["driver version", "adapter selection", "output sizes"])
+        self.assertFalse(report["passed"])
+
+    def test_quality_may_change_while_output_is_matched(self):
+        run = self.run_folder()
+        other = self.run_folder("quality", mode="DLSS Quality", render="534x400")
+        report = pacing.compare(run, other)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["runs"][1]["renderer"]["modes"],
+                         [dict(mode="DLSS Quality", render="534x400", output="800x600")])
+        log = other / "run.log"
+        log.write_text(log.read_text().replace("[info]  Mode DLSS", "[info]  Mode Off: render 800x600 -> output 800x600\n"
+                                               "[info]  Mode DLSS"))
+        self.assertTrue(pacing.compare(run, other)["passed"])
+        log = run / "run.log"
+        log.write_text(log.read_text().replace("[info]  Mode Off", "[info]  Mode Off: render 640x480 -> output 640x480\n"
+                                               "[info]  Mode Off"))
+        self.assertEqual(pacing.compare(run, other)["mismatches"], ["output sizes"])
+
+    def test_missing_and_contradictory_renderer_logs(self):
+        run = self.run_folder()
+        log = run / "run.log"
+        original = log.read_text()
+        log.write_text(original.split("[info]  Rendered")[0])
+        self.assertFalse(pacing.compare(run)["complete"])
+        for label, change in (("4 frames", "7 frames"), ("final mode Off", "final mode DLAA"),
+                              ("Off, render 800x600", "Off, render 801x600")):
+            log.write_text(original.replace(label, change))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "summary"):
+                pacing.capture(run)
+        log.write_text(original + "[info]  Using adapter 1: Another\n")
+        with self.assertRaisesRegex(ValueError, "adapter"):
+            pacing.capture(run)
+
+    def test_trace_times_must_match_each_interval_even_with_matching_digest(self):
+        run = self.run_folder()
+        for index, seconds in enumerate(("nan", "0.0920", "0.0100", "0.0201")):
+            other = self.run_folder(str(index))
+            csv = other / "frames.csv"
+            csv.write_text(csv.read_text().replace("2,0.02,", f"2,{seconds},"))
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "time"):
+                pacing.compare(run, other)
+        for index in (0, 1, 4):
+            stamps = [0, .01, .02, .03, .04]
+            stamps[index] = float("nan")
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "time"):
+                pacing.capture(self.run_folder(f"bad{index}", stamps=stamps))
+
+    def test_trace_clocks_allow_countdown_and_native_rounding(self):
+        # A float32 at 512 s rounds 49 microseconds to more than half a CSV step.
+        run = self.run_folder(stamps=(0, 0, 0, 512.000049, 512.01))
+        csv = run / "frames.csv"
+        csv.write_text("frame,sim_s,frame_ms\n1,0.0000,100\n2,0.0000,12\n3,512.0000,14\n")
+        self.assertTrue(pacing.compare(run)["passed"])
 
     def test_does_not_count_backend_log_allocations_as_renderer_samples(self):
         root = self.run_folder()

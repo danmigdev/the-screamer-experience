@@ -7,11 +7,14 @@ An optional gpuLocalMiB column measures the renderer's local GPU segment.
 The optional final cpuMs column is cumulative process CPU time. Provide
 render_window_s as [start, end] in the resource sampler's clock.
 The driver version belongs in the summary as a dotted numeric string.
-Keep workload, preset and hardware checks separate from this evidence check.
+Pair runs on the same recorded driver, adapter and output sizes. The
+observed upscale mode and render size may change when comparing quality.
+Check the workload, physical hardware and reference targets separately.
 """
 import argparse
 import csv
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
@@ -72,28 +75,65 @@ def memory(stream, window=None):
                 peak_private_mib=peak, peak_handles=handles, peak_local_gpu_mib=gpu)
 
 
-def console(stream):
+def console(stream, frames):
     # Renderer::PrepareRace reports two geometry buffers, never the whole process.
     geometry = []
     errors = 0
+    adapter = None
+    final = False
+    modes = []
     for line in stream:
-        match = re.fullmatch(r"\[info\]\s+Race geometry in local video memory: (\d+\.\d+) MiB", line.strip())
-        if match:
-            geometry.append(float(match[1]))
+        line = line.strip()
         errors += line.startswith("[error]")
-    return max(geometry, default=None), errors
+        if not line.startswith("[info]"):
+            continue
+        message = line[6:].strip()
+        if match := re.fullmatch(r"Race geometry in local video memory: (\d+\.\d+) MiB", message):
+            geometry.append(float(match[1]))
+        elif match := re.fullmatch(r"Using adapter (\d+: .+)", message):
+            if adapter is not None:
+                raise ValueError("ambiguous adapter selection")
+            # Compare the selected slot and model without publishing free-form console text.
+            adapter = hashlib.sha256(match[1].encode()).hexdigest()
+        elif match := re.fullmatch(r"Mode (.+): render ([1-9]\d*x[1-9]\d*) -> output ([1-9]\d*x[1-9]\d*)", message):
+            if final or match[1] not in ("Off", "DLAA", "DLSS Quality", "DLSS Balanced",
+                                         "DLSS Performance", "DLSS Ultra Performance"):
+                raise ValueError("unexpected render mode")
+            modes.append(dict(mode=match[1], render=match[2], output=match[3]))
+        elif match := re.fullmatch(r"Rendered (\d+) frames, final mode (.+), render (\d+x\d+)", message):
+            if final or int(match[1]) != frames:
+                raise ValueError("inconsistent rendered frame summary")
+            if modes and (match[2], match[3]) != (modes[-1]["mode"], modes[-1]["render"]):
+                raise ValueError("inconsistent final mode summary")
+            final = True
+    renderer = dict(adapter_sha256=adapter, modes=modes) if adapter and modes and final else None
+    return max(geometry, default=None), errors, renderer
 
 
-def trace_digest(path, frames):
+def trace_digest(path, frames, simulation):
     # PhysicsTrace.cpp writes one initial pose followed by one per rendered frame.
     with path.open("rb") as stream:
         header = stream.read(20)
         if len(header) != 20:
             raise ValueError("missing trace header")
         magic, version, cars, fields, names = struct.unpack("<4s4I", header)
+        stride = (1 + cars * fields) * 4
         if (magic != b"PTRC" or version != 1 or not cars or not fields or names < 2 * fields
-                or stream.seek(0, 2) != 20 + names + (frames + 1) * (1 + cars * fields) * 4):
+                or stream.seek(0, 2) != 20 + names + (frames + 1) * stride):
             raise ValueError("incomplete fixed-length trace")
+        # main.cpp records the previous frame's simulation time before advancing.
+        # Interval 1 matches pose 1. Neither the initial nor final pose has a CSV row.
+        for index in range(frames + 1):
+            stream.seek(20 + names + index * stride)
+            stamp, = struct.unpack("<f", stream.read(4))
+            if not math.isfinite(stamp):
+                raise ValueError("invalid physics trace time")
+            if 0 < index < frames:
+                seconds = simulation[index - 1]
+                # The CSV prints four decimals. Round both limits to the trace's float32 precision.
+                low, high = struct.unpack("<ff", struct.pack("<ff", seconds - .00005, seconds + .00005))
+                if not low <= stamp <= high:
+                    raise ValueError("physics trace time differs from the frame CSV")
         stream.seek(0)
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -108,11 +148,15 @@ def capture(root):
         raise ValueError("invalid driver version")
     with (root / "frames.csv").open(newline="", encoding="utf-8-sig") as src:
         times = pacing.intervals(src, record["frames"])
+        src.seek(0)
+        simulation = [float(row["sim_s"]) for row in csv.DictReader(src)]
+        if any(not math.isfinite(t) for t in simulation):
+            raise ValueError("invalid simulation time")
     window = record.get("render_window_s")
     with (root / "resources.csv").open(newline="", encoding="utf-8-sig") as src:
         usage = memory(src, window)
     with (root / "run.log").open(encoding="utf-8-sig", errors="replace") as src:
-        geometry, errors = console(src)
+        geometry, errors, renderer = console(src, record["frames"])
     stats = dict(median=statistics.median(times), p99=sorted(times)[len(times) * 99 // 100], max=max(times))
     slow = [list(row) for row in pacing.stalls(times)]
     if (stats != record["times_ms"] or slow != record["stalls"]
@@ -120,7 +164,7 @@ def capture(root):
             or usage["peak_private_mib"] != record["peak_private"] or usage["peak_handles"] != record["peak_handles"]):
         raise ValueError("recorded summary differs from frame or resource samples")
     trace = record["trace"]
-    if trace is not None and trace_digest(root / "race.ptrc", record["frames"]) != trace:
+    if trace is not None and trace_digest(root / "race.ptrc", record["frames"], simulation) != trace:
         raise ValueError("trace differs from the recorded capture")
 
     parent = record["split"]
@@ -132,18 +176,21 @@ def capture(root):
         missing.append("renderer local GPU samples")
     if driver is None:
         missing.append("driver version")
+    if not renderer:
+        missing.append("adapter, render modes and final frame summary")
     # A before/after pair without observations inside the drive cannot show a
     # driving peak. The native interval CSV rounds each value to 0.001 ms.
     if (window is None or usage["render_samples"] < 2 or usage["first_s"] > window[0]
             or usage["last_s"] < window[1] or (window[1] - window[0]) * 1000 < sum(times) - len(times) * .0005):
         missing.append("samples spanning the render window")
-    return dict(engine=record["engine"], driver=driver, intervals=len(times), first_ms=times[0],
+    return dict(engine=record["engine"], driver=driver, renderer=renderer, intervals=len(times), first_ms=times[0],
                 times_ms=stats, stalls=slow, over_100_ms=len(slow), resources=usage,
                 largest_geometry_upload_mib=geometry, engine_errors=errors, trace=trace, missing=missing)
 
 
 def compare(run, repeat=None):
     rows = [capture(run)]
+    mismatches = []
     matched = None
     if repeat is not None:
         if run.resolve() == repeat.resolve():
@@ -154,9 +201,22 @@ def compare(run, repeat=None):
             raise ValueError("different engine, length or process scope")
         if all(r["trace"] for r in rows):
             matched = rows[0]["trace"] == rows[1]["trace"]
+        if all(r["driver"] for r in rows) and rows[0]["driver"] != rows[1]["driver"]:
+            mismatches.append("driver version")
+        first, second = (r["renderer"] for r in rows)
+        if first and second:
+            if first["adapter_sha256"] != second["adapter_sha256"]:
+                mismatches.append("adapter selection")
+            # A change in quality can log another mode at the same output size.
+            def sizes(renderer):
+                return [size for size, _ in itertools.groupby(mode["output"] for mode in renderer["modes"])]
+
+            if sizes(first) != sizes(second):
+                mismatches.append("output sizes")
     complete = not any(r["missing"] for r in rows) and (repeat is None or matched is not None)
-    return dict(scope="fixed-run diagnostics", runs=rows, traces_match=matched, complete=complete,
-                passed=complete and matched is not False and not any(r["stalls"] or r["engine_errors"] for r in rows))
+    return dict(scope="fixed-run diagnostics", runs=rows, traces_match=matched, mismatches=mismatches, complete=complete,
+                passed=complete and matched is not False and not mismatches and
+                not any(r["stalls"] or r["engine_errors"] for r in rows))
 
 
 def main(argv=None):
