@@ -326,6 +326,33 @@ class ContentIndexTests(unittest.TestCase):
         cameras.unlink()
         self.assertIn(cameras.name, self.command("--check", self.out, ok=False))
 
+    def test_game_identity_in_mixed_install(self):
+        other = self.root / "agent_s2" / "tracks"
+        other.mkdir(parents=True)
+        (other / "S2MAP1D.scrm").write_bytes(track_bytes())
+        index = self.build()
+        self.assertEqual([track["game"] for track in index["tracks"]], ["s1", "s2"])
+        self.command("--check", self.out)
+        for games in (None, [], [None], [{"id": []}]):
+            write_json(self.out, dict(index, games=games))
+            self.assertIn("problem:", self.command("--check", self.out, ok=False))
+        for section, key, value in (("games", "id", None), ("games", "id", "future"),
+                                    ("games", "id", "s2"), ("cars", "game", "s2"),
+                                    ("tracks", "game", "future"), ("tracks", "game", None),
+                                    ("games", "tracks", [index["tracks"][1]["id"]]),
+                                    ("games", "cars", [index["cars"][-1]["id"]])):
+            with self.subTest(section=section, key=key, value=value):
+                doc = json.loads(json.dumps(index))
+                if value is None:
+                    del doc[section][0][key]
+                else:
+                    doc[section][0][key] = value
+                write_json(self.out, doc)
+                self.assertIn("problem:", self.command("--check", self.out, ok=False))
+        index["tracks"][0]["sets"][0]["cars"] = [index["cars"][-1]["id"]]
+        write_json(self.out, index)
+        self.assertIn("wrong game", self.command("--check", self.out, ok=False))
+
     def test_help_explains_the_product_path(self):
         help_text = self.command("--help")
         self.assertIn("Development tool", help_text)
