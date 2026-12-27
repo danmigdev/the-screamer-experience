@@ -236,7 +236,10 @@ class InstallationTests(unittest.TestCase):
         self.stage()
         self.activate()
         script = Path(__file__).resolve().parents[1]/'tests/menu/s2_selector_gates.txt'
-        result = self.call('--menu-test', script, exe=self.root/'tse.exe')
+        steps = self.base/'installed-selector.txt'
+        steps.write_text('expect hint s2 Launch disabled in this build. No S2 tracks listed.\n'
+                         + script.read_text(encoding='utf-8'), encoding='utf-8')
+        result = self.call('--menu-test', steps, exe=self.root/'tse.exe')
         self.assertIn('0 failed', result.stdout)
         self.assertFalse((self.root/'profiles/default/settings.json').exists())
 
