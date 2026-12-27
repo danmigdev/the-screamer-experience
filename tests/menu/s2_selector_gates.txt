@@ -1,0 +1,37 @@
+# Use the installed selector with S1 present. Local S2 content is optional.
+expect screen THE SCREAMER EXPERIENCE
+expect key s1
+expect enabled s2 no
+select s2
+click-key s2
+click-key s2
+held-accept 4
+expect key s1
+expect command none
+# A long synthetic wait here checks inactivity only. It sets no S2 timeout.
+tick 120
+expect screen THE SCREAMER EXPERIENCE
+expect command none
+click-key settings
+expect screen SETTINGS
+back
+expect key settings
+held-accept 3
+expect screen THE SCREAMER EXPERIENCE
+expect key settings
+accept
+expect screen SETTINGS
+back
+back
+expect key quit
+click-key s2
+held-accept 4
+expect key quit
+expect command none
+accept
+expect command quit
+expect command none
+relaunch
+expect key s1
+expect enabled s2 no
+expect command none

@@ -232,6 +232,14 @@ class InstallationTests(unittest.TestCase):
             self.call('--menu-test', script, exe=self.root/'tse.exe')
             self.assertEqual({p.name: p.read_bytes() for p in profile.iterdir() if p.is_file()}, saves)
 
+    def test_installed_selector_ignores_disabled_title_and_held_enter(self):
+        self.stage()
+        self.activate()
+        script = Path(__file__).resolve().parents[1]/'tests/menu/s2_selector_gates.txt'
+        result = self.call('--menu-test', script, exe=self.root/'tse.exe')
+        self.assertIn('0 failed', result.stdout)
+        self.assertFalse((self.root/'profiles/default/settings.json').exists())
+
     def test_native_root_dispatches_menu_with_generated_index(self):
         self.stage(); self.activate()
         script = self.base/'menu.txt'

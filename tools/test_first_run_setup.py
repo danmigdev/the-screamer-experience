@@ -35,6 +35,39 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('0 failed', result.stdout + result.stderr)
 
+    def test_optional_title_never_replaces_setup_or_activates_on_repeat(self):
+        from test_s1_front_flow import write_index
+
+        script = Path(__file__).resolve().parents[1]/'tests/menu/s2_selector_gates.txt'
+        data = json.loads(write_index(self.index, None).read_text(encoding='utf-8'))
+        self.menu('expect hint s2 Frozen while Screamer 1995 comes first\n' + script.read_text(encoding='utf-8'))
+        # An indexed but missing pack must count as missing content.
+        track = next(t for t in data['tracks'] if t['game'] == 's2')
+        pack = self.root/track['sets'][0]['file']
+        pack.rename(self.root/'withheld.scrm')
+        self.menu('expect hint s2 Original game data required.\n' + script.read_text(encoding='utf-8'))
+        (self.root/'withheld.scrm').rename(pack)
+        for key in ('tracks', 'cars'):
+            data[key] = [item for item in data[key] if item['game'] == 's2']
+        data['games'] = [game for game in data['games'] if game['id'] == 's2']
+        self.index.write_text(json.dumps(data), encoding='utf-8')
+        self.menu("""
+            expect screen FIRST-RUN SETUP
+            held-accept 3
+            expect no-key s2
+            expect command none
+            back
+            expect key setup
+            expect enabled s2 no
+            click-key s2
+            held-accept 3
+            expect key setup
+            expect command none
+            accept
+            expect screen FIRST-RUN SETUP
+            expect command none
+        """)
+
     def test_not_found_and_back_to_selector(self):
         self.menu("""
             expect screen FIRST-RUN SETUP
