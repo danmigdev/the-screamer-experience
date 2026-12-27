@@ -1,0 +1,82 @@
+# Shared menu harness only. A generic race supplies the pause and results pages.
+race
+pause
+held-accept 3
+expect key resume
+expect command none
+click-key options
+held-accept 3
+expect screen SETTINGS
+expect key graphics
+accept
+held-accept 3
+expect row QUALITY = HIGH
+expect command none
+right
+select fullscreen
+right
+select vsync
+left
+back
+expect key graphics
+click-key audio
+select engines
+right
+select volume
+left 2
+back
+expect key audio
+select controls
+accept
+select gear-up
+accept
+bind-key A
+expect row GEAR UP = ALREADY IN USE
+bind-key E
+accept
+bind-pad LB
+select gear-down
+accept
+bind-key Q
+select deadzone
+right 3
+expect row PAD DEADZONE = 0.30
+drain
+select defaults
+held-accept 3
+expect command none
+expect row GEAR UP = E  |  LB
+expect row GEAR DOWN = Q  |  RB
+expect row PAD DEADZONE = 0.30
+back
+expect key controls
+back
+expect key options
+select restart
+held-accept 3
+expect command none
+accept
+held-accept 3
+expect command restart
+expect command none
+race
+pause
+click-key options
+click-key controls
+expect row GEAR UP = E  |  LB
+expect row GEAR DOWN = Q  |  RB
+expect row PAD DEADZONE = 0.30
+back
+back
+select resume
+accept
+expect command resume
+results
+held-accept 3
+expect key continue
+expect command none
+select restart
+accept
+held-accept 3
+expect command restart
+expect command none
