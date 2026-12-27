@@ -1040,15 +1040,35 @@ model and do not unlock championship progress. Use the same build and track.
   players can race, with AI driving the other cars.
 - **Online match** takes a relay address such as `127.0.0.1:27601` or
   `127.0.0.1:27601/team` for a named room. Replace the loopback address with
-  the operator's reachable server for remote play. The relay groups compatible
-  tracks, grid sizes and laps. The first player hosts the simulation. The
+  the operator's reachable server for remote play. The first player hosts the simulation. The
   countdown starts with two players by default.
 
-The optional relay is available from the source checkout. Start it with
-`python tools/race_lobby.py` for local tests. Use `--bind` to choose a trusted
-network interface. The protocol is unauthenticated and unencrypted. Use a
-private network or VPN, and treat room names as public. No hosted service or
-account is included. The relay receives race state, with no game assets.
+### Online rooms and relay operation
+
+Automatic matching and named rooms use standalone Screamer (1995) races.
+Screamer 2 and mixed rosters are excluded from both. Use the same build
+and track. The relay groups players by protocol version, track hash,
+grid size, lap count and room name.
+
+Use up to 24 ASCII letters, digits or hyphens for the room. Matching
+ignores letter case. A full or started named room refuses new arrivals.
+For automatic matching, remove the slash and room name. Back cancels
+edits before you choose **Find a match**. The online address stays in
+memory for the current run. Restarting restores the default relay address.
+**Join a race** keeps its own saved address.
+
+The operator needs the [relay script](tools/race_lobby.py) from a source
+checkout and Python 3.12. Run `python tools/race_lobby.py` for a loopback
+test. For private play, use `--bind` and `--port` to select an IPv4
+interface and TCP port reachable by the players on a trusted network
+or VPN. Keep the process running for the race. No hosted service or
+account is included.
+
+The protocol is unauthenticated and unencrypted. A room name is public
+to the relay and provides no access control. The relay receives session
+and race state without game assets. Keep raw logs and command lines
+private. Remove addresses, room names, peer identifiers and track hashes
+before sharing diagnostics.
 
 ```text
 tse.exe --track work\MAP1.scrm --split-screen

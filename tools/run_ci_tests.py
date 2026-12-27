@@ -13,7 +13,7 @@ MODULES = [
     'test_no_local_paths', 'test_package_release', 'test_ymfm', 'test_s1_fm', 'test_content_index', 'test_requirements',
     'test_installation', 'test_run_s1_demo', 'test_s1_upscaler', 'test_safe_scrdat', 'test_s1_generate',
     'test_s2_archives',
-    'test_s2_mode_boundaries',
+    'test_s2_mode_boundaries', 'test_s2_relay_exclusion',
     'test_repair_shadow', 'test_repair_tiger', 'test_repair_hammer', 'test_repair_rising_sun',
     'test_car_contacts', 'test_s1_bodies', 'test_repair_panther', 'test_repair_yankee', 'test_repair_bullet', 'test_shadow_bonnet', 'test_shadow_glazing', 'test_s1_sky',
     'test_wheel_backs', 'test_fitted_cabin', 'test_fitted_mirrors', 'test_measured_details',
