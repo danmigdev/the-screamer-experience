@@ -52,6 +52,61 @@ class DrivingProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "two repetitions"):
             probe.compare([self.run_record()])
 
+    def test_only_one_identical_render_setup_record_can_be_removed(self):
+        baseline = probe.capture(self.path)
+        with self.assertRaisesRegex(ValueError, "sample count"):
+            probe.capture(self.path, rendered=True)
+        self.data = np.vstack((self.data[0], self.data))
+        self.write()
+        with self.assertRaisesRegex(ValueError, "sample count"):
+            probe.capture(self.path)
+        rendered = probe.capture(self.path, rendered=True)
+        self.assertEqual(rendered["raw_trace"], probe.digest(self.path))
+        self.assertNotEqual(rendered["raw_trace"], baseline["trace"])
+        self.assertEqual(rendered["trace"], baseline["trace"])
+        np.testing.assert_array_equal(rendered["data"], baseline["data"])
+        self.data[0, 3] = 1
+        self.write()
+        with self.assertRaisesRegex(ValueError, "setup pose"):
+            probe.capture(self.path, rendered=True)
+        self.data[0] = self.data[1]
+        self.data[310, 0] = self.data[309, 0]
+        self.write()
+        with self.assertRaisesRegex(ValueError, "clock"):
+            probe.capture(self.path, rendered=True)
+
+    def test_renderer_must_confirm_every_frame(self):
+        done = mock.Mock(returncode=0, stdout=b"input script\nRendered 720 frames, final mode Off")
+        with mock.patch.object(probe.subprocess, "run", return_value=done) as run:
+            with self.assertRaisesRegex(ValueError, "frame count"):
+                probe.attempt(self.path, self.path, 0, probe.PROBES["brake"], rendered=True)
+        command = run.call_args.args[0]
+        self.assertNotIn("--sim-only", command)
+        self.assertEqual(command[command.index("--frames") + 1], str(probe.SAMPLES))
+        self.assertEqual(command[command.index("--music") + 1], "off")
+
+    def test_render_difference_fails_even_when_all_headless_repeats_pass(self):
+        a = self.run_record()
+        self.data[310, 1] += 1
+        self.write()
+        b = dict(self.run_record(), raw_trace="raw")
+        target = self.root / "result"
+        def fake_run(*args, rendered=False):
+            return b if rendered else a
+        with mock.patch.object(probe.content_index, "read_header", return_value={"model_by_owner": {0: "test"}}), \
+                mock.patch.object(probe, "attempt", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()):
+            code = probe.main([str(self.path), str(self.path), str(target), "--owner", "0", "--compare-rendered"])
+        report = json.loads((target / "probe.json").read_bytes())
+        self.assertEqual(code, 1)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(set(report["rendered"]["results"]), set(probe.PROBES))
+        for name, result in report["rendered"]["results"].items():
+            self.assertTrue(report["results"][name]["passed"])
+            self.assertFalse(result["passed"])
+            self.assertAlmostEqual(result["max_abs_delta"]["v"], 1, places=5)
+            self.assertEqual(result["raw_rendered_sha256"], "raw")
+
     def test_report_rejects_truncation_or_an_extra_partial_record(self):
         original = self.path.read_bytes()
         for data in (original[:15], original[:-1], original[:-4], original + b"more"):

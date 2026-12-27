@@ -1,6 +1,6 @@
 """Repeat fixed inputs in a local development build and compare per-frame motion.
 
-    python -B -I tools/s2/s2_driving_probe.py EXE SCENE NEW_REPORT_DIR --owner 0
+    python -B -I tools/s2/s2_driving_probe.py EXE SCENE NEW_REPORT_DIR --owner 0 [--compare-rendered]
 
 These are repeatability controls for the simulator. No original-game
 measurements, visual approval or handling tolerances are inferred.
@@ -41,7 +41,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def samples(path):
+def capture(path, *, rendered=False):
     # ptrace.load also reads interrupted captures for diagnosis. A repeat
     # requires the exact frame count, including the final advance.
     with path.open("rb") as stream:
@@ -51,7 +51,8 @@ def samples(path):
         magic, version, cars, fields, size = struct.unpack("<4s4I", header)
         if (magic, version, cars) != (b"PTRC", 1, 1) or not fields:
             raise ValueError("expected a single-car PTRC v1 trace")
-        if path.stat().st_size != 20 + size + 4 * (fields + 1) * SAMPLES:
+        stride = 4 * (fields + 1)
+        if path.stat().st_size != 20 + size + stride * (SAMPLES + int(rendered)):
             raise ValueError("incomplete frame or unexpected sample count")
         names = stream.read(size).split(b"\0")
         if len(names) != fields + 1 or names[-1] or not all(names[:-1]) or len(set(names)) != len(names):
@@ -59,10 +60,27 @@ def samples(path):
     trace = ptrace.load(path)
     if not set(FIELDS) <= trace["idx"].keys() or not np.isfinite(trace["d"]).all():
         raise ValueError("missing or nonfinite measurements")
+    start = int(rendered)
+    raw = path.read_bytes()
+    full_hash = hashlib.sha256(raw).hexdigest()
+    if rendered:
+        # Lighting setup calls Update(0) once before the rendered race loop.
+        # Account for that one frozen pose only if the entire first record
+        # is repeated at the start of the countdown.
+        offset = 20 + size
+        if (trace["t"][0] != 0 or
+                raw[offset:offset + stride] != raw[offset + stride:offset + 2 * stride]):
+            raise ValueError("unexpected rendered setup pose")
+        raw = raw[:offset] + raw[offset + stride:]
     clock = np.maximum(0, np.arange(1, SAMPLES + 1) / HZ - COUNTDOWN)
-    if not np.allclose(trace["t"], clock, rtol=0, atol=1e-6):
+    if not np.allclose(trace["t"][start:], clock, rtol=0, atol=1e-6):
         raise ValueError("trace is off the fixed simulation clock")
-    return np.column_stack([ptrace.col(trace, field)[:, 0] for field in FIELDS]).astype(np.float64)
+    data = np.column_stack([ptrace.col(trace, field)[start:, 0] for field in FIELDS]).astype(np.float64)
+    return dict(data=data, trace=hashlib.sha256(raw).hexdigest(), raw_trace=full_hash)
+
+
+def samples(path):
+    return capture(path)["data"]
 
 
 def compare(runs):
@@ -80,7 +98,7 @@ def compare(runs):
                 input_sha256=runs[0]["input"], traces=[r["trace"] for r in runs])
 
 
-def attempt(exe, scene, owner, commands):
+def attempt(exe, scene, owner, commands, *, rendered=False):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         script = folder / "controls.txt"
@@ -90,17 +108,28 @@ def attempt(exe, scene, owner, commands):
         for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
             env[key] = tmp
         trace = folder / "motion.bin"
+        mode = ["--sim-only", str(SECONDS)]
+        startup = None
+        if rendered:
+            mode = ["--frames", str(SAMPLES), "--width", "640", "--height", "360",
+                    "--mode", "off", "--no-rt", "--no-streamline", "--no-vsync"]
+            if os.name == "nt":
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startup.wShowWindow = subprocess.SW_HIDE
         proc = subprocess.run([exe, "--track", scene, "--player-car", str(owner), "--player-slot", "0",
                                "--input-script", script, "--laps", "1", "--opponents", "0",
-                               "--sim-only", str(SECONDS), "--physics-trace", trace,
+                               *mode, "--physics-trace", trace,
                                "--music", "off", "--settings", "local.json", "--records", "records.json",
                                "--ghost-dir", "ghosts"], cwd=folder, env=env, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=120)
+                              stderr=subprocess.STDOUT, timeout=180 if rendered else 120, startupinfo=startup)
         if proc.returncode or b"[error]" in proc.stdout.lower() or b"input script" not in proc.stdout:
             raise ValueError(f"scripted drive failed (exit {proc.returncode})")
+        if rendered and f"Rendered {SAMPLES} frames,".encode() not in proc.stdout:
+            raise ValueError("renderer did not confirm the requested frame count")
         if digest(script) != controls:
             raise ValueError("input script changed during the run")
-        return dict(input=controls, data=samples(trace), trace=digest(trace))
+        return dict(input=controls, **capture(trace, rendered=rendered))
 
 
 def main(argv=None):
@@ -110,6 +139,8 @@ def main(argv=None):
     parser.add_argument("out", type=Path)
     parser.add_argument("--owner", type=int, required=True)
     parser.add_argument("--repeat", type=int, default=2)
+    parser.add_argument("--compare-rendered", action="store_true",
+                        help="also compare one fixed-step GPU run per probe against the first headless run")
     args = parser.parse_args(argv)
     if args.repeat < 2 or args.out.exists():
         parser.error("use at least two repetitions and a new output directory")
@@ -122,14 +153,23 @@ def main(argv=None):
         if args.owner not in content_index.read_header(scene, outline=False)["model_by_owner"]:
             raise ValueError("unavailable car owner")
         report.update(exe=digest(exe), scene=digest(scene))
+        if args.compare_rendered:
+            report["rendered"] = dict(frames=SAMPLES, setup_samples=1, results={})
         for name, commands in PROBES.items():
-            report["results"][name] = compare([attempt(exe, scene, args.owner, commands)
-                                                for _ in range(args.repeat)])
+            runs = [attempt(exe, scene, args.owner, commands) for _ in range(args.repeat)]
+            report["results"][name] = compare(runs)
+            if args.compare_rendered:
+                rendered = attempt(exe, scene, args.owner, commands, rendered=True)
+                result = compare([runs[0], rendered])
+                result["raw_rendered_sha256"] = rendered["raw_trace"]
+                report["rendered"]["results"][name] = result
         if (digest(exe), digest(scene)) != (report["exe"], report["scene"]):
             raise ValueError("engine or scene changed during comparison")
     except (OSError, ValueError, struct.error, subprocess.SubprocessError) as exc:
         report["errors"].append(str(exc))
     report["passed"] = not report["errors"] and all(r["passed"] for r in report["results"].values())
+    if args.compare_rendered and report["passed"]:
+        report["passed"] = all(r["passed"] for r in report["rendered"]["results"].values())
     args.out.mkdir(parents=True)
     (args.out / "probe.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(report["scope"], "PASS" if report["passed"] else "FAIL", *report["errors"])
