@@ -1,9 +1,13 @@
 """Reconcile an installed race run against its independent catalogue, without starting races.
 
     python -I tools/s2/s2_race_report.py RUN --expected EXPECTED.json
+        [--receipts CPU_RECEIPT HD_RECEIPT [--observations CASES.json]]
 
 The summary covers recorded autopilot runs only. It cannot certify original
 eligibility, other game modes or the contents of the underlying recordings.
+Provide both saved receipt files beside their respective content-index.json
+files to audit the recorded model owners. Optional observations describe
+explicit variants only. See test_s2_installed_races.py for the input shape.
 """
 import argparse
 import json
@@ -14,7 +18,7 @@ import sys
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from s2 import s2_installed_races as races
+from s2 import s2_installed_races as races, s2_race_cases
 
 
 def sha(value):
@@ -68,12 +72,15 @@ def read_case(path, inputs, key):
     return row
 
 
-def summary(root, expected):
+def summary(root, expected, receipts=None, observations=None):
+    if observations and not receipts:
+        raise ValueError('Observations require both receipts')
     inputs = races.read(root / 'inputs.json')
     raw = expected.read_bytes()
     if inputs['expected'] != races.digest(raw):
         raise ValueError('Expected catalogue differs from the original run')
-    keys = sorted(races.coverage.catalogue(json.loads(raw, object_pairs_hook=races.coverage.unique_object))[2])
+    catalogue = races.coverage.catalogue(json.loads(raw, object_pairs_hook=races.coverage.unique_object))
+    keys = sorted(catalogue[2])
     tiers = inputs['tiers']
     if (type(inputs['schema']) is not int or inputs['schema'] != 1
             or inputs['mode'] != 'offline arcade autopilot with three rivals'
@@ -114,21 +121,27 @@ def summary(root, expected):
         except (OSError, ValueError):
             publication = 'unreadable'
     complete = not (skipped or rejected) and publication == 'matched'
-    return dict(scope='installed autopilot catalogue', inputs=inputs, **counts, publication=publication,
-                planned_pairs=len(keys), recorded_pairs=len(rows), complete=complete,
-                retry_pairs=sum(len(row['attempts']) == 2 for row in rows),
-                nonwinning_pairs=sum(row['passed'] and row['attempts'][-1]['races'][0]['position'] != 1
-                                     for row in rows),
-                passed=complete and not counts['failed_pairs'])
+    result = dict(scope='installed autopilot catalogue', inputs=inputs, **counts, publication=publication,
+                  planned_pairs=len(keys), recorded_pairs=len(rows), complete=complete,
+                  retry_pairs=sum(len(row['attempts']) == 2 for row in rows),
+                  nonwinning_pairs=sum(row['passed'] and row['attempts'][-1]['races'][0]['position'] != 1
+                                       for row in rows),
+                  passed=complete and not counts['failed_pairs'])
+    if receipts:
+        check = s2_race_cases.reconcile(receipts, tiers, catalogue, rows, observations)
+        result.update(receipt_check=check, passed=result['passed'] and check['passed'])
+    return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
     parser.add_argument('--expected', required=True, type=Path)
+    parser.add_argument('--receipts', nargs=2, type=Path, metavar=('CPU', 'HD'))
+    parser.add_argument('--observations', type=Path)
     args = parser.parse_args(argv)
     try:
-        report = summary(args.run, args.expected)
+        report = summary(args.run, args.expected, args.receipts, args.observations)
         print(json.dumps(report, indent=2, allow_nan=False))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print('Cannot reconcile installed race evidence:', error, file=sys.stderr)
