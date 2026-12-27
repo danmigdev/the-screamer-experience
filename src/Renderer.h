@@ -38,7 +38,7 @@ public:
     // Optional before Init. The effects own their pipelines and upload buffers.
     void InitEffects(Device& device, EffectsRenderer& effects);
     void Init(Device& device, StreamlineDlss& dlss, const IScene& scene,
-              const VegetationData* vegetation, bool grass);
+              const VegetationData* vegetation, bool grass, bool logTimings = false);
     // Prepare the race after loading the scene and choosing the output mode.
     void PrepareRace(const IScene& scene, const EnvironmentParams& light, float time);
     // Overlay drawn after upscaling at display resolution (smoke, HUD).
@@ -144,7 +144,8 @@ public:
 
 private:
     void RecordFrame(const IScene& scene, float time, const MirrorInset* inset, UINT slot, bool preparing);
-    void CreatePipelines();
+    struct PipelineSetup;
+    PipelineSetup CreatePipelines(bool logTimings);
     void CreateGeometry(const IScene& scene);
     void CreateAtlas(const IScene& scene);
     void CreateHdTextures(const IScene& scene);
@@ -161,7 +162,7 @@ private:
     void FinishSceneTargets(ID3D12GraphicsCommandList* cmd);
 
     // Realistic vegetation (src/RendererVegetation.cpp).
-    void InitVegetation(const VegetationData& veg, const IScene& scene, bool grass);
+    void InitVegetation(const VegetationData& veg, const IScene& scene, bool grass, bool logTimings);
     void BindVegetationAtlas();
     void CreateVegetationRaytracing();
     struct VegetationGpu;

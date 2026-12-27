@@ -11,6 +11,7 @@
 // again afterwards.
 
 #include "Renderer.h"
+#include "RendererInitClock.h"
 
 #include <cmath>
 #include <cstring>
@@ -192,11 +193,13 @@ struct Renderer::VegetationGpu
     uint64_t frames = 0;
 };
 
-void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bool grass)
+void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bool grass, bool logTimings)
 {
     if (veg.Empty() || veg.layerTexBase.empty()) return;
+    RendererInitClock timer(logTimings);
     ID3D12Device* d = dev_->Get();
     dev_->WaitIdle();
+    const double wait = timer.Lap();
     auto g = std::make_shared<VegetationGpu>();
     g->data = &veg;
     wind = veg.windDefault;
@@ -370,6 +373,7 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
         CHECK_HR(d->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(&g->grassCmdSig)));
     }
 
+    const double pipelines = timer.Lap();
     // ---- Static data: geometry copies, wind, instances, texture arrays (one upload list) -----
     const auto& vertices = scene.Vertices();
     const auto& indices = scene.Indices();
@@ -455,6 +459,7 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
     VegetationLayers(veg, atlas, aw, ah, levels, mips);
     g->texArray = MakeTextureArray(d, S, L, mips, L"VegetationLayers");
 
+    const double geometry = timer.Lap();
     // Impostors (feat/grass-far): baked from the LOD1 meshes, then mip chains (coverage kept).
     ImpostorAtlas imp;
     std::vector<std::vector<uint8_t>> impColorLevels, impNormalLevels;
@@ -491,6 +496,7 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
                 imp.prototypes, imp.views, kImpostorSize, imp.milliseconds, imp.prototypes ? cov / imp.prototypes : 0.0,
                 2.0 * layers * layerBytes * 4.0 / 3.0 / 1048576.0);
     }
+    const double impostors = timer.Lap();
 
     {
         // One command list: buffers, the arrays' subresources, then the transitions.
@@ -638,6 +644,9 @@ void Renderer::InitVegetation(const VegetationData& veg, const IScene& scene, bo
             g->grass ? "on" : "off", g->field.Triangles().size(), g->field.Area(), g->field.TileCount(),
             g->field.FarTileCount(), g->groundCount);
     veg_ = g;
+    if (logTimings)
+        LogInfo("[renderer-init] vegetation ms: wait=%.3f pipelines=%.3f geometry-layers=%.3f impostors=%.3f upload-buffers=%.3f",
+                wait, pipelines, geometry, impostors, timer.Lap());
 }
 
 void Renderer::BindVegetationAtlas()
