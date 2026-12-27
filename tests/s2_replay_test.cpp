@@ -21,6 +21,15 @@ static std::string Bytes(const fs::path& path)
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+static bool Writable(const std::wstring& file)
+{
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(handle);
+    return true;
+}
+
 static S1Replay Example(int frames)
 {
     S1Replay poses;
@@ -43,7 +52,16 @@ static S1Replay Example(int frames)
         {
             ContactEvent event;
             event.carA = 1;
+            event.carB = 0;
+            event.normal.x = 1.0f;
             event.impulse = 2.5f;
+            poses.AddContact(event);
+            event.carB = UINT32_MAX;
+            event.type = 1;
+            poses.AddContact(event);
+            event.type = 2;
+            poses.AddContact(event);
+            event.carB = 0;
             poses.AddContact(event);
             S1ReplayProp prop;
             prop.state = 1;
@@ -67,11 +85,11 @@ static bool Test(const fs::path& folder)
     std::string error;
     CHECK(!SaveNew(records.wstring(), pack, owner, sample, error));
     CHECK(!SaveNew(file, pack, owner, S1Replay{}, error) && !fs::exists(file));
-    CHECK(SaveNew(file, pack, owner, sample, error));
+    CHECK(SaveNew(file, pack, owner, sample, error) && error.empty());
     const auto valid = Bytes(file);
     CHECK(!valid.empty() && !SaveNew(file, pack, owner, sample, error) && Bytes(file) == valid);
     Recording parsed;
-    CHECK(Open(file, pack, parsed, error) && Same(sample, parsed.poses));
+    CHECK(Open(file, pack, parsed, error) && error.empty() && Same(sample, parsed.poses));
     CHECK(parsed.player.model == 3 && parsed.player.slot == 1 && parsed.player.laps == 2);
     CHECK(parsed.poses.Car(0, 1).pos[0] == 10.25f && parsed.poses.Car(10, 1).pos[0] == 20.25f);
     CHECK(parsed.poses.Contacts(4)->impulse == 2.5f && parsed.poses.Props(4)->offset.z == 1.75f);
@@ -109,6 +127,14 @@ static bool Test(const fs::path& folder)
     CHECK(change(firstCar, std::numeric_limits<float>::quiet_NaN()));
     CHECK(change(firstCar + offsetof(S1ReplayCar, path), UINT32_MAX));
     CHECK(change(firstCar + offsetof(S1ReplayCar, flags), UINT32_MAX));
+    const float parallel[] = {1, 0, 0}, coplanar[] = {0.6f, 0, 0.8f};
+    CHECK(change(firstCar + offsetof(S1ReplayCar, up), parallel));
+    CHECK(change(firstCar + offsetof(S1ReplayCar, up), coplanar));
+    constexpr size_t event = firstFrame + 5 * (sizeof(S1ReplayFrame) + 2 * sizeof(S1ReplayCar));
+    CHECK(change(event + offsetof(ContactEvent, carB), uint32_t(1))); // self-contact
+    CHECK(change(event + offsetof(ContactEvent, type), uint32_t(1))); // two cars labelled as a wall impact
+    CHECK(change(event + sizeof(ContactEvent) + offsetof(ContactEvent, type), uint32_t(0)));
+    CHECK(change(event + 3 * sizeof(ContactEvent) + offsetof(ContactEvent, carB), uint32_t(1)));
     CHECK(change(firstCar, 104.25f, false));
     CHECK(!S1Replay::ReadHeader(file, parsed.poses.header));
 
@@ -119,19 +145,33 @@ static bool Test(const fs::path& folder)
         args.insert(args.end(), extra.begin(), extra.end());
         return Prepare(args, request, error);
     };
+    auto refused = [&] {
+        return !error.empty() && !request.packGuard && request.playback.poses.Empty() &&
+               !request.verify && request.args.empty() && request.output.empty() && Writable(pack);
+    };
     CHECK(command({L"--verify-s2-replay"}) && request.verify && Same(sample, request.playback.poses));
+    CHECK(error.empty() && !Writable(pack));
+    CHECK(!command({L"--verify-s2-replay", L"--player-slot", L"0"}) && refused());
+    CHECK(!command({L"--frames", L"12"}) && refused());
+    CHECK(!Prepare({L"--track", pack, L"--s2-replay", broken}, request, error) && refused());
+    CHECK(command({L"--frames", L"1"}) && error.empty() && !Writable(pack));
+    CHECK(request.playback.poses.Car(0, 1).pos[0] == 10.25f);
     CHECK(command({L"--player-car", L"3", L"--player-slot", L"1", L"--frames", L"11"}) && !request.verify);
+    CHECK(request.playback.poses.Car(10, 1).pos[0] == 20.25f);
     CHECK(!command({L"--player-slot", L"0"}) && !command({L"--player-car", L"4"}));
     CHECK(!command({L"--laps", L"1"}) && !command({L"--opponents", L"9"}));
     CHECK(!command({L"--player"}) && !command({L"--host", L"1"}) && !command({L"--frames", L"12"}));
     CHECK(!command({L"--s2-replay-out", broken}) && !command({L"--records", records.wstring()}));
     CHECK(!command({L"--s2-replay", broken}) && !command({L"--sim-only", L"1801"}));
-    CHECK(!Prepare({L"--track", pack, L"--s2-replay-out", file, L"--autopilot", L"--sim-only", L"60"}, request, error));
+    CHECK(!Prepare({L"--track", pack, L"--s2-replay-out", file, L"--autopilot", L"--sim-only", L"60"}, request, error) &&
+          refused());
+    CHECK(command({L"--verify-s2-replay"}) && error.empty() && Same(sample, request.playback.poses));
     const auto extended = Example(60 * 600 + 1);
     const auto longFile = (folder / "long.s2rp").wstring();
     CHECK(SaveNew(longFile, pack, {4, 0, 3, extended.LastClock()}, extended, error));
     CHECK(Open(longFile, pack, parsed, error) && parsed.poses.Frames() == 36001 && Same(extended, parsed.poses));
-    CHECK(Bytes(records) == "unrelated sentinel" && Bytes(file) == valid && !fs::exists(file + L".bak"));
+    CHECK(Bytes(pack) == "test pack A" && Bytes(records) == "unrelated sentinel" && Bytes(file) == valid &&
+          !fs::exists(file + L".bak"));
     return true;
 }
 
