@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 import sys
 
+import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,13 +40,30 @@ def check_planes(paths, evidence):
     # Do not let NumPy turn flags or strings into measured coordinates.
     if not isinstance(evidence["checkpoints"], list):
         raise ValueError("expected an ordered checkpoint list")
-    for plane in [evidence["finish"], *evidence["checkpoints"]]:
+    planes = [evidence["finish"], *evidence["checkpoints"]]
+    for plane in planes:
         for key in ("point", "normal", "half_width"):
             values = [plane[key]] if key == "half_width" else plane[key]
             if not isinstance(values, list) or any(type(n) not in (int, float) or not math.isfinite(n)
                                                    for n in values):
                 raise ValueError(f"expected finite numbers for {key}")
     s2_checks.check_gates(paths, evidence)
+    # A sign change can span several samples exactly on the plane. In that
+    # case a nonzero stretch inside the gate has no unique crossing point.
+    # Ignore contact with the infinite extension beyond either end.
+    for plane in planes:
+        normal = np.asarray(plane["normal"], dtype=float)
+        tangent = np.array([-normal[1], normal[0]]) / np.linalg.norm(normal)
+        width = plane["half_width"]
+        for i, path in enumerate(paths):
+            offsets = path[:, [0, 2]] - np.asarray(plane["point"], dtype=float)
+            # Compare unscaled products. Normalizing a diagonal first can
+            # round one component enough to hide exact cancellation.
+            on_plane = offsets[:, 0] * normal[0] == -offsets[:, 1] * normal[1]
+            for start in np.flatnonzero(on_plane & np.roll(on_plane, -1)):
+                a, b = offsets[[start, (start + 1) % len(path)]] @ tangent
+                if max(min(a, b), -width) < min(max(a, b), width):
+                    raise ValueError(f"line {i} runs along {plane.get('id', 'finish')} plane")
 
 
 def check_pack(path, identifier, required):
@@ -117,8 +135,11 @@ def check_entry(row, source, path, owners, gates, require_hd):
         try:
             if row["layout"] not in gates:
                 raise ValueError("missing measured planes")
-            check_planes(scene.paths, gates[row["layout"]])
+            evidence = gates[row["layout"]]
+            check_planes(scene.paths, evidence)
             row["gates"] = "PASS"
+            row["checked_lines"] = len(scene.paths)
+            row["checked_checkpoints_per_line"] = len(evidence["checkpoints"])
         except Exception as exc:
             row["gates"] = "FAIL"
             row["errors"].append(f"gates: {exc}")
@@ -133,7 +154,11 @@ def verify(args, report):
         if name.startswith("S2MAP") and name.endswith("_HD_PANES.PNG"):
             if not files.get(name.removesuffix("_HD_PANES.PNG")):
                 report["errors"].append(f"HD mask without export: {path.name}")
-    gates = s2_generation.load(args.gates) if args.gates else None
+    gates = None
+    if args.gates:
+        raw = args.gates.read_bytes()
+        report["gate_reference_sha256"] = sha256(raw).hexdigest()
+        gates = json.loads(raw, object_pairs_hook=s2_generation.unique)
     if args.gates and not isinstance(gates, dict):
         raise ValueError("expected timing evidence by layout")
     expected = rosters()
@@ -187,7 +212,7 @@ def main(argv=None):
     output = args.outdir / "edition.json"
     if args.gates and args.gates.resolve() == output.resolve():
         parser.error("keep timing evidence separate from the report")
-    report = dict(scope="structure only" if args.structure_only else "structure and measured gates",
+    report = dict(scope="structure only" if args.structure_only else "structure and supplied gates",
                   require_hd=args.require_hd, optional_absent=[], entries=[], errors=[])
     try:
         verify(args, report)

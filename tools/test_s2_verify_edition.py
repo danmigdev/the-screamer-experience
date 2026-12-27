@@ -1,6 +1,7 @@
 """Strict edition checks with one invented day circuit and two different rosters."""
 
 import contextlib
+from hashlib import sha256
 import io
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import numpy as np
 from PIL import Image
 
 from test_s2_verify import gates, write_sources, write_synthetic_hd, write_track
@@ -58,6 +60,7 @@ class EditionTests(unittest.TestCase):
     def test_require_both_rosters_in_recipe_order(self):
         report = self.check_run()
         self.assertEqual(report["scope"], "structure only")
+        self.assertNotIn("gate_reference_sha256", report)
         self.assertEqual(report["optional_absent"], ["S2MAP8N"])
         self.assertEqual([r["gates"] for r in report["entries"]], ["SKIP", "SKIP"])
         self.other.write_bytes(self.day.read_bytes())
@@ -101,8 +104,13 @@ class EditionTests(unittest.TestCase):
 
     def test_gates_are_complete_typed_and_forward(self):
         e = gates()
-        rows = self.check_run(measured={"S2MAP8D": e})["entries"]
+        report = self.check_run(measured={"S2MAP8D": e})
+        rows = report["entries"]
+        self.assertEqual(report["scope"], "structure and supplied gates")
+        self.assertEqual(report["gate_reference_sha256"], sha256(self.gates.read_bytes()).hexdigest())
         self.assertEqual([r["gates"] for r in rows], ["PASS", "PASS"])
+        self.assertEqual([r["checked_lines"] for r in rows], [10, 10])
+        self.assertEqual([r["checked_checkpoints_per_line"] for r in rows], [2, 2])
         self.check_run(measured={}, error="missing measured planes")
         self.check_run(measured={"S2MAP8D": e, "S2MAP8N": e}, error="unexpected gate identifiers")
         for key, bad in (("normal", [False, 1]), ("half_width", "20"), ("point", [28, None])):
@@ -114,6 +122,32 @@ class EditionTests(unittest.TestCase):
         e = gates()
         e["checkpoints"].reverse()
         self.check_run(measured={"S2MAP8D": e}, error="checkpoint order")
+
+    def test_crossing_must_be_a_point_on_the_finite_gate(self):
+        evidence = dict(finish=dict(point=[1, 0], normal=[0, 1], half_width=0.5),
+                        checkpoints=[dict(id="top", point=[0, 1], normal=[-1, 0], half_width=0.5)])
+        # A single sample exactly on the finish is valid. The two samples
+        # along its infinite extension on the opposite side are irrelevant.
+        path = np.array([(1, 0, -1), (1, 0, 0), (1, 0, 1), (-1, 0, 1),
+                         (-1, 0, 0), (-2, 0, 0), (-2, 0, -1)], dtype=float)
+        edition.check_planes([path], evidence)
+        along = np.insert(path, 2, [1.25, 0, 0], axis=0)
+        with self.assertRaisesRegex(ValueError, "line 1 runs along finish"):
+            edition.check_planes([path, np.roll(along, -2, axis=0)], evidence)
+        top = np.insert(path, 3, [[0, 0, 1], [0, 0, 1.25]], axis=0)
+        with self.assertRaisesRegex(ValueError, "runs along top"):
+            edition.check_planes([top], evidence)
+
+    def test_diagonal_overlap_and_adjacent_forward_crossing(self):
+        evidence = dict(finish=dict(point=[0, 0], normal=[1, 3], half_width=7),
+                        checkpoints=[dict(id="top", point=[0, 6], normal=[-1, 0], half_width=1)])
+        path = np.array([(0, 0, -1), (3, 0, -1), (6, 0, -2), (6, 0, 6),
+                         (-30, 0, 6), (-30, 0, -5)], dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, "runs along finish"):
+            edition.check_planes([path], evidence)
+        # A single float32 step off the gate is a distinct sample.
+        path[2, 2] = np.nextafter(path[2, 2], np.float32(0))
+        edition.check_planes([path], evidence)
 
     def test_hd_needs_the_matching_mask_and_unambiguous_metadata(self):
         self.check_run(hd=True, error="missing S2MAP8D_hd.bin")
