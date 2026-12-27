@@ -1,6 +1,8 @@
 """Synthetic installed race validation. No game files or GPU are required."""
 
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -9,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from s2 import s2_installed_races as races
+from s2 import s2_installed_races as races, s2_race_report as reports
 
 
 def position_data(wall=50):
@@ -147,6 +149,96 @@ class InstalledRaces(unittest.TestCase):
             exe.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "different inputs"):
                 races.run(*params, True)
+
+
+class RaceReports(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.expected = self.root / "expected.json"
+        races.publish(self.expected, dict(tracks=["grid"], cars=["amber", "blue"]))
+        self.inputs = dict(schema=1, mode="offline arcade autopilot with three rivals", laps=1,
+                           expected=races.digest(self.expected.read_bytes()), exe="a" * 64,
+                           harness=["b" * 64] * 3, tiers=[
+                               dict(selection=dict(id=key * 64, tier=tier), index_sha256="e" * 64)
+                               for key, tier in (("c", "cpu"), ("d", "offline-hd"))])
+        races.publish(self.root / "inputs.json", self.inputs)
+        self.loss = races.validate(LOG, position_data(), 1, False, 0)
+        self.win = dict(self.loss, position=1)
+        self.first = self.case(0, [self.win, self.win])
+        self.last = self.case(1, [self.win, self.win])
+        self.total = dict(inputs=self.inputs, planned=4, attempted=4, finished=4, skipped=0,
+                          rejected=0, failed=0, failed_pairs=0, cases=[self.first, self.last])
+
+    def case(self, i, results):
+        folder = self.root / str(i)
+        folder.mkdir(exist_ok=True)
+        with mock.patch.object(races, "attempt", side_effect=results):
+            row = races.paired("engine", ("grid", ["amber", "blue"][i]), [(Path("input"), 1)] * 2,
+                               1, folder)
+        races.publish(folder / "case.json", races.checkpoint(self.inputs, row))
+        return row
+
+    def test_incomplete_run_needs_checkpoints_and_final_report(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(reports.main([str(self.root), "--expected", str(self.expected)]), 1)
+        races.publish(self.root / "results.json", self.total)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(reports.main([str(self.root), "--expected", str(self.expected)]), 0)
+        (self.root / "0/case.json").unlink()
+        report = reports.summary(self.root, self.expected)
+        self.assertEqual((report["attempted"], report["skipped"], report["rejected"]), (2, 2, 0))
+        self.assertEqual((report["planned_pairs"], report["recorded_pairs"]), (2, 1))
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["publication"], "inconsistent")
+
+    def test_stale_or_truncated_report_never_overrides_checkpoint_counts(self):
+        result = self.root / "results.json"
+        races.publish(result, dict(self.total, attempted=8))
+        report = reports.summary(self.root, self.expected)
+        self.assertEqual(report["attempted"], 4)
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["publication"], "inconsistent")
+        result.write_text('{"attempted":', encoding="utf-8")
+        report = reports.summary(self.root, self.expected)
+        self.assertEqual(report["finished"], 4)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["publication"], "unreadable")
+
+    def test_rejects_changed_checksums_and_malformed_finishes(self):
+        case = self.root / "0/case.json"
+        races.publish(case, dict(result=self.first, checksum="0" * 64))
+        self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
+        for invalid in (dict(position=True), dict(lap_times=[-1]), dict(poses=1), dict(peak_mm=True),
+                        dict(poses=float(self.win['poses'])), dict(lap_times=[self.win['finish'] + 1]),
+                        dict(frames=self.win['frames'] + 60, poses=self.win['poses'] + 240)):
+            self.first["attempts"][0]["races"] = [dict(self.win, **invalid)] * 2
+            races.publish(case, races.checkpoint(self.inputs, self.first))
+            self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
+
+    def test_rejects_duplicate_wrong_catalogue_and_short_trace(self):
+        case = self.root / "1/case.json"
+        races.publish(case, races.checkpoint(self.inputs, self.first))
+        self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
+        self.last["attempts"][0]["races"] = [{"trace": "a" * 64}] * 2
+        races.publish(case, races.checkpoint(self.inputs, self.last))
+        self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
+        races.publish(self.expected, dict(tracks=["grid"], cars=["amber"]))
+        with self.assertRaisesRegex(ValueError, "catalogue"):
+            reports.summary(self.root, self.expected)
+
+    def test_retries_preserve_errors_and_surface_remaining_losses(self):
+        first = self.case(0, [{"error": "did not finish"}, self.loss, self.win, self.win])
+        second = self.case(1, [self.loss] * 4)
+        self.total.update(cases=[first, second], attempted=8, finished=7, failed=1, failed_pairs=1)
+        races.publish(self.root / "results.json", self.total)
+        report = reports.summary(self.root, self.expected)
+        self.assertTrue(report["complete"])
+        self.assertFalse(report["passed"])
+        self.assertEqual((report["planned"], report["attempted"], report["finished"], report["failed"]),
+                         (4, 8, 7, 1))
+        self.assertEqual((report["retry_pairs"], report["nonwinning_pairs"]), (2, 1))
 
 
 if __name__ == "__main__":
