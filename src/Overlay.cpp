@@ -254,15 +254,11 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
             const OverlayVertex q3 = {{b.x - nx, b.y - ny, 0}, {u, v}, c};
             out.hud.insert(out.hud.end(), {q0, q1, q2, q1, q3, q2});
         });
-        const auto& cars = scene.CarPositions();
-        for (size_t i = cars.size(); i-- > 0;)
-        {
-            const XMFLOAT2 p = map->Project(cars[i]);
-            if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
-            const float r = (i == 0 ? 7.0f : 5.0f) * s;
+        map->ForEachMarker(scene.CarPositions(), scene.followCar_, [&](XMFLOAT2 p, bool followed) {
+            const float r = (followed ? 7.0f : 5.0f) * s;
             Box(out, font, p.x - r, p.y - r, p.x + r, p.y + r,
-                i == 0 ? XMFLOAT4(1.0f, 0.15f, 0.1f, 1.0f) : XMFLOAT4(1.0f, 0.85f, 0.2f, 1.0f));
-        }
+                followed ? XMFLOAT4(1.0f, 0.15f, 0.1f, 1.0f) : XMFLOAT4(1.0f, 0.85f, 0.2f, 1.0f));
+        });
     }
 }
 
