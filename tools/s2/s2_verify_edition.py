@@ -25,6 +25,7 @@ import s2_checks
 import s2_generation
 import s2_scene_checks
 import s2_track
+import surfaces
 import track_check
 
 
@@ -106,13 +107,41 @@ def layout_signature(scene):
     return sha256(points).digest(), tuple(sha256(line).digest() for line in scene.paths)
 
 
-def check_entry(row, source, path, owners, gates, require_hd):
+def surface_signature(surf, roads):
+    """Compare the tags of corresponding triangles, independent of entry numbering."""
+    if surf.default_tyre != roads.default_tyre:
+        raise ValueError("SURF default tyre differs from the export settings")
+    faces = set(np.unique(surf.face_ids).tolist())
+    tags = {}
+    for i in faces.union(surf.materials.values()):
+        entry = surf.entries[i]
+        if entry.kind >= 0:
+            row = roads.kinds[entry.kind]
+            # The export stores the source values in three float32 columns.
+            raw = tuple(np.asarray(row["grip"], dtype=np.float32).tolist())
+            expected = surfaces.kind_class(row["name"], *row["grip"])
+            if entry.grip_raw != raw or entry.bump != row["bump"] or (entry.cls, entry.flags) != expected:
+                raise ValueError(f"SURF entry {i} differs from its source road kind")
+        if i in faces:
+            tags[i] = (entry.kind, entry.cls, entry.flags, entry.bump, entry.grip_raw, entry.grip)
+
+    # Hash one canonical byte per face. Unused entries and equivalent
+    # duplicate tags must not affect the comparison.
+    palette = tuple(sorted(set(tags.values())))
+    remap = np.zeros(len(surf.entries), np.uint8)
+    for i, tag in tags.items():
+        remap[i] = palette.index(tag)
+    return palette, sha256(remap[surf.face_ids]).digest()
+
+
+def check_entry(row, source, roads, path, owners, gates, require_hd):
     try:
         if path is None:
             raise ValueError("missing required export")
         scene, animations = s2_checks.check_export(path, source)
         check_roster(scene, owners)
         s2_scene_checks.check_scene(scene, source[0])
+        surface = surface_signature(scene.surf, roads)
         row["animations"] = animations
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
@@ -143,7 +172,7 @@ def check_entry(row, source, path, owners, gates, require_hd):
         except Exception as exc:
             row["gates"] = "FAIL"
             row["errors"].append(f"gates: {exc}")
-    return signature
+    return signature, surface
 
 
 def verify(args, report):
@@ -175,10 +204,12 @@ def verify(args, report):
         layouts.add(layout)
         try:
             source = s2_checks.check_sources(args.datdir, track, night)
+            roads = surfaces.Source.screamer2(args.datdir / "DATA", int(track.removeprefix("MAP")))
             problem = None
         except (Exception, SystemExit) as exc:
             problem = f"source: {exc}"
         signatures = set()
+        assignments = set()
         for suffix, owners in expected.items():
             name = layout + suffix
             row = dict(layout=layout, export=name, cpu="SKIP", hd="SKIP", gates="SKIP", errors=[])
@@ -186,12 +217,15 @@ def verify(args, report):
                 row["cpu"] = "FAIL"
                 row["errors"].append(problem)
             else:
-                signature = check_entry(row, source, files.get(name), owners, gates, args.require_hd)
+                signature = check_entry(row, source, roads, files.get(name), owners, gates, args.require_hd)
                 if signature is not None:
-                    signatures.add(signature)
+                    signatures.add(signature[0])
+                    assignments.add(signature[1])
             report["entries"].append(row)
         if len(signatures) > 1:
             report["errors"].append(f"{layout}: rosters have different track geometry or racing lines")
+        if len(assignments) > 1:
+            report["errors"].append(f"{layout}: rosters have different surface assignments")
     if not layouts:
         report["errors"].append("no required layouts")
     if gates is not None and gates.keys() - layouts:

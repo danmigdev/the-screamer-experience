@@ -18,6 +18,7 @@ from PIL import Image
 from test_s2_verify import gates, write_sources, write_synthetic_hd, write_track
 import s2_verify_edition as edition
 import scrm_io
+import surfaces
 
 
 class EditionTests(unittest.TestCase):
@@ -37,6 +38,8 @@ class EditionTests(unittest.TestCase):
         for path, model in ((self.day, "s2_91"), (self.other, "s2_92")):
             scene = write_track(path)
             scene.parts[1][0] = model + "_body"
+            scene.surf.entries[1].flags = surfaces.FLAG_ROAD
+            scene.surf.entries[1].grip_raw = (1., 1., 1.)
             scrm_io.save_scrm(scene, path)
 
     def check_run(self, *, measured=None, hd=False, error=None):
@@ -88,6 +91,66 @@ class EditionTests(unittest.TestCase):
         scene.parts.append(scene.parts[1].copy())
         scrm_io.save_scrm(scene, self.other)
         self.check_run(error="duplicate body for owner")
+
+    def test_surface_data_must_match_source_even_when_rosters_agree(self):
+        baseline = [path.read_bytes() for path in (self.day, self.other)]
+        for field, value in (("grip_raw", (1., 0.9, 1.)), ("bump", 2),
+                             ("cls", surfaces.CID["water"]), ("flags", surfaces.FLAG_VERGE),
+                             ("default_tyre", 1)):
+            with self.subTest(field=field):
+                for path, data in zip((self.day, self.other), baseline):
+                    path.write_bytes(data)
+                    scene = scrm_io.load_scrm(path)
+                    target = scene.surf if field == "default_tyre" else scene.surf.entries[1]
+                    setattr(target, field, value)
+                    scrm_io.save_scrm(scene, path)
+                rows = self.check_run(error="SURF")["entries"]
+                self.assertEqual([r["cpu"] for r in rows], ["FAIL", "FAIL"])
+
+    def test_float32_source_grip_and_material_only_tag(self):
+        source = self.root / "DATA/MAP8/MAP8DAT.DTR"
+        source.write_text(source.read_text().replace("f1 f1 f1", "f1.2 f1.3 f1.4"))
+        for path in (self.day, self.other):
+            scene = scrm_io.load_scrm(path)
+            scene.surf.entries[1].grip_raw = (1.2, 1.3, 1.4)
+            scrm_io.save_scrm(scene, path)
+        self.check_run()
+        scene.surf.entries.append(surfaces.Entry(1, kind=33, flags=surfaces.FLAG_ROAD,
+                                                grip_raw=(1.2, 1.3, 1.5)))
+        scene.surf.materials[(0, 0)] = 2
+        scrm_io.save_scrm(scene, self.other)
+        rows = self.check_run(error="SURF entry 2")["entries"]
+        self.assertEqual([r["cpu"] for r in rows], ["PASS", "FAIL"])
+
+    def test_compare_surface_assignments_in_face_order_independent_of_entry_ids(self):
+        # Two adjacent triangles have distinct tags. The second roster
+        # stores the same entries in a different order.
+        for path in (self.day, self.other):
+            scene = scrm_io.load_scrm(path)
+            extra = len(scene.vertices)
+            scene.vertices = np.concatenate((scene.vertices, scene.vertices[:1]))
+            scene.vertices["pos"][[0, 1, 2, extra]] = [(-140, 0, -140), (-140, 0, 140),
+                                                      (140, 0, 140), (140, 0, -140)]
+            scene.indices = np.insert(scene.indices, 3, [0, 2, extra])
+            scene.parts[0][2] += 3
+            scene.parts[1][1] += 3
+            surf = scene.surf
+            surf.track_tris = 2
+            surf.tri_keys = scene.indices[:6].reshape(2, 3)
+            surf.entries.append(surfaces.Entry(surfaces.CID["grass"], flags=surfaces.FLAG_DERIVED))
+            surf.face_ids = np.array([1, 2], np.uint8)
+            if path == self.other:
+                surf.entries[1:] = surf.entries[:0:-1]
+                surf.face_ids = surf.face_ids[::-1]
+            scrm_io.save_scrm(scene, path)
+        self.check_run()
+        surf.face_ids = surf.face_ids[::-1]
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="different surface assignments")
+        surf.face_ids = surf.face_ids[::-1]
+        surf.entries[1].grip = (0., 0., 0.75)
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="different surface assignments")
 
     def test_orphan_pane_mask_cannot_hide_in_an_optional_layout(self):
         Image.new("L", (1, 1)).save(self.root / "S2MAP8N_hd_panes.png")
