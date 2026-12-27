@@ -92,7 +92,10 @@ Each command writes `edition.json` in the specified output directory.
 Check the exit status and the report scope. A structural pass covers
 both model sets for each supported layout. It checks the source pairs,
 road and grid, animation and surface references, matching track geometry
-and any adjacent HD packs. `--require-hd` requires a complete pack for
+and any adjacent HD packs. It checks source-backed grip values, bumps
+and road classifications, then compares per-triangle surface assignments
+between model sets. Wheel support and braking still require driving
+measurements. `--require-hd` requires a complete pack for
 every scene. The report lists omitted night variants separately.
 
 Use `--gates` with independently measured planes keyed by layout.
