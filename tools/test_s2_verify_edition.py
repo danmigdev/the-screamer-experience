@@ -92,6 +92,50 @@ class EditionTests(unittest.TestCase):
         scrm_io.save_scrm(scene, self.other)
         self.check_run(error="duplicate body for owner")
 
+    def test_paired_layout_changes_are_visible_even_with_the_same_gate_reference(self):
+        measured = {"S2MAP8D": gates()}
+
+        def identities():
+            report = self.check_run(measured=measured)
+            rows = report["entries"]
+            exports = [row["export_sha256"] for row in rows]
+            self.assertEqual(exports, [sha256(p.read_bytes()).hexdigest() for p in (self.day, self.other)])
+            self.assertNotEqual(exports[0], exports[1])
+            layout, = {row["layout_sha256"] for row in rows}
+            self.assertRegex(layout, r"^[0-9a-f]{64}$")
+            return report["gate_reference_sha256"], layout
+
+        reference, previous = identities()
+        for edit in ("line", "triangle"):
+            for path in (self.day, self.other):
+                scene = scrm_io.load_scrm(path)
+                if edit == "line":
+                    scene.paths[1][8, 0] += 0.1
+                else:
+                    scene.vertices["pos"][0, 0] -= 1
+                scrm_io.save_scrm(scene, path)
+            digest, changed = identities()
+            self.assertEqual(digest, reference)
+            self.assertNotEqual(changed, previous)
+            previous = changed
+
+    def test_changed_export_during_pack_check_cannot_identify_the_checked_layout(self):
+        check_pack = edition.check_pack
+
+        def replace(path, *args):
+            status = check_pack(path, *args)
+            if path == self.day:
+                path.write_bytes(self.other.read_bytes())
+            return status
+
+        with mock.patch.object(edition, "check_pack", replace):
+            report = self.check_run(measured={"S2MAP8D": gates()}, error="export changed during verification")
+        failed, other = report["entries"]
+        self.assertEqual((failed["cpu"], failed["hd"], failed["gates"]), ("FAIL", "SKIP", "SKIP"))
+        self.assertEqual(other["cpu"], "PASS")
+        self.assertNotIn("export_sha256", failed)
+        self.assertNotIn("layout_sha256", failed)
+
     def test_surface_data_must_match_source_even_when_rosters_agree(self):
         baseline = [path.read_bytes() for path in (self.day, self.other)]
         for field, value in (("grip_raw", (1., 0.9, 1.)), ("bump", 2),
@@ -213,6 +257,7 @@ class EditionTests(unittest.TestCase):
         edition.check_planes([path], evidence)
 
     def test_hd_needs_the_matching_mask_and_unambiguous_metadata(self):
+        cpu = self.check_run()["entries"]
         self.check_run(hd=True, error="missing S2MAP8D_hd.bin")
         for name in ("S2MAP8D", "S2MAP8D_CARS2"):
             write_synthetic_hd(self.root, name)
@@ -222,7 +267,17 @@ class EditionTests(unittest.TestCase):
             path.write_text(json.dumps(info), encoding="utf-8")
             mask = self.root / info["pane_mask"]
             Image.new("L", info["atlas_size"]).save(mask)
-        self.assertEqual([r["hd"] for r in self.check_run(hd=True)["entries"]], ["PASS", "PASS"])
+        hd = self.check_run(hd=True)["entries"]
+        self.assertEqual([r["hd"] for r in hd], ["PASS", "PASS"])
+        for key in ("export_sha256", "layout_sha256"):
+            self.assertEqual([r[key] for r in cpu], [r[key] for r in hd])
+        for export in (self.day, self.other):
+            scene = scrm_io.load_scrm(export)
+            scene.paths[1][8, 0] += 0.1
+            scrm_io.save_scrm(scene, export)
+        changed = self.check_run(hd=True)["entries"]
+        for before, after in zip(cpu, changed):
+            self.assertNotEqual(before["layout_sha256"], after["layout_sha256"])
         Image.new("L", (1, 1)).save(mask)
         self.check_run(hd=True, error="invalid HD pane mask")
         mask.unlink()
