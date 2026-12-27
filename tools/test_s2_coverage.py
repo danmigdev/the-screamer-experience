@@ -14,12 +14,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "s2"))
 import s2_coverage as coverage
 
 
-def write_set(path, parts):
+def scene_bytes(parts):
     header = struct.pack("<4s8I6f", b"SCRM", 5, 3, 3, len(parts) + 1, 256, 1, 1, 0, *([0.] * 6))
     records = [(b"road", 0, 0)] + [(part.encode() + b"_body", 1, i) for i, part in enumerate(parts)]
     meshes = b"".join(struct.pack("<32s4I4f", name, 0, 3, kind, owner, 0, 0, 0, 0)
                       for name, kind, owner in records)
-    path.write_bytes(header + meshes + bytes(3 * 48 + 12 + 1024) + struct.pack("<I", 4) + bytes(64))
+    return header + meshes + bytes(3 * 48 + 12 + 1024) + struct.pack("<I", 4) + bytes(64)
+
+
+def write_set(path, parts):
+    path.write_bytes(scene_bytes(parts))
 
 
 class CoverageTests(unittest.TestCase):
