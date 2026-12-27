@@ -3,7 +3,9 @@
     python -I tools/s2/s2_audio.py SOURCE [--select RELATIVE_ROOT]
 
 Only the selected edition's text metadata is decoded. No samples, songs or
-programs are loaded for playback. Keep inventory results local.
+programs are loaded for playback. An invalid companion index fails the check
+but still reports the bank. Missing optional tracks leave unassigned slots.
+Keep inventory results local.
 """
 import argparse
 from collections import Counter
@@ -112,17 +114,27 @@ def sound_bank(data):
                 engine_references=engines, tables=tables)
 
 
+def _audio_tracks(order):
+    # Track one contains computer data. Never treat it as missing audio.
+    tracks = list(order)
+    if any(type(number) is not int or not 2 <= number <= 99 for number in tracks):
+        raise ValueError('Invalid audio track number')
+    return tracks
+
+
 def disc_order(game):
     rows = _section(game, _directory(game), 'MISC.DTR', 'CD_TRACKS')
     order = [_number(item, 'd') for row in rows for item in row]
-    # One race slot per circuit. The first disc track contains computer data.
-    if len(order) != 7 or any(not 2 <= number <= 99 for number in order):
+    if len(order) != 7:
         raise ValueError('Invalid disc order')
-    return order
+    return _audio_tracks(order)
 
 
 def disc_index(order, cue, size):
     """Use physical INDEX 01 offsets. A declared PREGAP adds no bytes to the BIN."""
+    order = _audio_tracks(order)
+    if type(size) is not int:
+        raise ValueError('Invalid disc byte count')
     _, starts = s2_disc.parse_cue(cue)
     sectors, partial = divmod(size, 2352)
     # Even the minimum supported ISO must include its descriptor at LBA 16.
@@ -166,7 +178,12 @@ def _disc(source, files, prefix, disc_audio, state, order):
         if not image_entry:
             return unavailable('missing')
         size = image_entry.size
-    return disc_index(order, data, size)
+    try:
+        return disc_index(order, data, size)
+    except ValueError:
+        # A companion can pass the intake size check but place its first
+        # audio index inside the required data descriptor.
+        return unavailable('invalid')
 
 
 def inventory(source, select=None):
@@ -206,6 +223,9 @@ def main():
         print('Check the selected Screamer 2 data, sound tables and disc index.', file=sys.stderr)
         return 1
     print(json.dumps(report, sort_keys=True))
+    if report['disc']['status'] == 'invalid':
+        print('Invalid disc index. Check the CUE and matching BIN.', file=sys.stderr)
+        return 1
     return 0
 
 

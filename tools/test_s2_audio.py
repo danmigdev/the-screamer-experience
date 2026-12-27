@@ -1,4 +1,6 @@
 """Synthetic S2 audio metadata checks. No recordings, devices or playback."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -90,8 +92,14 @@ class InventoryTests(unittest.TestCase):
                                             dict(number=3, first_sector=150, sectors=10)])
         self.assertEqual(result['slots'], [3, 2, 2, 3, 2, 2, 2])
 
+    def test_index_rejects_non_audio_references(self):
+        for number in (0, 1, 100, 2.0, True):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                sound.disc_index([number], CUE, 160 * 2352)
+
     def test_sector_and_cue_bounds(self):
         for cue, size in ((CUE, 160*2352 - 1), (CUE, 150*2352),
+                          (CUE, 160.0*2352),
                           (CUE.replace(b'00:01:00', b'00:00:10'), 160*2352),
                           (CUE.replace(b'00:02:00', b'00:01:00'), 160*2352),
                           (CUE.replace(b'03 AUDIO', b'03 MODE1/2352'), 160*2352),
@@ -100,15 +108,22 @@ class InventoryTests(unittest.TestCase):
                 sound.disc_index([2], cue, size)
 
     def test_missing_track_is_unavailable_without_substitution(self):
-        result = sound.disc_index([2, 4], CUE, 160*2352)
+        result = sound.disc_index(iter([2, 4]), CUE, 160*2352)
         self.assertEqual(result['status'], 'missing-tracks')
         self.assertEqual(result['slots'], [2, None])
         self.assertEqual(sound.disc_index([2], CUE.split(b' TRACK 02')[0], 160*2352)['status'], 'missing')
 
-    def test_local_zip_keeps_setup_and_game_separate(self):
+    def test_zip_inventory_preserves_bank_and_distinguishes_optional_omissions(self):
+        examples = ((CUE, 160 * 2352, 'indexed'),
+                    (None, 0, 'missing'),
+                    (CUE.split(b' TRACK 03')[0], 160 * 2352, 'missing-tracks'),
+                    (CUE.replace(b'03 AUDIO', b'03 MODE1/2352'), 160 * 2352, 'invalid'),
+                    (CUE, 160 * 2352 - 1, 'invalid'),
+                    (CUE, 150 * 2352, 'invalid'),
+                    (CUE.replace(b'00:01:00', b'00:00:10'), 160 * 2352, 'invalid'))
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'source.zip'
-            for cd in (False, True):
+            for cue, size, status in examples:
                 with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as z:
                     for name, required in media.REQUIRED.items():
                         if name == 'DATA/GAME.DAT':
@@ -120,22 +135,34 @@ class InventoryTests(unittest.TestCase):
                         z.writestr('suite/data-root/' + name, data)
                     z.writestr('suite/data-root/CONFIG/SETUP.DAT',
                                archive([stored('SET.RAW', b'123'), stored('TEST.BNK', b'123')]))
-                    if cd:
-                        z.writestr('suite/cd/disc.cue', CUE)
-                        z.writestr('suite/cd/invented.bin', bytes(160*2352))
+                    if cue:
+                        z.writestr('suite/cd/disc.cue', cue)
+                        z.writestr('suite/cd/invented.bin', bytes(size))
                 read = media.read_entry
 
                 def guard(entry, limit):
                     self.assertFalse(entry.name.lower().endswith('.bin'))
                     return read(entry, limit)
 
-                with mock.patch.object(media, 'read_entry', guard):
-                    result = sound.inventory(path)
-                self.assertEqual(result['setup_only'], {'.RAW': 1, '.BNK': 1})
-                self.assertEqual(result['bank']['raw_members'], 8)
-                self.assertEqual(result['disc']['status'], 'indexed' if cd else 'missing')
-                self.assertFalse(result['disc']['data_track_checked'])
-                self.assertNotIn(str(path), json.dumps(result))
+                with self.subTest(status=status, size=size):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with mock.patch.object(media, 'read_entry', guard), \
+                            mock.patch('sys.argv', ['s2_audio.py', str(path)]), \
+                            contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        code = sound.main()
+                    self.assertEqual(code, 1 if status == 'invalid' else 0)
+                    result = json.loads(stdout.getvalue())
+                    self.assertEqual(result['setup_only'], {'.RAW': 1, '.BNK': 1})
+                    self.assertEqual(result['bank']['raw_members'], 8)
+                    disc = result['disc']
+                    self.assertEqual(disc['status'], status)
+                    self.assertFalse(disc['data_track_checked'])
+                    if status in ('invalid', 'missing'):
+                        self.assertEqual(disc['slots'], [None] * 7)
+                        self.assertEqual(disc['tracks'], [])
+                    if status == 'missing-tracks':
+                        self.assertEqual(disc['slots'], [None, 2, 2, None, 2, 2, 2])
+                    self.assertNotIn(str(path), stdout.getvalue() + stderr.getvalue())
 
 
 if __name__ == '__main__':
