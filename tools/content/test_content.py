@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -443,7 +444,7 @@ class BuilderChecks(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt" and os.environ.get("TSE_DXR_TEST_EXE"), "Set TSE_DXR_TEST_EXE for DXR validation")
 class DxrBuffers(unittest.TestCase):
-    def render(self, *options):
+    def render(self, *options, runtime="disabled"):
         track = os.path.join(TMP, "dxr_track.scpk")
         car = os.path.join(TMP, "dxr_car.scpk")
         build_ok(self, track_dir(), track)
@@ -451,8 +452,18 @@ class DxrBuffers(unittest.TestCase):
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
-        args = [os.path.abspath(os.environ["TSE_DXR_TEST_EXE"]), "--track-pack", track, "--car-pack", car,
-                "--debug-layer", *options, "--no-streamline", "--frames", "8", "--width", "640",
+        engine = os.path.abspath(os.environ["TSE_DXR_TEST_EXE"])
+        if runtime == "missing":
+            # Test a package before optional components are installed. Never
+            # rename a library in the user's working installation.
+            folder = tempfile.mkdtemp(dir=TMP)
+            engine = shutil.copyfile(engine, os.path.join(folder, "tse.exe"))
+        elif runtime == "disabled":
+            options = (*options, "--no-streamline")
+        else:
+            self.assertEqual(runtime, "default")
+        args = [engine, "--track-pack", track, "--car-pack", car,
+                "--debug-layer", *options, "--frames", "8", "--width", "640",
                 "--height", "480", "--music", "off", "--settings", os.path.join(TMP, "settings.json")]
         run = subprocess.run(args, cwd=TMP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", timeout=120, startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -473,6 +484,30 @@ class DxrBuffers(unittest.TestCase):
                 self.assertIn("Rendering: Raster lighting (ray tracing disabled)", log)
                 self.assertIn("Rendering: Native resolution (Streamline disabled)", log)
                 self.assertIn("Rendered 8 frames, final mode Off, render 640x480", log)
+
+    def test_missing_optional_runtime_preserves_native_output(self):
+        for mode in ("dlaa", "quality"):
+            with self.subTest(mode=mode):
+                log = self.render("--mode", mode, runtime="missing")
+                if not re.search(r"Adapter \d+: .*? \(vendor 0x10DE,", log, re.I):
+                    self.skipTest("Missing runtime lookup requires an NVIDIA adapter")
+                self.assertIn("DLSS status: sl.interposer.dll not found", log)
+                self.assertIn("Rendering: Native resolution (DLSS and DLAA unavailable)", log)
+                self.assertIn("Rendered 8 frames, final mode Off, render 640x480", log)
+
+    def test_selected_non_nvidia_adapter_skips_dlss_plugin(self):
+        baseline = self.render("--force-raster", "--mode", "off")
+        adapters = re.findall(r"Adapter (\d+): .*? \(vendor 0x([\da-fA-F]+),", baseline)
+        self.assertTrue(adapters, baseline)
+        index = next((i for i, vendor in adapters if int(vendor, 16) != 0x10DE), None)
+        if index is None:
+            self.skipTest("No non-NVIDIA adapter available for the fallback check")
+        log = self.render("--adapter", index, "--mode", "quality", runtime="default")
+        self.assertIn(f"Using adapter {index}:", log)
+        self.assertIn("DLSS status: unavailable on selected adapter", log)
+        self.assertNotIn("Missing NGX context", log)
+        self.assertIn("Rendering: Native resolution (DLSS and DLAA unavailable)", log)
+        self.assertIn("Rendered 8 frames, final mode Off, render 640x480", log)
 
 
 class ScpkFormat(unittest.TestCase):

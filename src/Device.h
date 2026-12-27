@@ -48,7 +48,8 @@ public:
     // Desktop rectangle of the first monitor driven by the adapter Init would pick. Returns
     // false when that GPU drives no display (frames then reach the screen through another GPU,
     // a cross-adapter copy that can drop frames periodically).
-    static bool FindRenderOutput(int adapterOverride, RECT& desktopRect, std::wstring& adapterName);
+    // The adapter is identified even if its output is on a different GPU.
+    static bool FindRenderOutput(int adapterOverride, RECT& desktopRect, GpuAdapterInfo& adapter);
 
     // Returns true when the swap chain was actually resized.
     bool Resize(UINT width, UINT height);
