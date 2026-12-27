@@ -92,10 +92,14 @@ static bool Test(const fs::path& dir)
     CHECK(run(alternate, {L"--profile-set", L"--profile-camera", L"orbit"}));
     CHECK(run(base, {L"--profile-show"}) && Json::Parse(out.message, info) && info["camera"].String() == "interior");
     const auto second = Bytes(file);
-    CHECK(second != first && Bytes(dir / "slot-s2-7.json.previous") == first);
+    const auto previous = dir / "slot-s2-7.json.previous";
+    CHECK(second != first && Bytes(previous) == first);
     alternate = base;
     alternate[3] = L"8";
     CHECK(run(alternate, {L"--profile-show"}) && out.settings.vsync && out.settings.bindings.keys[0] != 'Q');
+    CHECK(run(alternate, {L"--profile-set", L"--profile-key", L"accelerate=Z", L"--profile-camera", L"static"}));
+    const auto neighbour = Bytes(dir / "slot-s2-8.json");
+    CHECK(!neighbour.empty() && Bytes(file) == second);
     alternate = base;
     alternate[7] = L"s1";
     alternate[9] = L"harbour";
@@ -105,6 +109,8 @@ static bool Test(const fs::path& dir)
     CHECK(run(alternate, {L"--profile-set", L"--profile-camera", L"orbit"}) && out.settings.vsync);
     const auto sibling = Bytes(dir / "slot-s1-7.json");
     CHECK(!sibling.empty() && Bytes(file) == second);
+    CHECK(run(base, {L"--profile-show"}) && !out.settings.vsync && out.settings.fullscreen);
+    CHECK(out.settings.bindings.keys[0] == 'Q' && out.settings.bindings.pad[DrivingBindings::Brake] == DrivingBindings::LB);
     Json invalid;
     CHECK(Json::Parse(contents, invalid));
     invalid.Set("s2_install", 9);
@@ -113,17 +119,35 @@ static bool Test(const fs::path& dir)
     std::ofstream(index) << contents;
     fs::rename(dir / "island.scrm", dir / "removed.scrm");
     CHECK(!run(base, {L"--player"}) && Bytes(file) == second);
+    CHECK(!run(base, {L"--profile-set", L"--profile-vsync", L"on"}) && Bytes(previous) == first);
     fs::rename(dir / "removed.scrm", dir / "island.scrm");
+    CHECK(run(base, {L"--profile-show"}) && Json::Parse(out.message, info) && info["camera"].String() == "interior");
+
+    // Neither an edit to the selected camera nor a change elsewhere may mask a bad slot.
+    auto invalidCamera = first;
+    const auto at = invalidCamera.find("\"interior\"");
+    CHECK(at != std::string::npos);
+    invalidCamera.replace(at, 10, "\"unknown\"");
+    std::ofstream(file, std::ios::binary) << invalidCamera;
+    CHECK(!run(base, {L"--profile-set", L"--profile-camera", L"orbit"}) && out.message.find("camera") != std::string::npos);
+    alternate = base;
+    alternate[11] = L"red";
+    CHECK(!run(alternate, {L"--profile-set", L"--profile-vsync", L"on"}));
+    CHECK(Bytes(file) == invalidCamera && Bytes(previous) == first);
+
+    CHECK(Json::Parse(second, invalid));
+    Json preferences = invalid["preferences"], local = preferences["local"];
+    local.Set("controls", Json::MakeObject());
+    preferences.Set("local", local);
+    invalid.Set("preferences", preferences);
+    std::ofstream(file, std::ios::binary) << invalid.Dump(0);
+    CHECK(!run(base, {L"--profile-set", L"--profile-key", L"accelerate=Z"}) && !out.message.empty());
+    CHECK(Bytes(file) == invalid.Dump(0) && Bytes(previous) == first);
     const auto partial = second.substr(0, second.size() / 2);
     std::ofstream(file, std::ios::binary) << partial;
     CHECK(!run(base, {L"--player"}) && out.message.find("--profile-recover") != std::string::npos);
     CHECK(!run(base, {L"--profile-set", L"--profile-key", L"accelerate=E"}) && Bytes(file) == partial);
     // Validate the backup before restoring anything and report the recovered camera, even in a fresh process.
-    const auto previous = dir / "slot-s2-7.json.previous";
-    auto invalidCamera = first;
-    const auto at = invalidCamera.find("\"interior\"");
-    CHECK(at != std::string::npos);
-    invalidCamera.replace(at, 10, "\"unknown\"");
     std::ofstream(previous, std::ios::binary) << invalidCamera;
     CHECK(!run(base, {L"--profile-recover"}) && out.message.find("camera") != std::string::npos);
     CHECK(Bytes(file) == partial && Bytes(previous) == invalidCamera && !fs::exists(dir / "slot-s2-7.json.bak"));
@@ -134,6 +158,7 @@ static bool Test(const fs::path& dir)
     invalid.Set("version", 97);
     std::ofstream(file, std::ios::binary) << invalid.Dump(0);
     CHECK(!run(base, {L"--profile-recover"}) && !out.message.empty() && Bytes(file) == invalid.Dump(0));
+    CHECK(Bytes(dir / "slot-s2-8.json") == neighbour && Bytes(previous) == first);
     CHECK(Bytes(dir / "slot-s1-7.json") == sibling);
     CHECK(Bytes(legacy) == "previous settings" && Bytes(records) == "previous records" && !fs::exists(dir / "ghosts"));
     return true;

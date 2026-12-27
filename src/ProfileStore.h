@@ -17,8 +17,11 @@ public:
                  const std::vector<Entry>& eligible);
     Status State() const { return state_; }
     const std::string& Message() const { return message_; }
+    static bool ValidCamera(const std::string& camera);
     const Json& Preferences() const { return document_["preferences"]; }
     bool SetPreferences(const Json& preferences);
+    // A local session owns a camera only. Game rules supply the eligible
+    // keys for unlocks, difficulty IDs and integer records separately.
     const Json* Find(const Entry& entry) const;
     bool Set(const Entry& entry, const Json& progress);
     bool Save();

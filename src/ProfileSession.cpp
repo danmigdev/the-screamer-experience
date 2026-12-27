@@ -187,7 +187,7 @@ void PrepareChecked(const Args& options, Session& out)
     Json progress = saved ? *saved : Json::MakeObject();
     std::string camera = progress.Has("camera") ? progress["camera"].String() : "chase";
     if (options.count(L"--profile-camera")) camera = WideToUtf8(options.at(L"--profile-camera"));
-    Require(camera == "chase" || camera == "static" || camera == "orbit" || camera == "interior",
+    Require(ProfileStore::ValidCamera(camera),
             "Unknown profile camera. Expected chase, static, orbit or interior.");
     if (repair && !store.Recover()) throw std::runtime_error(store.Message());
     if (options.count(L"--profile-set"))
