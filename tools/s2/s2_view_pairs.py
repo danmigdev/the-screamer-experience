@@ -6,6 +6,8 @@ EXPECTED is the independent catalogue used by s2_coverage.py. Each optional
 JSON record file contains a tier ("cpu" or "hd") and a list named "views".
 For each layout record near, mid, far and pan with the track ID, SCRM digest,
 --camera-fix arguments, output size and frame count. See test_s2_view_pairs.py.
+Record any nondefault time (seconds), camera, camera_pitch (degrees) and
+paused flag on the same row. Omitted values mean 0, "chase", 0 and false.
 The check never launches a renderer and cannot establish visual quality.
 """
 
@@ -63,6 +65,13 @@ def cameras(manifest, tier, layouts):
                 or not all(type(v) in (float, int) and math.isfinite(v) for v in pose)
                 or pose[:3] == pose[3:6]):
             raise ValueError(f"{tier} {key}: invalid camera pose")
+        # ScreamerScene applies pitch after setting the fixed eye and target.
+        # A different clock or pause state also changes the sampled scene.
+        start, pitch = row.get("time", 0), row.get("camera_pitch", 0)
+        camera, paused = row.get("camera", "chase"), row.get("paused", False)
+        if (not all(type(v) in (float, int) and math.isfinite(v) for v in (start, pitch))
+                or camera not in ("chase", "orbit", "static", "interior") or type(paused) is not bool):
+            raise ValueError(f"{tier} {key}: invalid camera or clock settings")
         if view == "pan":
             # --camera-fix holds the target fixed. Travelling straight at it
             # changes the distance but provides no angular sweep.
@@ -71,7 +80,10 @@ def cameras(manifest, tier, layouts):
             turns = any(a[i] * b[j] != a[j] * b[i] for i, j in ((0, 1), (1, 2), (2, 0)))
             if frames < 2 or pose[9] <= 0 or not turns:
                 raise ValueError(f"{tier} {key}: invalid camera movement")
-        records[key] = digest, pose, size, frames
+            # Direct --frames runs advance by at most 1/60 s per frame.
+            if paused or pose[9] > frames / 60:
+                raise ValueError(f"{tier} {key}: paused or incomplete pan")
+        records[key] = digest, pose, size, frames, start, pitch, camera, paused
     if pending:
         raise ValueError(f"{tier}: missing views {sorted(pending)}")
     for track in layouts:

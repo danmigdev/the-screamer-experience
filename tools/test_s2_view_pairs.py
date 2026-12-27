@@ -65,6 +65,26 @@ class ViewPairsTests(unittest.TestCase):
         (scene.parent / "sample_hd.bin").unlink()
         self.run_check(failure="incomplete coverage")
 
+    def test_explicit_clock_and_camera_settings(self):
+        data = [json.loads(path.read_bytes()) for path in self.views]
+        data[1]["views"][0].update(time=0.0, camera="chase", camera_pitch=0, paused=False)
+        self.views[1].write_text(json.dumps(data[1]), encoding="utf-8")
+        self.run_check("--views", *self.views)
+        for path, entry in zip(self.views, data):
+            entry["views"][1].update(time=1.5, camera="orbit", camera_pitch=-8, paused=True)
+            path.write_text(json.dumps(entry), encoding="utf-8")
+        self.run_check("--views", *self.views)
+
+    def test_pan_must_run_through_the_requested_motion_at_sixty_hz(self):
+        for count, paused in ((30, False), (29, False), (60, True)):
+            with self.subTest(count=count, paused=paused):
+                for path in self.views:
+                    data = json.loads(path.read_bytes())
+                    data["views"][3].update(frames=count, paused=paused)
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                error = "paused or incomplete pan" if paused or count == 29 else None
+                self.run_check("--views", *self.views, failure=error)
+
     def test_invalid_or_unmatched_views(self):
         source = self.views[1].read_text(encoding="utf-8")
         for error, change in (
@@ -78,6 +98,13 @@ class ViewPairsTests(unittest.TestCase):
                 ("invalid camera movement", lambda rows: rows[3].update(camera_fix=[1, 1, 2, 0, 0, 0, 2, 1, 2, 0])),
                 ("records differ", lambda rows: rows[0].update(size=[800, 600])),
                 ("records differ", lambda rows: rows[0].update(frames=100)),
+                ("records differ", lambda rows: rows[0].update(camera_pitch=7)),
+                ("records differ", lambda rows: rows[0].update(camera="interior")),
+                ("records differ", lambda rows: rows[0].update(time=1.5)),
+                ("records differ", lambda rows: rows[0].update(paused=True)),
+                ("invalid camera or clock", lambda rows: rows[0].update(time=True)),
+                ("invalid camera or clock", lambda rows: rows[0].update(camera_pitch=float("inf"))),
+                ("invalid camera or clock", lambda rows: rows[0].update(paused=1)),
                 ("records differ", lambda rows: rows[3].update(camera_fix=[-1, 1, 5, 0, 0, 0, 1, 1, 5, 1]))):
             with self.subTest(error=error):
                 data = json.loads(source)
