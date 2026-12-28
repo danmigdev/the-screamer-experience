@@ -136,9 +136,12 @@ def position_trace(data, frames, slot):
     for i, line in enumerate(lines[1:], 1):
         wall, _, row = line.partition(b",")
         fields = row.split(b",")
+        # RaceSession sets phase from the unrounded clock. WriteTrace can print zero on either side of GO.
+        clock = float(fields[0])
         if (len(fields) != 23 or fields[3::5] != roles or fields[1] not in (b"1", b"2")
+                or (clock < 0 and fields[1] != b"1") or (clock > 0 and fields[1] != b"2")
                 or int(fields[2]) != slot or not math.isfinite(float(wall))
-                or abs(float(fields[0]) - (i / 60 - 3)) > .00001
+                or abs(clock - (i / 60 - 3)) > .00001
                 or not all(math.isfinite(float(v)) for j, v in enumerate(fields) if j % 5 != 3)):
             raise ValueError(f"invalid position sample {i}")
         check.update(row + b"\n")
@@ -146,8 +149,8 @@ def position_trace(data, frames, slot):
 
 
 def validate(log, trace, laps, hd, slot):
-    def one(pattern):
-        matches = re.findall(pattern, log)
+    def one(pattern, text=log):
+        matches = re.findall(pattern, text, re.M)
         if len(matches) != 1:
             raise ValueError(f"missing or ambiguous evidence for {pattern[:28]}")
         return matches[0]
@@ -155,20 +158,31 @@ def validate(log, trace, laps, hd, slot):
     if ("[error]" in log.lower() or ("HD textures:" in log) != hd
             or f"single player, {laps} laps, 4 cars, autopilot" not in log):
         raise ValueError("wrong race, texture tier or engine error")
-    count, poses = map(int, one(r"\[s2-check\] replay (\d+) frames, 4 cars, (\d+) poses \[PASS\]"))
-    peak, samples = one(r"Body check: .*?max ([0-9.]+) mm .*?, 0 of (\d+) car-frames beyond 250 mm \[PASS\]")
+    if log.count("[race] summary:") != 2 or log.count("[s2-check] replay") != 1 or log.count("Body check:") != 1:
+        raise ValueError("missing or ambiguous race, replay or body summary")
+    count, poses = map(int, one(r"\[s2-check\] replay (\d+) frames, 4 cars, (\d+) poses \[PASS\]\r?$"))
+    peak, samples = one(r"Body check: .*?max ([0-9.]+) mm .*?, 0 of (\d+) car-frames beyond 250 mm \[PASS\]\r?$")
     if count * 4 != poses or int(samples) != poses or float(peak) > 250:
         raise ValueError("incomplete playback or chassis measurements")
     final = one(r"\[race\] summary: (player [^\r\n]+)")
     if (not final.startswith(f"player P{slot + 1},") or f", {laps}/{laps} laps " not in final
             or ", finished, " not in final):
         raise ValueError("player did not finish")
-    times = [float(t) for t in one(r"timed laps ([0-9. /]+), best").split("/")]
-    elapsed, position = one(r"summary: finished in ([0-9.]+) s, position (\d+)")
+    timed, best = one(r"timed laps ([0-9. /]+), best ([0-9.]+) s, finished,", final)
+    times = [float(t) for t in timed.split("/")]
+    elapsed, position = one(r"\[race\] summary: finished in ([0-9.]+) s, position (\d+)\r?$")
     seconds = float(elapsed)
-    if (len(times) != laps or min(times) <= 0 or abs(sum(times) - seconds) > (laps + 1) * .006
+    if (len(times) != laps or min(times) <= 0 or float(best) != min(times)
+            or abs(sum(times) - seconds) > (laps + 1) * .006
             or not valid_replay_clock(count, seconds, laps) or not 1 <= int(position) <= 4):
         raise ValueError("inconsistent race times or position")
+    # Summary-only logs remain usable. TrackProgress prints the same crossing, place and best as LogSummary.
+    event = f"[race] P{slot + 1} finished:"
+    if event in log:
+        time, place, lap = one(re.escape(event) + r" ([0-9.]+) s, position (\d+), best lap ([0-9.]+) s"
+                               r"(?: \([^\r\n]*\))?\r?$")
+        if log.count(event) != 1 or (float(time), int(place), float(lap)) != (seconds, int(position), float(best)):
+            raise ValueError("inconsistent player finish event")
     trajectory, end = position_trace(trace, count, slot)
     return dict(frames=count, poses=poses, peak_mm=float(peak), finish=seconds, position=int(position),
                 lap_times=times, trace=trajectory, final=end, summary=digest(final.encode()))

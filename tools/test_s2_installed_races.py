@@ -35,6 +35,7 @@ def finish_log(frames, finish, *, lap=None):
 
 
 LOG = finish_log(240, 1.00)
+FINISH_EVENT = "[info]  [race] P1 finished: 1.00 s, position 2, best lap 1.00 s (autopilot takes the car)\n"
 
 # Frames, printed finish, valid. The finish can round up past the last
 # sample or down below the preceding one. The final budget tick is inclusive.
@@ -68,6 +69,51 @@ class InstalledRaces(unittest.TestCase):
                      self.trace.replace(b"1.00000,2", b"2.00000,2"), self.trace.replace(b",z2,", b",x2,")):
             with self.subTest(data=data[-62:]), self.assertRaises(ValueError):
                 races.validate(LOG, data, 1, False, 0)
+
+    def test_phase_agrees_with_clock_except_at_rounded_zero(self):
+        for zero in (b"0.00000", b"-0.00000"):
+            for phase in (b"1", b"2"):
+                trace = self.trace.replace(b",0.00000,1,", b"," + zero + b"," + phase + b",")
+                with self.subTest(zero=zero, phase=phase):
+                    self.assertEqual(races.validate(LOG, trace, 1, False, 0)["position"], 2)
+        for old, new in ((b",-0.01667,1,", b",-0.01667,2,"), (b",0.01667,2,", b",0.01667,1,"),
+                         (b",0.50000,2,", b",0.50000,1,"), (b",0.00000,1,", b",0.00000,0,")):
+            with self.subTest(sample=new), self.assertRaises(ValueError):
+                races.validate(LOG, self.trace.replace(old, new), 1, False, 0)
+
+    def test_finish_event_is_optional_and_specific_to_the_local_driver(self):
+        event = FINISH_EVENT
+        rival = "[info]  [race] P2 finished: 0.81 s, position 1, best lap 0.81 s (autopilot takes the car)\n"
+        for events in ("", rival, event, rival + event):
+            with self.subTest(events=events):
+                log = (events + LOG).replace("\n", "\r\n")
+                self.assertEqual(races.validate(log, self.trace, 1, False, 0), self.result)
+        trace = re.sub(rb",0,(L,\d+,0,6,0),(A,1,2,3,0),", rb",1,\2,\1,", self.trace)
+        log = LOG.replace("player P1", "player P2")
+        self.assertEqual(races.validate(event + log, trace, 1, False, 1)["position"], 2)
+        with self.assertRaises(ValueError):
+            races.validate(event + rival + log, trace, 1, False, 1)
+
+    def test_best_lap_matches_the_timed_laps_separately_from_finish_time(self):
+        log = LOG.replace("1 laps,", "2 laps,").replace("1/1 laps (progress 1.0)", "2/2 laps (progress 2.0)")
+        log = log.replace("timed laps 1.00, best 1.00", "timed laps 0.41 / 0.59, best 0.41")
+        event = FINISH_EVENT.replace("best lap 1.00", "best lap 0.41")
+        self.assertEqual(races.validate(event + log, self.trace, 2, False, 0)["lap_times"], [0.41, 0.59])
+        with self.assertRaises(ValueError):
+            races.validate(log.replace("best 0.41", "best 0.59"), self.trace, 2, False, 0)
+
+    def test_conflicting_finish_or_replay_evidence_is_refused(self):
+        event = FINISH_EVENT
+        other = event.replace("position 2", "position 1")
+        for log in (other + LOG, event.replace("finished: 1.00", "finished: 1.01") + LOG,
+                    event.replace("position 2", "position 2.5") + LOG,
+                    event.replace("best lap 1.00", "best lap 0.20") + LOG,
+                    event * 2 + LOG, event + other + LOG, event + "[race] P1 finished: ?\n" + LOG,
+                    LOG + "[race] summary: no car driven (never joined)\n",
+                    LOG + "[s2-check] replay 240 frames, 4 cars, 0 poses [FAIL]\n",
+                    LOG + "Body check: [FAIL]\n", LOG.replace("position 2", "position 2.5")):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                races.validate(log, self.trace, 1, False, 0)
 
     def test_robot_finish_needs_complete_replay_and_body_check(self):
         for old, new in (("960 poses", "959 poses"), ("240 frames", "239 frames"), ("0 of 960", "1 of 960"),
