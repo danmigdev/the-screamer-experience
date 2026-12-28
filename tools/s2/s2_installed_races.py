@@ -165,6 +165,28 @@ def validate(log, trace, laps, hd, slot):
                 lap_times=times, trace=trajectory, final=end, summary=digest(final.encode()))
 
 
+def engine_error(code, log, laps, hd, slot):
+    """The headless driver refuses an unfinished race before checking replay poses."""
+    fallback = f"engine exit {code}"
+    if (code != 1 or "[error]" in log.lower() or ", finished," in log or ("HD textures:" in log) != hd
+            or log.count("[race] single player,") != 1 or log.count("[race] summary:") != 1
+            or log.count("[s2-check] replay") != 1 or log.count("[FAIL]") != 1):
+        return fallback
+    header = re.search(rf"\[race\] single player, {laps} laps, 4 cars, autopilot\r?$", log, re.M)
+    number = r"[0-9]+\.[0-9]+"
+    summary = re.search(rf"\[race\] summary: player P{slot + 1}, race clock {number} s, ([0-9])/{laps} laps "
+                        rf"\(progress {number}\), timed laps (-|{number}(?: / {number})*), "
+                        rf"best {number} s, not finished, wall hits [0-9]+", log)
+    refusal = re.search(r"\[s2-check\] replay [1-9][0-9]* frames, 4 cars, 0 poses \[FAIL\]\r?$", log, re.M)
+    if not header or not summary or not refusal or not header.start() < summary.start() < refusal.start():
+        return fallback
+    done = int(summary[1])
+    timed = [] if summary[2] == "-" else summary[2].split(" / ")
+    if done >= laps or len(timed) != done:
+        return fallback
+    return f"{fallback} (player did not finish, {done}/{laps} laps completed, replay verification skipped)"
+
+
 def attempt(exe, pack, owner, hd, laps, slot, logdir):
     with tempfile.TemporaryDirectory() as work:
         args = [exe, "--track", pack, "--autopilot", "--player-car", str(owner), "--player-slot", str(slot),
@@ -176,9 +198,10 @@ def attempt(exe, pack, owner, hd, laps, slot, logdir):
         try:
             proc = subprocess.run(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180 * laps)
             output = proc.stdout
+            log = output.decode("utf-8", errors="replace")
             if proc.returncode:
-                raise ValueError(f"engine exit {proc.returncode}")
-            return validate(output.decode("utf-8", errors="replace"), trace.read_bytes(), laps, hd, slot)
+                raise ValueError(engine_error(proc.returncode, log, laps, hd, slot))
+            return validate(log, trace.read_bytes(), laps, hd, slot)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             logdir = Path(tempfile.mkdtemp(prefix=logdir.name + "-", dir=logdir.parent))
             (logdir / "run.log").write_bytes(getattr(error, "output", None) or output or str(error).encode())
