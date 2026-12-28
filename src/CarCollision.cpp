@@ -111,8 +111,9 @@ V2 OverlapCentre(const Quad& a, const Quad& b)
 
 V2 Base2(const CarBody& b) { return {b.box.base.x, b.box.base.z}; }
 
-void Move(CarBody& b, V2 d)
+void Move(CarBody& b, V2 d, CarBody::Source source = CarBody::CarPush)
 {
+    if (d.x != 0 || d.z != 0) b.sources |= source;
     b.box.base.x += d.x;
     b.box.base.z += d.z;
     b.push.x += d.x;
@@ -121,6 +122,7 @@ void Move(CarBody& b, V2 d)
 
 void Kick(CarBody& b, V2 impulse, V2 r)
 {
+    if (impulse.x != 0 || impulse.z != 0) b.sources |= CarBody::Impulse;
     const V2 dv = impulse * (1.0f / b.mass);
     const float dw = Cr(r, impulse) / b.inertia;
     b.vel.x += dv.x;
@@ -193,6 +195,7 @@ void ResolveContacts(const CollisionWorld& world, std::vector<CarBody>& cars, co
     const size_t n = cars.size();
     for (CarBody& b : cars)
     {
+        b.sources = 0;
         b.push = {0, 0};
         b.dVel = {0, 0};
         b.dYawRate = 0.0f;
@@ -313,7 +316,7 @@ void ResolveContacts(const CollisionWorld& world, std::vector<CarBody>& cars, co
             // Push in the road plane (dir may tilt with a banked road).
             const float sep = wc.depth + 0.002f;
             a.box.base.y += wc.dir.y * sep;
-            Move(a, V2{wc.dir.x, wc.dir.z} * sep);
+            Move(a, V2{wc.dir.x, wc.dir.z} * sep, CarBody::WallPush);
             moved = true;
             if (a.obstacle) continue; // position only
             if (nl < 0.3f) continue;

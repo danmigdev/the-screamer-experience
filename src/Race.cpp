@@ -1120,8 +1120,7 @@ void RaceSession::ResetToRoad()
     const XMFLOAT3 pos(g.pos.x + g.right.x * d, g.pos.y, g.pos.z + g.right.z * d);
     const float s0 = st.s, d0 = st.d;
     driver_->Reset(pos, g.fwd, 0.0f);
-    // A mixed grid can also separate cars during placement. Keep its contact accounting intact.
-    resetProgress_.Place(localS2 && !classic_ && !finished_ && scene_->cars_.size() == 1);
+    resetProgress_.Place(localS2 && !classic_ && !finished_);
     sPrev_ = driver_->State().s;
     stuckTime_ = 0.0f;
     camInit_ = false;
@@ -1488,7 +1487,11 @@ void RaceSession::OnStep(float dt)
 {
     if (localSlot_ >= 0 && driver_)
     {
-        if (resetProgress_.Active()) resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_);
+        if (resetProgress_.Active())
+        {
+            const bool wallOnly = scene_->cars_[size_t(localSlot_)].stepSources.WallOnly();
+            resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_, wallOnly);
+        }
         // The classic model's contacts act on the car as drawn now (c7).
         if (classic_) classic_->SetDrawnBox(ClassicDrawnBoxNow());
         DriveInput in;

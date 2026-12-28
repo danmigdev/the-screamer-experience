@@ -26,9 +26,19 @@ struct CarBody
     bool obstacle = false;
 
     // Outputs of the last ResolveContacts. box.base, vel and yawRate are also updated in place.
+    enum Source : uint8_t { WallPush = 1, CarPush = 2, Impulse = 4 };
+    uint8_t sources = 0; // Keep the sources even when opposing corrections cancel.
     DirectX::XMFLOAT2 push = {}; // position correction (x, z), m
     DirectX::XMFLOAT2 dVel = {}; // velocity change (x, z), m/s
     float dYawRate = 0.0f;       // rad/s
+};
+
+// A fixed step can include several collision substeps and silent pose corrections.
+struct StepContactSources
+{
+    uint8_t bits = 0;
+    void Include(const CarBody& body) { bits |= body.sources; }
+    bool WallOnly() const { return bits == CarBody::WallPush; }
 };
 
 struct ContactParams
