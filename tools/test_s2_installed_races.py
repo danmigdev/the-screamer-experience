@@ -170,7 +170,9 @@ class RaceReports(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.expected = self.root / "expected.json"
-        races.publish(self.expected, dict(tracks=["grid"], cars=["amber", "blue"]))
+        self.track = "s2_islandd"
+        self.cars = ["s2_amber", "s2_blue"]
+        races.publish(self.expected, dict(tracks=[self.track], cars=self.cars))
         self.inputs = dict(schema=1, mode="offline arcade autopilot with three rivals", laps=1,
                            expected=races.digest(self.expected.read_bytes()), exe="a" * 64,
                            harness=["b" * 64] * 3, tiers=[
@@ -188,33 +190,36 @@ class RaceReports(unittest.TestCase):
         folder = self.root / str(i)
         folder.mkdir(exist_ok=True)
         with mock.patch.object(races, "attempt", side_effect=results):
-            row = races.paired("engine", ("grid", ["amber", "blue"][i]), [(Path("input"), 1)] * 2,
+            row = races.paired("engine", (self.track, self.cars[i]), [(Path("input"), 1)] * 2,
                                1, folder)
         races.publish(folder / "case.json", races.checkpoint(self.inputs, row))
         return row
 
-    def receipts(self, change=None):
+    def receipts(self, change=None, change_index=None):
         paths = []
         for i, recorded in enumerate(self.inputs["tiers"]):
             tier = recorded["selection"]["tier"]
             folder = self.root / tier
             folder.mkdir(exist_ok=True)
             groups, files = [], []
-            for name in ("amber", "blue"):
-                stem = "tracks/" + name
+            for name, roster in zip(self.cars, ("", "_cars2")):
+                stem = "tracks/S2ISLANDD" + roster
                 groups.append(dict(file=stem + ".scrm", hd=bool(i), cars=[name]))
                 files.append(dict(path=stem + ".scrm", size=5, sha256="d" * 64))
                 if i:
                     for suffix in ("_hd.png", "_hd.bin"):
-                        files.append(dict(path="tracks/" + name.upper() + suffix, size=6, sha256="e" * 64))
+                        files.append(dict(path=stem.upper() + suffix, size=6, sha256="e" * 64))
             index = dict(format="openscreamer-content-index", version=1, s2_install=1,
-                         games=[dict(id="s2", tracks=["grid"], cars=["amber", "blue"])],
-                         cars=[dict(id=c, game="s2") for c in ("amber", "blue")],
-                         tracks=[dict(id="grid", game="s2", sets=groups)])
+                         games=[dict(id="s2", tracks=[self.track], cars=self.cars)],
+                         cars=[dict(id=c, game="s2", part=c[3:].upper()) for c in self.cars],
+                         tracks=[dict(id=self.track, game="s2", sets=groups,
+                                      base="S2ISLAND", variant="day", sky="day")])
             receipt = dict(format="tse-s2-staged", schema=1, tier=tier, game="s2", tracks=1, cars=2,
                            archives="a" * 64, files=files)
             if change and i:
                 change(groups, receipt)
+            if change_index and i:
+                change_index(index)
             races.publish(folder / "content-index.json", index)
             raw = (folder / "content-index.json").read_bytes()
             recorded["index_sha256"] = races.digest(raw)
@@ -251,7 +256,7 @@ class RaceReports(unittest.TestCase):
 
     def test_incomplete_receipts_and_unrelated_archives(self):
         def duplicate(groups, receipt):
-            groups[1]["cars"] = ["amber"]
+            groups[1]["cars"] = [self.cars[0]]
 
         report = reports.summary(self.root, self.expected, self.receipts(duplicate))
         self.assertFalse(report["passed"])
@@ -268,10 +273,40 @@ class RaceReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reports.summary(self.root, self.expected, self.receipts(change))
 
+    def test_same_scene_digest_with_a_different_declared_length(self):
+        paths = self.receipts(lambda groups, receipt: receipt["files"][0].update(size=6))
+        report = reports.summary(self.root, self.expected, paths)
+        self.assertTrue(report["complete"])
+        self.assertFalse(report["passed"])
+        check = report["receipt_check"]
+        self.assertEqual((check["paired"], check["different_assignments"], check["unmatched_checkpoints"]),
+                         (1, 1, 1))
+
+    def test_bound_index_must_describe_the_selected_models_and_lighting(self):
+        for kind, fields, count in (("cars", dict(part="BLUE"), 1),
+                                    ("tracks", dict(sky="night"), 2),
+                                    ("tracks", dict(variant="night", sky="night"), 2),
+                                    ("tracks", dict(base="S2HILL"), 2)):
+            with self.subTest(fields=fields):
+                paths = self.receipts(change_index=lambda index: index[kind][0].update(fields))
+                report = reports.summary(self.root, self.expected, paths)
+                self.assertFalse(report["passed"])
+                self.assertEqual(report["receipt_check"]["tiers"][1]["invalid"], count)
+
+    def test_night_scene_cannot_stand_in_for_a_day_selection(self):
+        def relabel(groups, receipt):
+            groups[0]["file"] = groups[0]["file"].replace("ISLANDD", "ISLANDN")
+            for record in receipt["files"][:3]:
+                record["path"] = record["path"].replace("ISLANDD", "ISLANDN")
+
+        report = reports.summary(self.root, self.expected, self.receipts(relabel))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["receipt_check"]["tiers"][1]["invalid"], 1)
+
     def test_observed_variants_never_count_as_automatic_finishes(self):
         paths = self.receipts()
         observations = self.root / "observations.json"
-        row = dict(track="grid", car="blue", mode="trial", gearbox="gear-a", difficulty="level-b",
+        row = dict(track=self.track, car=self.cars[1], mode="trial", gearbox="gear-a", difficulty="level-b",
                    unlock="path-x", evidence="observation-7")
         data = dict(archives="a" * 64, cases=[row, dict(row, gearbox="gear-b", unlock="path-y")])
         races.publish(observations, data)
@@ -334,7 +369,7 @@ class RaceReports(unittest.TestCase):
         self.last["attempts"][0]["races"] = [{"trace": "a" * 64}] * 2
         races.publish(case, races.checkpoint(self.inputs, self.last))
         self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
-        races.publish(self.expected, dict(tracks=["grid"], cars=["amber"]))
+        races.publish(self.expected, dict(tracks=[self.track], cars=[self.cars[0]]))
         with self.assertRaisesRegex(ValueError, "catalogue"):
             reports.summary(self.root, self.expected)
 
