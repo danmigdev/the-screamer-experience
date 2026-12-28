@@ -16,7 +16,9 @@ import io
 import json
 import math
 from pathlib import Path
+import struct
 import sys
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -101,6 +103,59 @@ def check_planes(paths, evidence):
             raise ValueError(f"line {i}: checkpoint order requires distinct forward crossings")
 
 
+def idat_blocks(stream, colour):
+    """Read the compressed stream across chunk boundaries, including split zlib headers."""
+    allow_key = colour == 0  # one optional transparency key before the first grayscale IDAT
+    while True:
+        length, kind = struct.unpack(">I4s", stream.read(8))
+        if kind == b"IEND":
+            # Pillow's verify() stops before this checksum. IEND must be empty and last.
+            if length or stream.read(5) != struct.pack(">I", zlib.crc32(kind)):
+                raise ValueError("invalid HD PNG end chunk")
+            return
+        if kind == b"tRNS":
+            if not allow_key or length != 2 or struct.unpack(">H", stream.read(2))[0] > 255:
+                raise ValueError("invalid HD PNG transparency key")
+            allow_key = False
+            length = 0
+        if kind == b"IDAT":
+            allow_key = False
+            while length:
+                data = stream.read(min(length, 65536))
+                if not data:
+                    raise ValueError("truncated IDAT")
+                length -= len(data)
+                yield data
+        stream.seek(length + 4, 1)  # skip other chunks and the CRC
+
+
+def check_scanlines(path, size, channels):
+    # Pillow can accept a zlib stream ending after just one complete row.
+    # Count filtered bytes without holding a second decoded atlas in memory.
+    with path.open("rb") as stream:
+        # Skip the signature and read the IHDR fields. Pillow verifies the CRCs.
+        width, height, depth, colour, compression, filtering, interlace = struct.unpack(">II5B", stream.read(33)[16:29])
+        if ((width, height) != size or depth != 8 or colour != (6 if channels == 4 else 0)
+                or compression or filtering or interlace > 1):
+            role = "atlas" if channels == 4 else "pane mask"
+            raise ValueError(f"invalid HD {role}: {path.name}")
+        rows = height
+        if interlace:
+            # One filter byte per nonempty row of each Adam7 pass (x origin, y origin, y stride).
+            passes = ((0, 0, 8), (4, 0, 8), (0, 4, 8), (2, 0, 4), (0, 2, 4), (1, 0, 2), (0, 1, 2))
+            rows = sum(len(range(y, height, dy)) for x, y, dy in passes if x < width)
+        remaining = width * height * channels + rows
+        pixels = zlib.decompressobj()
+        for data in idat_blocks(stream, colour):
+            while data:
+                remaining -= len(pixels.decompress(data, 512 * 1024))
+                if remaining < 0 or pixels.unused_data:
+                    raise ValueError(f"excess HD image data: {path.name}")
+                data = pixels.unconsumed_tail
+        if remaining or not pixels.eof:
+            raise ValueError(f"incomplete HD image data: {path.name}")
+
+
 def check_pack(path, identifier, required):
     # Generated scenes use _cars2, but the HD generator uppercases the stem.
     stem = path.parent / identifier
@@ -121,11 +176,12 @@ def check_pack(path, identifier, required):
         panes.verify()
     # verify() checks chunk CRCs without decoding pixels. Reopen each PNG
     # and release its pixel buffer before decoding the next one.
-    for png in (path.parent / atlas, mask):
+    for png, channels in ((path.parent / atlas, 4), (mask, 1)):
         try:
+            check_scanlines(png, size, channels)
             with contextlib.closing(Image.open(png, formats=["PNG"])) as image:
                 image.load()
-        except OSError as exc:
+        except (OSError, struct.error, zlib.error) as exc:
             raise ValueError(f"cannot decode {png.name}") from exc
     return "PASS"
 
