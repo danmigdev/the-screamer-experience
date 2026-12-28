@@ -49,6 +49,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     }
 
     // Keyboard.
+    if (!inRace || !menuActive || !focus || binding) raceKeys_.Clear();
     for (size_t i = 0; i < raw.keys.size(); ++i)
     {
         const UINT k = raw.keys[i];
@@ -68,6 +69,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
             if (k == VK_ESCAPE && inRace && !repeat) push(MenuAction::Pause);
             continue;
         }
+        if (inRace && (!focus || !raceKeys_.Allow(k, repeat))) continue;
         switch (k)
         {
         case VK_UP: push(MenuAction::Up, repeat); break;
@@ -133,7 +135,7 @@ std::vector<MenuEvent> MenuInput::Poll(MenuRawInput& raw, HWND hwnd, const MenuV
     const bool directional = (b & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
                                    XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) != 0 ||
                              std::abs(int(g.sThumbLX)) > dz || std::abs(int(g.sThumbLY)) > dz;
-    const WORD pressed = padState_.Update(b, directional, focus, binding, mouse.action);
+    const WORD pressed = padState_.Update(b, directional, focus, binding, mouse.action, inRace && !menuActive);
     // A held activation button cannot be captured until it is released and pressed again.
     const uint32_t controls = DrivingPad(g, 0.5f).Pressed();
     const uint32_t fresh = padState_.NewControls(controls);
