@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s2_installed_smoke as smoke
 
 coverage = smoke.s2_coverage
+SIM_SECONDS_PER_LAP = 210
 
 
 def digest(data):
@@ -42,6 +43,16 @@ def sha(value):
 
 def seconds(value):
     return type(value) in (float, int) and value > 0 and math.isfinite(value)
+
+
+def valid_replay_clock(frames, finish, laps):
+    # RunHeadless advances before recording and includes the final budget tick.
+    if not seconds(finish) or not 3 * 60 < frames <= laps * SIM_SECONDS_PER_LAP * 60 + 1:
+        return False
+    # S2Replay requires the last sample at or up to one tick after the finish
+    # (plus 1 us). The race summary rounds the finish to hundredths.
+    lag = frames / 60 - 3 - finish
+    return -.005 <= lag <= 1 / 60 + 1e-6 + .005
 
 
 def read_case(path, inputs, key):
@@ -67,16 +78,14 @@ def read_case(path, inputs, key):
                 continue
             if (not all(sha(race[k]) for k in ('trace', 'final', 'summary'))
                     or type(race['position']) is not int or not 1 <= race['position'] <= 4
-                    or not seconds(race['finish']) or not isinstance(race['lap_times'], list)
+                    or not isinstance(race['lap_times'], list)
                     or len(race['lap_times']) != inputs['laps'] or not all(map(seconds, race['lap_times']))
-                    or type(race['frames']) is not int or race['frames'] <= 0
+                    or type(race['frames']) is not int
                     or type(race['poses']) is not int or race['poses'] != 4 * race['frames']
                     or type(race['peak_mm']) not in (int, float) or not 0 <= race['peak_mm'] <= 250):
                 raise ValueError('Incomplete race result')
-            # Keep the runner's rounding allowances for printed times and
-            # the three-second countdown in its 60 Hz replay frame count.
-            if (abs(sum(race['lap_times']) - race['finish']) > (inputs['laps'] + 1) * .006
-                    or abs(race['frames'] / 60 - 3 - race['finish']) > .023):
+            if (not valid_replay_clock(race['frames'], race['finish'], inputs['laps'])
+                    or abs(sum(race['lap_times']) - race['finish']) > (inputs['laps'] + 1) * .006):
                 raise ValueError('Inconsistent finish, lap times or replay duration')
         matched = 'error' not in runs[0] and runs[0] == runs[1]
         if attempt['matched'] is not matched:
@@ -158,7 +167,7 @@ def validate(log, trace, laps, hd, slot):
     elapsed, position = one(r"summary: finished in ([0-9.]+) s, position (\d+)")
     seconds = float(elapsed)
     if (len(times) != laps or min(times) <= 0 or abs(sum(times) - seconds) > (laps + 1) * .006
-            or abs(count / 60 - 3 - seconds) > .023 or not 1 <= int(position) <= 4):
+            or not valid_replay_clock(count, seconds, laps) or not 1 <= int(position) <= 4):
         raise ValueError("inconsistent race times or position")
     trajectory, end = position_trace(trace, count, slot)
     return dict(frames=count, poses=poses, peak_mm=float(peak), finish=seconds, position=int(position),
@@ -191,7 +200,7 @@ def attempt(exe, pack, owner, hd, laps, slot, logdir):
     with tempfile.TemporaryDirectory() as work:
         args = [exe, "--track", pack, "--autopilot", "--player-car", str(owner), "--player-slot", str(slot),
                 "--laps", str(laps), "--opponents", "3", "--music", "off", "--settings", "private.json",
-                "--records", "records.json", "--ghost-dir", "ghosts", "--sim-only", str(laps * 210),
+                "--records", "records.json", "--ghost-dir", "ghosts", "--sim-only", str(laps * SIM_SECONDS_PER_LAP),
                 "--trace", "race.csv", "--verify-s2-replay"]
         output = b""
         trace = Path(work) / "race.csv"

@@ -15,21 +15,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from s2 import s2_installed_races as races, s2_race_report as reports
 
 
-def position_data(wall=50):
+def position_data(wall=50, *, frames=240):
     header = "wall,clock,phase,local" + "".join(f",kind{i},x{i},y{i},z{i},delay{i}" for i in range(4))
     rows = [header]
-    for i in range(1, 241):
+    for i in range(1, frames + 1):
         pose = f"{wall},{{:.5f}},{1 if i <= 180 else 2},0,L,{i},0,6,0" + ",A,1,2,3,0" * 3
         rows.append(pose.format(i / 60 - 3))
     return ("\n".join(rows) + "\n").encode()
 
 
-LOG = """[info]  [race] single player, 1 laps, 4 cars, autopilot
-[info]  [race] summary: player P1, race clock 1.00 s, 1/1 laps (progress 1.0), timed laps 1.00, best 1.00 s, finished, wall hits 0
-[info]  [race] summary: finished in 1.00 s, position 2
-[info]  [s2-check] replay 240 frames, 4 cars, 960 poses [PASS]
-[info]  Body check: drawn body vs chassis mean 3.0 mm, max 8.0 mm (car 1 at 0.81 s), 0 of 960 car-frames beyond 250 mm [PASS]
+def finish_log(frames, finish, *, lap=None):
+    lap = finish if lap is None else lap
+    return f"""[info]  [race] single player, 1 laps, 4 cars, autopilot
+[info]  [race] summary: player P1, race clock {frames / 60 - 3:.2f} s, 1/1 laps (progress 1.0), timed laps {lap:.2f}, best {lap:.2f} s, finished, wall hits 0
+[info]  [race] summary: finished in {finish:.2f} s, position 2
+[info]  [s2-check] replay {frames} frames, 4 cars, {4 * frames} poses [PASS]
+[info]  Body check: drawn body vs chassis mean 3.0 mm, max 8.0 mm (car 1 at 0.81 s), 0 of {4 * frames} car-frames beyond 250 mm [PASS]
 """
+
+
+LOG = finish_log(240, 1.00)
+
+# Frames, printed finish, valid. The finish can round up past the last
+# sample or down below the preceding one. The final budget tick is inclusive.
+REPLAY_CLOCKS = ((241, 1.02, True), (240, 0.98, True), (12601, 207.02, True),
+                 (240, 1.02, False), (180, 0.01, False), (12602, 207.02, False))
 
 UNFINISHED = """[info]  [race] single player, 2 laps, 4 cars, autopilot
 [info]  [race] summary: player P1, race clock 1.00 s, 0/2 laps (progress 0.1), timed laps -, best 0.00 s, not finished, wall hits 0
@@ -68,6 +78,21 @@ class InstalledRaces(unittest.TestCase):
         with self.assertRaises(ValueError):
             races.validate(LOG, self.trace, 1, True, 0)
         self.assertEqual(races.validate("HD textures:\n" + LOG, self.trace, 1, True, 0), self.result)
+
+    def test_replay_reaches_finish_within_simulation_budget(self):
+        for frames, finish, valid in REPLAY_CLOCKS:
+            with self.subTest(frames=frames, finish=finish):
+                log = finish_log(frames, finish)
+                trace = position_data(frames=frames)
+                if valid:
+                    self.assertEqual(races.validate(log, trace, 1, False, 0)["finish"], finish)
+                else:
+                    with self.assertRaises(ValueError):
+                        races.validate(log, trace, 1, False, 0)
+
+    def test_live_finish_must_be_positive_like_a_saved_finish(self):
+        with self.assertRaises(ValueError):
+            races.validate(finish_log(181, 0, lap=0.01), position_data(frames=181), 1, False, 0)
 
     def test_retry_cannot_erase_a_failure(self):
         win = dict(self.result, position=1)
@@ -221,10 +246,12 @@ class InstalledRaces(unittest.TestCase):
                 previous = (dst / "results.json").read_bytes()
                 win = dict(self.result, position=1)
                 short = dict(win, frames=win["frames"] - 1)
+                early = dict(short, poses=short["frames"] * 4)
                 retry = dict(slot=1, matched=True, races=[win, win])
                 for attempts in ([dict(slot=0, matched=True, races=[short, short])],
                                  [dict(slot=0, matched=True, races=[win])],
-                                 [dict(slot=0, matched=False, races=[{"error": "failed"}, win]), retry]):
+                                 [dict(slot=0, matched=False, races=[{"error": "failed"}, win]), retry],
+                                 [dict(slot=0, matched=True, races=[early, early])]):
                     with self.subTest(attempts=attempts):
                         bad = dict(row["result"], attempts=attempts)
                         file.write_text(json.dumps(races.checkpoint(inputs, bad)))
@@ -433,6 +460,17 @@ class RaceReports(unittest.TestCase):
             self.first["attempts"][0]["races"] = [dict(self.win, **invalid)] * 2
             races.publish(case, races.checkpoint(self.inputs, self.first))
             self.assertEqual(reports.summary(self.root, self.expected)["rejected"], 2)
+
+    def test_account_for_the_same_finish_bounds_in_rechecks(self):
+        for frames, finish, valid in REPLAY_CLOCKS:
+            with self.subTest(frames=frames, finish=finish):
+                win = dict(self.win, frames=frames, poses=frames * 4, finish=finish, lap_times=[finish])
+                self.first["attempts"][0]["races"] = [win, win]
+                races.publish(self.root / "0/case.json", races.checkpoint(self.inputs, self.first))
+                races.publish(self.root / "results.json", self.total)
+                report = reports.summary(self.root, self.expected)
+                self.assertEqual(report["passed"], valid)
+                self.assertEqual((report["finished"], report["rejected"]), (4, 0) if valid else (2, 2))
 
     def test_rejects_duplicate_wrong_catalogue_and_short_trace(self):
         case = self.root / "1/case.json"
