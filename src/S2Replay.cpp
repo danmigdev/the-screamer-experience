@@ -264,7 +264,7 @@ bool Prepare(const std::vector<std::wstring>& args, Request& out, std::string& e
         L"--no-hud", L"--force-raster", L"--no-streamline", L"--no-vsync"};
     const std::set<std::wstring> values = {L"--track", L"--player-car", L"--player-slot", L"--opponents", L"--laps",
         L"--s2-replay", L"--s2-replay-out", L"--sim-only", L"--music", L"--camera", L"--frames", L"--screenshot",
-        L"--width", L"--height", L"--trace"};
+        L"--width", L"--height", L"--trace", L"--input-script"};
     std::map<std::wstring, std::wstring> options;
     for (size_t i = 0; i < args.size(); ++i)
     {
@@ -319,17 +319,19 @@ bool Prepare(const std::vector<std::wstring>& args, Request& out, std::string& e
     if (save)
     {
         result.output = options.at(L"--s2-replay-out");
-        if (!options.count(L"--autopilot") || !options.count(L"--sim-only") || options.count(L"--frames") ||
+        if (options.count(L"--autopilot") == options.count(L"--input-script") ||
+            !options.count(L"--sim-only") || options.count(L"--frames") ||
             options.count(L"--screenshot") || !fresh(result.output, L".s2rp") ||
             (options.count(L"--trace") && !fresh(options.at(L"--trace"), L".csv")))
-            return Failure(error, "Capture needs --autopilot --sim-only N and a new .s2rp destination. Use a fresh .csv for traces.");
+            return Failure(error, "Capture needs either --autopilot or --input-script FILE, --sim-only N and a new .s2rp destination. Use a fresh .csv for traces.");
         options[L"--verify-s2-replay"] = L"";
         options.erase(L"--s2-replay-out");
     }
     else
     {
         result.verify = options.count(L"--verify-s2-replay") || options.count(L"--sim-only");
-        if (options.count(L"--player") || options.count(L"--autopilot") || options.count(L"--trace") ||
+        if (options.count(L"--player") || options.count(L"--autopilot") || options.count(L"--input-script") ||
+            options.count(L"--trace") ||
             (result.verify && (options.count(L"--frames") || options.count(L"--screenshot"))) ||
             (options.count(L"--screenshot") && (!options.count(L"--frames") || !fresh(options.at(L"--screenshot"), L".png"))))
             return Failure(error, "Playback cannot start another race. For a rendered still use --frames N --screenshot NEW.png.");

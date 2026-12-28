@@ -1,6 +1,6 @@
 # Local S2 replay diagnostics
 
-The engine in an S2 setup build can persist the poses of a completed local autopilot race. This developer tool uses a TSE-specific recording. Keep it with your own local content. It has no connection to the original replay directory, selector, career or record tables.
+The engine in an S2 setup build can persist the poses of a completed local autopilot or scripted race. This developer tool uses a TSE-specific recording. Keep it with your own local content. It has no connection to the original replay directory, selector, career or record tables.
 
 ## Capture and review
 
@@ -12,6 +12,7 @@ Use the engine executable directly. Choose a verified S2 track pack, a model pre
 .\tse.exe --track PACK.scrm --s2-replay run.s2rp --camera chase
 ```
 
+- For an alternate input trial, replace `--autopilot` with `--input-script FILE` on capture. Use the same grid and a fresh output name. Keep the script and its digest with the local run report, since the recording stores the resulting poses only. A successful retry leaves the original failure in the report. Playback accepts neither driver option.
 - Capture stops at the finish. An incomplete race fails without publishing a replay. The writer checks the stored poses and events after reopening the file. A fresh optional `--trace NEW.csv` records the ordinary per-car diagnostic trace.
 - Verification plays every frame through the scene without opening a window. It reports the first and final clocks, frame count and number of checked car poses. `--sim-only` on playback also selects this complete check.
 - Without a headless flag the engine shows the recorded poses using the current engine camera. Choose `chase`, `interior`, `static` or `orbit`. The followed car is the recorded player. Playback ends on the last frame. Launch the same command again to return to the start.

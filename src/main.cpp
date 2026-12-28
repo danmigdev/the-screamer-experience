@@ -327,7 +327,7 @@ void PrintUsage()
         "  --install-s2-check      verify the staged S2 index and files under --install-root DIR\n"
         "  --install-s2-cancel     cancel preparation before publication under --install-root DIR\n"
         "  --install-s2-detach     deselect the local S2 index without erasing any files\n"
-        "  --s2-replay-out NEW.s2rp --track FILE --autopilot --sim-only N  local diagnostic, complete finish only\n"
+        "  --s2-replay-out NEW.s2rp --track FILE --sim-only N  finish with --autopilot or --input-script FILE\n"
         "  --s2-replay FILE.s2rp --track FILE  play local poses, or add --verify-s2-replay for a full headless check\n"
 #endif
         "  --track FILE.scrm        original Screamer track exported by tools/export_track.py\n"
