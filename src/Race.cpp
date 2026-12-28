@@ -1044,6 +1044,7 @@ void RaceSession::LogTestStep()
 
 void RaceSession::PlaceOnGrid()
 {
+    resetProgress_.Place(false);
     effectContacts_.clear();
     if (localSlot_ < 0 || !driver_) return;
     const LineFrame::Sample g = lines_[size_t(localSlot_)][0];
@@ -1108,11 +1109,14 @@ void RaceSession::ResetToRoad()
     const LineFrame::Sample g = road_.Line().At(st.s);
     float extL, extR;
     road_.Extent(st.s, extL, extR);
-    const float d = LocalS2Driver(opt_, scene_->surfaces_.game) ? 0.0f :
+    const bool localS2 = LocalS2Driver(opt_, scene_->surfaces_.game);
+    const float d = localS2 ? 0.0f :
                     Clamp(st.d, -std::max(0.0f, extL - 2.0f), std::max(0.0f, extR - 2.0f));
     const XMFLOAT3 pos(g.pos.x + g.right.x * d, g.pos.y, g.pos.z + g.right.z * d);
     const float s0 = st.s, d0 = st.d;
     driver_->Reset(pos, g.fwd, 0.0f);
+    // A mixed grid can also separate cars during placement. Keep its contact accounting intact.
+    resetProgress_.Place(localS2 && !classic_ && !finished_ && scene_->cars_.size() == 1);
     sPrev_ = driver_->State().s;
     stuckTime_ = 0.0f;
     camInit_ = false;
@@ -1479,6 +1483,7 @@ void RaceSession::OnStep(float dt)
 {
     if (localSlot_ >= 0 && driver_)
     {
+        if (resetProgress_.Active()) resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_);
         // The classic model's contacts act on the car as drawn now (c7).
         if (classic_) classic_->SetDrawnBox(ClassicDrawnBoxNow());
         DriveInput in;
@@ -1563,6 +1568,7 @@ void RaceSession::OnStep(float dt)
 void RaceSession::OnExternalContact(size_t k, const XMFLOAT3& push, const XMFLOAT3& dv, float dYawRate)
 {
     if (int(k) != localSlot_ || !driver_) return;
+    if (resetProgress_.Active()) resetProgress_.Contact(driver_->State(), dv, dYawRate);
     driver_->ApplyContact(push, dv, dYawRate);
     ApplyDriveState(0.0f);
 }

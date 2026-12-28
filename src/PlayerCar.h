@@ -107,6 +107,21 @@ private:
     float drift_ = 0.0f;    // rear grip lost under the handbrake, then recovered progressively
 };
 
+// A manual reset of a solo S2 car can place the stationary chassis inside a wall.
+// Watch only the contact pass after placement, including its settling iterations.
+class S2ResetProgress
+{
+public:
+    void Place(bool enabled) { phase_ = enabled ? Phase::Placed : Phase::Inactive; }
+    bool Active() const { return phase_ != Phase::Inactive; }
+    void BeforeStep(const LineFrame& line, const DriveState& state, float& previous);
+    void Contact(const DriveState& state, const DirectX::XMFLOAT3& dv, float dYawRate);
+
+private:
+    enum class Phase : uint8_t { Inactive, Placed, Checking, Separated };
+    Phase phase_ = Phase::Inactive;
+};
+
 // Drives a car along a racing line (pure pursuit + target speed from the curvature ahead),
 // through the same inputs as a player: scripted tests, and the car after the finish.
 class Autopilot
