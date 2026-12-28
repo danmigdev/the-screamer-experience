@@ -108,18 +108,20 @@ private:
 };
 
 // A manual reset of a local S2 car can place the stationary chassis inside a wall or another car.
-// Watch only the contact pass after placement, including its settling iterations.
+// After an isolated pair separates, its springs may move both cars again while at rest.
 class S2ResetProgress
 {
 public:
     void Place(bool enabled) { phase_ = enabled ? Phase::Placed : Phase::Inactive; }
     bool Active() const { return phase_ != Phase::Inactive; }
     bool Placed() const { return phase_ == Phase::Placed; }
-    void BeforeStep(const LineFrame& line, const DriveState& state, float& previous, bool placementOnly);
+    bool FollowingPair() const { return phase_ == Phase::Pair || phase_ == Phase::PairSeparated; }
+    void BeforeStep(const LineFrame& line, const DriveState& state, float& previous, bool placementOnly,
+                    bool stationaryPair = false);
     void Contact(const DriveState& state, const DirectX::XMFLOAT3& dv, float dYawRate);
 
 private:
-    enum class Phase : uint8_t { Inactive, Placed, Checking, Separated };
+    enum class Phase : uint8_t { Inactive, Placed, Checking, Separated, Pair, PairSeparated };
     Phase phase_ = Phase::Inactive;
 };
 

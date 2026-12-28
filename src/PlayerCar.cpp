@@ -327,16 +327,19 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
 
 void S2ResetProgress::Contact(const DriveState& st, const XMFLOAT3& dv, float dYawRate)
 {
-    if (phase_ != Phase::Checking && phase_ != Phase::Separated) return;
+    if (phase_ != Phase::Checking && phase_ != Phase::Separated && !FollowingPair()) return;
     // The scene can infer a turn from the reset itself. Keep any actual impulse.
     const bool stationary = st.vel.x == 0 && st.vel.y == 0 && st.vel.z == 0;
     const bool separationOnly = dv.x == 0 && dv.y == 0 && dv.z == 0 && dYawRate == 0;
-    phase_ = stationary && separationOnly ? Phase::Separated : Phase::Inactive;
+    if (!stationary || !separationOnly) phase_ = Phase::Inactive;
+    else phase_ = FollowingPair() ? Phase::PairSeparated : Phase::Separated;
 }
 
-void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, float& previous, bool placementOnly)
+void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, float& previous, bool placementOnly,
+                                 bool stationaryPair)
 {
-    if (phase_ == Phase::Separated && placementOnly)
+    if (phase_ == Phase::Pair && stationaryPair) return; // quiet interval between spring corrections
+    if ((phase_ == Phase::Separated && placementOnly) || (phase_ == Phase::PairSeparated && stationaryPair))
     {
         // ApplyContact moves the car but leaves its station at the pre-contact value.
         // Project the settled pose before the next input can earn real distance.
@@ -346,7 +349,15 @@ void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, fl
         if (delta > 0.5f * length) delta -= length;
         if (delta < -0.5f * length) delta += length;
         // A backward correction must still leave that distance to drive again.
-        if (delta > 0) previous = settled;
+        if (delta > 0)
+        {
+            previous = settled;
+            if (stationaryPair)
+            {
+                phase_ = Phase::Pair;
+                return;
+            }
+        }
     }
     phase_ = phase_ == Phase::Placed ? Phase::Checking : Phase::Inactive;
 }

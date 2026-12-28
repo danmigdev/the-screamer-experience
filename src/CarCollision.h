@@ -45,6 +45,12 @@ struct StepContactSources
     {
         return !(bits & CarBody::Impulse) && body.vel.x == 0 && body.vel.y == 0 && body.yawRate == 0;
     }
+    // Both corrections must have occurred in the ordinary solver, not just while settling.
+    bool StationaryWallAndCar(const CarBody& body) const
+    {
+        return body.active && !body.obstacle && Stationary(body) &&
+               bits == (CarBody::WallPush | CarBody::CarPush) && body.sources == bits;
+    }
 };
 
 struct ContactParams
