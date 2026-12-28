@@ -860,6 +860,7 @@ CollisionWorld::Box ScreamerScene::CarBox(size_t k) const
 // resolves its side on its own machine (dropped here).
 void ScreamerScene::ApplyContactResponse(size_t k, const CarBody& b)
 {
+    cars_[k].stepSources.Include(b);
     if (b.push.x == 0.0f && b.push.y == 0.0f && b.dVel.x == 0.0f && b.dVel.y == 0.0f && b.dYawRate == 0.0f) return;
     CarState& c = cars_[k];
     if (c.external)
@@ -1017,7 +1018,11 @@ void ScreamerScene::Advance(float dt)
     LARGE_INTEGER start, end;
     QueryPerformanceCounter(&start);
     float move = 0.0f;
-    for (const CarState& c : cars_) move = std::max(move, (std::fabs(c.v) + std::fabs(c.latVel)) * dt);
+    for (CarState& c : cars_)
+    {
+        c.stepSources = {}; // onStep has consumed the preceding fixed step.
+        move = std::max(move, (std::fabs(c.v) + std::fabs(c.latVel)) * dt);
+    }
     const int sub = std::min(8, std::max(1, static_cast<int>(std::ceil(move / kMaxSubstepMove))));
     const float h = dt / float(sub);
     stepContacts_.clear();

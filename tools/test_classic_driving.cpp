@@ -3084,12 +3084,18 @@ void TestS2ResetProgress()
     LineFrame line;
     line.Build({{0, 0, 0.03f}, {0, 0, 12}, {12, 0, 12}, {12, 0, -12}, {0, 0, -12}}, {});
     WallWorld w({}, {{-0.65f, -2.14f, 0.2f}});
-    std::vector<CarBody> cars = {Body(0, 0, 1, 2, false)};
+    std::vector<CarBody> cars = {Body(0, 0, 1, 2, false), Body(-0.6f, 4.075f, 1, 2, false)};
     std::vector<ContactEvent> events;
     ResolveContacts(w.world, cars, {}, events);
-    const CarBody& car = cars.front();
+    const CarBody car = cars.front();
     Check(car.push.y > 0.03f && car.dVel.x == 0 && car.dVel.y == 0 && car.dYawRate == 0,
           "stationary rear overlap pushes the car across the line without an impulse");
+    StepContactSources step;
+    step.Include(car);
+    Check(step.WallOnly() && cars[1].sources == 0, "a separate car leaves the wall response isolated");
+    ResolveContacts(w.world, cars, {}, events);
+    step.Include(cars[0]);
+    Check(cars[0].sources == 0 && step.WallOnly(), "a clear substep retains the earlier wall correction");
 
     DriveState st;
     st.s = line.Project(st.pos, -1).s;
@@ -3097,10 +3103,10 @@ void TestS2ResetProgress()
     float previous = start;
     S2ResetProgress progress;
     progress.Place(true);
-    progress.BeforeStep(line, st, previous);
+    progress.BeforeStep(line, st, previous, false);
     progress.Contact(st, {car.dVel.x, 0, car.dVel.y}, car.dYawRate);
     st.pos = car.box.base;
-    progress.BeforeStep(line, st, previous);
+    progress.BeforeStep(line, st, previous, step.WallOnly());
     Check(!progress.Active() && previous == line.Project(st.pos, start).s && previous < start,
           "only the settled projection becomes the new reference across the wrap");
     const float left = line.Length() - start;
@@ -3109,20 +3115,20 @@ void TestS2ResetProgress()
     st.pos.z += 0.002f;
     Check(line.Project(st.pos, previous).s - previous > left, "driving the remaining distance earns the crossing");
 
-    auto reference = [&](bool enabled, float push, float speed, float impulse, float turn, bool late) {
+    auto reference = [&](bool enabled, float push, float speed, float impulse, float turn, bool late, bool wallOnly = true) {
         S2ResetProgress p;
         DriveState s;
         s.s = start;
         s.vel.z = speed;
         float ref = start;
         p.Place(enabled);
-        p.BeforeStep(line, s, ref);
-        if (late) p.BeforeStep(line, s, ref);
+        p.BeforeStep(line, s, ref, false);
+        if (late) p.BeforeStep(line, s, ref, false);
         p.Contact(s, {0, 0, impulse}, turn);
         s.pos.z = car.push.y;
         p.Contact(s, {}, 0);
         s.pos.z = push;
-        p.BeforeStep(line, s, ref);
+        p.BeforeStep(line, s, ref, wallOnly);
         return ref;
     };
     Check(reference(true, -car.push.y, 0, 0, 0, false) == start,
@@ -3132,6 +3138,21 @@ void TestS2ResetProgress()
     Check(reference(true, car.push.y, 1, 0, 0, false) == start && reference(true, car.push.y, 0, 1, 0, false) == start &&
               reference(true, car.push.y, 0, 0, 1, false) == start,
           "driving and contact impulses retain their progress even with a later static correction");
+
+    // A changed suspension footprint can make the next, unreported settling pass move both cars.
+    cars[1].box.halfL += 0.025f;
+    std::vector<ContactEvent> ignored;
+    ResolveContacts(w.world, cars, {}, ignored);
+    step.Include(cars[0]);
+    const bool walls = !events.empty() && std::all_of(events.begin(), events.end(), [](const ContactEvent& e) {
+        return e.carB == 0xffffffffu;
+    });
+    Check(walls && (cars[0].sources & CarBody::CarPush) &&
+              !step.WallOnly() && cars[0].box.base.z > 0.03f &&
+              reference(true, cars[0].box.base.z, 0, 0, 0, false, step.WallOnly()) == start,
+          "reported wall events cannot hide a vehicle correction while settling");
+    step = {};
+    Check(!step.WallOnly() && step.bits == 0, "the next fixed step starts with no correction sources");
 }
 
 void TestShallowBarrier()
@@ -3175,6 +3196,10 @@ void TestShallowBarrier()
     Check(events.size() == 1 && events[0].type == 1 && events[0].normal.z < -0.99f && events[0].impulse > 0 &&
               car.push.y < 0 && car.dVel.y < 0 && w.Depth(car.box) == 0,
           "shallow barrier: pitching the nose down gives one opposing impact and clears the overlap");
+    StepContactSources step;
+    step.Include(car);
+    Check(car.sources == (CarBody::WallPush | CarBody::Impulse) && !step.WallOnly(),
+          "a real barrier impulse rules out a purely positional correction");
     events.clear();
     ResolveContacts(w.world, cars, {}, events);
     Check(noResponse(), "shallow barrier: the separated car receives no second impact");
@@ -3204,6 +3229,8 @@ void TestObstaclePass()
     std::vector<CarBody> cars = {Body(0, 0, 1.4f, 2.8f, true), Body(2.2f, 0.5f, 1.0f, 2.2f, false)};
     cars[1].vel = XMFLOAT2(-5.0f, 0.0f);
     ResolveContacts(w.world, cars, params, events);
+    Check(cars[0].sources == 0 && cars[1].sources == CarBody::CarPush,
+          "an eventless vehicle separation is attributed to the car that moved");
     Check(cars[0].push.x == 0.0f && cars[0].push.y == 0.0f && std::fabs(cars[1].push.x - 0.202f) < 1e-4f &&
               cars[1].dVel.x == 0.0f && cars[1].dVel.y == 0.0f && cars[1].dYawRate == 0.0f && events.empty() &&
               FootprintGap(cars[0].box, cars[1].box) > 0.0015f,
@@ -3214,6 +3241,8 @@ void TestObstaclePass()
     events.clear();
     ResolveContacts(w.world, cars, params, events);
     bool obstacleEvents = false;
+    Check(cars[0].sources == CarBody::CarPush && cars[1].sources == (CarBody::WallPush | CarBody::CarPush),
+          "a pinned pair retains both wall and car corrections, including the obstacle that yields");
     for (const ContactEvent& e : events) obstacleEvents = obstacleEvents || e.carA == 0 || e.carB == 0;
     Check(FootprintGap(cars[0].box, cars[1].box) > 0.0f && w.Depth(cars[1].box) < 0.003f && std::fabs(cars[0].push.x + 0.154f) < 2e-3f &&
               cars[0].dVel.x == 0.0f && !obstacleEvents,

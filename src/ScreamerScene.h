@@ -586,6 +586,7 @@ private:
         bool braking = false, thrust = false;   // lamp states (with hysteresis)
         float brakeHold = 0.0f;                 // brake lights stay on at least this long (s)
         bool banked = false;                    // on a banked section (log only)
+        StepContactSources stepSources;
         float throttle = 0.0f;                  // 0..1 power demand, smoothed (thruster flame)
         // World frame of the chassis (model origin on the road surface; fwd = nose direction
         // with slip and yaw; up = road normal under the wheels).
