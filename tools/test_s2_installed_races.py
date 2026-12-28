@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -82,6 +83,33 @@ class InstalledRaces(unittest.TestCase):
             row = races.paired("engine", ("grid", "test"), self.inputs, 1, self.root)
         self.assertTrue(row["passed"])
         self.assertEqual([entry["slot"] for entry in row["attempts"]], [0, 1])
+
+    def test_installed_attempt_requires_the_model_actually_assigned_to_the_player(self):
+        def attempt(slot, owner, evidence):
+            log = LOG.replace("player P1,", f"player P{slot + 1},") + evidence
+            trace = self.trace
+            if slot == 1:
+                trace = re.sub(rb",0,(L,\d+,0,6,0),(A,1,2,3,0),", rb",1,\2,\1,", trace)
+
+            def run(args, cwd, **kwargs):
+                self.assertEqual(args[args.index("--player-slot") + 1], str(slot))
+                self.assertEqual(args[args.index("--player-car") + 1], str(owner))
+                (Path(cwd) / "race.csv").write_bytes(trace)
+                return mock.Mock(stdout=log.encode(), returncode=0)
+
+            with mock.patch.object(races.subprocess, "run", side_effect=run):
+                return races.attempt("engine", "grid", owner, False, 1, slot, self.root / "failed")
+
+        for slot, owner in ((0, 0), (0, 7), (1, 1), (1, 0)):
+            message = f"[info]  [s2-check] player slot {slot}, assigned model {owner}\r\n"
+            with self.subTest(slot=slot, owner=owner):
+                self.assertEqual(attempt(slot, owner, message)["position"], 2)
+            for evidence in ("", message * 2, message.replace("[info]", "[warn]"), "extra " + message,
+                             message.rstrip() + "0\n",
+                             message.replace(f"slot {slot}", "slot 3"), message + "[s2-check] player slot ?\n",
+                             message.replace(f"model {owner}", "model 5")):
+                with self.subTest(slot=slot, owner=owner, evidence=evidence):
+                    self.assertIn("error", attempt(slot, owner, evidence))
 
     def test_captures_failed_engine_output(self):
         def run(args, cwd, **kwargs):

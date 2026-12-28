@@ -201,6 +201,9 @@ def attempt(exe, pack, owner, hd, laps, slot, logdir):
             log = output.decode("utf-8", errors="replace")
             if proc.returncode:
                 raise ValueError(engine_error(proc.returncode, log, laps, hd, slot))
+            model = rf"^\[info\]  \[s2-check\] player slot {slot}, assigned model {owner}\r?$"
+            if log.count("[s2-check] player slot") != 1 or not re.search(model, log, re.M):
+                raise ValueError("missing or inconsistent player model assignment")
             return validate(log, trace.read_bytes(), laps, hd, slot)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             logdir = Path(tempfile.mkdtemp(prefix=logdir.name + "-", dir=logdir.parent))

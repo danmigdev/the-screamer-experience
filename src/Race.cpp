@@ -2308,6 +2308,19 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode, [[maybe_unused]] c
         Shutdown();
         return 1;
     }
+    if (opt_.verifyS2Replay)
+    {
+        if (localSlot_ != opt_.playerSlot || localSlot_ < 0 || size_t(localSlot_) >= scene_->CarCount() ||
+            opt_.carModel < 0 || size_t(opt_.carModel) >= scene_->ModelCount() ||
+            scene_->OriginalModel(size_t(localSlot_)) != size_t(opt_.carModel))
+        {
+            LogError("[s2-check] The player slot or assigned model differs from the requested grid.");
+            Shutdown();
+            return 1;
+        }
+        // A position trace identifies the driver slot, even when two different models follow the same path.
+        LogInfo("[s2-check] player slot %d, assigned model %zu", localSlot_, scene_->OriginalModel(size_t(localSlot_)));
+    }
 #endif
     const int frames = static_cast<int>(seconds * 60.0);
     HANDLE timer = nullptr;
