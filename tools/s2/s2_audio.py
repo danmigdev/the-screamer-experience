@@ -13,6 +13,7 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from functools import partial
+from hashlib import sha256
 import json
 import mmap
 import os
@@ -235,33 +236,62 @@ def _standalone_metadata(path, selected=None):
     return data, size
 
 
-def _companion_metadata(files, prefix):
+def _companion_entries(files):
+    # Intake may check multiple installations before one is selected. Keep
+    # a digest per sheet it actually reads, without loading unrelated CUEs.
+    seen = {}
+
+    def read(entry):
+        data = entry.read()
+        digest = sha256(data).digest()
+        if seen.setdefault(entry.name, digest) != digest:
+            raise ValueError('Companion index changed during inspection')
+        return data
+
+    return {key: s2_media.Entry(entry.name, entry.size, partial(read, entry)) if key.endswith('.cue') else entry
+            for key, entry in files.items()}
+
+
+def _companion_metadata(files, prefix, directory):
     # For an installation, inspect only the companion CUE and BIN size.
     # The catalog has already checked path safety and uniqueness.
     parent = prefix.rstrip('/').rpartition('/')[0]
     folders = {prefix.rstrip('/'), prefix + 'cd', (parent + '/' if parent else '') + 'cd'}
-    cue, = [name for name in files if name.endswith('.cue') and name.rpartition('/')[0] in folders]
+    cues = [name for name in files if name.endswith('.cue') and name.rpartition('/')[0] in folders]
+    if not cues:
+        return None, None
+    cue, = cues
     data = s2_media.read_entry(files[cue], s2_media.MAX_CUE)
     image, _ = s2_disc.parse_cue(data)
     folder, sep, _ = cue.rpartition('/')
     image_entry = files.get(folder + sep + image.casefold())
-    return data, image_entry.size if image_entry else None
+    if image_entry is None:
+        return data, None
+    if directory is not None and s2_media._file(directory / image_entry.name).size != image_entry.size:
+        raise ValueError('Companion size changed during inspection')
+    return data, image_entry.size
 
 
-def _disc(source, files, prefix, disc_audio, state, order, selected=None):
+def _disc(source, files, prefix, disc_audio, state, order, selected=None, directory=None):
     def unavailable(reason):
         return dict(status=reason, tracks=[], slots=[None] * len(order))
 
-    if state != 'indexed':
+    # Intake also calls a data-only pair missing. Recheck a companion
+    # or a selected standalone sheet. A plain ISO has no sheet to check.
+    data_only = state == 'missing' and (disc_audio is None or selected is not None)
+    if state != 'indexed' and not data_only:
         return unavailable(state)
     try:
         if disc_audio is not None:
             data, size = _standalone_metadata(Path(source), selected)
         else:
-            data, size = _companion_metadata(files, prefix)
+            data, size = _companion_metadata(files, prefix, directory)
         if size is None:
-            return unavailable('missing')
-        return disc_index(order, data, size)
+            return unavailable('missing' if data_only else 'invalid')
+        index = disc_index(order, data, size)
+        if (index['status'] == 'missing') != data_only:
+            return unavailable('invalid')
+        return index
     except (OSError, ValueError, zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError):
         # A damaged or changed companion must not discard the bank report.
         return unavailable('invalid')
@@ -279,6 +309,8 @@ def inventory(source, select=None):
     with s2_media.open_media(source) as (files, disc_audio), ExitStack() as views:
         if directory:
             files = _bank_entries(path, files, views)
+        if disc_audio is None:
+            files = _companion_entries(files)
         result = s2_media.identify(files, select, disc_audio)
         if not result.selected:
             raise ValueError(result.message)
@@ -290,7 +322,8 @@ def inventory(source, select=None):
 
         bank = sound_bank(read('data/sound.dat'))
         order = disc_order(read('data/game.dat'))
-        disc = _disc(source, files, prefix, disc_audio, result.selected.audio, order, selected)
+        disc = _disc(source, files, prefix, disc_audio, result.selected.audio, order, selected,
+                     directory=path if directory else None)
         setup = {}
         if prefix + 'config/setup.dat' in files:
             names = _directory(read('config/setup.dat'))
