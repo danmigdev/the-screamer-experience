@@ -208,21 +208,71 @@ class EditionTests(unittest.TestCase):
         rows = self.check_run(error="SURF entry 2")["entries"]
         self.assertEqual([r["cpu"] for r in rows], ["PASS", "FAIL"])
 
+    def test_material_only_source_zero_and_derived_grip(self):
+        source = self.root / "DATA/MAP8/MAP8DAT.DTR"
+        source.write_text(source.read_text().replace("END_LIST", "* extra\nd0 f0 f0 f0 d0 d0 d0 d7 d0\nEND_LIST"))
+        scene = scrm_io.load_scrm(self.other)
+        surf = scene.surf
+        # A source ID of zero with zero grip still has source-backed effects.
+        road = surfaces.Entry(surfaces.CID["asphalt"], flags=surfaces.FLAG_ROAD, kind=0, roll=7)
+        unused = deepcopy(surf.entries[1])
+        unused.kind, unused.roll = -1, 8
+        unused.flags |= surfaces.FLAG_DERIVED
+        surf.entries.extend([road, unused])
+        surf.materials[(0, 0)] = 2
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run()
+        road.roll = 8
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run(error="source road kind")
+        # A derived row needs its marker and cannot retain source-only grip.
+        road.kind = -1
+        for index in (2, 3):
+            with self.subTest(index=index):
+                surf.materials[(0, 0)] = index
+                scrm_io.save_scrm(scene, self.other)
+                rows = self.check_run(error=f"SURF entry {index}")["entries"]
+                self.assertEqual([r["cpu"] for r in rows], ["PASS", "FAIL"])
+
+    def two_faces(self, path):
+        scene = scrm_io.load_scrm(path)
+        extra = len(scene.vertices)
+        scene.vertices = np.concatenate((scene.vertices, scene.vertices[:1]))
+        scene.vertices["pos"][[0, 1, 2, extra]] = [(-140, 0, -140), (-140, 0, 140),
+                                                  (140, 0, 140), (140, 0, -140)]
+        scene.indices = np.insert(scene.indices, 3, [0, 2, extra])
+        scene.parts[0][2] += 3
+        scene.parts[1][1] += 3
+        scene.surf.track_tris = 2
+        scene.surf.tri_keys = scene.indices[:6].reshape(2, 3)
+        return scene
+
+    def test_empty_and_derived_faces_even_when_rosters_agree(self):
+        scenes = {path: self.two_faces(path) for path in (self.day, self.other)}
+        for path, scene in scenes.items():
+            scene.surf.face_ids = np.array([1, 0], np.uint8)
+            scene.surf.entries.append(surfaces.Entry(surfaces.CID["grass"], flags=surfaces.FLAG_DERIVED,
+                                                      grip=(1., .5, .25), roll=4))
+            scene.surf.materials[(0, 0)] = 2
+            scrm_io.save_scrm(scene, path)
+        self.check_run()
+        for index, field, value in ((0, "grip_raw", (0., .5, 0.)), (0, "skid", 1), (0, "bump", 1),
+                                    (0, "grip", (0., 0., .5)), (0, "flags", surfaces.FLAG_DERIVED),
+                                    (2, "grip_raw", (0., 0., 1e-35)), (2, "cls", 0)):
+            with self.subTest(index=index, field=field):
+                for path, scene in scenes.items():
+                    scene.surf.face_ids[1] = index
+                    with mock.patch.object(scene.surf.entries[index], field, value):
+                        scrm_io.save_scrm(scene, path)
+                rows = self.check_run(error=f"SURF entry {index}")["entries"]
+                self.assertEqual([r["cpu"] for r in rows], ["FAIL", "FAIL"])
+
     def test_compare_surface_assignments_in_face_order_independent_of_entry_ids(self):
         # Two adjacent triangles have distinct tags. The second roster
         # stores the same entries in a different order.
         for path in (self.day, self.other):
-            scene = scrm_io.load_scrm(path)
-            extra = len(scene.vertices)
-            scene.vertices = np.concatenate((scene.vertices, scene.vertices[:1]))
-            scene.vertices["pos"][[0, 1, 2, extra]] = [(-140, 0, -140), (-140, 0, 140),
-                                                      (140, 0, 140), (140, 0, -140)]
-            scene.indices = np.insert(scene.indices, 3, [0, 2, extra])
-            scene.parts[0][2] += 3
-            scene.parts[1][1] += 3
+            scene = self.two_faces(path)
             surf = scene.surf
-            surf.track_tris = 2
-            surf.tri_keys = scene.indices[:6].reshape(2, 3)
             surf.entries.append(surfaces.Entry(surfaces.CID["grass"], flags=surfaces.FLAG_DERIVED,
                                                smoke=1, dispersion=19, roll=2, skid=4))
             surf.face_ids = np.array([1, 2], np.uint8)
