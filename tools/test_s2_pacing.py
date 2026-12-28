@@ -49,6 +49,9 @@ class PacingEvidence(unittest.TestCase):
         self.assertTrue(result["passed"])
         row = result["runs"][0]
         self.assertEqual((row["intervals"], row["first_ms"], row["over_100_ms"]), (3, 100, 0))
+        window = row["from_first_positive"]
+        self.assertEqual((window["first_interval"], window["first_ms"]), (1, 100))
+        self.assertEqual(window["times_ms"], row["times_ms"])
         usage = row["resources"]
         self.assertEqual((usage["peak_private_mib"], usage["peak_handles"], usage["samples"]), (22, 18, 4))
         self.assertAlmostEqual(usage["longest_gap_s"], 0.08)
@@ -57,6 +60,39 @@ class PacingEvidence(unittest.TestCase):
         result = pacing.compare(self.run_folder("stall", first=100.001))
         self.assertFalse(result["passed"])
         self.assertEqual(result["runs"][0]["stalls"], [[1, 100.001]])
+
+    def test_countdown_only_cannot_establish_driving_coverage(self):
+        run = self.run_folder(stamps=(0, 0, 0, 0, 0))
+        (run / "frames.csv").write_text("frame,sim_s,frame_ms\n1,0,100\n2,0,12\n3,0,14\n")
+        result = pacing.compare(run)
+        self.assertFalse(result["complete"])
+        self.assertFalse(result["passed"])
+        row = result["runs"][0]
+        self.assertIn("positive simulation time", row["missing"])
+        self.assertIsNone(row["from_first_positive"])
+        self.assertEqual(row["intervals"], 3)
+
+    def test_includes_first_positive_interval_and_keeps_later_pauses(self):
+        run = self.run_folder(stamps=(0, 0, .01, .01, .02), first=110,
+                              times_ms=dict(median=14, p99=110, max=110), stalls=[[2, 110]])
+        (run / "frames.csv").write_text("frame,sim_s,frame_ms\n1,0,12\n2,0.01,110\n3,0.01,14\n")
+        result = pacing.compare(run)
+        self.assertFalse(result["passed"])
+        row = result["runs"][0]
+        self.assertEqual(row["first_ms"], 12)
+        self.assertEqual(row["from_first_positive"],
+                         dict(first_interval=2, first_ms=110, intervals=2,
+                              times_ms=dict(median=62, p99=110, max=110), stalls=[[2, 110]], over_100_ms=1))
+
+    def test_countdown_stall_still_fails_the_whole_run(self):
+        run = self.run_folder(stamps=(0, 0, 0, .01, .02), first=105)
+        (run / "frames.csv").write_text("frame,sim_s,frame_ms\n1,0,105\n2,0,12\n3,0.01,14\n")
+        result = pacing.compare(run)
+        self.assertFalse(result["passed"])
+        row = result["runs"][0]
+        self.assertEqual(row["stalls"], [[1, 105]])
+        self.assertEqual(row["from_first_positive"]["first_interval"], 3)
+        self.assertEqual(row["from_first_positive"]["stalls"], [])
 
     def test_isolated_or_disjoint_samples_cannot_establish_render_coverage(self):
         run = self.run_folder()

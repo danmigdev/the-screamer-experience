@@ -10,6 +10,9 @@ The driver version belongs in the summary as a dotted numeric string.
 Pair runs on the same recorded driver, adapter and output sizes. The
 observed upscale mode and render size may change when comparing quality.
 Check the workload, physical hardware and reference targets separately.
+The first positive simulation time marks the start of an additional
+interval summary. This clock boundary cannot establish visible motion.
+All intervals, including countdown stalls, still affect the result.
 """
 import argparse
 import csv
@@ -138,6 +141,10 @@ def trace_digest(path, frames, simulation):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def interval_stats(times):
+    return dict(median=statistics.median(times), p99=sorted(times)[len(times) * 99 // 100], max=max(times))
+
+
 def capture(root):
     record = json.loads((root / "summary.json").read_bytes(), object_pairs_hook=unique_object)
     if (type(record["frames"]) is not int or type(record["split"]) is not bool
@@ -157,7 +164,7 @@ def capture(root):
         usage = memory(src, window)
     with (root / "run.log").open(encoding="utf-8-sig", errors="replace") as src:
         geometry, errors, renderer = console(src, record["frames"])
-    stats = dict(median=statistics.median(times), p99=sorted(times)[len(times) * 99 // 100], max=max(times))
+    stats = interval_stats(times)
     slow = [list(row) for row in pacing.stalls(times)]
     if (stats != record["times_ms"] or slow != record["stalls"]
             or type(record["peak_private"]) not in (int, float) or type(record["peak_handles"]) is not int
@@ -170,6 +177,16 @@ def capture(root):
     parent = record["split"]
     usage["process"] = "split parent" if parent else "renderer"
     missing = []
+    # The first present can precede the start by many frames. Keep the
+    # first positive interval itself and any later pauses in this window.
+    start = next((i for i, seconds in enumerate(simulation) if seconds > 0), None)
+    window_stats = None
+    if start is None:
+        missing.append("positive simulation time")
+    else:
+        stalls = [row for row in slow if row[0] >= start + 1]
+        window_stats = dict(first_interval=start + 1, first_ms=times[start], intervals=len(times) - start,
+                            times_ms=interval_stats(times[start:]), stalls=stalls, over_100_ms=len(stalls))
     if parent:
         missing.append("renderer private memory")
     if parent or usage["peak_local_gpu_mib"] is None:
@@ -184,7 +201,7 @@ def capture(root):
             or usage["last_s"] < window[1] or (window[1] - window[0]) * 1000 < sum(times) - len(times) * .0005):
         missing.append("samples spanning the render window")
     return dict(engine=record["engine"], driver=driver, renderer=renderer, intervals=len(times), first_ms=times[0],
-                times_ms=stats, stalls=slow, over_100_ms=len(slow), resources=usage,
+                times_ms=stats, stalls=slow, over_100_ms=len(slow), from_first_positive=window_stats, resources=usage,
                 largest_geometry_upload_mib=geometry, engine_errors=errors, trace=trace, missing=missing)
 
 
