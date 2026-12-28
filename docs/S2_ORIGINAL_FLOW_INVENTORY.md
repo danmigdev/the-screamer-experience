@@ -111,6 +111,31 @@ frame is about 14 ms. Maximum cycles can vary with host load. Use these
 as observations specific to this configuration. Earlier
 short or interrupted captures were excluded from the timing set.
 
+### Cold start and return focus
+
+The [28 December follow-up](plans/20261228_113807_s2_cold_intervals.md)
+used separate fresh profiles. With no opening skip, the first exact
+match for the resting team footer was sampled at about 96 and 94 seconds
+from emulator startup. The first subsequent mismatch was sampled at
+about 127 and 126 seconds respectively. Host load, sampling intervals
+and capture overhead limit these observations. Keep the 27.497-second
+median above specific to backing out of initials.
+
+Separate controls sent Right at about 96 seconds on a cold launch
+and at about 12 seconds from startup on a run with Escape at 11
+seconds. Each moved one place. Left, Enter and
+Escape then restored the starting choice, opened initials and restored
+the choice again. These working inputs leave the earliest accepted
+frame unknown.
+
+On four more profiles, skip with Escape and leave a different team
+selected on each. Wait until the footer disappears and its content
+changes repeatedly. Press Escape once. All four selections returned
+to their previous position. Right then Left moved the choice and
+restored it, including wraparound. The footer identifies the selected
+position. It cannot identify the precise point in the idle sequence
+where Escape was pressed. The installed engine comparison remains open.
+
 ## Navigation
 
 Tap each key once and wait for the camera or highlight before the next
