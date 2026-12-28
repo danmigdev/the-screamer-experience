@@ -2533,9 +2533,15 @@ std::vector<MenuRow> Frontend::PageRows() const
     else if (page_ == "audio")
     {
         rows.push_back(Choice("music", "MUSIC", kMusicNames, IndexOf(kMusic, s.music), "Play the CD tracks or use FM in Screamer without a CD"));
-        std::vector<std::string> vol;
-        for (int k = 0; k <= 100; k += 10) vol.push_back(std::to_string(k));
-        rows.push_back(Choice("volume", "MUSIC VOLUME", vol, s.musicVolume / 10, "Mute with OEM 3 + M in S1 races, M elsewhere"));
+        MenuRow volume;
+        volume.kind = Kind::Choice;
+        volume.key = "volume";
+        volume.label = "MUSIC VOLUME";
+        volume.value = std::to_string(s.musicVolume);
+        volume.index = s.musicVolume / 10;
+        volume.count = 11;
+        volume.hint = "Mute with OEM 3 + M in S1 races, M elsewhere";
+        rows.push_back(volume);
         rows.push_back(Choice("engines", "CAR AUDIO", {"ORIGINAL", "ENHANCED"}, s.enhancedAudio ? 1 : 0,
                               "Enhanced uses throttle, car, camera and damage to shape the engine sounds"));
         rows.push_back(Info("SOUND EFFECTS", "SHARE THE MUSIC VOLUME"));
@@ -2736,7 +2742,11 @@ void Frontend::Change(const MenuRow& row, int d)
         else if (key == "brake") s.s1BrakingAssist = k == 1;
         else if (key == "deadzone") s.padDeadzone = 0.10f + 0.02f * float(k);
         else if (key == "music") s.music = kMusic[size_t(k)];
-        else if (key == "volume") s.musicVolume = k * 10;
+        else if (key == "volume")
+        {
+            // Between steps the row index already points at the next lower multiple of ten.
+            s.musicVolume = (d < 0 && s.musicVolume % 10 ? row.index : k) * 10;
+        }
         else if (key == "engines") s.enhancedAudio = k != 0;
         else if (key == "backdrop") s.backdrop = k == 1 ? "static" : "track";
         else if (key == "backdropTrack" && size_t(k) < index_->tracks.size()) s.backdropTrack = index_->tracks[size_t(k)].id;

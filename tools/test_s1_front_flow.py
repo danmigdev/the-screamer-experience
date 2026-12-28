@@ -85,6 +85,38 @@ def write_index(path, frontend, s1_bases=('MAP1',), cameras=True, props=None):
 
 
 @unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
+class SharedAudioMenuTests(unittest.TestCase):
+    def test_music_volume_steps_from_saved_percentages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = write_index(root/'index.json', None)
+            settings, script = root/'settings.json', root/'steps.txt'
+            for value, action, expected in ((1, 'left', 0), (9, 'right', 10), (47, 'left', 40),
+                                            (47, 'right', 50), (99, 'accept', 100), (10, 'left', 0),
+                                            (90, 'right', 100), (0, 'left', 100), (100, 'right', 0)):
+                with self.subTest(value=value, action=action):
+                    audio = dict(music='off', music_volume=value, enhanced_audio=True)
+                    settings.write_text(json.dumps({'audio': audio}), encoding='utf-8')
+                    script.write_text(f"""
+                        reload-settings
+                        click-key settings
+                        click-key audio
+                        expect row MUSIC VOLUME = {value}
+                        select volume
+                        {action}
+                        expect row MUSIC VOLUME = {expected}
+                        back
+                        back
+                        reload-settings
+                        expect setting audio.music_volume {expected}
+                        expect setting audio.music off
+                        expect setting audio.enhanced_audio true
+                    """, encoding='utf-8')
+                    result = run('--menu-test', script, '--content-index', index, '--settings', settings, '--music', 'off')
+                    self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-3000:])
+
+
+@unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to a Windows native candidate')
 class S1FrontFlowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
