@@ -8,6 +8,8 @@ For each layout record near, mid, far and pan with the track ID, SCRM digest,
 --camera-fix arguments, output size and frame count. See test_s2_view_pairs.py.
 Record any nondefault time (seconds), camera, camera_pitch (degrees) and
 paused flag on the same row. Omitted values mean 0, "chase", 0 and false.
+Installed indexes also need map metadata matching both rosters. Optional
+HUD art is independent of the outline. No timing gates are inferred.
 The check never launches a renderer and cannot establish visual quality.
 """
 
@@ -15,6 +17,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -26,10 +29,52 @@ def read(path):
     return json.loads(path.read_bytes(), object_pairs_hook=coverage.unique_object)
 
 
+def check_installed_map(track, folder):
+    tid = track["id"]
+    if len(track["sets"]) != 2:
+        raise ValueError(f"{tid}: expected two installed rosters")
+    outline = track.get("outline")
+    if (not isinstance(outline, list) or len(outline) < 3
+            or any(not isinstance(p, list) or len(p) != 2
+                   or not all(type(v) in (float, int) and 0 <= v <= 1 for v in p) for p in outline)
+            or all(p == outline[0] for p in outline)):
+        raise ValueError(f"{tid}: invalid map outline")
+    length = track.get("length_m")
+    # The index builder takes the first roster's sampled line. Recompute
+    # the same rounded metadata for each roster, independent of set order.
+    for number, group in enumerate(track["sets"], 1):
+        header = coverage.content_index.read_header(folder / group["file"])
+        where = f"{tid} roster {number}"
+        if type(track.get("lines")) is not int or track["lines"] != header["lines"]:
+            raise ValueError(f"{where}: line count differs from index")
+        if type(length) not in (float, int) or length <= 0 or length != header["length_m"]:
+            raise ValueError(f"{where}: length differs from index")
+        if outline != header["outline"]:
+            raise ValueError(f"{where}: outline differs from index")
+
+
 def scenes(index, expected, hd):
-    result = coverage.coverage(read(index), expected, index.parent, require_hd=hd)
+    data = read(index)
+    if not isinstance(data, dict):
+        raise ValueError("invalid content index")
+    # Match ContentIndex::Load even when the marker was stripped. Use
+    # lexical normalization without following links to another tree.
+    versions = Path(os.path.abspath(index)).parent.parent
+    installed = ("s2_install" in data or
+                 (versions.name.lower() == "versions" and versions.parent.name.lower() == "s2-local"))
+    if installed and (type(data.get("s2_install")) is not int or data["s2_install"] != 1):
+        raise ValueError("invalid S2 install version")
+    result = coverage.coverage(data, expected, index.parent, require_hd=hd)
     if not result["passed"] or not result["cases"]:
         raise ValueError(f"{index.name}: incomplete coverage {result['counts']}")
+    tier = "HD" if hd else "CPU"
+    if installed:
+        tracks = [t for t in data["tracks"] if t["game"] == "s2"]
+        for track in tracks:
+            check_installed_map(track, index.parent)
+        print(f"Checked {len(tracks)} installed {tier} maps against both rosters")
+    else:
+        print(f"SKIP {tier} installed map checks (loose index)")
     files, selections = {}, {}
     for case in result["cases"]:
         if case["hd"] != hd:
