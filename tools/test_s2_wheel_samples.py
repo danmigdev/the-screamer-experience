@@ -1,4 +1,4 @@
-"""Headless wheel samples on an invented step with two surface tags."""
+"""Headless countdown and wheel samples on an invented step with two surface tags."""
 
 import csv
 import os
@@ -12,12 +12,14 @@ import unittest
 import numpy as np
 
 from physics import ptrace
+from s2 import s2_driving_probe as driving
 from s2 import s2_wheel_samples as samples
 import scrm_io
 import surfaces
 
 
 ENGINE = os.environ.get("TSE_S2_SETUP_TEST_EXE")
+RACE_ENGINE = ENGINE or os.environ.get("TSE_INSTALL_TEST_EXE")
 FLAG = "--wheel-surface-trace"
 
 
@@ -103,6 +105,68 @@ class CompleteSamples(unittest.TestCase):
         self.trace.write_bytes(self.data[:-36] + self.data[-72:-36])
         with self.assertRaisesRegex(ValueError, "physics clock"):
             self.check()
+
+
+@unittest.skipUnless(os.name == "nt" and RACE_ENGINE, "needs a Windows engine build")
+class ScriptedCountdown(unittest.TestCase):
+    def drive(self, prefix):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            example(root / "example.scrm")
+            (root / "controls.txt").write_text(prefix + "0.5 0.25 0 0\n1 0 0 0\n", encoding="ascii")
+            env = os.environ.copy()
+            for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME", "TEMP", "TMP"):
+                env[key] = tmp
+            p = subprocess.run([RACE_ENGINE, "--track", "example.scrm", "--input-script", "controls.txt",
+                                "--player-car", "0", "--player-slot", "0", "--opponents", "0", "--laps", "2",
+                                "--countdown", "3", "--sim-only", "5", "--physics-trace", "motion.bin",
+                                "--settings", "settings.json", "--records", "records.json", "--ghost-dir", "ghosts",
+                                "--music", "off", "--music-cue", "absent.cue"], cwd=root, env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+            self.assertEqual(p.returncode, 0)
+            self.assertNotIn(b"[error]", p.stdout.lower())
+            self.assertIn(b"input script", p.stdout.lower())
+            path = root / "motion.bin"
+            trace, _, _ = driving.read_trace(path, 1, 5 * 60 + 1, driving.FIELDS + ("fx", "fy", "fz"))
+            # Each record follows an advance, including the final step.
+            clock = np.maximum(0, np.arange(1, len(trace["t"]) + 1) / 60 - 3)
+            np.testing.assert_allclose(trace["t"], clock, rtol=0, atol=1e-6)
+            self.assertFalse(trace["t"][clock == 0].any())
+            return trace, driving.digest(path)
+
+    def test_steering_held_through_start_or_released_on_grid(self):
+        neutral, baseline = self.drive("-2 0.25 0 0\n")
+        # Both requests start before GO. Only one is cancelled on the grid.
+        request = "-2 0.25 0 0.25\n"
+        _, released = self.drive(request + "-0.5 0.25 0 0\n")
+        held, _ = self.drive(request)
+        self.assertEqual(released, baseline)
+
+        first = 3 * 60
+        np.testing.assert_array_equal(held["d"][:first], neutral["d"][:first])
+        for field in ("steer", "v"):
+            self.assertFalse(ptrace.col(neutral, field)[:first].any())
+        for field in ("px", "py", "pz"):
+            self.assertEqual(np.ptp(ptrace.col(neutral, field)[:first]), 0)
+
+        # A steering value alone does not establish that the driver used it.
+        self.assertGreater(ptrace.col(neutral, "v")[first, 0], 0)
+        self.assertEqual(ptrace.col(neutral, "steer")[first, 0], 0)
+        steer = ptrace.col(held, "steer")[:, 0]
+        self.assertGreater(steer[first], 0)
+        self.assertTrue(any(ptrace.col(held, f)[first, 0] != ptrace.col(neutral, f)[first, 0]
+                            for f in ("fx", "fy", "fz")))
+        active = (held["t"] > 0) & (held["t"] < 0.5)
+        self.assertTrue(any(np.any(ptrace.col(held, f)[active] != ptrace.col(neutral, f)[active])
+                            for f in ("px", "py", "pz")))
+
+        # A one-frame pulse also changes the pose. The arcade driver's smoothed
+        # steering grows past its initial deflection under continued input and
+        # settles back toward centre after release, while throttle is unchanged.
+        self.assertGreater(np.min(steer[active][1:]), steer[first])
+        settled = (held["t"] >= 0.75) & (held["t"] < 1)
+        self.assertLess(np.max(np.abs(steer[settled])), steer[first])
 
 
 @unittest.skipUnless(ENGINE, "needs a native s2setup build")
