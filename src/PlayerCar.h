@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CollisionWorld.h"
 #include "Road.h"
 
 // Inputs of a car for one simulation step.
@@ -132,6 +133,8 @@ class Autopilot
 public:
     void SetLine(const LineFrame* line) { line_ = line; hint_ = -1.0f; }
     DriveInput Drive(const DriveState& st, const IDrivingModel& model, float wheelbase);
+    DriveInput DriveS2(const DriveState& st, const IDrivingModel& model, float wheelbase,
+                       const CollisionWorld& world, const CollisionWorld::Box& car, float impactSpeed);
     float grip = 22.0f;   // lateral acceleration it plans with (m/s^2)
     float decel = 15.0f;  // braking it plans with (m/s^2)
     float maxSpeed = 70.0f;

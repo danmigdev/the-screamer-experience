@@ -3079,6 +3079,95 @@ CarBody Body(float x, float z, float halfW, float halfL, bool obstacle)
     return b;
 }
 
+void TestS2AutopilotClearance()
+{
+    // A flat bend beside a finite rail. The car fits along the line, but chasing
+    // the point beyond the bend cuts into the end of the rail.
+    for (float side : {-1.0f, 1.0f})
+    {
+        auto run = [&](float offset, float end, float height, bool divert, bool narrow = false) {
+            WallWorld w({});
+            w.Face({-100, 0, -100}, {100, 0, -100}, {100, 0, 100}, {-100, 0, 100});
+            const float a = -18.0f * side, b = -end * side;
+            w.Face({a, height, 0}, {b, height, 0}, {b, height + 1.6f, 0}, {a, height + 1.6f, 0});
+            if (narrow) w.Face({-a, 0, 0}, {-b, 0, 0}, {-b, 1.6f, 0}, {-a, 1.6f, 0});
+            std::vector<XMFLOAT3> path;
+            for (int z = -80; z <= 80; ++z)
+                path.push_back({side * (offset - 0.32f * std::abs(z)), 0, float(z)});
+            path.push_back({90 * side, 0, 80});
+            path.push_back({90 * side, 0, -80});
+            CollisionWorld::BuildInput in;
+            in.vertices = &w.vertices;
+            in.indices = &w.indices;
+            in.range = {0, uint32_t(w.indices.size())};
+            in.keepNear = path;
+            in.lines = {&path};
+            w.world.Build(in);
+            RoadModel road;
+            const bool valid = road.Build(w.vertices, w.indices, in.range, {path}, {}) &&
+                               w.world.GetStats().wallFaces == (narrow ? 4u : 2u);
+            Check(valid, "S2 pursuit: finite rail and road");
+            if (!valid) return;
+            const auto& line = road.Line();
+            const auto start = line.At(line.Project({side * offset, 0, 0}, -1).s - 34.0f);
+            constexpr float wheelbase = 2.6f;
+            ArcadeDrivingModel driver(road, wheelbase);
+            driver.Reset(start.pos, start.fwd, 20.0f);
+            Autopilot plain, guide;
+            plain.SetLine(&line);
+            guide.SetLine(&line);
+            auto box = [](const DriveState& s) {
+                const auto m = XMMatrixRotationQuaternion(XMLoadFloat4(&s.rot));
+                auto q = Body(s.pos.x, s.pos.z, 1.15f, 2.45f, false).box;
+                XMStoreFloat3(&q.right, m.r[0]);
+                XMStoreFloat3(&q.up, m.r[1]);
+                XMStoreFloat3(&q.fwd, m.r[2]);
+                q.base.x += 0.18f * q.fwd.x;
+                q.base.y = s.pos.y + 0.18f * q.fwd.y;
+                q.base.z += 0.18f * q.fwd.z;
+                return q;
+            };
+            bool changed = false, limits = true, heldGrade = true;
+            float depth = 0;
+            const auto& st = driver.State();
+            for (int i = 0; i < 360 && st.pos.z < 10.0f && depth == 0; ++i)
+            {
+                const auto expected = plain.Drive(st, driver, wheelbase);
+                const auto actual = guide.DriveS2(st, driver, wheelbase, w.world, box(st), ContactParams{}.impactSpeed);
+                if (actual.steer != expected.steer)
+                {
+                    // Repeat the decision while arriving from a slope. A fixed-pitch
+                    // projection is unreliable when the road ahead levels out.
+                    DriveState slope = st;
+                    const auto m = XMMatrixRotationX(0.06f * side) * XMMatrixRotationQuaternion(XMLoadFloat4(&st.rot));
+                    XMStoreFloat4(&slope.rot, XMQuaternionRotationMatrix(m));
+                    auto normal = plain, guarded = guide;
+                    heldGrade &= guarded.DriveS2(slope, driver, wheelbase, w.world, box(slope),
+                                                 ContactParams{}.impactSpeed).steer == normal.Drive(slope, driver, wheelbase).steer;
+                    changed = true;
+                    const float k = std::tan(actual.steer * driver.MaxSteer(st.speed)) / wheelbase;
+                    limits &= std::fabs(k) * st.speed * st.speed <= guide.grip * guide.gripScale + 1e-4f;
+                }
+                limits &= std::fabs(actual.steer) <= 1 && actual.throttle == expected.throttle &&
+                          actual.brake == expected.brake;
+                driver.Step(actual, 1.0f / 120.0f);
+                depth = w.Depth(box(st));
+            }
+            if (divert) Check(heldGrade, "S2 pursuit: leave sloped approaches unchanged");
+            const bool outcome = narrow ? depth > 0 : depth == 0 && st.pos.z >= 10;
+            Check(limits && !st.wallHits && !st.airborne && changed == divert && outcome,
+                  "S2 pursuit: side %.0f path %.0f end %.2f height %.0f, steer %d, overlap %.3f, z %.2f",
+                  side, offset, end, height, int(changed), depth, st.pos.z);
+        };
+        run(0, 2.25f, 0, true);
+        run(2, 2.25f, 0, false); // farther line
+        run(0, 3, 0, false);     // a forecast graze clears in the driven trajectory
+        run(0, 5, 0, false);     // shorter rail
+        run(0, 2.25f, 3, false); // overhead
+        run(0, 0.8f, 0, false, true); // no passage for this body on either arc
+    }
+}
+
 void TestS2ResetProgress()
 {
     // The start is just ahead of a stationary car. Its rear overlaps a post after recentering.
@@ -4159,6 +4248,7 @@ int main()
     TestDrivingChoice();
     TestIndexDrivingData();
     TestS2ResetProgress();
+    TestS2AutopilotClearance();
     TestStaticResetMotion();
     TestSettlingResetPair();
     TestShallowBarrier();
