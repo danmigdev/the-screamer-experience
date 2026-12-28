@@ -283,6 +283,24 @@ struct VegetationLodState
     uint64_t transitions = 0; // LOD changes started (statistics)
 };
 
+// Wind motion and tree fades share the camera cut, even on a small change of viewpoint.
+struct VegetationHistory
+{
+    VegetationLodState lod;
+    WindParams lastWind;
+
+    WindParams BeginFrame(const WindParams& wind, bool cut, bool preparing)
+    {
+        const WindParams previous = cut ? wind : lastWind;
+        if (!preparing)
+        {
+            if (cut) lod.valid = false;
+            lastWind = wind;
+        }
+        return previous;
+    }
+};
+
 struct VegetationSelectParams
 {
     float dt = 1.0f / 60.0f;      // seconds since the previous selection

@@ -172,7 +172,7 @@ private:
     void ReleaseVegetation();
     void RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* cmd, UINT slot,
                           D3D12_GPU_VIRTUAL_ADDRESS frameCb, const DirectX::XMMATRIX& viewProj, bool rtActive, float time,
-                          bool preparing);
+                          const CameraHistory::Frame& history, bool preparing);
     UINT AppendVegetationTlas(D3D12_RAYTRACING_INSTANCE_DESC* inst, UINT n); // TLAS: one instance per plant
 
     // Environment damage (src/RendererEnvDamage.cpp, feat/env-damage): the scene's edits of the

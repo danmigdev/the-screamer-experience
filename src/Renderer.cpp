@@ -1856,7 +1856,7 @@ void Renderer::RecordFrame(const IScene& scene, float time, const MirrorInset* i
     setCabin(false, true);
     // Realistic trees and grass: same targets, own root signatures; the scene root signature,
     // b0 and the atlas table are bound again for the sky (RendererVegetation.cpp).
-    RenderVegetation(scene, cmd, slot, cbAddr, viewProj, rtActive, time, preparing);
+    RenderVegetation(scene, cmd, slot, cbAddr, viewProj, rtActive, time, history, preparing);
     cmd->SetPipelineState(skyPso_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
     if (effects_ && !preparing) effects_->RecordScene(fx); // skid marks on the road
