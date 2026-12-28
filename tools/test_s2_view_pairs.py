@@ -69,30 +69,76 @@ class ViewPairsTests(unittest.TestCase):
         (scene.parent / "sample_hd.bin").unlink()
         self.run_check(failure="incomplete coverage")
 
-    def installed_maps(self, change_second=lambda points: points):
+    def installed_maps(self, change_second=lambda points: points, *, variant="day", tid=None):
         # Replace the four empty line samples in the coverage fixture with
         # an asymmetric loop. Both tiers have identical scene bytes, no HUD art.
         points = [(0, 0), (1, 0), (3, 1), (6, 2), (6, 4), (5, 6), (2, 6), (1, 5), (0, 4), (0, 2)]
-        expected = dict(tracks=["loop"], cars=["s2_sample", "s2_rival"])
+        stem = "S2LOOPN" if variant == "night" else "S2LOOPD"
+        tid = tid or "s2_" + stem[2:].lower()
+        expected = dict(tracks=[tid], cars=["s2_sample", "s2_rival"])
         self.expected.write_text(json.dumps(expected), encoding="utf-8")
         for hd, path in enumerate(self.indices):
             builder = content_index.Index(str(path.parent))
             files = []
+            folder = path.parent / "tracks"
+            folder.mkdir(exist_ok=True)
             for name, line in (("sample", points), ("rival", change_second(points))):
-                scene = path.parent / (name + ".scrm")
+                scene = folder / (stem + ("_cars2" if files else "") + ".scrm")
                 head = scene_bytes([name])[:-struct.calcsize("<I16f")]
                 scene.write_bytes(head + struct.pack("<I", len(line)) +
                                   b"".join(struct.pack("<4f", x, 0, z, 0) for x, z in line))
                 files.append(str(scene))
                 if hd:
                     for suffix in ("_hd.bin", "_hd.png"):
-                        (path.parent / (name + suffix)).write_bytes(b"presence check")
-            self.assertTrue(builder.add_track("s2", "loop", "Épreuve" if hd else "Loop", "", files))
+                        (folder / (scene.stem + suffix)).write_bytes(b"presence check")
+            self.assertTrue(builder.add_track("s2", tid, "Épreuve" if hd else "Loop", "", files,
+                                              base="S2LOOP", variant=variant, extra={"sky": variant}))
             if hd:
                 builder.tracks[0]["sets"].reverse()
             index = dict(format="openscreamer-content-index", version=1, s2_install=1,
                          games=[dict(id="s2", **expected)], tracks=builder.tracks, cars=list(builder.cars.values()))
             path.write_text(json.dumps(index), encoding="utf-8")
+            cameras = json.loads(self.views[hd].read_bytes())
+            digest = hashlib.sha256(Path(files[0]).read_bytes()).hexdigest()
+            for row in cameras["views"]:
+                row.update(track=tid, scene_sha256=digest)
+            self.views[hd].write_text(json.dumps(cameras), encoding="utf-8")
+
+    def test_installed_views_require_the_selected_lighting_on_each_tier(self):
+        self.installed_maps(variant="night")
+        self.assertIn("4 reported camera pairs", self.run_check("--views", *self.views))
+        for path in self.indices:
+            original = path.read_bytes()
+            for field, change in (
+                    ("sky", lambda t: t.pop("sky")),
+                    ("variant", lambda t: t.pop("variant")),
+                    ("base", lambda t: t.pop("base")),
+                    ("conflict", lambda t: t.update(sky="day")),
+                    ("day", lambda t: t.update(variant="day", sky="day"))):
+                with self.subTest(tier=path.parent.name, field=field):
+                    data = json.loads(original)
+                    change(data["tracks"][0])
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    self.run_check("--views", *self.views, failure="lighting")
+            path.write_bytes(original)
+
+    def test_installed_views_reject_a_shared_day_id_for_night_scenes(self):
+        self.installed_maps(variant="night", tid="s2_loopd")
+        self.run_check("--views", *self.views, failure="lighting")
+
+    def test_installed_views_check_both_scene_names_even_with_matching_bytes(self):
+        self.installed_maps()
+        path = self.indices[0]
+        original = path.read_bytes()
+        for slot in (0, 1):
+            with self.subTest(slot=slot):
+                data = json.loads(original)
+                group = data["tracks"][0]["sets"][slot]
+                scene = path.parent / group["file"]
+                group["file"] = group["file"].replace("S2LOOPD", "S2LOOPN")
+                (path.parent / group["file"]).write_bytes(scene.read_bytes())
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.run_check("--views", *self.views, failure="lighting")
 
     def test_installed_maps_allow_reordered_sets_and_localized_titles_without_art(self):
         self.installed_maps()
