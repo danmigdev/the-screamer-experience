@@ -1131,6 +1131,34 @@ void RaceSession::ResetToRoad()
             s0, d0, now.d, extL, extR, clock_);
 }
 
+// On the first driver step the scene still holds the pre-reset poses. Require a clear
+// gap between every pair. A chain of contacts can involve a car away from the player.
+bool RaceSession::StaticResetGrid(bool beforePlacement) const
+{
+    const auto& cars = scene_->cars_;
+    if (cars.size() < 2 || (!beforePlacement && scene_->bodies_.size() != cars.size())) return false;
+    for (size_t i = 0; i < cars.size(); ++i)
+    {
+        const auto& c = cars[i];
+        if (c.v != 0 || c.latVel != 0 || c.yawRate != 0 || c.extYawRate != 0 ||
+            c.extVel.x != 0 || c.extVel.y != 0 || c.extVel.z != 0) return false;
+        if (beforePlacement)
+        {
+            const auto box = scene_->CarBox(i);
+            for (size_t j = 0; j < i; ++j)
+                if (!(FootprintGap(box, scene_->CarBox(j)) > 0)) return false;
+        }
+        else
+        {
+            // Advance chooses one substep when the grid is at rest and the player stays
+            // still. Check the actual solver velocities too, in case an AI started moving.
+            if (!c.stepSources.Stationary(scene_->bodies_[i])) return false;
+            if (int(i) != localSlot_ && (c.stepSources.bits & CarBody::WallPush)) return false;
+        }
+    }
+    return true;
+}
+
 void RaceSession::WheelRadii(int k, float& front, float& rear) const
 {
     front = rear = 0.4f;
@@ -1489,8 +1517,11 @@ void RaceSession::OnStep(float dt)
     {
         if (resetProgress_.Active())
         {
-            const bool wallOnly = scene_->cars_[size_t(localSlot_)].stepSources.WallOnly();
-            resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_, wallOnly);
+            const auto& sources = scene_->cars_[size_t(localSlot_)].stepSources;
+            if (resetProgress_.Placed()) resetGridClear_ = StaticResetGrid(true);
+            const bool stationaryCars = !resetProgress_.Placed() && resetGridClear_ &&
+                                        (sources.bits & CarBody::CarPush) && StaticResetGrid(false);
+            resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_, sources.WallOnly() || stationaryCars);
         }
         // The classic model's contacts act on the car as drawn now (c7).
         if (classic_) classic_->SetDrawnBox(ClassicDrawnBoxNow());

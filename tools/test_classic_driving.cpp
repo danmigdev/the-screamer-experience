@@ -3103,7 +3103,9 @@ void TestS2ResetProgress()
     float previous = start;
     S2ResetProgress progress;
     progress.Place(true);
+    Check(progress.Placed(), "the scene still has the old grid on the first step after reset");
     progress.BeforeStep(line, st, previous, false);
+    Check(!progress.Placed(), "a second step must not replace the original gap check");
     progress.Contact(st, {car.dVel.x, 0, car.dVel.y}, car.dYawRate);
     st.pos = car.box.base;
     progress.BeforeStep(line, st, previous, step.WallOnly());
@@ -3115,7 +3117,7 @@ void TestS2ResetProgress()
     st.pos.z += 0.002f;
     Check(line.Project(st.pos, previous).s - previous > left, "driving the remaining distance earns the crossing");
 
-    auto reference = [&](bool enabled, float push, float speed, float impulse, float turn, bool late, bool wallOnly = true) {
+    auto reference = [&](bool enabled, float push, float speed, float impulse, float turn, bool late, bool placement = true) {
         S2ResetProgress p;
         DriveState s;
         s.s = start;
@@ -3128,7 +3130,7 @@ void TestS2ResetProgress()
         s.pos.z = car.push.y;
         p.Contact(s, {}, 0);
         s.pos.z = push;
-        p.BeforeStep(line, s, ref, wallOnly);
+        p.BeforeStep(line, s, ref, placement);
         return ref;
     };
     Check(reference(true, -car.push.y, 0, 0, 0, false) == start,
@@ -3153,6 +3155,33 @@ void TestS2ResetProgress()
           "reported wall events cannot hide a vehicle correction while settling");
     step = {};
     Check(!step.WallOnly() && step.bits == 0, "the next fixed step starts with no correction sources");
+}
+
+void TestStaticResetMotion()
+{
+    WallWorld w({});
+    std::vector<CarBody> cars = {Body(2.5f, 0, 1, 2, false), Body(0, -3.8f, 1, 2, false), Body(0, -7.85f, 1, 2, false)};
+    Check(FootprintGap(cars[0].box, cars[1].box) > 0 && FootprintGap(cars[1].box, cars[2].box) > 0,
+          "all three stationary cars start apart");
+    cars[0].box.base.x = 0;
+    std::vector<ContactEvent> events;
+    ResolveContacts(w.world, cars, {}, events);
+    StepContactSources step[3];
+    for (size_t i = 0; i < cars.size(); ++i) step[i].Include(cars[i]);
+    Check(cars[0].push.y > 0 && cars[2].push.y < 0 && step[0].Stationary(cars[0]) &&
+              step[1].Stationary(cars[1]) && step[2].Stationary(cars[2]),
+          "placement alone can separate a chain of three cars without driving");
+    cars[1].vel.y = 1;
+    cars[2].vel.y = -1;
+    Check(!step[1].Stationary(cars[1]) && !step[2].Stationary(cars[2]),
+          "opposing motions do not cancel the checks on individual cars");
+    cars[2].vel.y = 0;
+    cars[2].yawRate = 1;
+    Check(!step[2].Stationary(cars[2]), "a turning car is not stationary");
+    cars[2].yawRate = 0;
+    cars[2].sources = CarBody::Impulse;
+    step[2].Include(cars[2]);
+    Check(!step[2].Stationary(cars[2]), "a zero final velocity cannot clear an earlier impulse");
 }
 
 void TestShallowBarrier()
@@ -3962,6 +3991,7 @@ int main()
     TestDrivingChoice();
     TestIndexDrivingData();
     TestS2ResetProgress();
+    TestStaticResetMotion();
     TestShallowBarrier();
     TestObstaclePass();
     TestDrawnWalls();

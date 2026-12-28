@@ -107,14 +107,15 @@ private:
     float drift_ = 0.0f;    // rear grip lost under the handbrake, then recovered progressively
 };
 
-// A manual reset of a local S2 car can place the stationary chassis inside a wall.
+// A manual reset of a local S2 car can place the stationary chassis inside a wall or another car.
 // Watch only the contact pass after placement, including its settling iterations.
 class S2ResetProgress
 {
 public:
     void Place(bool enabled) { phase_ = enabled ? Phase::Placed : Phase::Inactive; }
     bool Active() const { return phase_ != Phase::Inactive; }
-    void BeforeStep(const LineFrame& line, const DriveState& state, float& previous, bool wallOnly);
+    bool Placed() const { return phase_ == Phase::Placed; }
+    void BeforeStep(const LineFrame& line, const DriveState& state, float& previous, bool placementOnly);
     void Contact(const DriveState& state, const DirectX::XMFLOAT3& dv, float dYawRate);
 
 private:
