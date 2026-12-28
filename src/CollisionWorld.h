@@ -42,6 +42,10 @@ public:
     bool HasSurfaceEntries() const { return !surfaceEntries_.empty(); }
     bool SurfaceHeight(float x, float z, float yRef, float& y, DirectX::XMFLOAT3* normal = nullptr,
                        int* entry = nullptr) const;
+    // Follow the floor through the entire short move, even where another level
+    // would be nearer at the far end. Return its height at the destination.
+    // At a break, report the direction of the last supported edge if known.
+    bool ContinueSurface(DirectX::XMFLOAT3 from, float x, float z, float& height, DirectX::XMFLOAT2& edge) const;
     // The lowest flat face over (x, z) between yLo and yHi (a roof, a bridge deck or an overhang
     // above the road); false if none.
     bool SurfaceAbove(float x, float z, float yLo, float yHi, float& y) const;

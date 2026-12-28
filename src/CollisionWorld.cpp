@@ -615,6 +615,70 @@ bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLO
     return found;
 }
 
+bool CollisionWorld::ContinueSurface(XMFLOAT3 from, float x, float z, float& height, XMFLOAT2& edge) const
+{
+    const XMFLOAT3 to{x, 0, z};
+    // Clip the motion to each candidate triangle. Sampling just its endpoints
+    // would allow a narrow gap or a jump between two overlapping decks.
+    struct Span { double lo, hi, y, dy; XMFLOAT2 edge; };
+    std::vector<Span> spans;
+    GatherSurface(std::min(from.x, to.x), std::min(from.z, to.z),
+                  std::max(from.x, to.x), std::max(from.z, to.z), scratch_);
+    auto area = [](XMFLOAT3 a, XMFLOAT3 b, XMFLOAT3 p) {
+        return (double(b.x) - a.x) * (double(p.z) - a.z) - (double(b.z) - a.z) * (double(p.x) - a.x);
+    };
+    for (uint32_t id : scratch_)
+    {
+        const auto& f = surfaces_[id];
+        const double d = area(f.a, f.b, f.c);
+        if (d == 0) continue;
+        double lo = 0, hi = 1;
+        XMFLOAT2 exit{};
+        auto clip = [&](XMFLOAT3 a, XMFLOAT3 b) {
+            double p = area(a, b, from), q = area(a, b, to);
+            if (d < 0) { p = -p; q = -q; }
+            if (p < 0 && q < 0) return false;
+            if (p < 0) lo = std::max(lo, p / (p - q));
+            if (q < 0 && p / (p - q) < hi)
+            {
+                hi = p / (p - q);
+                exit = {b.x - a.x, b.z - a.z};
+            }
+            return lo < hi;
+        };
+        if (!clip(f.a, f.b) || !clip(f.b, f.c) || !clip(f.c, f.a)) continue;
+        auto plane = [&](XMFLOAT3 p) {
+            return (area(f.b, f.c, p) * f.a.y + area(f.c, f.a, p) * f.b.y + area(f.a, f.b, p) * f.c.y) / d;
+        };
+        const double y = plane(from);
+        spans.push_back({lo, hi, y, plane(to) - y, exit});
+    }
+
+    // Allow roundoff between the float height query and the triangle plane
+    // at a seam. Never extend the covered distance to bridge empty space.
+    constexpr double seam = .0001;
+    double t = 0, y = from.y;
+    XMFLOAT2 last{};
+    while (t < 1)
+    {
+        const Span* next = nullptr;
+        for (const auto& s : spans)
+            if (s.lo <= t && s.hi > t && std::fabs(s.y + s.dy * t - y) <= seam && (!next || s.hi > next->hi))
+                next = &s;
+        if (!next)
+        {
+            const float length = std::hypot(last.x, last.y);
+            if (length > 0) edge = {last.x / length, last.y / length};
+            return false;
+        }
+        last = next->edge;
+        t = next->hi;
+        y = next->y + next->dy * t;
+    }
+    height = float(y);
+    return true;
+}
+
 bool CollisionWorld::SurfaceAbove(float x, float z, float yLo, float yHi, float& y) const
 {
     int i0, k0, i1, k1;
