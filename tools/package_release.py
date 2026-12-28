@@ -1,6 +1,7 @@
 """Assemble the Windows release from a fixed list of files, independent of the build directory contents."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -18,7 +19,8 @@ NOTICE_HASHES = {
 }
 
 
-def check_generation_payloads(engine, setup):
+def check_generation_payloads(engine, setup) -> bool:
+    """Validate both executables and report whether they embed the S2 developer worker."""
     s1 = generation_zip(generation_files())
     if setup.count(s1) != 1:
         raise ValueError('tse-setup.exe must contain one current generation payload. Rebuild before packaging.')
@@ -31,17 +33,26 @@ def check_generation_payloads(engine, setup):
     # executables carry the same S2 archive, separate from the S1 setup ZIP.
     remaining = engine, setup.replace(s1, b'', 1)
     if not any(has_archive(data) or b'tools/s2/s2_setup.py' in data for data in remaining):
-        return
+        return False
     from build_s2_payload import files, gpu_files
     s2 = generation_zip(gpu_files(files()))
     for data in remaining:
         if data.count(s2) != 1 or has_archive(data.replace(s2, b'', 1)):
             raise ValueError('Unexpected generation payload. Rebuild the engine and setup together.')
+    return True
 
 
-def package(version, output, engine):
+def package(version, output, engine, *, private_qa=False):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', version):
         raise ValueError('Expected a version tag like v0.2.0')
+    if private_qa:
+        # Check both the requested path and the destination of any directory links.
+        # Win32 also folds trailing dots on names that do not exist yet.
+        dist = ROOT / 'dist'
+        requested = Path(os.path.abspath(output))
+        resolved = Path(os.path.abspath(output.resolve()))
+        if requested.is_relative_to(dist) or resolved.is_relative_to(dist.resolve()):
+            raise ValueError('Private QA requires --output outside the repository dist tree.')
     files = {name: ROOT / name for name in ('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md')}
     files['bin/tse.exe'] = engine
     files['bin/tse-setup.exe'] = engine.with_name('tse-setup.exe')
@@ -62,7 +73,9 @@ def package(version, output, engine):
                 if hashlib.sha256(checked[name]).hexdigest() != NOTICE_HASHES[name]:
                     raise ValueError(f'Incorrect release notice: {name}. Check the dependency version.')
             elif name == 'bin/tse-setup.exe':
-                check_generation_payloads(checked['bin/tse.exe'], checked[name])
+                developer = check_generation_payloads(checked['bin/tse.exe'], checked[name])
+                if developer and not private_qa:
+                    raise ValueError('The S2 developer worker requires --private-qa and --output outside dist.')
     output.mkdir(parents=True, exist_ok=True)
     path = output / f'the-screamer-experience-{version}-win64.zip'
     with ZipFile(path, 'x', ZIP_DEFLATED) as archive:
@@ -77,10 +90,16 @@ def package(version, output, engine):
     return path
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('version')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist')
     parser.add_argument('--engine', type=Path, default=ROOT / 'build/release/bin/tse.exe')
-    args = parser.parse_args()
-    print(package(args.version, args.output, args.engine))
+    parser.add_argument('--private-qa', action='store_true',
+                        help='Allow a verified S2 developer pair for private tests. Requires --output outside dist.')
+    args = parser.parse_args(argv)
+    return package(args.version, args.output, args.engine, private_qa=args.private_qa)
+
+
+if __name__ == '__main__':
+    print(main())
