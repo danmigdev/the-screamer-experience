@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -648,6 +649,7 @@ expect command none
         self.stage(); self.activate(); self.stage('r2')
         pointer = self.root/'current.json'
         before = pointer.read_bytes()
+        entries = {p.name for p in self.root.iterdir()}
         k = ctypes.WinDLL('kernel32', use_last_error=True)
         k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p,
                                  ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
@@ -660,8 +662,39 @@ expect command none
         finally:
             k.CloseHandle(handle)
         self.assertEqual(pointer.read_bytes(), before)
+        self.assertEqual({p.name for p in self.root.iterdir()}, entries)
         self.activate('r2')
         self.assertEqual(self.state()['current']['id'], 'r2')
+
+    def test_readonly_pointer_refuses_and_retries_without_leaking_transactions(self):
+        from check_release_upgrade import profile_snapshot
+
+        self.stage(); self.activate(); self.stage('r2'); self.activate('r2')
+        pointer = self.root/'current.json'
+        launcher = self.root/'tse.exe'
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True)
+        write_json(profile/'settings.json', dict(last=dict(laps=4)))
+        (self.root/'.write-1-2-3').write_bytes(b'Pre-existing transaction from another writer.')
+        for action, current, previous in ((('--install-rollback',), 'r1', 'r2'),
+                                          (('--install-activate', 'r2'), 'r2', 'r1')):
+            with self.subTest(action=action):
+                before = profile_snapshot(self.root)
+                pointer.chmod(stat.S_IREAD)
+                try:
+                    failed = self.call(*action, exe=launcher, success=False)
+                finally:
+                    pointer.chmod(stat.S_IWRITE)
+                self.assertIn('Cannot activate transaction metadata; previous version retained',
+                              failed.stdout + failed.stderr)
+                refused = profile_snapshot(self.root)
+                self.call(*action, exe=launcher)
+                self.assertEqual(self.state()['current']['id'], current)
+                self.assertEqual(self.state()['previous']['id'], previous)
+                self.call('--install-check', exe=launcher)
+                self.assertEqual(refused, before)
+                before['current.json'] = digest(pointer)
+                self.assertEqual(profile_snapshot(self.root), before)
 
     def test_exclusive_mutation_lock(self):
         self.stage(); self.activate()
@@ -1477,6 +1510,7 @@ class TrackSetInstallationTests(unittest.TestCase):
                 self.assertEqual(self.state(), before)
                 self.assertEqual(json.loads(marker.read_bytes()), previous)
                 self.assertEqual(digest(exe), expected)
+                self.assertFalse(any(self.root.glob('.write-*')))
                 journal = json.loads(pending.read_bytes())
                 self.assertEqual(journal['previous_sha256'], previous['bootstrap_sha256'])
                 self.assertEqual(journal['bootstrap_sha256'], digest(EXE))
