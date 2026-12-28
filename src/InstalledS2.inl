@@ -318,7 +318,8 @@ struct S2SelectorCheck
             if (!fs::exists(pointer)) { status = S2MenuStatus::Detached; return; }
             const auto stateS2 = ReadSelection(pointer, "tse-s2-selection");
             if (!stateS2.Has("id") && stateS2.Size() == 2) { status = S2MenuStatus::Detached; return; }
-            const auto selected = Child(slot, "versions/" + ReleaseId(stateS2["id"]));
+            // A directly invoked child can inherit a short path. Match the normalized scene paths.
+            const auto selected = Root(Child(slot, "versions/" + ReleaseId(stateS2["id"])));
             content = Observe(selected, true);
             LoadSelectedS2(selected, nullptr, poll);
             status = S2MenuStatus::Verified;
@@ -326,8 +327,9 @@ struct S2SelectorCheck
         catch (const std::exception&) {} // Show a fixed notice. Do not expose paths or block S1.
     }
 
-    S2MenuStatus Status(bool wait)
+    S2MenuStatus Status(S2MenuQuery query)
     {
+        const bool wait = query == S2MenuQuery::Wait;
         // Never block a live row lookup. A script can await the initial
         // result and one refresh if setup changed it during verification.
         for (int attempt = 0; ; ++attempt)
@@ -338,7 +340,10 @@ struct S2SelectorCheck
                     return S2MenuStatus::Checking;
                 worker.get();
             }
-            if (status != S2MenuStatus::Checking && !Changed()) return status;
+            // Releasing an exclusive reader sends no directory notification.
+            // Retry a failed check once on title entry, never on a row refresh.
+            const bool retry = query == S2MenuQuery::Enter && status == S2MenuStatus::Invalid;
+            if (!retry && status != S2MenuStatus::Checking && !Changed()) return status;
             if (attempt == 2) return S2MenuStatus::Checking;
             installation.reset();
             active.reset();

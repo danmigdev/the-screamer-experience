@@ -362,7 +362,7 @@ public:
     std::wstring S1ProfilePath() const { return s1ProfilePath_; }
     const ContentIndex* Index() const { return index_; }
 #ifdef TSE_S2_SETUP
-    void WaitForS2MenuCheck() const { if (s2Menu_) s2Menu_(true); }
+    void WaitForS2MenuCheck() const { if (s2Menu_) s2Menu_(S2MenuQuery::Wait); }
 #endif
     bool BindingControl() const { return binding_ >= 0; }
     const FrontendSettings& Settings() const { return *settings_; }

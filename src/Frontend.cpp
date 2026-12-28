@@ -675,6 +675,9 @@ void Frontend::ShowLoading(const std::string& what)
 
 void Frontend::Push(ScreenId id, const std::string& picker)
 {
+#ifdef TSE_S2_SETUP
+    if (id == ScreenId::Title && s2Menu_) s2Menu_(S2MenuQuery::Enter);
+#endif
     if (id == ScreenId::FirstRun)
     {
         setup_ = SetupReport(); // recheck on every visit
@@ -719,6 +722,10 @@ void Frontend::Push(ScreenId id, const std::string& picker)
 
 void Frontend::Pop()
 {
+#ifdef TSE_S2_SETUP
+    if (s2Menu_ && stack_.size() > 1 && stack_[stack_.size() - 2].id == ScreenId::Title)
+        s2Menu_(S2MenuQuery::Enter);
+#endif
     const ScreenId from = Screen();
     if (from == ScreenId::Options)
     {
@@ -1868,7 +1875,7 @@ std::vector<MenuRow> Frontend::TitleRows() const
     const char* notice = listed ? "Launch disabled in this build." : "Launch disabled in this build. No S2 tracks listed.";
 #ifdef TSE_S2_SETUP
     if (s2Menu_)
-        switch (s2Menu_(false))
+        switch (s2Menu_(S2MenuQuery::Poll))
         {
         case S2MenuStatus::Checking: notice = "Launch disabled. Checking S2 installation."; break;
         case S2MenuStatus::Detached: notice = "Launch disabled. No S2 installation selected."; break;
