@@ -96,6 +96,18 @@ void Pointer()
     raw.FilterPointer(true);
     Check(raw.moved && raw.wheel == -1 && !raw.clicks, "the next foreground move or wheel is live without repeating the click");
 
+    MenuRaceKeys keys;
+    for (UINT key : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, VK_RETURN})
+    {
+        keys.Clear();
+        Check(!keys.Allow(key, true) && !keys.Allow(key, true), "a driving key cannot repeat into a race menu");
+        Check(keys.Allow(key, false) && keys.Allow(key, true), "a fresh menu key and its repeats are live");
+        keys.Clear();
+        Check(!keys.Allow(key, true), "the previous menu cannot arm a held key on re-entry");
+    }
+    Check(keys.Allow(VK_DOWN, false) && !keys.Allow(VK_UP, true) && keys.Allow(VK_DOWN, true),
+          "a different fresh direction cannot release a held driving key");
+
     MenuPadState pad;
     Check(pad.Update(1, false, true, false) == 1, "first activation is a press");
     Check(!pad.Update(1, true, false, false) && !pad.Update(1, true, true, false) && pad.waitForCentre,
@@ -143,6 +155,23 @@ void Pointer()
     Check(!pad.Update(0, false, true, false) && !pad.waitForCentre && !pad.NewControls(0) &&
           pad.Update(XINPUT_GAMEPAD_A, false, true, false) == XINPUT_GAMEPAD_A && pad.NewControls(1) == 1,
           "a neutral reconnect allows the next press immediately");
+
+    for (WORD button : {WORD(XINPUT_GAMEPAD_START), WORD(XINPUT_GAMEPAD_BACK)})
+    {
+        MenuPadState race;
+        race.Update(0, false, true, false, MenuAction::None, true);
+        Check(race.Update(button, true, true, false, MenuAction::None, true) == button && race.waitForCentre,
+              "a fresh pause button works while steering");
+        Check(!race.Update(button, true, true, false) && race.waitForCentre &&
+                  !race.Update(0, true, true, false) && race.waitForCentre,
+              "releasing the pause button alone cannot move focus");
+        Check(race.Update(XINPUT_GAMEPAD_A, true, true, false) == XINPUT_GAMEPAD_A && race.waitForCentre,
+              "a fresh confirmation still works while the direction is latched");
+        race.Update(0, false, true, false);
+        Check(!race.waitForCentre && race.Update(XINPUT_GAMEPAD_DPAD_DOWN, true, true, false) == XINPUT_GAMEPAD_DPAD_DOWN &&
+                  !race.waitForCentre,
+              "centering restores fresh menu directions");
+    }
 
     for (unsigned w : {960u, 1280u, 1680u})
     {
