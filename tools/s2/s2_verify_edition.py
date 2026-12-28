@@ -10,6 +10,7 @@ covers structure alone. Use s2_verify.py for previews and simulation.
 import argparse
 import contextlib
 from copy import copy
+from fractions import Fraction
 from hashlib import file_digest, sha256
 import io
 import json
@@ -39,6 +40,29 @@ def rosters():
             for suffix, cars in (("", first), ("_CARS2", second))}
 
 
+def _crossing_position(line, plane):
+    # Keep the existing unique, finite crossing test. Recompute just its
+    # edge fraction with the supplied numbers, without normalizing the
+    # normal. Otherwise a scaled normal can move a crossing by one ulp.
+    edge = int(s2_checks.crossing(line, plane, "gate")) % len(line)
+    x, z = map(Fraction, plane["point"])
+    nx, nz = map(Fraction, plane["normal"])
+
+    def side(index):
+        a, b = map(float, line[index])
+        return (Fraction(a) - x) * nx + (Fraction(b) - z) * nz
+
+    a = side(edge)
+    if not a:
+        return edge
+    # A crossing just before a vertex can round up to that vertex.
+    step = 1 if a < 0 else -1
+    b = side((edge + step) % len(line))
+    if a * b > 0:
+        raise ValueError("inconsistent forward gate crossing")
+    return (edge + step * a / (a - b)) % len(line)
+
+
 def check_planes(paths, evidence):
     # Do not let NumPy turn flags or strings into measured coordinates.
     if not isinstance(evidence["checkpoints"], list):
@@ -50,6 +74,8 @@ def check_planes(paths, evidence):
             if not isinstance(values, list) or any(type(n) not in (int, float) or not math.isfinite(n)
                                                    for n in values):
                 raise ValueError(f"expected finite numbers for {key}")
+    # Keep every rejection from the pinned check, including crossings
+    # too close for its rounded indices to distinguish.
     s2_checks.check_gates(paths, evidence)
     # A sign change can span several samples exactly on the plane. In that
     # case a nonzero stretch inside the gate has no unique crossing point.
@@ -67,6 +93,12 @@ def check_planes(paths, evidence):
                 a, b = offsets[[start, (start + 1) % len(path)]] @ tangent
                 if max(min(a, b), -width) < min(max(a, b), width):
                     raise ValueError(f"line {i} runs along {plane.get('id', 'finish')} plane")
+    for i, path in enumerate(paths):
+        line = path[:, [0, 2]]
+        hits = [_crossing_position(line, plane) for plane in planes]
+        progress = [(hit - hits[0]) % len(line) for hit in hits]
+        if any(b <= a for a, b in zip(progress, progress[1:])):
+            raise ValueError(f"line {i}: checkpoint order requires distinct forward crossings")
 
 
 def check_pack(path, identifier, required):
@@ -87,6 +119,14 @@ def check_pack(path, identifier, required):
         if panes.size != size or panes.mode != "L":
             raise ValueError("invalid HD pane mask")
         panes.verify()
+    # verify() checks chunk CRCs without decoding pixels. Reopen each PNG
+    # and release its pixel buffer before decoding the next one.
+    for png in (path.parent / atlas, mask):
+        try:
+            with contextlib.closing(Image.open(png, formats=["PNG"])) as image:
+                image.load()
+        except OSError as exc:
+            raise ValueError(f"cannot decode {png.name}") from exc
     return "PASS"
 
 
