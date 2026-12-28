@@ -440,6 +440,17 @@ leaves an older root executable in place.
 6. Activation verifies against that saved receipt and all file identities, then atomically replaces one `current.json` document containing both current and previous references. Pointer-write failure leaves the old selection intact.
 7. Rollback revalidates the previous version before changing selection. If it is damaged, rollback fails without selecting it. Saves remain in the persistent profile directory.
 
+On a shared installation, `--install-rollback` switches S1 only. Use
+`--install-status` to see the current version ID and any previous ID.
+To reactivate a staged S1 version, use its ID with
+[`--install-activate`](#maintenance-interface).
+The [optional DLSS files](../README.md#optional-dlss-on-windows) stay with
+the extracted release.
+
+Keep the installation root intact. Removing it would also remove any
+profiles and other titles stored there. To clear just the private S2
+selection, follow [Detach S2](S2_LOCAL_SETUP.md#detach-s2).
+
 ### If a switch fails
 
 If rollback or activation reports `Installed version manifest changed`, close

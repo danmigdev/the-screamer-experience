@@ -307,8 +307,14 @@ If PowerShell blocks scripts, download the same ZIP and run
 From the SDK's `bin\x64` folder copy only `nvngx_dlss.dll`, `sl.common.dll`, `sl.dlss.dll`
 and `sl.interposer.dll` into the release's `bin` folder beside `tse.exe`. Never mix versions.
 
-Start `bin\tse.exe` as usual and select an upscaling mode in graphics settings.
-To uninstall, close the engine and remove those four DLLs from `bin`.
+The engine looks for the DLLs beside its own executable. When running directly
+from the extracted release, choose an upscaling mode in graphics settings.
+[S1 setup](docs/INSTALLATION.md#transactions-and-recovery) installs a separate
+engine without these DLLs. Updates and rollback leave the optional files in
+the extracted folder untouched.
+
+To remove optional DLSS from that release, close the engine and remove only
+those four DLLs from the extracted release's `bin` folder.
 
 ## Contributing
 
