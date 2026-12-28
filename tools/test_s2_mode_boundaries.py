@@ -31,6 +31,18 @@ def destruction_events():
             yield ('--destruction', venue, '--circuit-rule', rule)
 
 
+def destruction_track(models):
+    # Give the synthetic scene one triangle per body and the atlas width used by the arenas.
+    scene = bytearray(synthetic_track(models=models, paths=2))
+    struct.pack_into('<I', scene, 20, 256)
+    start = 60 + 64 * len(models)
+    for i, point in enumerate(((-.8, 0, 1.8), (0, .8, -1.8), (.8, 0, 1.8))):
+        struct.pack_into('<3f', scene, start + 48 * i, *point)
+    atlas = start + 3 * 48 + 3 * 4
+    scene[atlas:atlas + 4] *= 256
+    return scene
+
+
 @unittest.skipUnless(os.name == 'nt' and EXE and EXE.is_file(), 'Set TSE_INSTALL_TEST_EXE to the native build')
 class ModeBoundaries(unittest.TestCase):
     def setUp(self):
@@ -236,6 +248,10 @@ class ModeBoundaries(unittest.TestCase):
                 check(table(foreign), *flags)
                 check(table(local, foreign), *flags)
                 check(table((b's2_scenery', 0), local, version=4), *flags, allowed=True)
+        for event in destruction_events():
+            with self.subTest(event=event):
+                check(table(local, foreign), *event, '--player-car', '0')
+                check(table(local), *event, '--player-car', '0', allowed=True)
         check(table(local, (b's2_99_lamps', 4)), '--host', '28765', '--autostart', '1')
         check(table(local, foreign)[:-1], '--split-screen')
         check(table(foreign), allowed=True)
@@ -345,6 +361,38 @@ class ModeBoundaries(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn(message, result.stdout + result.stderr)
                     self.assertEqual((self.settings.read_bytes(), records.read_bytes()), before)
+
+    def test_destruction_requires_the_assigned_models_before_a_match_or_duel(self):
+        field = self.root/'field.scrm'
+        records = self.root/'records.json'
+        records.write_bytes(b'Unrelated records')
+        before = self.settings.read_bytes(), records.read_bytes()
+
+        def check(models, player, opponents, *event, missing=None):
+            field.write_bytes(destruction_track(models))
+            args = [EXE, '--track', field, '--player-car', str(player), '--opponents', str(opponents),
+                    '--destruction', *event, '--sim-only', '0.05', '--music', 'off', '--music-cue', 'absent.cue',
+                    '--settings', self.settings, '--records', records]
+            result = subprocess.run(args, cwd=self.root, capture_output=True, text=True, timeout=15)
+            log = result.stdout + result.stderr
+            if missing is None:
+                self.assertEqual(result.returncode, 0, log)
+                self.assertIn(f'[destruction] {event[0]} seed', log)
+                if player:
+                    self.assertIn(f'car slot 0 drives car model {player} ', log)
+            else:
+                self.assertEqual(result.returncode, 1, log)
+                self.assertIn(f'Destruction requires a car body for model {missing}', log)
+                self.assertNotIn('[destruction]', log)
+            self.assertEqual((self.settings.read_bytes(), records.read_bytes()), before)
+
+        check((0, 2), 1, 1, 'stadium', missing=1)
+        check((0, 2), 0, 1, 'cross', '--circuit-rule', 'qualify', missing=1)
+        # A four-driver draw opens with drivers 0 and 3. Driver 2 needs a body before that first ticket.
+        check((0, 1, 3), 0, 3, 'bowl', '--playoffs', missing=2)
+        # Model reuse and an unassigned hole outside the reordered field remain valid.
+        check((0,), 0, 1, 'stadium')
+        check((0, 1, 3), 3, 1, 'cross', '--circuit-rule', 'penalty')
 
     def test_existing_offline_controls(self):
         for mixed in (True, False):
