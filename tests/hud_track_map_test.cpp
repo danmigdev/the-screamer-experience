@@ -85,6 +85,62 @@ static void CheckCrossing(float width, float height)
     assert(i == line.size());
 }
 
+static void CheckMarkerOverlap(float height)
+{
+    const float unit = height / 900;
+    const HudTrackMap map{0, 0, 0, 0, unit};
+    std::vector<XMFLOAT3> cars{{40, 0, -40}, {40, 8, -40}, {100, 0, -70}};
+    // Sample the topmost colour with the same draw order as the fallback HUD.
+    auto colour = [&](size_t follow, float x, float y) {
+        int result = 0;
+        map.ForEachMarkerBox(cars, follow, unit, [&](float x0, float y0, float x1, float y1, bool focused) {
+            assert(x0 < x1 && y0 < y1);
+            if (x * unit >= x0 && x * unit < x1 && y * unit >= y0 && y * unit < y1)
+                result = focused ? 2 : 1;
+        });
+        return result;
+    };
+    for (size_t focus : {0, 1})
+    {
+        assert(colour(focus, 40, 40) == 2);
+        assert(colour(focus, 43, 40) == 1);
+        assert(colour(focus, 46, 40) == 2);
+        assert(colour(focus, 48, 40) == 0);
+        assert(colour(focus, 100, 70) == 1);
+    }
+    // Only the side occupied by the rival may show through.
+    cars[1].x = 47;
+    assert(colour(0, 37, 40) == 2 && colour(0, 43, 40) == 1);
+    assert(colour(0, 46, 40) == 2 && colour(0, 48, 40) == 1);
+    assert(colour(1, 44, 40) == 1 && colour(1, 50, 40) == 2);
+    cars.pop_back();
+    assert(colour(2, 44, 40) == 1 && colour(2, 47, 40) == 2);
+    cars[1].x = std::numeric_limits<float>::quiet_NaN();
+    assert(colour(0, 43, 40) == 2 && colour(1, 40, 40) == 1);
+    cars.pop_back();
+    assert(colour(0, 43, 40) == 2);
+    cars.clear();
+    assert(colour(0, 40, 40) == 0);
+}
+
+static void CheckSmallViewport(float height, XMFLOAT3 at, XMFLOAT2 centre)
+{
+    const float unit = height / 900, margin = 24 * unit, size = 230 * unit;
+    const auto map = HudTrackMap::Fit({{0, 0, 0}, {230, 0, 230}}, margin, height - margin - size, size);
+    assert(map && Same(map->Project(at), centre));
+    // At an integer screen coordinate the four nearest samples are half a pixel away.
+    for (float dx : {-0.5f, 0.5f})
+        for (float dy : {-0.5f, 0.5f})
+        {
+            bool red = false;
+            map->ForEachMarkerBox({at, at}, 0, unit, [&](float x0, float y0, float x1, float y1, bool focused) {
+                if (centre.x + dx >= x0 && centre.x + dx < x1 && centre.y + dy >= y0 && centre.y + dy < y1)
+                    red = focused;
+            });
+            assert(red);
+        }
+}
+
 int main()
 {
     CheckWrap(440, 2);
@@ -93,6 +149,10 @@ int main()
     CheckWrap(662, 3);
     CheckCrossing(640, 480);
     CheckCrossing(1920, 1080);
+    CheckMarkerOverlap(480);
+    CheckMarkerOverlap(1080);
+    CheckSmallViewport(180, {76, 0, 176}, {20, 140});
+    CheckSmallViewport(240, {51, 0, 171}, {20, 188});
     std::vector<XMFLOAT3> line(12, {2, 0, 4});
     line.back().y = 7;
     assert(!HudTrackMap::Fit(line, 0, 0, 100));
