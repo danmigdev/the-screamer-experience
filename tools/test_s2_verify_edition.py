@@ -158,6 +158,7 @@ class EditionTests(unittest.TestCase):
         baseline = [path.read_bytes() for path in (self.day, self.other)]
         for field, value in (("grip_raw", (1., 0.9, 1.)), ("bump", 2),
                              ("cls", surfaces.CID["water"]), ("flags", surfaces.FLAG_VERGE),
+                             ("smoke", 1), ("dispersion", 1), ("roll", 1), ("skid", 1),
                              ("default_tyre", 1)):
             with self.subTest(field=field):
                 for path, data in zip((self.day, self.other), baseline):
@@ -168,6 +169,29 @@ class EditionTests(unittest.TestCase):
                     scrm_io.save_scrm(scene, path)
                 rows = self.check_run(error="SURF")["entries"]
                 self.assertEqual([r["cpu"] for r in rows], ["FAIL", "FAIL"])
+
+    def test_surface_effects_follow_the_referenced_road_kind(self):
+        source = self.root / "DATA/MAP8/MAP8DAT.DTR"
+        source.write_text(source.read_text().replace("d0 d0 d0 d0 d0", "d0 d3 d17 d2 d5"))
+        for path in (self.day, self.other):
+            scene = scrm_io.load_scrm(path)
+            entry = scene.surf.entries[1]
+            entry.smoke, entry.dispersion, entry.roll, entry.skid = 3, 17, 2, 5
+            # A material may refer to a derived class with its own defaults.
+            scene.surf.entries.append(surfaces.Entry(1, flags=surfaces.FLAG_DERIVED, roll=4))
+            scene.surf.materials[(0, 0)] = 2
+            scrm_io.save_scrm(scene, path)
+        self.check_run()
+        # An unused entry is irrelevant until referenced, even if only by a material.
+        unused = deepcopy(entry)
+        unused.roll, unused.skid = entry.skid, entry.roll
+        scene.surf.entries.append(unused)
+        scrm_io.save_scrm(scene, self.other)
+        self.check_run()
+        scene.surf.materials[(0, 0)] = 3
+        scrm_io.save_scrm(scene, self.other)
+        rows = self.check_run(error="SURF entry 3")["entries"]
+        self.assertEqual([r["cpu"] for r in rows], ["PASS", "FAIL"])
 
     def test_float32_source_grip_and_material_only_tag(self):
         source = self.root / "DATA/MAP8/MAP8DAT.DTR"
@@ -199,7 +223,8 @@ class EditionTests(unittest.TestCase):
             surf = scene.surf
             surf.track_tris = 2
             surf.tri_keys = scene.indices[:6].reshape(2, 3)
-            surf.entries.append(surfaces.Entry(surfaces.CID["grass"], flags=surfaces.FLAG_DERIVED))
+            surf.entries.append(surfaces.Entry(surfaces.CID["grass"], flags=surfaces.FLAG_DERIVED,
+                                               smoke=1, dispersion=19, roll=2, skid=4))
             surf.face_ids = np.array([1, 2], np.uint8)
             if path == self.other:
                 surf.entries[1:] = surf.entries[:0:-1]
@@ -210,9 +235,11 @@ class EditionTests(unittest.TestCase):
         scrm_io.save_scrm(scene, self.other)
         self.check_run(error="different surface assignments")
         surf.face_ids = surf.face_ids[::-1]
-        surf.entries[1].grip = (0., 0., 0.75)
-        scrm_io.save_scrm(scene, self.other)
-        self.check_run(error="different surface assignments")
+        for field in ("grip", "smoke", "dispersion", "roll", "skid"):
+            with self.subTest(field=field):
+                with mock.patch.object(surf.entries[1], field, (0., 0., 0.75) if field == "grip" else 0):
+                    scrm_io.save_scrm(scene, self.other)
+                self.check_run(error="different surface assignments")
 
     def test_orphan_pane_mask_cannot_hide_in_an_optional_layout(self):
         Image.new("L", (1, 1)).save(self.root / "S2MAP8N_hd_panes.png")

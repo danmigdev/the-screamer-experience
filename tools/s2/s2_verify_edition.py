@@ -222,15 +222,18 @@ def surface_signature(surf, roads):
     tags = {}
     for i in faces.union(surf.materials.values()):
         entry = surf.entries[i]
+        effects = (entry.smoke, entry.dispersion, entry.roll, entry.skid)
         if entry.kind >= 0:
             row = roads.kinds[entry.kind]
             # The export stores the source values in three float32 columns.
             raw = tuple(np.asarray(row["grip"], dtype=np.float32).tolist())
             expected = surfaces.kind_class(row["name"], *row["grip"])
-            if entry.grip_raw != raw or entry.bump != row["bump"] or (entry.cls, entry.flags) != expected:
+            if (entry.grip_raw != raw or entry.bump != row["bump"] or (entry.cls, entry.flags) != expected
+                    or effects != (row["smoke"], row["dispersion"], row["roll_sound"], row["skid_sound"])):
                 raise ValueError(f"SURF entry {i} differs from its source road kind")
         if i in faces:
-            tags[i] = (entry.kind, entry.cls, entry.flags, entry.bump, entry.grip_raw, entry.grip)
+            # Derived rows have no source kind, but both rosters copy the same track.
+            tags[i] = (entry.kind, entry.cls, entry.flags, entry.bump, entry.grip_raw, entry.grip, effects)
 
     # Hash one canonical byte per face. Unused entries and equivalent
     # duplicate tags must not affect the comparison.
