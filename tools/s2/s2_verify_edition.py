@@ -43,26 +43,43 @@ def rosters():
 
 
 def _crossing_position(line, plane):
-    # Keep the existing unique, finite crossing test. Recompute just its
-    # edge fraction with the supplied numbers, without normalizing the
-    # normal. Otherwise a scaled normal can move a crossing by one ulp.
-    edge = int(s2_checks.crossing(line, plane, "gate")) % len(line)
+    # A float32 edge delta can hide a second crossing as well as pull an
+    # outside crossing inside. Revisit every sign change before testing width.
+    # Include neighbours of near-zero samples in case the subtraction and
+    # product each rounded. This only broadens the search, never acceptance.
+    terms = (line - np.asarray(plane["point"], float)) * np.asarray(plane["normal"], float)
+    side = terms[:, 0] + terms[:, 1]
+    near = np.abs(side) <= 2 * np.spacing(np.abs(terms)).sum(axis=1)
+    edges = ((side < 0) != np.roll(side < 0, -1)) | near | np.roll(near, -1)
     x, z = map(Fraction, plane["point"])
     nx, nz = map(Fraction, plane["normal"])
+    radius2 = Fraction(plane["half_width"]) ** 2
+    label = plane.get("id", "finish")
 
-    def side(index):
+    def offset(index):
         a, b = map(float, line[index])
-        return (Fraction(a) - x) * nx + (Fraction(b) - z) * nz
+        return Fraction(a) - x, Fraction(b) - z
 
-    a = side(edge)
-    if not a:
-        return edge
-    # A crossing just before a vertex can round up to that vertex.
-    step = 1 if a < 0 else -1
-    b = side((edge + step) % len(line))
-    if a * b > 0:
-        raise ValueError("inconsistent forward gate crossing")
-    return (edge + step * a / (a - b)) % len(line)
+    hits = []
+    for edge in np.flatnonzero(edges):
+        ax, az = offset(edge)
+        bx, bz = offset((edge + 1) % len(line))
+        a = ax * nx + az * nz
+        b = bx * nx + bz * nz
+        if (a < 0) == (b < 0):
+            continue
+        # Use the same exact fraction for the inclusive width and cyclic
+        # order. Normalizing a diagonal first can move an endpoint by one ulp.
+        t = a / (a - b)
+        dx, dz = ax + t * (bx - ax), az + t * (bz - az)
+        if dx * dx + dz * dz > radius2:
+            continue
+        if a >= 0:
+            raise ValueError(f"reversed {label} plane")
+        hits.append((int(edge) + t) % len(line))
+    if len(hits) != 1:
+        raise ValueError(f"{label} has {len(hits)} forward crossings within gate half-width")
+    return hits[0]
 
 
 def check_planes(paths, evidence):
