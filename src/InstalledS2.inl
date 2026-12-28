@@ -85,7 +85,7 @@ struct S2ProgressReader
 Json VerifyS2Folder(const fs::path& version, const S2Reporter* report, const std::function<void()>& poll)
 {
     const auto receipt = Child(version, "receipt.json");
-    Require(Hash(receipt) == version.filename().u8string(), "S2 receipt changed. Run setup again.");
+    Require(Hash(receipt, poll) == version.filename().u8string(), "S2 receipt changed. Run setup again.");
     const auto info = Read(receipt, "tse-s2-staged");
     const auto& tier = info["tier"].String();
     const bool gpu = tier == "gpu";
@@ -116,6 +116,7 @@ Json VerifyS2Folder(const fs::path& version, const S2Reporter* report, const std
     for (const auto& file : files) expected.insert(file.path);
     for (const auto& item : fs::recursive_directory_iterator(version))
     {
+        if (poll) poll();
         NoReparse(item.path());
         const auto relative = item.path().lexically_relative(version).generic_u8string();
         if (item.is_directory() && relative == "tracks") continue;
@@ -136,6 +137,7 @@ struct VerifiedS2
 VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const std::function<void()>& poll)
 {
     auto receipt = VerifyS2Folder(version, report, poll);
+    if (poll) poll();
     const auto indexPath = Child(version, "content-index.json");
     // A missing marker must never turn an installed index into an
     // unchecked development file.
@@ -145,6 +147,7 @@ VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const
             raw["routes"].Size() == 0 && !raw.Has("world_map") && !raw.Has("s1_frontend"),
             "Invalid installed S2 index. Repair with --install-s2.");
     auto index = InstalledS2Reader::Read(indexPath.wstring(), raw);
+    if (poll) poll();
     const bool hd = receipt["tier"].String() != "cpu";
     const auto* game = index.Game("s2");
     Require(index.games.size() == 1 && game &&
@@ -181,6 +184,7 @@ VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const
         std::set<std::string> cars;
         for (const auto& group : track.sets)
         {
+            if (poll) poll();
             const auto path = Root(group.file);
             const auto name = path.lexically_relative(version).generic_u8string();
             const auto scene = Lower(name);
@@ -206,6 +210,25 @@ VerifiedS2 CheckS2Index(const fs::path& version, const S2Reporter* report, const
     return {std::move(index), std::move(receipt)};
 }
 
+// Atomic publication can replace a pointer while the selector reads it. Share
+// deletion so this reader cannot make setup, detach or rollback fail.
+Json ReadSelection(const fs::path& path, const char* format)
+{
+    NoReparse(path);
+    generation_process::Handle file{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    LARGE_INTEGER size{};
+    Require(file.value != INVALID_HANDLE_VALUE && GetFileSizeEx(file.value, &size) &&
+            size.QuadPart > 0 && size.QuadPart <= 1024 * 1024, "Missing or oversized installation pointer");
+    std::string text(size_t(size.QuadPart), '\0');
+    DWORD count = 0;
+    Json value;
+    Require(ReadFile(file.value, text.data(), DWORD(text.size()), &count, nullptr) && count == text.size() &&
+            Json::Parse(text, value) && value["schema"].Number() == 1 && value["format"].String() == format,
+            "Invalid installation pointer");
+    return value;
+}
+
 VerifiedS2 LoadSelectedS2(const fs::path& version, const S2Reporter* report = nullptr,
                           const std::function<void()>& poll = {})
 {
@@ -215,7 +238,7 @@ VerifiedS2 LoadSelectedS2(const fs::path& version, const S2Reporter* report = nu
             "Not an installed S2 version. Run --install-s2.");
     Read(Child(slot, "owner.json"), "tse-s2-root");
     auto selection = [&] {
-        auto state = Read(Child(slot, "current.json"), "tse-s2-selection");
+        auto state = ReadSelection(Child(slot, "current.json"), "tse-s2-selection");
         Require(state["id"].String() == version.filename().u8string(),
                 "This S2 version is no longer selected. Run --install-s2-check.");
         return state["tier"].String();
@@ -227,6 +250,106 @@ VerifiedS2 LoadSelectedS2(const fs::path& version, const S2Reporter* report = nu
             "S2 selection changed or has the wrong tier. Run --install-s2-check.");
     return result;
 }
+
+// One background check per installed selector. A directory signal invalidates
+// the result even if the player was on another page when the selection changed.
+struct S2SelectorCheck
+{
+    struct CloseWatch { void operator()(HANDLE h) const { FindCloseChangeNotification(h); } };
+    using Watch = std::unique_ptr<void, CloseWatch>;
+    fs::path version;
+    Watch installation, active, selection, content;
+    S2MenuStatus status = S2MenuStatus::Checking;
+    std::atomic<bool> stop{false};
+    std::future<void> worker; // joins before the watches and cancellation flag are destroyed
+
+    ~S2SelectorCheck() { stop = true; }
+
+    static Watch Observe(const fs::path& path, bool subtree)
+    {
+        const HANDLE h = FindFirstChangeNotificationW(path.c_str(), subtree,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        Require(h != INVALID_HANDLE_VALUE, "Cannot monitor the installation");
+        return Watch(h);
+    }
+
+    bool Changed() const
+    {
+        for (auto h : {installation.get(), active.get(), selection.get(), content.get()})
+            if (h && WaitForSingleObject(h, 0) != WAIT_TIMEOUT) return true;
+        return false;
+    }
+
+    void Check()
+    {
+        status = S2MenuStatus::Unlisted;
+        try
+        {
+            const auto poll = [this] {
+                if (stop || Changed()) throw std::runtime_error("Selector check superseded");
+            };
+            const auto root = version.parent_path().parent_path();
+            NoReparse(version);
+            installation = Observe(root, false);
+            ReadSelection(Child(root, "installation.json"), "tse-install-root");
+            const auto state = ReadSelection(Child(root, "current.json"), "tse-active-version");
+            const auto& current = state["current"];
+            if (ReleaseId(current["id"]) != version.filename().u8string()) return;
+            active = Observe(version, true);
+            const auto manifest = Child(version, "version.json");
+            const auto info = Read(manifest, "tse-installed-version");
+            if (Hash(manifest, poll) != current["sha256"].String() ||
+                info["content_index"].String() != "content/_tse_index.json") return;
+            const auto files = Files(info["files"], false);
+            const auto listed = std::find_if(files.begin(), files.end(), [](const File& f) {
+                return f.path == "content/_tse_index.json";
+            });
+            if (listed == files.end()) return;
+            Verify(version, {*listed}, nullptr, poll);
+
+            status = S2MenuStatus::Invalid;
+            const auto slot = Child(root, "s2-local");
+            if (!fs::exists(slot)) { status = S2MenuStatus::Unlisted; return; }
+            // Staging a different version can write many large files. Only
+            // watch the pointer's directory and the selected version's tree.
+            selection = Observe(slot, false);
+            Read(Child(slot, "owner.json"), "tse-s2-root");
+            const auto pointer = Child(slot, "current.json");
+            if (!fs::exists(pointer)) { status = S2MenuStatus::Detached; return; }
+            const auto stateS2 = ReadSelection(pointer, "tse-s2-selection");
+            if (!stateS2.Has("id") && stateS2.Size() == 2) { status = S2MenuStatus::Detached; return; }
+            const auto selected = Child(slot, "versions/" + ReleaseId(stateS2["id"]));
+            content = Observe(selected, true);
+            LoadSelectedS2(selected, nullptr, poll);
+            status = S2MenuStatus::Verified;
+        }
+        catch (const std::exception&) {} // Show a fixed notice. Do not expose paths or block S1.
+    }
+
+    S2MenuStatus Status(bool wait)
+    {
+        // Never block a live row lookup. A script can await the initial
+        // result and one refresh if setup changed it during verification.
+        for (int attempt = 0; ; ++attempt)
+        {
+            if (worker.valid())
+            {
+                if (!wait && worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                    return S2MenuStatus::Checking;
+                worker.get();
+            }
+            if (status != S2MenuStatus::Checking && !Changed()) return status;
+            if (attempt == 2) return S2MenuStatus::Checking;
+            installation.reset();
+            active.reset();
+            selection.reset();
+            content.reset();
+            try { worker = std::async(std::launch::async, [this] { Check(); }); }
+            catch (const std::exception&) { return status = S2MenuStatus::Invalid; }
+            if (!wait) return S2MenuStatus::Checking;
+        }
+    }
+};
 
 std::wstring S2CancelName(const std::string& id)
 {

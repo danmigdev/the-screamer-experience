@@ -366,6 +366,58 @@ class InstallationTests(unittest.TestCase):
         self.assertIn('0 failed', result.stdout)
         self.assertFalse((self.root/'profiles/default/settings.json').exists())
 
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_installed_selector_checks_the_separate_s2_selection(self):
+        from check_release_upgrade import profile_snapshot
+        from test_s1_front_flow import write_index
+
+        # The installed child handles the selector, even with a regular bootstrap.
+        shutil.copyfile(S2_EXE, self.package/'bin/tse.exe')
+        self.pkg['files'][0].update(record(self.package, 'bin/tse.exe'))
+        self.stage()
+        self.activate()
+        profile = self.root/'profiles/default'
+        profile.mkdir(parents=True, exist_ok=True)
+        write_json(profile/'settings.json', dict(graphics=dict(preset='medium')))
+        saved = profile_snapshot(profile)
+        steps = self.base/'installed-s2-status.txt'
+
+        def check(hint, *args):
+            steps.write_text(f'''expect key s1
+expect hint s2 {hint}
+expect enabled s2 no
+click-key s2
+held-accept 3
+expect key s1
+click-key settings
+back
+held-back 3
+expect key settings
+expect hint s2 {hint}
+expect enabled s2 no
+expect command none
+''', encoding='utf-8')
+            self.call('--menu-test', steps, *args, exe=self.root/'tse.exe')
+            self.assertEqual(profile_snapshot(profile), saved)
+
+        check('Launch disabled in this build. No S2 tracks listed.')
+        self.seed_s2()
+        verified = 'S2 installation verified. Launch disabled in this build.'
+        invalid = 'Launch disabled. S2 installation needs repair.'
+        check(verified)
+        check('Launch disabled in this build.', '--content-index', write_index(self.base/'loose.json', None))
+        slot = self.root/'s2-local'
+        scene = next((slot/'versions').glob('*/tracks/*.scrm'))
+        original = scene.read_bytes()
+        scene.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        check(invalid)
+        scene.unlink()
+        check(invalid)
+        scene.write_bytes(original)
+        check(verified)
+        self.s2_operation('--install-s2-detach')
+        check('Launch disabled. No S2 installation selected.')
+
     def test_native_root_dispatches_menu_with_generated_index(self):
         self.stage(); self.activate()
         script = self.base/'menu.txt'

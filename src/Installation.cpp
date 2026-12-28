@@ -14,6 +14,8 @@
 #ifdef TSE_S2_SETUP
 #include "GenerationProcess.h"
 #include "S2SetupWindow.h"
+#include <atomic>
+#include <future>
 #endif
 
 #include <bcrypt.h>
@@ -1601,6 +1603,26 @@ void StoreCue(const fs::path& root, const fs::path& cue)
 } // namespace
 
 #ifdef TSE_S2_SETUP
+S2MenuProbe InstalledS2MenuProbe(const ContentIndex& index)
+{
+    if (index.path.empty() || !index.Game("s1")) return {};
+    try
+    {
+        // Anchor at the running installed engine. Never look for installations
+        // alongside an arbitrary --content-index supplied by the caller.
+        const auto exe = Executable();
+        const auto version = exe.parent_path().parent_path().parent_path();
+        if (version.parent_path().filename() != L"versions" ||
+            _wcsicmp(exe.c_str(), (version / L"runtime/bin/tse.exe").make_preferred().c_str()) ||
+            _wcsicmp(fs::absolute(index.path).lexically_normal().c_str(),
+                     (version / L"content/_tse_index.json").make_preferred().c_str())) return {};
+        auto check = std::make_shared<S2SelectorCheck>();
+        check->version = version;
+        return [check](bool wait) { return check->Status(wait); };
+    }
+    catch (const std::exception&) { return {}; }
+}
+
 bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error)
 {
     try
