@@ -27,6 +27,11 @@ struct FrameStalls
 
     std::vector<Sample> samples;
 
+    // At BeginFrame, before the next signal overwrites this slot's target.
+    bool captureFence = false;
+    uint64_t deviceFrame = 0, target = 0, completed = 0;
+    UINT slot = 0;
+
     void SceneDelta(const SceneCounters& before, const SceneCounters& after)
     {
         scene = {after.physics - before.physics, after.measure - before.measure, after.write - before.write};

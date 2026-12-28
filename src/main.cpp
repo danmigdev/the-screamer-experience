@@ -162,6 +162,7 @@ struct Options
     std::wstring frameLog;   // CSV: frame, sim time, frame time (ms), for pacing analysis
     bool gpuValidation = false; // debug layer with GPU-based validation
     bool gpuTimings = false;
+    bool gpuCountdownTimings = false;
     std::wstring record;  // .mp4 output (needs --frames)
     std::wstring ffmpeg; // ffmpeg.exe path; empty = search PATH
     MusicOptions music;  // --music original|off ... (src/Music.h)
@@ -341,6 +342,7 @@ void PrintUsage()
         "                           work\\agent_routemaps\\<route>\\, tools/route_art.py); --no-route-art: vector map\n"
         "  --frame-log FILE.csv     write frame times to CSV and report stages for stalls over 100 ms\n"
         "  --gpu-timings            log GPU stages for the first four rendered frames per session\n"
+        "  --gpu-countdown-timings  log GPU stages and fence links for 180 frames with --frame-log\n"
         "  --debug-layer, --gbv     D3D12 debug layer (messages printed to the console), --gbv with\n"
         "                           GPU-based validation\n"
         "  --nearest                nearest texels (original look) instead of bilinear\n"
@@ -689,6 +691,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
             continue;
         }
         if (a == L"--gpu-timings") { o.gpuTimings = true; continue; }
+        if (a == L"--gpu-countdown-timings") { o.gpuTimings = o.gpuCountdownTimings = true; continue; }
         if (a == L"--help" || a == L"-h") { PrintUsage(); return false; }
         if (a == L"--split-screen") { o.split = true; continue; }
         else if (a == L"--split-view" && next(v))
@@ -900,6 +903,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o)
     }
     if (!o.holeCheck.empty() && o.track.empty()) { LogError("--hole-check needs --track"); return false; }
     if (o.width < 64 || o.height < 64) { LogError("Window size too small"); return false; }
+    if (o.gpuCountdownTimings && o.frameLog.empty()) { LogError("--gpu-countdown-timings needs --frame-log"); return false; }
     o.env.wetness = o.wetness; // --wetness: the Environment's road is at least this wet (film, spray, driving)
     if (!o.record.empty() && o.frames <= 0) { LogError("--record needs --frames N"); return false; }
     if (!o.carPacks.empty() && o.track.empty() && o.trackPack.empty() && o.checkPack.empty())
@@ -3259,7 +3263,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         applyResize();
         renderer.PrepareRace(*scene, lighting.params, race ? 0.0f : float(opt.startTime));
     }
-    if (opt.gpuTimings) renderer.gpuTimings.Init(device);
+    if (opt.gpuTimings) renderer.gpuTimings.Init(device, opt.gpuCountdownTimings);
     LARGE_INTEGER freq, last, titleTime;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&last);
@@ -3289,6 +3293,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     std::vector<uint8_t> capturePixels, videoPixels;
     bool screenshotSaved = false;
     FrameStalls stalls;
+    stalls.captureFence = opt.gpuCountdownTimings && renderer.gpuTimings.Pending();
     FrameStalls* timings = opt.frameLog.empty() ? nullptr : &stalls;
     std::vector<float> frameTimesMs; // real-time frame pacing statistics
     std::vector<double> frameSimTimes; // sim time of each entry of frameTimesMs
@@ -4910,7 +4915,16 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                                 : page == ScreenId::S1Loading ? View::Picture : View::Black);
         }
         device.EndFrame(vsync, timings);
-        if (timings && frame == sessionFirstFrame) QueryPerformanceCounter(&firstPresent);
+        if (timings)
+        {
+            if (frame == sessionFirstFrame) QueryPerformanceCounter(&firstPresent);
+            if (timings->captureFence)
+            {
+                renderer.gpuTimings.Submitted({frameTimesMs.size(), timings->deviceFrame, timings->slot,
+                                              timings->target, timings->completed, device.SlotFence(timings->slot)});
+                timings->captureFence = renderer.gpuTimings.Pending();
+            }
+        }
         ++frame;
         ++framesSinceTitle;
         if (audioOffline) // this frame's 1/60 s of the session's sound (silence when the session has none)
@@ -5035,7 +5049,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     }
 
     device.WaitIdle();
-    if (opt.gpuTimings) renderer.gpuTimings.Report();
+    if (opt.gpuTimings) renderer.gpuTimings.Report(frameTimesMs.size());
     if (s1Keys && link) link->fe->SaveS1RaceView(raceView);
     if (hole && holeSamples)
         LogInfo("Hole check summary (%s): %zu frames, %zu with holes, %zu hole pixels, worst %zu (%s)",
@@ -5153,7 +5167,7 @@ std::vector<std::wstring> FrontendBaseArgs(int argc, wchar_t** argv)
                 {L"--gbv", 0},          {L"--debug", 0},     {L"--no-streamline", 0}, {L"--waitable", 0}, {L"--frame-log", 1},
                 {L"--seconds", 1},      {L"--no-vsync", 0},  {L"--screenshot", 1}, {L"--look", 1},      {L"--look-file", 1},
                 {L"--records", 1},      {L"--ghost-dir", 1}, {L"--music-cue", 1}, {L"--force-raster", 0},
-                {L"--allow-uma-dxr", 0}, {L"--gpu-timings", 0},
+                {L"--allow-uma-dxr", 0}, {L"--gpu-timings", 0}, {L"--gpu-countdown-timings", 0},
                 {L"--no-car-finish", 0}, {L"--car-finish", 0}, {L"--no-hd", 0},
                 {L"--no-waterfalls", 0}, {L"--waterfall-flow", 1}, {L"--waterfall-foam", 1},
                 {L"--waterfall-ripple", 1}, {L"--waterfall-mist", 1}, {L"--no-rainbow", 0},

@@ -24,6 +24,31 @@ int main()
     UINT64 empty[GpuTimings::Count] = {};
     assert(!GpuTimings::Decode(empty, 2000, msGpu));
 
+    // The device can outlive a session and other queue signals can consume IDs.
+    // A real wait needs a matching older signal on the same slot.
+    static_assert(GpuTimings::kFrames == 4 && GpuTimings::kCountdownFrames >= 105);
+    using Submission = GpuTimings::Submission;
+    std::array<Submission, GpuTimings::kCountdownFrames> rows{};
+    for (UINT i = 0; i < rows.size(); ++i)
+    {
+        const uint64_t target = i < 2 ? 0 : rows[i - 2].signal;
+        rows[i] = {i, 350 + i, i % 2, target, target, tick + 3 * i};
+    }
+    assert(!rows[0].Waited() && rows[0].WaitSource(rows.data(), 0) == -1);
+    auto& late = rows[104];
+    assert(late.Interval(104) == 0 && late.Interval(105) == 105);
+    assert(late.deviceFrame == 454 && !late.Waited() && late.WaitSource(rows.data(), 104) == -1);
+    --late.completed;
+    assert(late.Waited() && late.WaitSource(rows.data(), 104) == 102);
+    late.target = rows[103].signal; // a different slot
+    assert(late.WaitSource(rows.data(), 104) == -1);
+    late.target = rows[104].signal; // the current row must never match itself
+    assert(late.WaitSource(rows.data(), 104) == -1);
+    const Submission priorSession{0, 350, 0, 78, 70, 81};
+    assert(priorSession.Waited() && priorSession.WaitSource(rows.data(), 0) == -1);
+    assert(rows.back().Interval(rows.size() - 1) == 0);
+    assert(rows.back().Interval(rows.size() + 1) == rows.size());
+
     constexpr size_t limit = 64 * 1024 * 1024;
     static_assert(TraceBufferBytes(0, 7, 16) == 0);
     static_assert(TraceBufferBytes(-1, 7, 16) == 0);
