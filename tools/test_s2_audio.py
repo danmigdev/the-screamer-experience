@@ -146,6 +146,41 @@ class CueMetadataTests(unittest.TestCase):
                     self.assertEqual(result['tracks'], [])
                     self.assertFalse(result['index_validated'] or result['playback_verified'])
 
+    def test_data_only_standalone_rechecks_sheet_and_size(self):
+        changed = CUE.replace(b' INDEX 01', b' PREGAP 00:01:00\n INDEX 01', 1)
+        for source in ('disc.cue', 'invented.bin'):
+            for sheet, sectors in ((changed, 160), (CUE, 161)):
+                with self.subTest(source=source, sectors=sectors):
+                    result = self.report(source, 'missing', sheet, sectors=sectors)
+                    self.assertEqual(result['status'], 'invalid')
+                    self.assertEqual(result['slots'], [None] * 7)
+                    self.assertTrue(result['data_track_checked'])
+                    self.assertFalse(result['index_validated'] or result['playback_verified'])
+
+    def test_data_only_standalone_checks_pregaps_after_real_intake(self):
+        from test_s2_media import CUE as data_only, iso, mode1
+
+        with tempfile.TemporaryDirectory() as root:
+            cue, image = Path(root) / 'blue.cue', Path(root) / 'blue.bin'
+            image.write_bytes(mode1(iso()))
+            for gaps in range(3):
+                cue.write_text(data_only.replace(' INDEX 01', ' PREGAP 00:01:00\n' * gaps + ' INDEX 01'),
+                               encoding='ascii')
+                for source in (cue, image):
+                    with self.subTest(source=source.suffix, gaps=gaps), \
+                            mock.patch.object(sound, 'sound_bank', return_value={'verified': True}), \
+                            mock.patch.object(sound, 'disc_order', return_value=[2] * 7), \
+                            mock.patch('sys.argv', ['s2_audio.py', str(source)]), \
+                            contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(sound.main(), int(gaps == 2))
+                        report = json.loads(out.getvalue())
+                        self.assertEqual(report['bank'], {'verified': True})
+                        disc = report['disc']
+                        self.assertEqual(disc['status'], 'invalid' if gaps == 2 else 'missing')
+                        self.assertEqual(disc['slots'], [None] * 7)
+                        self.assertTrue(disc['data_track_checked'])
+                        self.assertFalse(disc['index_validated'] or disc['playback_verified'])
+
     def test_first_eligible_sector_and_virtual_gaps(self):
         cue = CUE.replace(b'00:01:00', b'00:00:17').replace(
             b'TRACK 03 AUDIO\n INDEX 01 00:02:00', b'TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:18')
@@ -204,6 +239,10 @@ class CueMetadataTests(unittest.TestCase):
                 if expected != 'indexed':
                     self.assertEqual(result['tracks'], [])
 
+        for current, previous in ((present, 'missing'), ({'cd/disc.cue': cue(CUE)}, 'indexed')):
+            result = sound._disc(None, current, '', None, previous, [2])
+            self.assertEqual(result, dict(status='invalid', tracks=[], slots=[None]))
+
     def test_changed_index_cannot_redirect_a_selected_image(self):
         cue = media.Entry('sample.cue', len(CUE), lambda: CUE)
         with mock.patch.object(media, '_sibling', return_value=Path('sample.cue')) as sibling, \
@@ -218,31 +257,70 @@ class CueMetadataTests(unittest.TestCase):
                 result = sound._disc(None, {'cd/disc.cue': None}, '', None, 'indexed', [2, 2])
                 self.assertEqual(result, dict(status='invalid', tracks=[], slots=[None, None]))
 
-    def test_command_keeps_bank_when_companion_changes_after_discovery(self):
-        readings = iter([CUE, CUE.replace(b'INDEX 01', b'INDEX 00')])
+    def companion_command(self, first, second, size, *, directory_size=None):
+        from test_s2_media import installation
+
+        def deny():
+            self.fail('unexpected image read')
+
+        readings = iter([first, second])
+        prefix = 'Suite/CD/'
         files = {
-            'cd/disc.cue': media.Entry('CD/Disc.cue', len(CUE), lambda: next(readings)),
-            'cd/invented.bin': media.Entry('CD/Invented.bin', 160 * 2352, lambda: self.fail('image read')),
-            'data/sound.dat': media.Entry('DATA/SOUND.DAT', 1, lambda: b'X'),
-            'data/game.dat': media.Entry('DATA/GAME.DAT', 1, lambda: b'Y'),
+            'suite/cd/disc.cue': media.Entry(prefix + 'Disc.cue', len(first), lambda: next(readings)),
+            'suite/cd/invented.bin': media.Entry(prefix + 'Invented.bin', size, deny),
+            'suite/cd/replaced.bin': media.Entry(prefix + 'Replaced.bin', size, deny),
+            'other/cd/disc.cue': media.Entry('Other/CD/Disc.cue', len(CUE), lambda: CUE),
+            'other/cd/invented.bin': media.Entry('Other/CD/Invented.bin', size, deny),
         }
-        selected = media.Candidate('.', media._audio(files, ''))
-        self.assertEqual(selected.audio, 'indexed')
+        for root in ('Other/Game/', 'Suite/Game/'):
+            for name, data in installation().items():
+                files[(root + name).casefold()] = media.Entry(root + name, len(data), lambda data=data: data)
+
+        def descriptor(path):
+            self.assertIsNotNone(directory_size)
+            self.assertEqual(path, Path('invented-source') / prefix / 'Invented.bin')
+            return media.Entry(path.name, directory_size, deny)
+
         stdout, stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(media, 'open_media', return_value=contextlib.nullcontext((files, None))), \
-                mock.patch.object(media, 'identify', return_value=media.Result('ok', '', selected=selected)), \
+                mock.patch.object(media, '_local') as local, mock.patch.object(media, '_file', descriptor), \
+                mock.patch.object(sound, '_bank_entries', return_value=files), \
                 mock.patch.object(sound, 'sound_bank', return_value={'verified': True}), \
                 mock.patch.object(sound, 'disc_order', return_value=[2] * 7), \
-                mock.patch('sys.argv', ['s2_audio.py', 'invented-source']), \
+                mock.patch('sys.argv', ['s2_audio.py', 'invented-source', '--select', 'Suite/Game']), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.assertEqual(sound.main(), 1)
+            local.return_value.is_dir.return_value = directory_size is not None
+            code = sound.main()
         report = json.loads(stdout.getvalue())
         self.assertEqual(report['bank'], {'verified': True})
-        self.assertEqual(report['disc']['status'], 'invalid')
-        self.assertEqual(report['disc']['slots'], [None] * 7)
-        self.assertFalse(report['disc']['data_track_checked'] or report['disc']['index_validated'])
-        self.assertIs(report['disc']['playback_verified'], False)
         self.assertNotIn('invented-source', stderr.getvalue())
+        disc = report['disc']
+        self.assertFalse(disc['data_track_checked'] or disc['playback_verified'])
+        if disc['status'] != 'indexed':
+            self.assertFalse(disc['index_validated'])
+            self.assertEqual(disc['slots'], [None] * 7)
+            self.assertFalse(disc['tracks'])
+        else:
+            self.assertTrue(disc['index_validated'])
+            self.assertEqual(disc['slots'], [2] * 7)
+        return code, disc['status']
+
+    def test_command_keeps_bank_when_companion_changes_after_discovery(self):
+        size = 160 * 2352
+        for current in (None, size):
+            for second in (CUE, CUE.replace(b'INDEX 01', b'INDEX 00'),
+                           CUE.replace(b'00:01:00', b'00:01:01'), CUE.replace(b'INVENTED.bin', b'REPLACED.bin')):
+                with self.subTest(directory=current is not None, cue=second):
+                    result = self.companion_command(CUE, second, size, directory_size=current)
+                    self.assertEqual(result, (0, 'indexed') if second == CUE else (1, 'invalid'))
+        self.assertEqual(self.companion_command(CUE, CUE, size, directory_size=size + 2352), (1, 'invalid'))
+
+    def test_present_data_only_companion_requires_a_complete_image_length(self):
+        cue = CUE.split(b' TRACK 02')[0]
+        self.assertEqual(self.companion_command(cue, cue, 17 * 2352), (0, 'missing'))
+        for size in (1, 16 * 2352, 17 * 2352 - 1, media.MAX_SOURCE + 1):
+            with self.subTest(size=size):
+                self.assertEqual(self.companion_command(cue, cue, size), (1, 'invalid'))
 
 
 class InventoryTests(unittest.TestCase):
