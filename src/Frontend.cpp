@@ -169,6 +169,12 @@ std::wstring W(float v)
     swprintf_s(buf, L"%g", double(v));
     return buf;
 }
+
+std::wstring MusicVolumeArg(int percent)
+{
+    // --music-volume accepts fractions too, so a bare 1 means full volume.
+    return percent == 1 ? L"0.01" : W(percent);
+}
 } // namespace
 
 std::string LaunchRequest::CommandLine() const
@@ -231,7 +237,7 @@ void Frontend::CommonArgs(std::vector<std::wstring>& a) const
     else if (s.hud == "flat") a.push_back(L"--hud-flat");
     a.insert(a.end(), {L"--camera", s.camera == "trackside" ? L"static" : W(s.camera)});
     a.insert(a.end(), {L"--music", W(s.music)});
-    a.insert(a.end(), {L"--music-volume", W(s.musicVolume)});
+    a.insert(a.end(), {L"--music-volume", MusicVolumeArg(s.musicVolume)});
 }
 
 // ---- Setup ------------------------------------------------------------------------------------
@@ -1099,7 +1105,7 @@ LaunchRequest Frontend::BuildS1Intro(const ContentTrack& track) const
     if (mode == "auto") mode = s.preset == "low" ? "performance" : s.preset == "medium" ? "quality" : s.preset == "ultra" ? "dlaa" : "";
     if (!mode.empty()) r.args.insert(r.args.end(), {L"--mode", W(mode)});
     if (!s.vsync) r.args.push_back(L"--no-vsync");
-    r.args.insert(r.args.end(), {L"--music", W(s.music), L"--music-volume", W(s.musicVolume), L"--music-slot", L"title"});
+    r.args.insert(r.args.end(), {L"--music", W(s.music), L"--music-volume", MusicVolumeArg(s.musicVolume), L"--music-slot", L"title"});
     SetArgs(r.args, S1SessionArgs(false)); // MUSIC OFF: the intro's song silent
     r.kind = "s1intro";
     r.trackId = t->id;
@@ -1580,7 +1586,7 @@ LaunchRequest Frontend::BackdropRequest() const
         // Screamer 1's menu pages: the original's letter-cube scene on the engine (--s1-menu: the pack's letter cubes
         // over its picture; unlit, no ray tracing, no vignette, framed at 60 per second), the menu song (CD track 3).
         r.args = {L"--s1-menu", L"--no-hud", L"--no-rt", L"--no-reflections", L"--vignette", L"0", L"--bloom-threshold",
-                  L"0.7", L"--music", W(s.music), L"--music-volume", W(s.musicVolume), L"--music-slot", L"menu"};
+                  L"0.7", L"--music", W(s.music), L"--music-volume", MusicVolumeArg(s.musicVolume), L"--music-slot", L"menu"};
         SetArgs(r.args, S1SessionArgs(false)); // MUSIC OFF: the menu song silent (the menu's sounds still play)
         if (!s.vsync) r.args.push_back(L"--no-vsync");
         r.summary = "SCREAMER MAIN PAGE";
@@ -1607,7 +1613,7 @@ LaunchRequest Frontend::BackdropRequest() const
     const std::vector<std::wstring> preset = GraphicsPresetArgs(s.preset);
     r.args.insert(r.args.end(), preset.begin(), preset.end());
     if (!s.vsync) r.args.push_back(L"--no-vsync");
-    r.args.insert(r.args.end(), {L"--music", W(s.music), L"--music-volume", W(s.musicVolume)});
+    r.args.insert(r.args.end(), {L"--music", W(s.music), L"--music-volume", MusicVolumeArg(s.musicVolume)});
     const std::vector<std::wstring> tod = TimeOfDayArgs(s.timeOfDay, false);
     r.args.insert(r.args.end(), tod.begin(), tod.end());
     if (s.weather != "track") r.args.insert(r.args.end(), {L"--weather", W(s.weather)});
