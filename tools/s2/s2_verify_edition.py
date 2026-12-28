@@ -231,6 +231,13 @@ def surface_signature(surf, roads):
             if (entry.grip_raw != raw or entry.bump != row["bump"] or (entry.cls, entry.flags) != expected
                     or effects != (row["smoke"], row["dispersion"], row["roll_sound"], row["skid_sound"])):
                 raise ValueError(f"SURF entry {i} differs from its source road kind")
+        elif i == 0:
+            # The exporter reserves the first entry for faces with no surface.
+            if entry.flags or entry.bump or any(effects) or any(entry.grip) or any(entry.grip_raw):
+                raise ValueError("SURF entry 0 carries surface data")
+        elif not entry.cls or not (entry.flags & surfaces.FLAG_DERIVED) or any(entry.grip_raw):
+            # Class defaults can supply normalized grip and effects, never raw road values.
+            raise ValueError(f"SURF entry {i} is inconsistent with a derived material")
         if i in faces:
             # Derived rows have no source kind, but both rosters copy the same track.
             tags[i] = (entry.kind, entry.cls, entry.flags, entry.bump, entry.grip_raw, entry.grip, effects)
