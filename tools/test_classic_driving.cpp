@@ -3078,6 +3078,60 @@ CarBody Body(float x, float z, float halfW, float halfL, bool obstacle)
     return b;
 }
 
+void TestShallowBarrier()
+{
+    // The line filter compares world heights. The contact pass measures clearance in the car's frame.
+    WallWorld w({});
+    w.Face({-3, 0, 1.5f}, {-3, 0.36f, 1.5f}, {3, 0.36f, 1.5f}, {3, 0, 1.5f});
+    auto build = [&](float lineHeight) {
+        CollisionWorld::BuildInput in;
+        in.vertices = &w.vertices;
+        in.indices = &w.indices;
+        in.range = {0, uint32_t(w.indices.size())};
+        in.keepNear = {{0, lineHeight, -4}, {0, lineHeight, 4}};
+        in.lines.push_back(&in.keepNear);
+        in.openLines = true;
+        w.world.Build(in);
+    };
+
+    constexpr float approach = 0.18f;
+    build(approach);
+    Check(w.world.GetStats().wallFaces == 2 && w.world.GetStats().crossedFaces == 0,
+          "shallow barrier: the top lies below the line's crossing band");
+    std::vector<CarBody> cars = {Body(0, 0, 1, 2, false)};
+    CarBody& car = cars.front();
+    car.box.base.y = approach;
+    car.vel = {0, 6};
+    std::vector<ContactEvent> events;
+    auto noResponse = [&] {
+        return events.empty() && car.push.x == 0 && car.push.y == 0 && car.dVel.x == 0 && car.dVel.y == 0 &&
+               car.dYawRate == 0;
+    };
+    ResolveContacts(w.world, cars, {}, events);
+    Check(noResponse(), "shallow barrier: the level car clears the step without a push or impulse");
+
+    const float s = std::sin(0.05f), c = std::cos(0.05f);
+    car.box.up = {0, c, s};
+    car.box.fwd = {0, -s, c};
+    const CarBody pitched = car;
+    events.clear();
+    ResolveContacts(w.world, cars, {}, events);
+    Check(events.size() == 1 && events[0].type == 1 && events[0].normal.z < -0.99f && events[0].impulse > 0 &&
+              car.push.y < 0 && car.dVel.y < 0 && w.Depth(car.box) == 0,
+          "shallow barrier: pitching the nose down gives one opposing impact and clears the overlap");
+    events.clear();
+    ResolveContacts(w.world, cars, {}, events);
+    Check(noResponse(), "shallow barrier: the separated car receives no second impact");
+
+    // Lower only the line. The same step now crosses its band and is excluded before contact testing.
+    build(0);
+    car = pitched;
+    events.clear();
+    ResolveContacts(w.world, cars, {}, events);
+    Check(w.world.GetStats().crossedFaces == 2 && w.world.GetStats().wallFaces == 0 && noResponse(),
+          "shallow barrier: the filtered face cannot stop the same pitched car");
+}
+
 void TestObstaclePass()
 {
     WallWorld w({3.75f});
@@ -3822,6 +3876,7 @@ int main()
     TestDriverOnRing();
     TestDrivingChoice();
     TestIndexDrivingData();
+    TestShallowBarrier();
     TestObstaclePass();
     TestDrawnWalls();
     TestDrawnPosts();
