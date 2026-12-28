@@ -185,11 +185,8 @@ struct Renderer::VegetationGpu
     uint8_t* cbMapped = nullptr;
     GrassField field;
     VegetationDrawList list;
-    VegetationLodState lodState;
+    VegetationHistory history;
     std::vector<GrassTile> tileList, farTileList;
-    float prevTime = 0.0f;
-    WindParams prevWind;
-    bool first = true;
     uint64_t frames = 0;
 };
 
@@ -790,21 +787,16 @@ UINT Renderer::AppendVegetationTlas(D3D12_RAYTRACING_INSTANCE_DESC* inst, UINT n
 
 void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* cmd, UINT slot,
                                 D3D12_GPU_VIRTUAL_ADDRESS frameCb, const XMMATRIX& viewProj, bool rtActive, float time,
-                                bool preparing)
+                                const CameraHistory::Frame& history, bool preparing)
 {
     if (!veg_) return;
     VegetationGpu& g = *veg_;
     const bool trees = vegetationEnabled;
     const bool grass = grassEnabled && g.grass;
-    const float prevTime = g.first ? time : g.prevTime;
-    const WindParams& prevWind = g.first ? wind : g.prevWind;
+    const WindParams prevWind = g.history.BeginFrame(wind, history.cut, preparing);
     if (!trees && !grass)
     {
-        if (preparing) return;
-        g.first = false;
-        g.prevTime = time;
-        g.prevWind = wind;
-        g.lodState.valid = false; // settle again when they come back
+        if (!preparing) g.history.lod.valid = false; // settle again when they come back
         return;
     }
     ID3D12Device* d = dev_->Get();
@@ -827,7 +819,7 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     vc.prevWindStrength = std::max(0.0f, prevWind.strength);
     vc.prevWindGust = std::clamp(prevWind.gust, 0.0f, 1.0f);
     vc.time = time;
-    vc.prevTime = prevTime;
+    vc.prevTime = history.prevTime;
     vc.grassCell = kGrassCell;
     vc.grassFull = kGrassFullDistance;
     vc.grassMax = kGrassMaxDistance;
@@ -946,12 +938,12 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     if (trees)
     {
         VegetationSelectParams sp;
-        sp.dt = std::clamp(time - prevTime, 0.0f, 0.25f);
+        sp.dt = std::clamp(time - history.prevTime, 0.0f, 0.25f);
         sp.impostors = vegImpostors && g.impostors;
         sp.drawDistance = VegetationDrawDistance(scene.FogDensity(), kVegFarZ);
         if (hasEnv_) sp.drawDistance = VegetationDrawDistance(env_.fogDensity, kVegFarZ);
         sp.legacyBand = !vegFades; // the A/B: feat/vegetation's 12 m fixed-dither band
-        SelectVegetation(*g.data, eye, vp, g.list, vegFades && !preparing ? &g.lodState : nullptr, sp);
+        SelectVegetation(*g.data, eye, vp, g.list, vegFades && !preparing ? &g.history.lod : nullptr, sp);
         const size_t need = std::max<size_t>(g.list.records.size(), 1) * sizeof(VegetationDrawRecord);
         if (need > g.recordsCap[slot])
         {
@@ -1046,9 +1038,6 @@ void Renderer::RenderVegetation(const IScene& scene, ID3D12GraphicsCommandList* 
     cmd->SetGraphicsRootShaderResourceView(5, vbView_.BufferLocation);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if (preparing) return;
-    g.first = false;
-    g.prevTime = time;
-    g.prevWind = wind;
     if ((g.frames % 600) == 1 && verboseVegetation)
         LogInfo("Vegetation frame: %u plants visible, %u at LOD0, %u impostors, %u fading, %llu tree triangles, "
                 "%u grass tiles, %u far tiles, distance scale %.2f",
