@@ -23,6 +23,19 @@ import scrm_io
 import surfaces
 
 
+def chunk(name, data):
+    return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+
+def synthetic_png(size, channels, raw, interlace=0, *, truncate=False):
+    header = struct.pack(">IIBBBBB", *size, 8, 6 if channels == 4 else 0, 0, 0, interlace)
+    data = zlib.compress(raw)
+    if truncate:
+        data = data[:-1]  # remove a checksum byte after all the pixels
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", data[:1])
+            + chunk(b"IDAT", data[1:]) + chunk(b"IEND", b""))
+
+
 class EditionTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -357,6 +370,64 @@ class EditionTests(unittest.TestCase):
                 self.assertEqual([(r["cpu"], r["hd"]) for r in rows], [("PASS", "PASS"), ("PASS", "FAIL")])
             path.write_bytes(valid)
         self.check_run(hd=True)
+
+    def test_pane_mask_cannot_replace_the_hd_atlas(self):
+        folder = self.hd_folder()
+        atlas = folder / "S2MAP8D_CARS2_hd.png"
+        atlas.write_bytes((folder / "S2MAP8D_CARS2_hd_panes.png").read_bytes())
+        report = self.check_run(compare_hd=folder, error="invalid HD atlas")
+        self.assertFalse(report["cpu"]["failed"])
+        self.assertEqual([r["hd"] for r in report["hd"]["entries"]], ["PASS", "FAIL"])
+
+    def test_hd_needs_all_scanlines_with_or_without_interlacing(self):
+        _, info, mask = self.packs(self.root)
+        size = width, height = info["atlas_size"]
+        for path, channels in ((self.root / info["atlas"], 4), (mask, 1)):
+            row = width * channels + 1
+            for label, payload in (("one row", synthetic_png(size, channels, bytes(row))),
+                                   ("extra row", synthetic_png(size, channels, bytes(row * (height + 1)))),
+                                   ("truncated", synthetic_png(size, channels, bytes(row * height), truncate=True))):
+                with self.subTest(png=path.name, payload=label):
+                    path.write_bytes(payload)
+                    rows = self.check_run(hd=True, error=path.name)["entries"]
+                    self.assertEqual([(r["cpu"], r["hd"]) for r in rows], [("PASS", "PASS"), ("PASS", "FAIL")])
+            # An 8x8 block uses 15 scanlines across the seven Adam7 passes.
+            raw = bytes(width * height * channels + 15 * height // 8)
+            path.write_bytes(synthetic_png(size, channels, raw, interlace=1))
+            self.check_run(hd=True)
+
+    def test_hd_needs_a_complete_terminal_chunk(self):
+        _, info, mask = self.packs(self.root)
+        for path in (self.root / info["atlas"], mask):
+            valid = path.read_bytes()
+            for label, payload in (("missing CRC", valid[:-4]),
+                                   ("wrong CRC", valid[:-1] + bytes([valid[-1] ^ 1])),
+                                   ("nonempty end", valid[:-12] + chunk(b"IEND", b"x")),
+                                   ("after end", valid + chunk(b"IDAT", b"x"))):
+                with self.subTest(png=path.name, damage=label):
+                    path.write_bytes(payload)
+                    self.check_run(hd=True, error="HD:")
+            path.write_bytes(valid[:-12] + chunk(b"tEXt", b"key\0value") + valid[-12:])
+            self.check_run(hd=True)
+
+    def test_only_the_grayscale_mask_can_have_a_transparency_key(self):
+        _, info, mask = self.packs(self.root)
+        data = mask.read_bytes()
+        gray = chunk(b"tRNS", struct.pack(">H", 255))
+        rgb = chunk(b"tRNS", struct.pack(">3H", 1, 2, 3))
+        for label, payload in (("RGB", data[:33] + rgb + data[33:]),
+                               ("range", data[:33] + chunk(b"tRNS", struct.pack(">H", 256)) + data[33:]),
+                               ("repeated", data[:33] + gray * 2 + data[33:]),
+                               ("late", data[:-12] + gray + data[-12:])):
+            with self.subTest(damage=label):
+                mask.write_bytes(payload)
+                self.check_run(hd=True, error="HD:")
+        mask.write_bytes(data[:33] + gray + data[33:])
+        self.check_run(hd=True)
+        atlas = self.root / info["atlas"]
+        data = atlas.read_bytes()
+        atlas.write_bytes(data[:33] + rgb + data[33:])
+        self.check_run(hd=True, error="HD:")
 
     def test_paired_reports_keep_structural_checks_separate_from_timing(self):
         folder = self.hd_folder()
