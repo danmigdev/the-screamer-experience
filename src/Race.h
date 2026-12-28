@@ -205,6 +205,7 @@ private:
     bool TakeOver();
     void ResetToRoad();
     bool StaticResetGrid(bool beforePlacement) const;
+    bool SettlingResetPair() const;
     void TrackProgress(float dt);
     void ApplyDriveState(float dt);
     void ApplyRemote(int k, const net::CarSample& s, float dt);

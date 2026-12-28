@@ -1153,9 +1153,31 @@ bool RaceSession::StaticResetGrid(bool beforePlacement) const
             // Advance chooses one substep when the grid is at rest and the player stays
             // still. Check the actual solver velocities too, in case an AI started moving.
             if (!c.stepSources.Stationary(scene_->bodies_[i])) return false;
-            if (int(i) != localSlot_ && (c.stepSources.bits & CarBody::WallPush)) return false;
+            if (int(i) != localSlot_ && (c.stepSources.bits & CarBody::WallPush))
+            {
+                // A stationary pair can separate sideways as the wall pushes both
+                // cars forward. A wall acting on a different link in a chain is ambiguous.
+                if (cars.size() != 2 || !c.stepSources.StationaryWallAndCar(scene_->bodies_[i]) ||
+                    !cars[localSlot_].stepSources.StationaryWallAndCar(scene_->bodies_[localSlot_])) return false;
+            }
         }
     }
+    return true;
+}
+
+// On a stationary two-car grid the ordinary solver sees the placement overlap.
+// Later spring corrections move the boxes in a temporary copy. Any new ordinary
+// response, obstacle or third participant ends attribution to that same pair.
+bool RaceSession::SettlingResetPair() const
+{
+    const auto& cars = scene_->cars_;
+    if (cars.size() != 2 || finished_ || phase_ != net::kRace) return false;
+    const bool following = resetProgress_.FollowingPair();
+    if (following && !scene_->stepContacts_.empty()) return false;
+    const auto bits = cars[0].stepSources.bits;
+    if (bits != cars[1].stepSources.bits || (bits != CarBody::CarPush && !(following && bits == 0))) return false;
+    for (const CarBody& body : scene_->bodies_)
+        if (!body.active || body.obstacle || body.sources != (following ? 0 : CarBody::CarPush)) return false;
     return true;
 }
 
@@ -1520,8 +1542,10 @@ void RaceSession::OnStep(float dt)
             const auto& sources = scene_->cars_[size_t(localSlot_)].stepSources;
             if (resetProgress_.Placed()) resetGridClear_ = StaticResetGrid(true);
             const bool stationaryCars = !resetProgress_.Placed() && resetGridClear_ &&
-                                        (sources.bits & CarBody::CarPush) && StaticResetGrid(false);
-            resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_, sources.WallOnly() || stationaryCars);
+                                        (resetProgress_.FollowingPair() || (sources.bits & CarBody::CarPush)) &&
+                                        StaticResetGrid(false);
+            resetProgress_.BeforeStep(road_.Line(), driver_->State(), sPrev_, sources.WallOnly() || stationaryCars,
+                                      stationaryCars && SettlingResetPair());
         }
         // The classic model's contacts act on the car as drawn now (c7).
         if (classic_) classic_->SetDrawnBox(ClassicDrawnBoxNow());

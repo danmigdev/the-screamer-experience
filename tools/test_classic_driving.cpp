@@ -3184,6 +3184,87 @@ void TestStaticResetMotion()
     Check(!step[2].Stationary(cars[2]), "a zero final velocity cannot clear an earlier impulse");
 }
 
+void TestSettlingResetPair()
+{
+    WallWorld wall({}, {{-0.65f, -2.14f, 0.2f}, {-1.65f, -2.14f, 0.2f}});
+    std::vector<CarBody> cars = {Body(1.6f, 0, 1, 2, false), Body(-1.96f, 0, 1, 2, false)};
+    Check(FootprintGap(cars[0].box, cars[1].box) > 0, "cars start apart before recentering beside a wall");
+    cars[0].box.base.x = 0;
+    std::vector<ContactEvent> events;
+    ResolveContacts(wall.world, cars, {}, events);
+    for (const CarBody& car : cars)
+    {
+        StepContactSources sources;
+        sources.Include(car);
+        Check(car.push.y > 0.03f && sources.StationaryWallAndCar(car),
+              "both stationary cars can cross the line together during separation at a wall");
+        CarBody other = car;
+        other.sources = CarBody::WallPush;
+        Check(!sources.StationaryWallAndCar(other), "a separate settling pass cannot qualify a wall contact");
+        other = car;
+        other.vel.x = 1;
+        Check(!sources.StationaryWallAndCar(other), "the same corrections on a moving car retain progress");
+        other = car;
+        other.obstacle = true;
+        Check(!sources.StationaryWallAndCar(other), "an obstacle cannot stand in for a stationary peer");
+    }
+
+    LineFrame line;
+    line.Build({{0, 0, 0.02f}, {0, 0, 12}, {12, 0, 12}, {12, 0, -12}, {0, 0, -12}}, {});
+    DriveState st;
+    st.s = line.Project(st.pos, -1).s;
+    float previous = st.s;
+    S2ResetProgress progress;
+    progress.Place(true);
+    progress.BeforeStep(line, st, previous, false);
+    progress.Contact(st, {}, 0);
+    st.pos.z = 0.05f;
+    progress.BeforeStep(line, st, previous, true, true);
+    st.s = line.Project(st.pos, st.s).s;
+    Check(progress.FollowingPair() && previous == st.s, "a stationary pair separates across the line after placement");
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (int quiet = 0; quiet < 12; ++quiet) progress.BeforeStep(line, st, previous, false, true);
+        progress.Contact(st, {}, 0);
+        st.pos.z += 0.012f;
+        progress.BeforeStep(line, st, previous, true, true);
+        st.s = line.Project(st.pos, st.s).s;
+        Check(previous == st.s, "a delayed spring correction adds no distance even after quiet steps");
+    }
+
+    auto interrupted = [&](S2ResetProgress p, bool samePair, float speed, float impulse, float push) {
+        DriveState s = st;
+        float ref = previous;
+        s.vel.z = speed;
+        p.Contact(s, {0, 0, impulse}, 0);
+        s.pos.z += push;
+        p.BeforeStep(line, s, ref, true, samePair);
+        return !p.Active() && ref == previous;
+    };
+    Check(interrupted(progress, false, 0, 0, 0.03f) && interrupted(progress, true, 0, 0, -0.03f),
+          "a different contact or a retreat ends the pair check without rebasing");
+    Check(interrupted(progress, true, 1, 0, 0.03f) && interrupted(progress, true, 0, 1, 0.03f),
+          "actual motion and impulses retain their distance");
+    S2ResetProgress broken = progress;
+    broken.BeforeStep(line, st, previous, false, false);
+    Check(interrupted(broken, true, 0, 0, 0.03f) && interrupted({}, true, 0, 0, 0.03f),
+          "a broken stationary interval and a drive without a reset cannot start a pair check");
+
+    // A final spring correction and the first throttle input can share one step.
+    progress.Contact(st, {}, 0);
+    st.pos.z += 0.012f;
+    const float settled = line.Project(st.pos, st.s).s;
+    progress.BeforeStep(line, st, previous, true, true);
+    Check(progress.FollowingPair() && previous == settled, "only the displacement before input is removed");
+    st.vel.z = 1;
+    st.pos.z += 0.021f;
+    st.s = line.Project(st.pos, st.s).s;
+    progress.BeforeStep(line, st, previous, false, false);
+    Check(!progress.Active() && previous == settled && std::abs(st.s - previous - 0.021f) < 0.00001f,
+          "the first driven step retains its full distance after settling");
+}
+
 void TestShallowBarrier()
 {
     // The line filter compares world heights. The contact pass measures clearance in the car's frame.
@@ -3992,6 +4073,7 @@ int main()
     TestIndexDrivingData();
     TestS2ResetProgress();
     TestStaticResetMotion();
+    TestSettlingResetPair();
     TestShallowBarrier();
     TestObstaclePass();
     TestDrawnWalls();
