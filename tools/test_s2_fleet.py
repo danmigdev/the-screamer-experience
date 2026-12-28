@@ -212,6 +212,7 @@ class FleetTests(unittest.TestCase):
                 if record[3] in (2, 3):
                     corner = record[0].removesuffix("_hub").split("_")[-1]
                     record[5] = positions[record[4]][corner]
+                    record[6] = record[5][1]
             scrm_io.save_scrm(scene, path)
             fleet.check_set(path, list(parts), parts, pivots)
 
@@ -221,6 +222,59 @@ class FleetTests(unittest.TestCase):
                 with self.subTest(owner=owner, night=night, high=high), \
                         self.assertRaisesRegex(ValueError, "wheel pivots differ from source"):
                     check(owner, night, high)
+
+    def test_generated_radii_belong_to_each_wheel_and_hub(self):
+        cars = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
+        parts = {car["id"]: car["part"] for car in cars}
+        pivots = {cid: {key: (1 if key[1] == "l" else -1, (i + 1) / 4, -2 if key[0] == "f" else 2)
+                        for key in fleet.CORNERS}
+                  for i, cid in enumerate(parts)}
+        path = self.root / "example.scrm"
+        scene = generated(path, cars)
+        wheels = [p for p in scene.parts if p[3] in (2, 3)]
+        for p in wheels:
+            corner = p[0].removesuffix("_hub").split("_")[-1]
+            p[5] = pivots[cars[p[4]]["id"]][corner]
+            p[6] = p[5][1]
+
+        def check():
+            scrm_io.save_scrm(scene, path)
+            fleet.check_set(path, list(parts), parts, pivots)
+
+        check()
+        for p in (wheels[0], wheels[-1]):
+            for value in (0, 0.75, float("nan"), float("inf")):
+                p[6] = value
+                with self.subTest(role=p[0], radius=value), self.assertRaisesRegex(ValueError, "radius"):
+                    check()
+            p[6] = p[5][1]
+        # A tyre and hub can agree with each other while using a different owner's radius.
+        wheels[-2][6] = wheels[-1][6] = wheels[0][6]
+        with self.assertRaisesRegex(ValueError, "radius"):
+            check()
+
+    def test_car_draws_reference_existing_vertices(self):
+        cars = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
+        parts = {car["id"]: car["part"] for car in cars}
+        pivots = {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0)) for cid in parts}
+        path = self.root / "example.scrm"
+        scene = generated(path, cars)
+        # Legal repeated references take the last hub past the first read.
+        extra = np.tile([0, 1, 2], 22000)
+        scene.indices = np.concatenate((scene.indices, extra))
+        scene.parts[-1][2] += len(extra)
+
+        def check():
+            scrm_io.save_scrm(scene, path)
+            fleet.check_set(path, list(parts), parts, pivots)
+
+        check()
+        for index in (scene.parts[1][1], len(scene.indices) - 1):
+            old = scene.indices[index]
+            scene.indices[index] = len(scene.vertices)
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "vertex reference"):
+                check()
+            scene.indices[index] = old
 
     def test_cli_fails_missing_inputs(self):
         output = io.StringIO()
