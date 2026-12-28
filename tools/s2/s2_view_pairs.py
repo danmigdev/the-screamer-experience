@@ -8,8 +8,9 @@ For each layout record near, mid, far and pan with the track ID, SCRM digest,
 --camera-fix arguments, output size and frame count. See test_s2_view_pairs.py.
 Record any nondefault time (seconds), camera, camera_pitch (degrees) and
 paused flag on the same row. Omitted values mean 0, "chase", 0 and false.
-Installed indexes also need map metadata matching both rosters. Optional
-HUD art is independent of the outline. No timing gates are inferred.
+Installed indexes also need the selected lighting and map metadata to
+match both rosters. Optional lights, HUD art and weather are outside
+this comparison. No timing gates are inferred.
 The check never launches a renderer and cannot establish visual quality.
 """
 
@@ -21,8 +22,9 @@ import os
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import s2_coverage as coverage  # noqa: E402
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from s2 import s2_coverage as coverage, s2_race_cases
 
 
 def read(path):
@@ -33,6 +35,10 @@ def check_installed_map(track, folder):
     tid = track["id"]
     if len(track["sets"]) != 2:
         raise ValueError(f"{tid}: expected two installed rosters")
+    # Equal scene bytes alone cannot identify the selected day or night layout.
+    names = {Path(group["file"]).as_posix().lower() for group in track["sets"]}
+    if names != s2_race_cases.scene_names(track):
+        raise ValueError(f"{tid}: lighting differs from the installed layout or scene names")
     outline = track.get("outline")
     if (not isinstance(outline, list) or len(outline) < 3
             or any(not isinstance(p, list) or len(p) != 2
