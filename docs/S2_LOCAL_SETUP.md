@@ -71,7 +71,8 @@ Setup verifies the original media and stages a complete offline HD copy in a fre
 
 ## Cancel and repair
 
-Run the cancellation command in a second terminal with the same executable and root.
+Open a second PowerShell window in the same directory and set `$exe` to the
+same opt-in executable. Request cancellation with the same installation root.
 
 ```powershell
 & $exe --install-s2-cancel --install-root .\qa-install
@@ -79,13 +80,35 @@ Run the cancellation command in a second terminal with the same executable and r
 
 Repeat the original setup command to resume. After a forced shutdown the worker job closes. Finished units are eligible for reuse after their keys and files pass verification. Incomplete staging directories can remain on disk. A stopped first attempt leaves no selected index. A stopped upgrade retains the previous selection until the replacement passes all checks and the pointer is switched atomically.
 
-Use `--install-s2-check` to recheck the selected receipt, complete file inventory and runtime index. If the check fails, repeat `--install-s2` with the original source. Supply a freshly validated generation directory or omit `--local-content` to rebuild from the local cache. Setup keeps earlier versions and attempts for inspection. Allow space for the cache and a separate staged copy, including when repairing a damaged version.
+If `--install-s2-check` reports damaged or stale content, repeat
+`--install-s2` with the same `--install-root`, `--originals` and any
+`--s2-select` choice. Specify the tier you want to restore. Omitting
+`--s2-tier` selects CPU.
+
+- For **CPU or offline HD**, use `--s2-tier cpu` or `--s2-tier offline-hd`.
+  Supply a matching prepared folder with `--local-content`, or omit it
+  to let setup check its cache and regenerate missing or damaged units.
+- For **GPU import**, repeat the [original command](#import-a-completed-gpu-overlay)
+  with `--s2-tier gpu`. Both the offline HD folder (`--local-content`) and
+  its matching GPU overlay (`--s2-gpu-overlay`) are required.
+
+Allow space for the cache and a separate staged copy. Setup keeps earlier
+versions and attempts for inspection. After repair, repeat the
+[check command](#command-line) to verify the selected receipt, complete
+file inventory and runtime index.
+
+### Detach S2
+
+To clear the S2 selection while keeping its files, run
 
 ```powershell
 & $exe --install-s2-detach --install-root .\qa-install
 ```
 
-Detaching clears the S2 selection and retains the files. The S1 pointer, preferences, profiles and installed versions are separate. No command here adds a playable title to the shipped menu or removes user files.
+The S1 selection, installed versions and profiles stay in place.
+`--install-s2-check` then reports that S2 is detached. To select S2
+again, repeat setup for the desired tier. The opt-in S2 commands have
+no rollback or uninstall operation.
 
 ### Sharing a destination with S1
 
