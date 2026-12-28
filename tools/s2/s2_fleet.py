@@ -249,7 +249,7 @@ def check_set(path, ids, parts, pivots):
     expected = {i: parts[cid] for i, cid in enumerate(ids)}
     if header["version"] != 5 or header["model_by_owner"] != expected:
         raise ValueError(f"{path.name}: preview order differs from generated model owners")
-    # Read only v5 part records. read_header has checked part count, ranges and file size.
+    # read_header has checked the v5 part count, draw ranges and file size.
     # add_cars appends one contiguous index range per model. Keep the order
     # of car_parts here, independent of how the part records are arranged.
     roles = [(1, "body"), (4, "lamps")]
@@ -261,7 +261,7 @@ def check_set(path, ids, parts, pivots):
     other_end = 0
     with path.open("rb") as stream:
         head = stream.read(60)
-        index_end, part_count = struct.unpack_from("<2I", head, 12)
+        vertices, indices, part_count = struct.unpack_from("<3I", head, 8)
         for _ in range(part_count):
             record = stream.read(64)
             start, count, kind, owner = struct.unpack_from("<4I", record, 32)
@@ -278,17 +278,34 @@ def check_set(path, ids, parts, pivots):
             draws[key] = start, count
             if kind in (2, 3):
                 wheel = name[len(expected[owner]) + 1:].removesuffix("_hub")
-                position = struct.unpack_from("<3f", record, 48)
+                x, y, z, radius = struct.unpack_from("<4f", record, 48)
+                # car_parts writes centre height twice. The engine reads the
+                # second copy separately for wheel spin, including the hub.
+                if not math.isfinite(radius) or radius != y:
+                    raise ValueError(f"{path.name}: wheel radius differs from pivot height at {name}")
+                position = x, y, z
                 if centres[owner].setdefault(wheel, position) != position:
                     raise ValueError(f"{path.name}: tyre and hub pivots differ at {name}")
-    # Additional scenery can occupy indices between the track and the cars.
-    for (_, _, name), draw in reversed(draws.items()):
-        if draw is None:
-            raise ValueError(f"{path.name}: missing part {name}")
-        start, count = draw
-        if start % 3 or start + count != index_end or start < other_end:
-            raise ValueError(f"{path.name}: incorrect index range for part {name}")
-        index_end = start
+        # Additional scenery can occupy indices between the track and the cars.
+        index_end = indices
+        for (_, _, name), draw in reversed(draws.items()):
+            if draw is None:
+                raise ValueError(f"{path.name}: missing part {name}")
+            start, count = draw
+            if start % 3 or start + count != index_end or start < other_end:
+                raise ValueError(f"{path.name}: incorrect index range for part {name}")
+            index_end = start
+
+        # Only the contiguous car draws. A valid range can still reference a
+        # missing vertex, which the scene loader rejects before rendering.
+        stream.seek(60 + 64 * part_count + 48 * vertices + 4 * index_end)
+        remaining = indices - index_end
+        while remaining:
+            count = min(remaining, 65536)
+            data = stream.read(4 * count)
+            if len(data) != 4 * count or any(i >= vertices for i, in struct.iter_unpack("<I", data)):
+                raise ValueError(f"{path.name}: invalid car vertex reference")
+            remaining -= count
     for owner, cid in enumerate(ids):
         if centres[owner] != pivots[cid]:
             raise ValueError(f"{path.name}: wheel pivots differ from source daytime indexed mesh for {cid}")
