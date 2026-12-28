@@ -53,7 +53,7 @@ float FaceHeight(V3 a, V3 b, V3 c, V3 n)
 }
 
 // Where the segment p-q crosses the triangle's outline in xz (parameter along p-q), if it does.
-bool CrossesOutline(const XMFLOAT3& p, const XMFLOAT3& q, const XMFLOAT3 (&t)[3], float& at)
+bool CrossesOutline(const XMFLOAT3& p, const XMFLOAT3& q, const XMFLOAT3 (&t)[3], float& at, bool& interior)
 {
     const float dx = q.x - p.x, dz = q.z - p.z;
     for (int e = 0; e < 3; ++e)
@@ -68,6 +68,7 @@ bool CrossesOutline(const XMFLOAT3& p, const XMFLOAT3& q, const XMFLOAT3 (&t)[3]
         if (s >= 0.0f && s <= 1.0f && u >= 0.0f && u <= 1.0f)
         {
             at = s;
+            interior = s > 0 && s < 1 && u > 0 && u < 1;
             return true;
         }
     }
@@ -119,6 +120,59 @@ Poly Clip(const Poly& in, float a, float b, float c, float d)
         if ((sp <= 0.0f) != (sq <= 0.0f) && out.n < kMaxPoly) out.p[out.n++] = cut(p, q, sp, sq);
     }
     return out;
+}
+
+// Subtract a supporting triangle from the part of the footprint still to check.
+// Projected triangles can overlap. Adding their areas would hide gaps elsewhere.
+struct PointXZ
+{
+    double x, z;
+};
+using Region = std::vector<PointXZ>;
+
+bool HasArea(const Region& p)
+{
+    // Ignore roundoff slivers smaller than one square micrometre.
+    double twice = 0;
+    for (size_t j = 2; j < p.size(); ++j)
+        twice += std::fabs((p[j].x - p[0].x) * (p[j - 1].z - p[0].z) -
+                           (p[j - 1].x - p[0].x) * (p[j].z - p[0].z));
+    return twice > 2e-12;
+}
+
+bool SubtractSupport(std::vector<Region>& gaps, XMFLOAT3 a, XMFLOAT3 b, XMFLOAT3 c)
+{
+    if (Cross(L(b) - L(a), L(c) - L(a)).y > 0) std::swap(b, c);
+    const PointXZ edges[] = {{a.x, a.z}, {b.x, b.z}, {c.x, c.z}, {a.x, a.z}};
+    std::vector<Region> remaining;
+    for (Region& part : gaps)
+    {
+        for (int j = 0; j < 3 && !part.empty(); ++j)
+        {
+            const PointXZ u = edges[j], v = edges[j + 1];
+            auto side = [&](PointXZ p) { return (v.x - u.x) * (p.z - u.z) - (v.z - u.z) * (p.x - u.x); };
+            Region inside, outside;
+            for (size_t i = 0; i < part.size(); ++i)
+            {
+                const PointXZ p = part[i], q = part[(i + 1) % part.size()];
+                const double s = side(p), t = side(q);
+                if (s >= 0) inside.push_back(p);
+                if (s <= 0) outside.push_back(p);
+                if (s * t < 0)
+                {
+                    const double f = s / (s - t);
+                    const PointXZ cut{p.x + f * (q.x - p.x), p.z + f * (q.z - p.z)};
+                    inside.push_back(cut);
+                    outside.push_back(cut);
+                }
+            }
+            if (HasArea(outside)) remaining.push_back(std::move(outside));
+            if (remaining.size() > 64) return false; // keep the wall on fragmented ground
+            part = std::move(inside);
+        }
+    }
+    gaps.swap(remaining);
+    return true;
 }
 
 // Projection interval of the polygon on a 2D axis (x, z).
@@ -255,6 +309,8 @@ void CollisionWorld::Build(const BuildInput& in)
     const auto* tags = in.surfaceData;
     const bool s2 = tags && tags->game == 2 && tags->perFace && tags->trackStart == in.range.indexStart &&
                     tags->faceIds.size() * 3 == in.range.indexCount;
+    const bool tagged = s2 && std::all_of(tags->faceIds.begin(), tags->faceIds.end(),
+                                          [&](uint8_t id) { return id < tags->entries.size(); });
     CollisionWorld fords;
     std::vector<std::pair<size_t, uint32_t>> sheets;
     std::vector<uint8_t> thin;
@@ -347,8 +403,12 @@ void CollisionWorld::Build(const BuildInput& in)
                     const WallFace& w = steep[f];
                     const XMFLOAT3 tri[3] = {w.a, w.b, w.c};
                     float at;
-                    if (crossed[f] || !CrossesOutline(p, q, tri, at)) continue;
+                    bool interior;
+                    if (crossed[f] || !CrossesOutline(p, q, tri, at, interior)) continue;
                     const float y = p.y + (q.y - p.y) * at;
+                    if (tagged && interior && std::min({w.a.y, w.b.y, w.c.y}) < y &&
+                        std::max({w.a.y, w.b.y, w.c.y}) >= y)
+                        steep[f].s2LineCrossing = true;
                     if (std::min({w.a.y, w.b.y, w.c.y}) < y + 1.0f && std::max({w.a.y, w.b.y, w.c.y}) > y + 0.3f)
                         crossed[f] = 1;
                 }
@@ -812,6 +872,62 @@ void CollisionWorld::GatherWalls(const Box& box, float margin, std::vector<uint3
     Query(wallGrid_, box.base.x - ex, box.base.z - ez, box.base.x + ex, box.base.z + ez, out);
 }
 
+// A descending car's tilted nose can intersect the end of a slope even though the
+// road already levels out under it. Require ground under the whole approach and
+// beyond the contact. Missing or conflicting nearby layers retain the collision.
+bool CollisionWorld::SupportedLip(const Box& box, float top, float x0, float z0, float x1, float z1) const
+{
+    const float h = box.clearance;
+    x0 -= h;
+    z0 -= h;
+    x1 += h;
+    z1 += h;
+    if (!(box.up.y > 0 && h > 0 && x0 < x1 && z0 < z1) || !std::isfinite(x0) || !std::isfinite(x1) ||
+        !std::isfinite(z0) || !std::isfinite(z1) || !std::isfinite(top)) return false;
+    auto plane = [&](float x, float z) {
+        return box.base.y - ((x - box.base.x) * box.up.x + (z - box.base.z) * box.up.z) / box.up.y;
+    };
+    const float approach = std::max({plane(x0, z0), plane(x0, z1), plane(x1, z0), plane(x1, z1)});
+    if (!std::isfinite(approach)) return false;
+    const float low = std::max(top, box.base.y) - h;
+    std::vector<uint32_t> faces;
+    GatherSurface(x0, z0, x1, z1, faces);
+    std::vector<Region> gaps{{{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}}};
+    for (uint32_t id : faces)
+    {
+        const auto& f = surfaces_[id];
+        Poly p;
+        for (const XMFLOAT3& v : {f.a, f.b, f.c}) p.p[p.n++] = {v.x, v.y, v.z};
+        p = Clip(p, -1, 0, 0, -x0);
+        p = Clip(p, 1, 0, 0, x1);
+        p = Clip(p, 0, 0, -1, -z0);
+        p = Clip(p, 0, 0, 1, z1);
+        if (p.n < 3) continue;
+
+        // Height on a triangle is affine. The clipped vertices bound the entire
+        // patch. Keep checking for a competing floor even after coverage is full.
+        float lo = p.p[0].h, hi = lo;
+        // A remote deck is irrelevant only if even the least favourable admissible
+        // road height is nearer the tilted support plane everywhere on this patch.
+        bool below = true, above = true;
+        for (int i = 0; i < p.n; ++i)
+        {
+            const float twice = 2 * plane(p.p[i].x, p.p[i].z);
+            if (!std::isfinite(twice) || !std::isfinite(p.p[i].h)) return false;
+            below = below && p.p[i].h < twice - top;
+            above = above && p.p[i].h > twice - low;
+            lo = std::min(lo, p.p[i].h);
+            hi = std::max(hi, p.p[i].h);
+        }
+        if ((below && hi < box.base.y - 2 * h) || (above && lo > box.base.y + 2 * h)) continue;
+        // Interpolating a clipped height and evaluating the same pitched plane
+        // can differ by a few float steps at the back edge of the rectangle.
+        if (!(hi <= top && hi <= approach + 0.0001f && lo > low)) return false;
+        if (!gaps.empty() && !SubtractSupport(gaps, f.a, f.b, f.c)) return false;
+    }
+    return gaps.empty();
+}
+
 bool CollisionWorld::DeepestWallContact(const Box& box, const std::vector<uint32_t>& candidates,
                                         WallContact& out) const
 {
@@ -919,6 +1035,24 @@ bool CollisionWorld::DeepestWallContact(const Box& box, const std::vector<uint32
         in = Clip(in, -1.0f, 0.0f, 0.0f, hw);
         in = Clip(in, 0.0f, 0.0f, 1.0f, hl);
         in = Clip(in, 0.0f, 0.0f, -1.0f, hl);
+        if (w.s2LineCrossing && in.n >= 3 && box.clearance > 0)
+        {
+            const float top = std::max({w.a.y, w.b.y, w.c.y});
+            if (top < box.base.y + box.clearance && std::min({w.a.y, w.b.y, w.c.y}) < box.base.y)
+            {
+                float xa = box.base.x, xb = xa, za = box.base.z, zb = za;
+                for (int i = 0; i < in.n; ++i)
+                {
+                    const auto& p = in.p[i];
+                    const V3 at = B + R * p.x + U * p.h + Fw * p.z;
+                    xa = std::min(xa, at.x);
+                    xb = std::max(xb, at.x);
+                    za = std::min(za, at.z);
+                    zb = std::max(zb, at.z);
+                }
+                if (SupportedLip(box, top, xa, za, xb, zb)) continue;
+            }
+        }
         P3 c = {0, 0, 0};
         const Poly& src = in.n ? in : poly;
         for (int i = 0; i < src.n; ++i)

@@ -126,6 +126,7 @@ private:
     {
         DirectX::XMFLOAT3 a, b, c;
         DirectX::XMFLOAT3 n; // unit face normal (either side)
+        bool s2LineCrossing = false;
     };
     struct SurfaceFace
     {
@@ -136,6 +137,8 @@ private:
     template <class Face>
     static void BuildGrid(Grid& g, const std::vector<Face>& faces, const Grid& shape);
     void Query(const Grid& g, float xa, float za, float xb, float zb, std::vector<uint32_t>& out) const;
+
+    bool SupportedLip(const Box& box, float top, float x0, float z0, float x1, float z1) const;
 
     std::vector<WallFace> walls_;
     std::vector<SurfaceFace> surfaces_;

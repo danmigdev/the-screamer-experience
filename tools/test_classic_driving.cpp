@@ -18,6 +18,7 @@
 #include "ContentIndex.h"
 #include "DrivingChoice.h"
 #include "KnockProps.h"
+#include "Surfaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3323,6 +3324,92 @@ void TestShallowBarrier()
           "shallow barrier: the filtered face cannot stop the same pitched car");
 }
 
+void TestS2SupportedClearance()
+{
+    // At the end of a descent the box is still pitched down. The lip is below body
+    // clearance on the level road ahead, but its top enters the tilted box.
+    enum class Road { Level, Stacked, Gap, Missing, Upper, Landing, Descent, Overlap, Drop, Slab };
+    enum class Scene { Tagged, Untagged, Classic, EmptyTable, NoLine, Miss, End, Graze };
+    for (float x : {-4.0f, 4.0f}) // both diagonals
+    {
+        auto test = [&](const char* name, bool blocks, Road road, Scene scene = Scene::Tagged,
+                        float top = 0.17f, float foot = -0.45f) {
+            WallWorld w({});
+            const auto start = uint32_t(w.indices.size()); // exclude the fixture's flat floor
+            auto strip = [&](float z0, float y0, float z1, float y1) {
+                w.Face({-x, y0, z0}, {x, y0, z0}, {x, y1, z1}, {-x, y1, z1});
+            };
+            const float grade = road == Road::Drop ? 0.10f : 0.07f, end = 0.4f, shelf = -end * grade;
+            if (road == Road::Descent || road == Road::Overlap)
+                strip(-8, 8 * grade, 4, -4 * grade);
+            else
+            {
+                strip(-6, 6 * grade, end, shelf);
+                if (road == Road::Level || road == Road::Stacked) strip(end, shelf, 6, shelf);
+                if (road == Road::Landing) strip(1.8f, top, 6, top);
+                if (road == Road::Gap)
+                {
+                    strip(end, shelf, 1, shelf);
+                    strip(1.002f, shelf, 6, shelf);
+                }
+            }
+            if (road == Road::Stacked) strip(-6, -1.5f, 6, -1.5f);
+            if (road == Road::Stacked || road == Road::Upper) strip(-6, 1.5f, 6, 1.5f);
+            if (road == Road::Drop) strip(end, -0.45f, 6, -0.45f);
+            if (road == Road::Overlap || road == Road::Drop || road == Road::Slab) strip(-12, 0.15f, 12, 0.15f);
+            strip(1.8f, foot, 1.8f, top);
+
+            CollisionWorld::BuildInput in;
+            in.vertices = &w.vertices;
+            in.indices = &w.indices;
+            in.range = {start, uint32_t(w.indices.size()) - start};
+            const float line = scene == Scene::Miss ? 6.0f : scene == Scene::Graze ? 4.0f : 0.0f;
+            const float last = scene == Scene::End ? 1.8f : 4.0f;
+            in.keepNear = {{line, 0, -4}, {line, 0, last}};
+            if (scene != Scene::NoLine) in.lines.push_back(&in.keepNear);
+            in.openLines = true;
+            SurfaceData tags;
+            tags.game = scene == Scene::Classic ? 1 : 2;
+            tags.perFace = true;
+            tags.trackStart = start;
+            tags.trackTriangles = in.range.indexCount / 3;
+            tags.entries.resize(1);
+            tags.entries[0].cls = SurfaceClass::Asphalt;
+            tags.entries[0].flags = kSurfaceRoad;
+            tags.faceIds.resize(tags.trackTriangles, 0);
+            if (scene == Scene::EmptyTable) tags.entries.clear();
+            if (scene != Scene::Untagged) in.surfaceData = &tags;
+            w.world.Build(in);
+
+            const float c = 1 / std::sqrt(1 + grade * grade);
+            const CollisionWorld::Box box{{0, 0, 0}, {1, 0, 0}, {0, c, grade * c}, {0, -grade * c, c}};
+            const float depth = w.Depth(box);
+            const auto& stats = w.world.GetStats();
+            Check(stats.wallFaces == 2 && stats.crossedFaces == 0 && (blocks ? depth > 0.3f : depth == 0),
+                  "supported clearance: %s (diagonal %.0f, depth %.4f)", name, x, depth);
+        };
+        test("clear the supported lip", false, Road::Level);
+        test("ignore remote decks", false, Road::Stacked);
+        test("untagged world", true, Road::Level, Scene::Untagged);
+        test("S1 world", true, Road::Level, Scene::Classic);
+        test("face ids without entries", true, Road::Level, Scene::EmptyTable);
+        test("no racing line", true, Road::Level, Scene::NoLine);
+        test("line misses the lip", true, Road::Level, Scene::Miss);
+        test("line ends on the lip", true, Road::Level, Scene::End);
+        test("line grazes the lateral endpoint", true, Road::Level, Scene::Graze);
+        test("top exceeds clearance above the shelf", true, Road::Level, Scene::Tagged, 0.20f);
+        test("foot at the base", true, Road::Level, Scene::Tagged, 0.17f, 0);
+        test("interrupted support", true, Road::Gap);
+        test("missing support", true, Road::Missing);
+        test("only an overhead deck", true, Road::Upper);
+        test("landing beyond the barrier", true, Road::Landing);
+        test("real barrier on continuing descent", true, Road::Descent);
+        test("second floor above descent", true, Road::Overlap);
+        test("tilted plane selects lower road", true, Road::Drop);
+        test("upper sheet cannot bridge missing support", true, Road::Slab);
+    }
+}
+
 void TestObstaclePass()
 {
     WallWorld w({3.75f});
@@ -4075,6 +4162,7 @@ int main()
     TestStaticResetMotion();
     TestSettlingResetPair();
     TestShallowBarrier();
+    TestS2SupportedClearance();
     TestObstaclePass();
     TestDrawnWalls();
     TestDrawnPosts();
