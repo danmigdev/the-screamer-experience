@@ -436,20 +436,27 @@ expect command none
 
     @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
     def test_selector_retries_a_temporary_failure_when_returning_from_settings(self):
-        import _winapi as win
-        import time
-        import uuid
-        from contextlib import ExitStack
-
         shutil.copyfile(S2_EXE, self.package/'bin/tse.exe')
         self.pkg['files'][0].update(record(self.package, 'bin/tse.exe'))
         self.stage()
         self.activate()
         self.seed_s2()
-        pointer = self.root/'s2-local/current.json'
+        unlisted = 'Launch disabled in this build. No S2 tracks listed.'
+        for path, hint in (('installation.json', unlisted), ('current.json', unlisted),
+                           ('versions/r1/version.json', unlisted),
+                           ('s2-local/current.json', 'Launch disabled. S2 installation needs repair.')):
+            with self.subTest(path=path):
+                self._check_selector_retry(self.root/path, hint)
+
+    def _check_selector_retry(self, target, hint):
+        import _winapi as win
+        import time
+        import uuid
+        from contextlib import ExitStack
+
         pipe = r'\\.\pipe\tse-selector-' + uuid.uuid4().hex
         steps = self.base/'recheck.txt'
-        steps.write_text(f'''expect hint s2 Launch disabled. S2 installation needs repair.
+        steps.write_text(f'''expect hint s2 {hint}
 expect enabled s2 no
 click-key settings
 expect screen SETTINGS
@@ -461,7 +468,7 @@ expect enabled s2 no
 expect command none
 ''', encoding='utf-8')
         # The script opens its timed input only after observing the failure.
-        # Release the pointer without a write, then EOF lets the menu return.
+        # Release the locked file without a write, then EOF lets the menu return.
         version = self.root/'versions/r1'
         args = [version/'runtime/bin/tse.exe', '--menu-test', steps, '--content-index', version/'content/_tse_index.json',
                 '--settings', self.base/'settings.json']
@@ -469,7 +476,7 @@ expect command none
             mode = 1 | 8  # PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS
             pipe_handle = win.CreateNamedPipe(pipe, win.PIPE_ACCESS_DUPLEX, mode, 1, 4096, 4096, 0, 0)
             held.callback(win.CloseHandle, pipe_handle)
-            lock = win.CreateFile(str(pointer), win.GENERIC_READ, 0, 0, win.OPEN_EXISTING, 0, 0)
+            lock = win.CreateFile(str(target), win.GENERIC_READ, 0, 0, win.OPEN_EXISTING, 0, 0)
             held.callback(win.CloseHandle, lock)
             process = subprocess.Popen(args, cwd=self.base, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             try:

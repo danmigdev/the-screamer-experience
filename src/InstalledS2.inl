@@ -260,6 +260,7 @@ struct S2SelectorCheck
     fs::path version;
     Watch installation, active, selection, content;
     S2MenuStatus status = S2MenuStatus::Checking;
+    bool hostCheckFailed = false;
     std::atomic<bool> stop{false};
     std::future<void> worker; // joins before the watches and cancellation flag are destroyed
 
@@ -283,6 +284,7 @@ struct S2SelectorCheck
     void Check()
     {
         status = S2MenuStatus::Unlisted;
+        hostCheckFailed = false;
         try
         {
             const auto poll = [this] {
@@ -324,7 +326,12 @@ struct S2SelectorCheck
             LoadSelectedS2(selected, nullptr, poll);
             status = S2MenuStatus::Verified;
         }
-        catch (const std::exception&) {} // Show a fixed notice. Do not expose paths or block S1.
+        catch (const std::exception&)
+        {
+            // A host read failure shares the generic notice with an absent S2
+            // workspace. Only the failure needs another check on entry.
+            hostCheckFailed = status == S2MenuStatus::Unlisted;
+        }
     }
 
     S2MenuStatus Status(S2MenuQuery query)
@@ -342,7 +349,7 @@ struct S2SelectorCheck
             }
             // Releasing an exclusive reader sends no directory notification.
             // Retry a failed check once on title entry, never on a row refresh.
-            const bool retry = query == S2MenuQuery::Enter && status == S2MenuStatus::Invalid;
+            const bool retry = query == S2MenuQuery::Enter && (hostCheckFailed || status == S2MenuStatus::Invalid);
             if (!retry && status != S2MenuStatus::Checking && !Changed()) return status;
             if (attempt == 2) return S2MenuStatus::Checking;
             installation.reset();
