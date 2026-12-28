@@ -166,6 +166,32 @@ class S1FrontFlowTests(unittest.TestCase):
     def test_options_roundtrip(self):
         self.menu_test(REPO/'tests/menu/options_roundtrip.txt', self.full)
 
+    def test_one_percent_music_survives_menu_and_race_launches(self):
+        # A saved percentage of 1 would mean full volume as a bare command-line value.
+        settings = self.root/'quiet.json'
+        settings.write_text(json.dumps({'audio': {'music_volume': 1}}), encoding='utf-8')
+        script = self.root/'quiet.txt'
+        script.write_text("""
+            reload-settings
+            expect setting audio.music_volume 1
+            expect backdrop --music-volume 0.01
+            accept
+            expect kind s1intro
+            expect arg --music-volume 0.01
+            race
+            expect backdrop --music-volume 0.01
+            menu
+            accept
+            tick 0.55
+            accept
+            accept
+            accept
+            expect kind quick
+            expect arg --music-volume 0.01
+        """, encoding='utf-8')
+        result = run('--menu-test', script, '--content-index', self.full, '--settings', settings)
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-3000:])
+
     def test_cockpit_setup(self):
         self.menu_test(REPO/'tests/menu/cockpit_setup.txt', self.index)
 
