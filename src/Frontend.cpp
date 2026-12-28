@@ -2775,7 +2775,8 @@ void Frontend::Activate(const MenuRow& row)
             // Screamer 1 boots like the original: its intro over the rotation's attract race, then its main page.
             LaunchS1Attract();
         }
-        else if (key == "s1" || key == "s2" || key == "rally")
+        // S2 requires a separate validated startup path even if its title row is enabled.
+        else if (key == "s1" || key == "rally")
         {
             StartDraft(key, "quick");
             Push(ScreenId::Game);
