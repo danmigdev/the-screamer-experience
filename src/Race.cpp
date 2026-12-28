@@ -307,7 +307,12 @@ bool RaceSession::Init(ScreamerScene& scene, const RaceOptions& opt)
     net_.SetSilentExit(opt.netSilentExit);
     if (!opt.trace.empty())
     {
-        if (_wfopen_s(&trace_, opt.trace.c_str(), L"w") != 0 || !trace_)
+        const wchar_t* mode = L"w";
+#ifdef TSE_S2_SETUP
+        // A second capture may have claimed this fresh trace name during scene loading.
+        if (opt.isolatedProfile && opt.verifyS2Replay) mode = L"wx";
+#endif
+        if (_wfopen_s(&trace_, opt.trace.c_str(), mode) != 0 || !trace_)
         {
             LogError("[race] cannot write %s", WideToUtf8(opt.trace).c_str());
             return false;
@@ -2308,9 +2313,11 @@ int RaceSession::RunHeadless(double seconds, CameraMode mode, [[maybe_unused]] c
     const bool realTime = net_.GetRole() != Role::None;
 #ifdef TSE_S2_SETUP
     S1Replay recording;
-    if (opt_.verifyS2Replay && (realTime || !opt_.autopilot || scene_->surfaces_.game != 2 || !driver_))
+    // Alternate inputs are confined to the isolated local capture command.
+    const bool scriptedCapture = !saveReplay.empty() && input_.HasScript() && !opt_.autopilot;
+    if (opt_.verifyS2Replay && (realTime || (!opt_.autopilot && !scriptedCapture) || scene_->surfaces_.game != 2 || !driver_))
     {
-        LogError("Replay verification requires an offline S2 player autopilot race");
+        LogError("Replay verification requires an offline S2 autopilot race or scripted capture");
         Shutdown();
         return 1;
     }

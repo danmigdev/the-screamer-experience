@@ -2,6 +2,7 @@
 #include "S2Replay.h"
 #include "S1File.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -165,6 +166,29 @@ static bool Test(const fs::path& folder)
     CHECK(!command({L"--s2-replay", broken}) && !command({L"--sim-only", L"1801"}));
     CHECK(!Prepare({L"--track", pack, L"--s2-replay-out", file, L"--autopilot", L"--sim-only", L"60"}, request, error) &&
           refused());
+    const auto output = (folder / "new.s2rp").wstring();
+    const auto script = (folder / "input script.txt").wstring();
+    std::ofstream(fs::path(script)) << "0 1 0 0\n";
+    auto capture = [&](const Args& drivers) {
+        Args args{L"--track", pack, L"--s2-replay-out", output, L"--sim-only", L"60"};
+        args.insert(args.end(), drivers.begin(), drivers.end());
+        return Prepare(args, request, error);
+    };
+    CHECK(capture({L"--autopilot"}) && request.output == output);
+    CHECK(!capture({}) && refused());
+    CHECK(!capture({L"--input-script", script, L"--autopilot"}) && refused());
+    CHECK(!command({L"--input-script", script}) && refused());
+    CHECK(!capture({L"--input-script", script, L"--records", records.wstring()}) && refused());
+    const auto trace = folder / "existing.csv";
+    std::ofstream(trace) << "previous trial";
+    CHECK(!capture({L"--input-script", script, L"--trace", trace.wstring()}) && refused());
+    CHECK(Bytes(trace) == "previous trial");
+    CHECK(capture({L"--input-script", script}) && request.output == output && !Writable(pack));
+    const auto& args = request.args;
+    const auto input = std::find(args.begin(), args.end(), L"--input-script");
+    CHECK(input != args.end() && input + 1 != args.end() && input[1] == script);
+    CHECK(std::count(args.begin(), args.end(), L"--verify-s2-replay") == 1 &&
+          std::count(args.begin(), args.end(), L"--autopilot") == 0 && !fs::exists(output));
     CHECK(command({L"--verify-s2-replay"}) && error.empty() && Same(sample, request.playback.poses));
     const auto extended = Example(60 * 600 + 1);
     const auto longFile = (folder / "long.s2rp").wstring();
