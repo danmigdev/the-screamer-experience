@@ -11,9 +11,14 @@ standard parameters. No inventory result verifies playback. Keep it local.
 """
 import argparse
 from collections import Counter
+from contextlib import ExitStack, contextmanager
+from functools import partial
 import json
+import mmap
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 import zipfile
 import zlib
@@ -26,6 +31,38 @@ from s2 import s2_disc, s2_media
 
 
 TABLES = ('GAME.DTR', 'MENU.DTR') + tuple(f'AMBIENT{i}.DTR' for i in range(7))
+
+
+@contextmanager
+def _mapped_bank(path, size):
+    """Expose the real archive to the directory validator without copying its payload."""
+    path = s2_media._local(path)
+    with path.open('rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise ValueError('Bank changed before inspection')
+        with mmap.mmap(stream.fileno(), size, access=mmap.ACCESS_READ) as data:
+            yield data
+        after = s2_media._local(path).stat()
+        if not os.path.samestat(info, after) or after.st_size != size or after.st_mtime_ns != info.st_mtime_ns:
+            raise ValueError('Bank changed during inspection')
+
+
+def _bank_entries(folder, files, views):
+    # Keep intake's checked names, size budgets and DAT inspector. Both
+    # discovery and inventory can read the original directory through a view.
+    opened = {}
+
+    def read(entry):
+        if entry.name not in opened:
+            opened[entry.name] = views.enter_context(_mapped_bank(folder / entry.name, entry.size))
+        return opened[entry.name]
+
+    entries = files.copy()
+    for key, entry in files.items():
+        if '/'.join(key.split('/')[-2:]) in ('data/sound.dat', 'data/game.dat', 'config/setup.dat'):
+            entries[key] = s2_media.Entry(entry.name, entry.size, partial(read, entry))
+    return entries
 
 
 def _directory(data):
@@ -41,7 +78,9 @@ def _section(data, members, name, section):
     text = data[entry.offset:entry.offset + entry.packed]
     if entry.flags & 2:
         try:
-            text = lzw.decode(text, entry.size, strict_limit=True)
+            # The decoder stops at the limit even when another literal follows.
+            # One byte of lookahead catches overflow at an exact code boundary.
+            text = lzw.decode(text, entry.size + 1, strict_limit=True)
         except lzw.LzwError as exc:
             raise ValueError('Invalid compressed sound table') from exc
     if len(text) != entry.size:
@@ -234,9 +273,12 @@ def inventory(source, select=None):
     # Compare its metadata before and after the check, without reading audio.
     selected = None
     path = Path(source)
-    if path.suffix.casefold() in ('.cue', '.bin') and not s2_media._local(path).is_dir():
+    directory = s2_media._local(path).is_dir()
+    if path.suffix.casefold() in ('.cue', '.bin') and not directory:
         selected = _standalone_metadata(path)
-    with s2_media.open_media(source) as (files, disc_audio):
+    with s2_media.open_media(source) as (files, disc_audio), ExitStack() as views:
+        if directory:
+            files = _bank_entries(path, files, views)
         result = s2_media.identify(files, select, disc_audio)
         if not result.selected:
             raise ValueError(result.message)

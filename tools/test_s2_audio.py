@@ -2,7 +2,9 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -299,6 +301,89 @@ class InventoryTests(unittest.TestCase):
         for data in (bank()[:-1], bank(omit=4), bank(broken_size=True)):
             with self.assertRaises(ValueError):
                 sound.sound_bank(data)
+
+    def test_compressed_table_length_must_cover_all_decoded_codes(self):
+        # A complete list fits exactly. One more literal starts a new code.
+        original = compressed
+
+        def short(name, text):
+            entry, packed, size, flags = original(name, text + b'X')
+            return entry, packed, size - 1, flags
+
+        with mock.patch(__name__ + '.compressed', short):
+            for inspect, data in ((sound.sound_bank, bank()), (sound.disc_order, game())):
+                with self.subTest(inspect=inspect.__name__), self.assertRaises(ValueError):
+                    inspect(data)
+
+    def test_rejects_misdeclared_and_overlapping_raw_ranges(self):
+        original = bank()
+        start = len(original) - 4 - struct.unpack_from('<I', original, len(original) - 4)[0]
+        # First RAW's offset, packed length, decoded length and flags.
+        for field, value in ((0, 1), (0, start - 1), (1, 0), (1, 23), (2, 25), (3, 1), (3, 2)):
+            data = bytearray(original)
+            struct.pack_into('<I', data, start + 16 + 4 * field, value)
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                sound.sound_bank(data)
+
+    def test_directory_inventory_skips_full_bank_reads_with_or_without_setup(self):
+        from test_s2_media import installation
+
+        files = installation()
+        files['DATA/SOUND.DAT'] = bank()
+        files['DATA/GAME.DAT'] = game()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'Suite'
+            for name, data in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            regular = media._file
+
+            def no_copy(path):
+                entry = regular(path)
+                if path.name in ('SOUND.DAT', 'GAME.DAT', 'SETUP.DAT'):
+                    return media.Entry(entry.name, entry.size, lambda: self.fail('whole archive read'))
+                return entry
+
+            with mock.patch.object(media, '_file', no_copy):
+                result = sound.inventory(temp)
+                self.assertEqual(result['bank'], sound.sound_bank(files['DATA/SOUND.DAT']))
+                self.assertEqual(result['disc_order'], sound.disc_order(files['DATA/GAME.DAT']))
+                self.assertEqual(result['disc']['status'], 'missing')
+                self.assertEqual(result['disc']['slots'], [None] * 7)
+                self.assertEqual(result['setup_only'], {})
+                setup = root / 'CONFIG/SETUP.DAT'
+                setup.parent.mkdir()
+                setup.write_bytes(archive([stored('TEST.BNK', b'opaque')]))
+                self.assertEqual(sound.inventory(temp)['setup_only'], {'.BNK': 1})
+                setup.write_bytes(b'broken')
+                with self.assertRaises(ValueError):
+                    sound.inventory(temp)
+
+    def test_directory_view_is_read_only_bounded_and_closed_on_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            path = folder / 'DATA/GAME.DAT'
+            path.parent.mkdir()
+            path.write_bytes(game())
+            with media.open_media(folder) as (files, _), contextlib.ExitStack() as views:
+                entry = sound._bank_entries(folder, files, views)['data/game.dat']
+                with self.assertRaises(ValueError):
+                    media.read_entry(entry, entry.size - 1)
+                data = media.read_entry(entry, entry.size)
+                self.assertIs(data, media.read_entry(entry, entry.size))
+                with self.assertRaises(TypeError):
+                    data[0] = 0
+            self.assertTrue(data.closed)
+            with self.assertRaisesRegex(ValueError, 'changed during'):
+                with sound._mapped_bank(path, entry.size) as data:
+                    old = path.stat()
+                    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns + 5_000_000_000))
+            self.assertTrue(data.closed)
+            path.write_bytes(b'truncated')
+            with self.assertRaisesRegex(ValueError, 'changed before'):
+                with sound._mapped_bank(path, entry.size):
+                    self.fail('unexpected mapping')
 
     def test_unsupported_format_and_invalid_loop(self):
         for old, new in ((b'd16000', b'd0'), (b'd8', b'd16'), (b'd0 d0', b'd1 d0'),
