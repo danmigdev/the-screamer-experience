@@ -85,6 +85,38 @@ class DrivingProbeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--frames") + 1], str(probe.SAMPLES))
         self.assertEqual(command[command.index("--music") + 1], "off")
 
+    def test_require_the_complete_script_and_scripted_race(self):
+        commands = probe.PROBES["brake"]
+        start = b"[info]  [race] single player, 1 laps, 1 cars, input script"
+
+        def result(command, **kwargs):
+            script = command[command.index("--input-script") + 1]
+            receipt = f"[info]  Input script {script}: {len(commands)} lines".encode()
+            lines = {
+                "valid": [receipt, start],
+                "partial": [f"[info]  Input script {script}: {len(commands) - 1} lines".encode(), start],
+                "wrong file": [receipt.replace(b"controls.txt", b"other.txt"), start],
+                "duplicate": [receipt, receipt, start],
+                "absent": [start],
+                "unconfirmed": [receipt],
+                "different driver": [receipt, start.replace(b"input script", b"autopilot")],
+                "conflicting": [receipt, start, start.replace(b"input script", b"autopilot")],
+            }[case]
+            lines.append(f"[info]  Rendered {probe.SAMPLES} frames, final mode Off".encode())
+            return mock.Mock(returncode=0, stdout=b"\r\n".join(lines))
+
+        with mock.patch.object(probe.subprocess, "run", side_effect=result), \
+                mock.patch.object(probe, "capture", return_value={"trace": "same"}) as capture:
+            for rendered in (False, True):
+                case = "valid"
+                row = probe.attempt(self.path, self.path, 0, commands, rendered=rendered)
+                self.assertEqual(row["trace"], "same")
+                for case in ("partial", "wrong file", "duplicate", "absent", "unconfirmed",
+                             "different driver", "conflicting"):
+                    with self.subTest(case=case, rendered=rendered), self.assertRaisesRegex(ValueError, "script"):
+                        probe.attempt(self.path, self.path, 0, commands, rendered=rendered)
+            self.assertEqual(capture.call_count, 2)
+
     def test_render_difference_fails_even_when_all_headless_repeats_pass(self):
         a = self.run_record()
         self.data[310, 1] += 1
