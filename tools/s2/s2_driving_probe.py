@@ -129,10 +129,18 @@ def attempt(exe, scene, owner, commands, *, rendered=False):
                                "--music", "off", "--settings", "local.json", "--records", "records.json",
                                "--ghost-dir", "ghosts"], cwd=folder, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=180 if rendered else 120, startupinfo=startup)
-        if proc.returncode or b"[error]" in proc.stdout.lower() or b"input script" not in proc.stdout:
+        if proc.returncode or b"[error]" in proc.stdout.lower():
             raise ValueError(f"scripted drive failed (exit {proc.returncode})")
         if rendered and f"Rendered {SAMPLES} frames,".encode() not in proc.stdout:
             raise ValueError("renderer did not confirm the requested frame count")
+        # LoadScript skips malformed rows and succeeds if even one row survives.
+        lines = proc.stdout.splitlines()
+        receipts = [line for line in lines if line.startswith(b"[info]  Input script ")]
+        if receipts != [f"[info]  Input script {script}: {len(commands)} lines".encode("utf-8")]:
+            raise ValueError("engine did not confirm the complete input script")
+        starts = [line for line in lines if line.startswith(b"[info]  [race] single player,")]
+        if starts != [b"[info]  [race] single player, 1 laps, 1 cars, input script"]:
+            raise ValueError("engine did not confirm one scripted solo race")
         if digest(script) != controls:
             raise ValueError("input script changed during the run")
         return dict(input=controls, **capture(trace, rendered=rendered))
