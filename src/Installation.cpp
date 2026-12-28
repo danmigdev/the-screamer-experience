@@ -195,6 +195,43 @@ std::string Unique()
     return std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()) + "-" + std::to_string(++serial);
 }
 
+void DiscardWrite(const fs::path& temporary, HANDLE original, const std::string& text, DWORD written)
+{
+    // Another writer may already have taken this name. Verify and dispose
+    // through the same exclusive handle, without following a replacement link.
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    FILE_ID_INFO expected{}, actual{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileInformationByHandleEx(original, FileIdInfo, &expected, sizeof(expected)) &&
+        GetFileInformationByHandleEx(file, FileIdInfo, &actual, sizeof(actual)) &&
+        expected.VolumeSerialNumber == actual.VolumeSerialNumber &&
+        !std::memcmp(&expected.FileId, &actual.FileId, sizeof(expected.FileId)) &&
+        GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 && !info.nFileSizeHigh &&
+        info.nFileSizeLow == written && written <= text.size() &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+    {
+        // Truncating and rewriting a file in place can preserve its ID.
+        char buffer[4096];
+        DWORD offset = 0;
+        while (offset < written)
+        {
+            const DWORD count = std::min<DWORD>(sizeof(buffer), written - offset);
+            DWORD got = 0;
+            if (!ReadFile(file, buffer, count, &got, nullptr) || got != count ||
+                std::memcmp(buffer, text.data() + offset, count)) break;
+            offset += count;
+        }
+        if (offset == written)
+        {
+            FILE_DISPOSITION_INFO discard{TRUE};
+            SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard));
+        }
+    }
+    CloseHandle(file);
+}
+
 void AtomicWrite(const fs::path& path, const Json& value)
 {
     NoReparse(path);
@@ -205,10 +242,18 @@ void AtomicWrite(const fs::path& path, const Json& value)
     DWORD written = 0;
     const bool ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) &&
                     written == text.size() && FlushFileBuffers(file);
+    // Pin the file ID across the close and move without blocking replacement.
+    HANDLE original = ReOpenFile(file, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
     CloseHandle(file);
+    const bool published = ok && MoveFileExW(temporary.c_str(), path.c_str(),
+                                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (original != INVALID_HANDLE_VALUE)
+    {
+        if (!published) DiscardWrite(temporary, original, text, written);
+        CloseHandle(original);
+    }
     Require(ok, "Cannot persist transaction metadata; previous version retained");
-    Require(MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
-            "Cannot activate transaction metadata; previous version retained");
+    Require(published, "Cannot activate transaction metadata; previous version retained");
 }
 
 Json Document(const char* format)
