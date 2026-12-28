@@ -29,6 +29,14 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 
 
+def short_name(path):
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.GetShortPathNameW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong]
+    buffer = ctypes.create_unicode_buffer(32768)
+    count = k.GetShortPathNameW(str(path), buffer, len(buffer))
+    return Path(buffer.value) if 0 < count < len(buffer) else path
+
+
 def record(root, name, **extra):
     path = root/name
     return dict(path=name, sha256=digest(path), size=path.stat().st_size, **extra)
@@ -383,7 +391,7 @@ class InstallationTests(unittest.TestCase):
         saved = profile_snapshot(profile)
         steps = self.base/'installed-s2-status.txt'
 
-        def check(hint, *args):
+        def check(hint, *args, direct=False):
             steps.write_text(f'''expect key s1
 expect hint s2 {hint}
 expect enabled s2 no
@@ -399,25 +407,93 @@ expect enabled s2 no
 expect command none
 ''', encoding='utf-8')
             self.call('--menu-test', steps, *args, exe=self.root/'tse.exe')
+            if direct:
+                # The bootstrap normally resolves the path before invoking the installed child.
+                root = self.root.resolve()
+                for folder in dict.fromkeys((root, short_name(root))):
+                    version = folder/'versions/r1'
+                    self.call('--menu-test', steps, '--content-index', version/'content/_tse_index.json',
+                              '--settings', self.base/'settings.json', exe=version/'runtime/bin/tse.exe')
             self.assertEqual(profile_snapshot(profile), saved)
 
         check('Launch disabled in this build. No S2 tracks listed.')
         self.seed_s2()
         verified = 'S2 installation verified. Launch disabled in this build.'
         invalid = 'Launch disabled. S2 installation needs repair.'
-        check(verified)
+        check(verified, direct=True)
         check('Launch disabled in this build.', '--content-index', write_index(self.base/'loose.json', None))
         slot = self.root/'s2-local'
         scene = next((slot/'versions').glob('*/tracks/*.scrm'))
         original = scene.read_bytes()
         scene.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
-        check(invalid)
+        check(invalid, direct=True)
         scene.unlink()
         check(invalid)
         scene.write_bytes(original)
         check(verified)
         self.s2_operation('--install-s2-detach')
-        check('Launch disabled. No S2 installation selected.')
+        check('Launch disabled. No S2 installation selected.', direct=True)
+
+    @unittest.skipUnless(S2_EXE, 'Set TSE_S2_SETUP_TEST_EXE to an opt-in build')
+    def test_selector_retries_a_temporary_failure_when_returning_from_settings(self):
+        import _winapi as win
+        import time
+        import uuid
+        from contextlib import ExitStack
+
+        shutil.copyfile(S2_EXE, self.package/'bin/tse.exe')
+        self.pkg['files'][0].update(record(self.package, 'bin/tse.exe'))
+        self.stage()
+        self.activate()
+        self.seed_s2()
+        pointer = self.root/'s2-local/current.json'
+        pipe = r'\\.\pipe\tse-selector-' + uuid.uuid4().hex
+        steps = self.base/'recheck.txt'
+        steps.write_text(f'''expect hint s2 Launch disabled. S2 installation needs repair.
+expect enabled s2 no
+click-key settings
+expect screen SETTINGS
+play {pipe}
+back
+expect key settings
+expect hint s2 S2 installation verified. Launch disabled in this build.
+expect enabled s2 no
+expect command none
+''', encoding='utf-8')
+        # The script opens its timed input only after observing the failure.
+        # Release the pointer without a write, then EOF lets the menu return.
+        version = self.root/'versions/r1'
+        args = [version/'runtime/bin/tse.exe', '--menu-test', steps, '--content-index', version/'content/_tse_index.json',
+                '--settings', self.base/'settings.json']
+        with ExitStack() as held:
+            mode = 1 | 8  # PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS
+            pipe_handle = win.CreateNamedPipe(pipe, win.PIPE_ACCESS_DUPLEX, mode, 1, 4096, 4096, 0, 0)
+            held.callback(win.CloseHandle, pipe_handle)
+            lock = win.CreateFile(str(pointer), win.GENERIC_READ, 0, 0, win.OPEN_EXISTING, 0, 0)
+            held.callback(win.CloseHandle, lock)
+            process = subprocess.Popen(args, cwd=self.base, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                deadline = time.monotonic() + 10
+                while process.poll() is None and time.monotonic() < deadline:
+                    try:
+                        win.ConnectNamedPipe(pipe_handle)
+                    except OSError as exc:
+                        if exc.winerror == 536:  # ERROR_PIPE_LISTENING
+                            time.sleep(0.01)
+                            continue
+                        if exc.winerror != win.ERROR_PIPE_CONNECTED:
+                            raise
+                    break
+                else:
+                    self.fail('Selector did not reach Settings')
+                held.close()
+                output, _ = process.communicate(timeout=20)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+                process.stdout.close()
+        self.assertEqual(process.returncode, 0, output)
 
     def test_native_root_dispatches_menu_with_generated_index(self):
         self.stage(); self.activate()
@@ -917,13 +993,10 @@ expect command none
         long_path = self.base/'OriginalSourcesForAliasTest'
         self.originals.rename(long_path)
         self.originals = long_path
-        k = ctypes.WinDLL('kernel32', use_last_error=True)
-        k.GetShortPathNameW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong]
-        buffer = ctypes.create_unicode_buffer(32768)
-        count = k.GetShortPathNameW(str(long_path), buffer, len(buffer))
-        if not count or buffer.value.lower() == str(long_path).lower():
+        alias = short_name(long_path)
+        if alias == long_path:
             self.skipTest('Host volume does not provide an 8.3 alias for this fixture')
-        self.stage(success=False, root=Path(buffer.value)/'new-install')
+        self.stage(success=False, root=alias/'new-install')
         self.assertFalse((long_path/'new-install').exists())
 
     def test_source_symlink_rejected(self):

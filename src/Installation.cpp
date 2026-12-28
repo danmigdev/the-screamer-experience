@@ -1663,7 +1663,7 @@ S2MenuProbe InstalledS2MenuProbe(const ContentIndex& index)
                      (version / L"content/_tse_index.json").make_preferred().c_str())) return {};
         auto check = std::make_shared<S2SelectorCheck>();
         check->version = version;
-        return [check](bool wait) { return check->Status(wait); };
+        return [check](S2MenuQuery query) { return check->Status(query); };
     }
     catch (const std::exception&) { return {}; }
 }
