@@ -14,9 +14,23 @@ DestructionMatch::~DestructionMatch()
     if (bracket_) bracket_->Interrupt(ticket_);
 }
 
+bool DestructionMatch::CheckRoster(const ScreamerScene& s, size_t drivers)
+{
+    // Both the grid and the bracket cycle through the reordered model list.
+    // A higher part owner can leave an empty slot inside that list.
+    if (s.models_.empty()) return false;
+    for (size_t i = 0; i < std::min(drivers, s.models_.size()); ++i)
+    {
+        if (s.models_[i].body.indexCount) continue;
+        LogError("Destruction requires a car body for model %zu", s.OriginalModel(i));
+        return false;
+    }
+    return true;
+}
+
 bool DestructionMatch::SetDuel(ScreamerScene& s, destruction::Playoffs& bracket)
 {
-    if (!bracket.Next() || s.CarCount() != 2 || s.models_.empty()) return false;
+    if (!bracket.Next() || s.CarCount() != 2 || !CheckRoster(s, bracket.Entrants())) return false;
     bracket_ = &bracket;
     duel_ = *bracket.Next();
     ticket_ = bracket.Begin();
@@ -38,7 +52,7 @@ bool DestructionMatch::SetDuel(ScreamerScene& s, destruction::Playoffs& bracket)
 
 bool DestructionMatch::Init(ScreamerScene& s, const std::wstring& venue, bool autopilot, unsigned seed, const std::wstring& script)
 {
-    if (!s.draws_.empty() || s.models_.empty() || s.CarCount() < 2 || s.atlasW_ != 256) return false;
+    if (!s.draws_.empty() || s.CarCount() < 2 || s.atlasW_ != 256 || !CheckRoster(s, s.CarCount())) return false;
     if (!script.empty() && !input_.LoadScript(script)) return false;
     scene_ = &s;
     autopilot_ = autopilot || (bracket_ && !duel_.HasPlayer());

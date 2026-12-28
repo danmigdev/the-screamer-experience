@@ -119,7 +119,7 @@ exercise all six routes without starting a session.
 | Direct join | S1 field, selected model and saved direct address | Session compatibility and refusal |
 | Automatic relay | S1 request with a server and no room | Pairing, timeouts and cancellation |
 | Named relay | S1 request with a room, direct address retained | Room matching and refusal |
-| Destruction | First eligible S1 field, saved racing preferences retained | Direct venue launches and results |
+| Destruction | [All ten event forms](plans/20261228_134613_s2_destruction_launch.md) reject mixed fields and missing assigned bodies. Synthetic S1 playoffs preserved their results. | Installed events, larger brackets and circuit results |
 
 With one valid S1 field, a second layout containing an S2 car is
 absent from the standalone choices. No eligible field means neither

@@ -40,6 +40,7 @@ public:
     const DestructionDamage& Damage() const { return damage_; }
 
 private:
+    static bool CheckRoster(const ScreamerScene& scene, size_t drivers);
     bool PlaceGrid();
     void CheckGates(size_t previous);
     void CircuitHud(const Hud& hud, OverlayFrame& out, const FontAtlas& font, UINT width, UINT height) const;
