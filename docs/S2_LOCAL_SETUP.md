@@ -15,6 +15,16 @@ $exe = ".\build\candidate\bin\tse.exe"
 
 The Python command uses the four pinned files in the chosen offline directory. Skip this step if the same per-user toolchain is already installed. Setup rechecks it without downloading anything. The optional generator payload is embedded only in the opt-in build. The developer recipe has its own independent tool list.
 
+## Private package for upgrade tests
+
+For a disposable Windows package use a fresh output directory outside the repository's `dist` tree.
+
+```powershell
+python tools/package_release.py v0.0.1 --private-qa --engine $exe --output .\work\qa\candidate
+```
+
+The packager verifies the embedded workers in both executables. The developer pair requires `--private-qa` even if it occupies the default build location. Keep the ZIP and `SHA256SUMS.txt` private. Their names match the files expected by the [upgrade checker](../tools/check_release_upgrade.py). The developer worker includes preview tools and remains [blocked for distribution](DISTRIBUTION_POLICY.md#development-tools).
+
 ## Setup window
 
 After preparing the private toolchain, open the window from the opt-in build.

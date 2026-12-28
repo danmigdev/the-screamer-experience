@@ -23,6 +23,19 @@ NOTICES = {
 }
 
 
+def invented_notices(build, sdk):
+    files = {'bin/nvngx_dlss.license.txt': sdk / 'bin/x64/nvngx_dlss.license.txt',
+             'licenses/nvidia-streamline/license.txt': sdk / 'license.txt',
+             'licenses/nvidia-streamline/3rd-party-licenses.md': sdk / '3rd-party-licenses.md',
+             'licenses/ymfm/LICENSE': build / 'licenses/ymfm/LICENSE'}
+    pins = {}
+    for name, path in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+        pins[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files, pins
+
+
 class GenerationPayloadTests(unittest.TestCase):
     def test_release_checks_both_workers_before_creating_output(self):
         standard = {'tools/generate.py': b'# invented generator\n'}
@@ -33,9 +46,9 @@ class GenerationPayloadTests(unittest.TestCase):
                 patch.object(package_release, 'generation_files', return_value=standard), \
                 patch('build_s2_payload.files', return_value={}) as offline, \
                 patch('build_s2_payload.gpu_files', return_value=optional):
-            package_release.check_generation_payloads(b'engine', b'setup' + s1)
+            self.assertFalse(package_release.check_generation_payloads(b'engine', b'setup' + s1))
             offline.assert_not_called()
-            package_release.check_generation_payloads(b'engine' + s2, s2 + b'setup' + s1)
+            self.assertTrue(package_release.check_generation_payloads(b'engine' + s2, s2 + b'setup' + s1))
             engine = Path(temp) / 'tse.exe'
             output = Path(temp) / 'dist'
             for case, app, setup in (
@@ -47,9 +60,86 @@ class GenerationPayloadTests(unittest.TestCase):
                 with self.subTest(case=case):
                     engine.write_bytes(b'engine' + app)
                     engine.with_name('tse-setup.exe').write_bytes(b'setup' + s1 + setup)
-                    with self.assertRaisesRegex(ValueError, 'generation payload'):
-                        package_release.package('v0.0.1', output, engine)
-                    self.assertFalse(output.exists())
+                    for private in (False, True):
+                        with self.assertRaisesRegex(ValueError, 'generation payload'):
+                            package_release.package('v0.0.1', output, engine, private_qa=private)
+                        self.assertFalse(output.exists())
+
+    def test_developer_worker_requires_explicit_private_packaging_outside_dist(self):
+        standard = {'tools/generate.py': b'# invented generator\n'}
+        optional = {'tools/s2/s2_setup.py': b'# invented optional setup\n'}
+        s1, s2 = generation_zip(standard), generation_zip(optional)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            build, sdk = root / 'build/release', root / 'sdk'
+            dist, private = root / 'dist', root / 'dist-private'
+            engine = build / 'bin/tse.exe'
+            setup = engine.with_name('tse-setup.exe')
+            engine.parent.mkdir(parents=True)
+            engine.write_bytes(b'engine' + s2)
+            setup.write_bytes(b'setup' + s2 + s1)
+            for name in ('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md', 'tools/install-dlss.ps1'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+            _, pins = invented_notices(build, sdk)
+            with patch.multiple(package_release, ROOT=root, SDK=sdk, NOTICE_HASHES=pins), \
+                    patch.multiple(upgrade, ROOT=root, NOTICE_HASHES=pins), \
+                    patch.object(package_release, 'generation_files', return_value=standard), \
+                    patch('build_s2_payload.files', return_value={}), \
+                    patch('build_s2_payload.gpu_files', return_value=optional):
+                version = 'v0.0.1'
+                for args in ([], ['--engine', str(engine), '--output', str(private)]):
+                    with self.assertRaisesRegex(ValueError, '--private-qa'):
+                        package_release.main([version, *args])
+                with self.assertRaisesRegex(ValueError, 'outside'):
+                    package_release.main([version, '--private-qa'])
+                blocked = [dist, dist / 'qa', root / 'scratch/../dist/qa']
+                if os.name == 'nt':
+                    blocked.extend([root / 'DIST', root / 'dist.'])
+                for output in blocked:
+                    with self.subTest(output=output), self.assertRaisesRegex(ValueError, 'outside'):
+                        package_release.package(version, output, engine, private_qa=True)
+                self.assertFalse(dist.exists())
+                self.assertFalse(private.exists())
+
+                archive = package_release.main([version, '--private-qa', '--engine', str(engine),
+                                                '--output', str(private)])
+                self.assertEqual(archive.parent, private)
+                candidate = upgrade.release(private, root / 'scratch', current=True)
+                self.assertEqual((candidate / 'bin/tse.exe').read_bytes(), engine.read_bytes())
+                self.assertFalse(dist.exists())
+
+                engine.write_bytes(b'engine')
+                setup.write_bytes(b'setup' + s1)
+                release = package_release.main([version])
+                self.assertEqual(release.parent, dist)
+                with ZipFile(release) as archive:
+                    self.assertEqual(archive.read('bin/tse-setup.exe'), setup.read_bytes())
+
+    def test_private_output_checks_directory_links_in_both_directions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            project = root / 'project'
+            dist = project / 'dist'
+            alias = root / 'alias'
+            project.mkdir()
+            try:
+                alias.symlink_to(project, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f'Directory symlinks unavailable ({exc.errno})')
+            with patch.object(package_release, 'ROOT', project):
+                def reject(output):
+                    with self.assertRaisesRegex(ValueError, 'outside'):
+                        package_release.package('v0.0.1', output, project / 'unused.exe', private_qa=True)
+
+                reject(alias / 'dist/qa')
+                if os.name == 'nt':
+                    reject(alias / 'dist./qa')
+                dist.mkdir()
+                (root / 'scratch').mkdir()
+                (dist / 'outside').symlink_to(root / 'scratch', target_is_directory=True)
+                reject(dist / 'outside/qa')
 
     def test_exact_locked_sources_and_recipes(self):
         payload = generation_zip(generation_files())
@@ -129,16 +219,8 @@ class GenerationPayloadTests(unittest.TestCase):
             engine.write_bytes(b'engine')
             engine.with_name('tse-setup.exe').write_bytes(generation_zip(generation_files()))
             sdk = root / 'sdk'
-            files = {'bin/nvngx_dlss.license.txt': sdk / 'bin/x64/nvngx_dlss.license.txt',
-                     'licenses/nvidia-streamline/license.txt': sdk / 'license.txt',
-                     'licenses/nvidia-streamline/3rd-party-licenses.md': sdk / '3rd-party-licenses.md',
-                     'licenses/ymfm/LICENSE': root / 'licenses/ymfm/LICENSE'}
             self.assertEqual(NOTICES, package_release.NOTICE_HASHES)
-            pins = {}
-            for name, path in files.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(name.encode())
-                pins[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            files, pins = invented_notices(root, sdk)
             with patch.object(package_release, 'SDK', sdk), patch.object(package_release, 'NOTICE_HASHES', pins):
                 for name, path in files.items():
                     with self.subTest(name=name):
@@ -251,7 +333,8 @@ class PackageTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='release test ')
         cls.addClassCleanup(temp.cleanup)
         cls.root = Path(temp.name)
-        cls.path = package_release.package('v0.0.1', cls.root, EXE)
+        # This temporary package also exercises opt-in binaries supplied for private QA.
+        cls.path = package_release.package('v0.0.1', cls.root, EXE, private_qa=True)
 
     def test_exact_members_notices_and_checksum(self):
         expected = {'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CONTRIBUTING.md',
