@@ -53,6 +53,36 @@ struct HudTrackMap
     }
 
     template<class Draw>
+    void ForEachMarkerBox(const std::vector<DirectX::XMFLOAT3>& cars, size_t follow, float unit, Draw draw) const
+    {
+        if (!(unit > 0) || !std::isfinite(unit)) return;
+        const float rival = 5 * unit;
+        ForEachMarker(cars, follow, [&](DirectX::XMFLOAT2 p, bool followed) {
+            const float r = followed ? 7 * unit : rival;
+            draw(p.x - r, p.y - r, p.x + r, p.y + r, followed);
+            // A subpixel border can disappear entirely between pixel centres.
+            if (!followed || cars.size() == 1 || r - rival < 1.0f) return;
+
+            // Reveal overlaps inside the followed marker without moving either car.
+            // Leave a border and a centre dot in the followed colour.
+            bool overlap = false;
+            ForEachMarker(cars, follow, [&](DirectX::XMFLOAT2 q, bool selected) {
+                if (selected) return;
+                const float x0 = std::max(p.x, q.x) - rival, y0 = std::max(p.y, q.y) - rival;
+                const float x1 = std::min(p.x, q.x) + rival, y1 = std::min(p.y, q.y) + rival;
+                if (x0 >= x1 || y0 >= y1) return;
+                draw(x0, y0, x1, y1, false);
+                overlap = true;
+            });
+            if (overlap)
+            {
+                const float dot = 2 * unit;
+                draw(p.x - dot, p.y - dot, p.x + dot, p.y + dot, true);
+            }
+        });
+    }
+
+    template<class Draw>
     void ForEachSegment(const std::vector<DirectX::XMFLOAT3>& line, Draw draw) const
     {
         const size_t step = std::max<size_t>(1, line.size() / 220);

@@ -254,9 +254,8 @@ void Hud::Build(OverlayFrame& out, const FontAtlas& font, const CarTelemetry& t,
             const OverlayVertex q3 = {{b.x - nx, b.y - ny, 0}, {u, v}, c};
             out.hud.insert(out.hud.end(), {q0, q1, q2, q1, q3, q2});
         });
-        map->ForEachMarker(scene.CarPositions(), scene.followCar_, [&](XMFLOAT2 p, bool followed) {
-            const float r = (followed ? 7.0f : 5.0f) * s;
-            Box(out, font, p.x - r, p.y - r, p.x + r, p.y + r,
+        map->ForEachMarkerBox(scene.CarPositions(), scene.followCar_, s, [&](float x0, float y0, float x1, float y1, bool followed) {
+            Box(out, font, x0, y0, x1, y1,
                 followed ? XMFLOAT4(1.0f, 0.15f, 0.1f, 1.0f) : XMFLOAT4(1.0f, 0.85f, 0.2f, 1.0f));
         });
     }
