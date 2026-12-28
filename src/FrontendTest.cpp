@@ -517,6 +517,9 @@ int RunMenuTest(const std::wstring& scriptPath, const std::wstring& indexPath, c
             else if (what == "enabled" || what == "no-key" || what == "hint")
             {
                 const std::string key = w.size() > 1 ? w[1] : "";
+#ifdef TSE_S2_SETUP
+                if (what == "hint" && key == "s2") fe.WaitForS2MenuCheck();
+#endif
                 const MenuRow* found = nullptr;
                 const std::vector<MenuRow> rows = fe.Rows();
                 for (const MenuRow& r : rows)

@@ -36,4 +36,9 @@ bool HandleInstallation(int argc, wchar_t** argv, int& exitCode);
 
 #ifdef TSE_S2_SETUP
 bool LoadInstalledS2Index(const std::wstring& file, ContentIndex& index, std::string* error);
+
+enum class S2MenuStatus { Unlisted, Checking, Detached, Invalid, Verified };
+// No probe for a loose catalogue. Only the headless harness waits for completion.
+using S2MenuProbe = std::function<S2MenuStatus(bool wait)>;
+S2MenuProbe InstalledS2MenuProbe(const ContentIndex& index);
 #endif

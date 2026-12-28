@@ -361,6 +361,9 @@ public:
     void SaveS1RaceView(S1RaceView view);
     std::wstring S1ProfilePath() const { return s1ProfilePath_; }
     const ContentIndex* Index() const { return index_; }
+#ifdef TSE_S2_SETUP
+    void WaitForS2MenuCheck() const { if (s2Menu_) s2Menu_(true); }
+#endif
     bool BindingControl() const { return binding_ >= 0; }
     const FrontendSettings& Settings() const { return *settings_; }
     // Setup draft (track / car / route info panels).
@@ -477,6 +480,9 @@ private:
     std::vector<MenuRow> ResultsRows() const;
 
     const ContentIndex* index_ = nullptr;
+#ifdef TSE_S2_SETUP
+    S2MenuProbe s2Menu_;
+#endif
     ContentIndex empty_;
     SetupReport setup_;
     enum class AutoInstall { None, Cpu, RealEsrgan };

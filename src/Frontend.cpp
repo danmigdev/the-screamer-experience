@@ -240,6 +240,9 @@ void Frontend::Init(const ContentIndex* index, FrontendSettings* settings, const
                     const std::wstring& profilePath)
 {
     index_ = index ? index : &empty_;
+#ifdef TSE_S2_SETUP
+    s2Menu_ = InstalledS2MenuProbe(*index_);
+#endif
     settings_ = settings;
     settingsPath_ = settingsPath;
     if (recordsFile.empty()) recordsFile = RecordBook::DefaultFile();
@@ -1856,8 +1859,19 @@ std::vector<MenuRow> Frontend::TitleRows() const
     const bool listed = s2 && std::any_of(s2->tracks.begin(), s2->tracks.end(), [this](size_t k) {
         return index_->tracks[k].game == "s2" && !index_->tracks[k].sets.empty();
     });
-    rows.push_back(Button("s2", "SCREAMER 2", listed ? "Launch disabled in this build."
-                         : "Launch disabled in this build. No S2 tracks listed.", false, "1996"));
+    const char* notice = listed ? "Launch disabled in this build." : "Launch disabled in this build. No S2 tracks listed.";
+#ifdef TSE_S2_SETUP
+    if (s2Menu_)
+        switch (s2Menu_(false))
+        {
+        case S2MenuStatus::Checking: notice = "Launch disabled. Checking S2 installation."; break;
+        case S2MenuStatus::Detached: notice = "Launch disabled. No S2 installation selected."; break;
+        case S2MenuStatus::Invalid: notice = "Launch disabled. S2 installation needs repair."; break;
+        case S2MenuStatus::Verified: notice = "S2 installation verified. Launch disabled in this build."; break;
+        case S2MenuStatus::Unlisted: break;
+        }
+#endif
+    rows.push_back(Button("s2", "SCREAMER 2", notice, false, "1996"));
     const ContentGame* rally = index_->Game("rally");
     rows.push_back(Button("rally", "SCREAMER RALLY", rally && !rally->tracks.empty()
                          ? "Frozen while Screamer 1995 comes first" : "Original game data required.", false, "1997"));
