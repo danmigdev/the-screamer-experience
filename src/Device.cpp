@@ -297,12 +297,24 @@ void Device::BeginFrame(FrameStalls* timings)
     AcquireBackBuffer();
     if (timings) timings->Mark(FrameStalls::Acquire);
     const UINT slot = FrameSlot();
-    if (fence_->GetCompletedValue() < slotFenceValues_[slot])
+    const uint64_t completed = fence_->GetCompletedValue();
+    const uint64_t target = slotFenceValues_[slot];
+    if (completed < target)
     {
-        CHECK_HR(fence_->SetEventOnCompletion(slotFenceValues_[slot], fenceEvent_));
+        CHECK_HR(fence_->SetEventOnCompletion(target, fenceEvent_));
         WaitForSingleObject(fenceEvent_, INFINITE);
     }
-    if (timings) timings->Mark(FrameStalls::Fence);
+    if (timings)
+    {
+        timings->Mark(FrameStalls::Fence);
+        if (timings->captureFence)
+        {
+            timings->deviceFrame = frameNumber_;
+            timings->slot = slot;
+            timings->target = target;
+            timings->completed = completed;
+        }
+    }
     CHECK_HR(allocators_[slot]->Reset());
     CHECK_HR(cmd_->Reset(allocators_[slot].Get(), nullptr));
 }

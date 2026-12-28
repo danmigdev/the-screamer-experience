@@ -82,6 +82,7 @@ public:
     UINT Height() const { return height_; }
     UINT FrameSlot() const { return static_cast<UINT>(frameNumber_ % kFramesInFlight); }
     uint64_t FrameNumber() const { return frameNumber_; }
+    uint64_t SlotFence(UINT slot) const { return slotFenceValues_[slot]; }
     const GpuAdapterInfo& Adapter() const { return adapter_; }
     bool HasLocalBudget(UINT64 bytes) const;
     bool TearingSupported() const { return tearingSupported_; }
