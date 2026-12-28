@@ -299,6 +299,7 @@ private:
     // Progress of the local car along the reference line.
     float sPrev_ = 0.0f, sUnwrapped_ = 0.0f, progress_ = 0.0f, maxProgress_ = 0.0f;
     int lapsDone_ = 0;
+    S2ResetProgress resetProgress_;
     double lapStartClock_ = 0.0;
     float bestLap_ = 0.0f;
     std::vector<float> lapTimes_;

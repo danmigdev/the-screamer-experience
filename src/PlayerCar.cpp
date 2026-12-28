@@ -10,6 +10,7 @@ namespace
 constexpr float kG = 9.81f;
 constexpr float kHalfWidth = 0.95f;  // car body half extents for the road edges (m)
 constexpr float kHalfLength = 2.0f;
+constexpr float kProjectionWindow = 30.0f;
 constexpr float kPi = 3.14159265f;
 
 float Smooth(float current, float target, float dt, float tau)
@@ -67,7 +68,7 @@ void ArcadeDrivingModel::Reset(const XMFLOAT3& pos, const XMFLOAT3& fwd, float s
 
 void ArcadeDrivingModel::SetRoadReference(float s)
 {
-    const auto pr = road_.Line().Project(st_.pos, s, 30.0f);
+    const auto pr = road_.Line().Project(st_.pos, s, kProjectionWindow);
     sHint_ = st_.s = pr.s;
     st_.d = pr.d;
 }
@@ -179,7 +180,7 @@ void ArcadeDrivingModel::Step(const DriveInput& in, float dt)
 void ArcadeDrivingModel::Settle(float dt, bool snap)
 {
     const LineFrame& line = road_.Line();
-    LineFrame::Projection pr = line.Project(st_.pos, sHint_, 30.0f);
+    LineFrame::Projection pr = line.Project(st_.pos, sHint_, kProjectionWindow);
     sHint_ = pr.s;
     const LineFrame::Sample ls = line.At(pr.s);
     XMFLOAT3 fwd(std::sin(yaw_), 0.0f, std::cos(yaw_));
@@ -322,6 +323,32 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
     XMStoreFloat4(&st_.rot, XMQuaternionNormalize(XMQuaternionRotationMatrix(m)));
     st_.s = pr.s;
     st_.d = pr.d;
+}
+
+void S2ResetProgress::Contact(const DriveState& st, const XMFLOAT3& dv, float dYawRate)
+{
+    if (phase_ != Phase::Checking && phase_ != Phase::Separated) return;
+    // The scene can infer a turn from the reset itself. Keep any actual impulse.
+    const bool stationary = st.vel.x == 0 && st.vel.y == 0 && st.vel.z == 0;
+    const bool separationOnly = dv.x == 0 && dv.y == 0 && dv.z == 0 && dYawRate == 0;
+    phase_ = stationary && separationOnly ? Phase::Separated : Phase::Inactive;
+}
+
+void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, float& previous)
+{
+    if (phase_ == Phase::Separated)
+    {
+        // ApplyContact moves the car but leaves its station at the pre-contact value.
+        // Project the settled pose before the next input can earn real distance.
+        const float settled = line.Project(st.pos, st.s, kProjectionWindow).s;
+        const float length = line.Length();
+        float delta = settled - previous;
+        if (delta > 0.5f * length) delta -= length;
+        if (delta < -0.5f * length) delta += length;
+        // A backward correction must still leave that distance to drive again.
+        if (delta > 0) previous = settled;
+    }
+    phase_ = phase_ == Phase::Placed ? Phase::Checking : Phase::Inactive;
 }
 
 DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, float wheelbase)

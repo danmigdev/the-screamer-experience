@@ -3078,6 +3078,62 @@ CarBody Body(float x, float z, float halfW, float halfL, bool obstacle)
     return b;
 }
 
+void TestS2ResetProgress()
+{
+    // The start is just ahead of a stationary car. Its rear overlaps a post after recentering.
+    LineFrame line;
+    line.Build({{0, 0, 0.03f}, {0, 0, 12}, {12, 0, 12}, {12, 0, -12}, {0, 0, -12}}, {});
+    WallWorld w({}, {{-0.65f, -2.14f, 0.2f}});
+    std::vector<CarBody> cars = {Body(0, 0, 1, 2, false)};
+    std::vector<ContactEvent> events;
+    ResolveContacts(w.world, cars, {}, events);
+    const CarBody& car = cars.front();
+    Check(car.push.y > 0.03f && car.dVel.x == 0 && car.dVel.y == 0 && car.dYawRate == 0,
+          "stationary rear overlap pushes the car across the line without an impulse");
+
+    DriveState st;
+    st.s = line.Project(st.pos, -1).s;
+    const float start = st.s;
+    float previous = start;
+    S2ResetProgress progress;
+    progress.Place(true);
+    progress.BeforeStep(line, st, previous);
+    progress.Contact(st, {car.dVel.x, 0, car.dVel.y}, car.dYawRate);
+    st.pos = car.box.base;
+    progress.BeforeStep(line, st, previous);
+    Check(!progress.Active() && previous == line.Project(st.pos, start).s && previous < start,
+          "only the settled projection becomes the new reference across the wrap");
+    const float left = line.Length() - start;
+    st.pos.z += 0.029f;
+    Check(line.Project(st.pos, previous).s - previous < left, "driving just short of the remaining distance earns no lap");
+    st.pos.z += 0.002f;
+    Check(line.Project(st.pos, previous).s - previous > left, "driving the remaining distance earns the crossing");
+
+    auto reference = [&](bool enabled, float push, float speed, float impulse, float turn, bool late) {
+        S2ResetProgress p;
+        DriveState s;
+        s.s = start;
+        s.vel.z = speed;
+        float ref = start;
+        p.Place(enabled);
+        p.BeforeStep(line, s, ref);
+        if (late) p.BeforeStep(line, s, ref);
+        p.Contact(s, {0, 0, impulse}, turn);
+        s.pos.z = car.push.y;
+        p.Contact(s, {}, 0);
+        s.pos.z = push;
+        p.BeforeStep(line, s, ref);
+        return ref;
+    };
+    Check(reference(true, -car.push.y, 0, 0, 0, false) == start,
+          "a net retreat over several contact passes still costs distance");
+    Check(reference(false, car.push.y, 0, 0, 0, false) == start && reference(true, car.push.y, 0, 0, 0, true) == start,
+          "ordinary contacts and contacts after the placement step keep their progress");
+    Check(reference(true, car.push.y, 1, 0, 0, false) == start && reference(true, car.push.y, 0, 1, 0, false) == start &&
+              reference(true, car.push.y, 0, 0, 1, false) == start,
+          "driving and contact impulses retain their progress even with a later static correction");
+}
+
 void TestShallowBarrier()
 {
     // The line filter compares world heights. The contact pass measures clearance in the car's frame.
@@ -3876,6 +3932,7 @@ int main()
     TestDriverOnRing();
     TestDrivingChoice();
     TestIndexDrivingData();
+    TestS2ResetProgress();
     TestShallowBarrier();
     TestObstaclePass();
     TestDrawnWalls();
