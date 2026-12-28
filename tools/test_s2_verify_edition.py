@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -260,6 +261,38 @@ class EditionTests(unittest.TestCase):
         path[2, 2] = np.nextafter(path[2, 2], np.float32(0))
         edition.check_planes([path], evidence)
 
+    def test_coincident_crossings_are_not_progress_under_normal_scaling(self):
+        path = np.array([(1, 0, -1), (1, 0, 1), (-2, 0, 1), (-2, 0, -1)], dtype=np.float32)
+        finish = dict(point=[1, -0.5], normal=[0, 1], half_width=0.25)
+        a = dict(point=[0, 0], normal=[1, 3], half_width=1.5)
+        # All three finite gates cross the first edge at exactly one third.
+        for b in (dict(a, normal=[7, 21]), dict(a, point=[1.5, -0.5])):
+            for start, gates in ((finish, [dict(a, id="first"), dict(b, id="second")]),
+                                 (a, [dict(b, id="second")])):
+                with self.subTest(start=start, gates=gates), self.assertRaisesRegex(ValueError, "checkpoint order"):
+                    edition.check_planes([path], dict(finish=start, checkpoints=gates))
+
+        # A representable step along the normal is real progress on the same edge.
+        for z in (np.float32(-0.5), np.float64(-0.75)):
+            start = dict(finish, point=[1, float(z)])
+            after = float(np.nextafter(z, type(z)(0)))
+            adjacent = dict(finish, point=[1, after], id="next")
+            edition.check_planes([path], dict(finish=start, checkpoints=[adjacent]))
+
+    def test_disjoint_finite_gates_can_share_a_supporting_line(self):
+        path = np.array([(1, 0, -1), (1, 0, 1), (0, 0, 1), (0, 0, -1),
+                         (-1, 0, -1), (-1, 0, 1), (-2, 0, 1), (-2, 0, -1)], dtype=np.float32)
+        finish = dict(point=[1, 0], normal=[0, 1], half_width=0.25)
+        other = dict(id="return", point=[-1, 0], normal=[0, 7], half_width=0.25)
+        edition.check_planes([path], dict(finish=finish, checkpoints=[other]))
+
+    def test_exact_endpoint_followed_by_the_outside_extension(self):
+        path = np.array([(1, 0, -1), (1, 0, 0), (2, 0, 0), (2, 0, 1),
+                         (-2, 0, 1), (-2, 0, -1)], dtype=np.float32)
+        finish = dict(point=[0, 0], normal=[0, 1], half_width=1)
+        other = dict(id="top", point=[0, 1], normal=[-1, 0], half_width=0.5)
+        edition.check_planes([path, np.roll(path, -1, axis=0)], dict(finish=finish, checkpoints=[other]))
+
     def packs(self, folder):
         for name in ("S2MAP8D", "S2MAP8D_CARS2"):
             write_synthetic_hd(folder, name)
@@ -300,6 +333,30 @@ class EditionTests(unittest.TestCase):
         self.check_run(error="S2MAP8D_CARS2_hd_panes.png")
         path.write_text('{"track": "wrong", ' + json.dumps(info)[1:], encoding="utf-8")
         self.check_run(error="duplicate JSON key")
+
+    def test_hd_rejects_bad_pixel_streams_and_bad_checksums_independently(self):
+        _, info, mask = self.packs(self.root)
+        for path in (self.root / info["atlas"], mask):
+            valid = path.read_bytes()
+            chunk = valid.index(b"IDAT")
+            end = chunk + 4 + struct.unpack_from(">I", valid, chunk - 4)[0]
+            with self.subTest(png=path.name, damage="checksum"):
+                damaged = bytearray(valid)
+                damaged[end] ^= 1
+                path.write_bytes(damaged)
+                self.check_run(hd=True, error="HD:")
+            with self.subTest(png=path.name, damage="pixels"):
+                # Break the zlib header, then repair the PNG chunk checksum.
+                damaged = bytearray(valid)
+                damaged[chunk + 4] = 0
+                struct.pack_into(">I", damaged, end, zlib.crc32(damaged[chunk:end]))
+                path.write_bytes(damaged)
+                with Image.open(path) as image:
+                    image.verify()
+                rows = self.check_run(hd=True, error=f"cannot decode {path.name}")["entries"]
+                self.assertEqual([(r["cpu"], r["hd"]) for r in rows], [("PASS", "PASS"), ("PASS", "FAIL")])
+            path.write_bytes(valid)
+        self.check_run(hd=True)
 
     def test_paired_reports_keep_structural_checks_separate_from_timing(self):
         folder = self.hd_folder()
