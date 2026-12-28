@@ -376,12 +376,69 @@ class EditionTests(unittest.TestCase):
         other = dict(id="return", point=[-1, 0], normal=[0, 7], half_width=0.25)
         edition.check_planes([path], dict(finish=finish, checkpoints=[other]))
 
+    def test_finite_width_uses_stored_endpoints_before_subtraction(self):
+        # At Z=0, one fifth of the way along the first edge, the stored
+        # coordinates give X=1+2**-27. A float32 edge delta puts X below 1.
+        path = np.array([(0.01, 0, -1), (4.96, 0, 4), (-3, 0, 4), (-3, 0, -1)], dtype=np.float32)
+        narrow = dict(point=[0, 0], normal=[0, 1], half_width=1)
+        top = dict(point=[0, 4], normal=[-1, 0], half_width=0.25)
+        for line in (path, np.roll(path, -1, axis=0)):
+            for finish, other in ((narrow, top), (top, narrow)):
+                with self.subTest(wrap=line[0, 2] == 4, finish=finish):
+                    with self.assertRaisesRegex(ValueError, "half-width"):
+                        edition.check_planes([line], dict(finish=finish, checkpoints=[dict(other, id="next")]))
+            for width in (1 + 2**-27, 1.25):
+                edition.check_planes([line], dict(finish=dict(narrow, half_width=width),
+                                                  checkpoints=[dict(top, id="next")]))
+            for change in (dict(half_width=0.5), dict(half_width=1.25, normal=[0, -1])):
+                with self.assertRaises(ValueError):
+                    edition.check_planes([line], dict(finish=dict(narrow, **change),
+                                                      checkpoints=[dict(top, id="next")]))
+
+    def test_finite_width_cannot_hide_a_reverse_or_second_forward_hit(self):
+        # Both extra crossings are at X=1-2**-25 in the stored coordinates.
+        # Subtracting the edge endpoints in float32 puts them outside X=1.
+        reverse = [(-0.5, -1), (-0.5, 4), (4.956, 4), (0.011, -1)]
+        twice = [(-0.5, -1), (-0.5, 4), (-3, 4), (-3, -4), (4.956, -4), (0.011, 1), (3, 1), (3, -1)]
+        for points, x, direction, error in ((reverse, 0, 1, "reversed"), (twice, -2, -1, "2 forward")):
+            path = np.array([(a, 0, b) for a, b in points], dtype=np.float32)
+            top = dict(id="top", point=[x, 4], normal=[direction, 0], half_width=0.25)
+            finish = dict(point=[0, 0], normal=[0, 1], half_width=1)
+            for width in (1, 1 - 2**-25):
+                with self.subTest(error=error, width=width), self.assertRaisesRegex(ValueError, error):
+                    edition.check_planes([path], dict(finish=dict(finish, half_width=width), checkpoints=[top]))
+            finish["half_width"] = 1 - 2**-24
+            edition.check_planes([path], dict(finish=finish, checkpoints=[top]))
+
+    def test_diagonal_width_includes_exact_endpoint(self):
+        # One third along this edge is exactly (3, 4). Even interpolation
+        # in double precision can place it just beyond the radius of five.
+        path = np.array([(1.2, 0, -2.5), (6.6, 0, 17), (8, 0, 15), (15, 0, 0)], dtype=np.float32)
+        finish = dict(point=[0, 0], normal=[-4, 3], half_width=5)
+        other = dict(id="top", point=[7.3, 16], normal=[1, 0], half_width=0.5)
+        edition.check_planes([path, np.roll(path, -1, axis=0)], dict(finish=finish, checkpoints=[other]))
+
+    def test_gate_side_uses_original_vertex_near_plane(self):
+        # At (1, -1) the small shift of the centre disappears in a double
+        # subtraction. Only a positive shift takes the vertex behind the gate.
+        path = np.array([(0, 0, -1), (0, 0, 1), (3, 0, 1), (1, 0, -1),
+                         (4, 0, 1), (5, 0, -1), (5, 0, -6), (0, 0, -6)], dtype=np.float32)
+        finish = dict(point=[2**-54, 0], normal=[1, 1], half_width=1.5)
+        top = dict(id="top", point=[2, 1], normal=[1, 0], half_width=0.25)
+        with self.assertRaisesRegex(ValueError, "reversed"):
+            edition.check_planes([path], dict(finish=finish, checkpoints=[top]))
+        for x in (0, -2**-54):
+            edition.check_planes([path], dict(finish=dict(finish, point=[x, 0]), checkpoints=[top]))
+
     def test_exact_endpoint_followed_by_the_outside_extension(self):
         path = np.array([(1, 0, -1), (1, 0, 0), (2, 0, 0), (2, 0, 1),
                          (-2, 0, 1), (-2, 0, -1)], dtype=np.float32)
         finish = dict(point=[0, 0], normal=[0, 1], half_width=1)
         other = dict(id="top", point=[0, 1], normal=[-1, 0], half_width=0.5)
         edition.check_planes([path, np.roll(path, -1, axis=0)], dict(finish=finish, checkpoints=[other]))
+        # The sample is just outside the gate even if rounding hides the offset.
+        with self.assertRaisesRegex(ValueError, "half-width"):
+            edition.check_planes([path], dict(finish=dict(finish, point=[-2**-54, 0]), checkpoints=[other]))
 
     def packs(self, folder):
         for name in ("S2MAP8D", "S2MAP8D_CARS2"):
