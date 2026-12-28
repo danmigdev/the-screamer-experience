@@ -204,6 +204,7 @@ private:
     void PlaceOnGrid();
     bool TakeOver();
     void ResetToRoad();
+    bool StaticResetGrid(bool beforePlacement) const;
     void TrackProgress(float dt);
     void ApplyDriveState(float dt);
     void ApplyRemote(int k, const net::CarSample& s, float dt);
@@ -300,6 +301,7 @@ private:
     float sPrev_ = 0.0f, sUnwrapped_ = 0.0f, progress_ = 0.0f, maxProgress_ = 0.0f;
     int lapsDone_ = 0;
     S2ResetProgress resetProgress_;
+    bool resetGridClear_ = false;
     double lapStartClock_ = 0.0;
     float bestLap_ = 0.0f;
     std::vector<float> lapTimes_;

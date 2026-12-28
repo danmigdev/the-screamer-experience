@@ -39,6 +39,12 @@ struct StepContactSources
     uint8_t bits = 0;
     void Include(const CarBody& body) { bits |= body.sources; }
     bool WallOnly() const { return bits == CarBody::WallPush; }
+    // With no impulse the ordinary solver retains the incoming motion.
+    // Settling zeroes velocities only in its temporary copy.
+    bool Stationary(const CarBody& body) const
+    {
+        return !(bits & CarBody::Impulse) && body.vel.x == 0 && body.vel.y == 0 && body.yawRate == 0;
+    }
 };
 
 struct ContactParams

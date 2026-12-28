@@ -334,9 +334,9 @@ void S2ResetProgress::Contact(const DriveState& st, const XMFLOAT3& dv, float dY
     phase_ = stationary && separationOnly ? Phase::Separated : Phase::Inactive;
 }
 
-void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, float& previous, bool wallOnly)
+void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, float& previous, bool placementOnly)
 {
-    if (phase_ == Phase::Separated && wallOnly)
+    if (phase_ == Phase::Separated && placementOnly)
     {
         // ApplyContact moves the car but leaves its station at the pre-contact value.
         // Project the settled pose before the next input can earn real distance.
