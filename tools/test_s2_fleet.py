@@ -185,6 +185,43 @@ class FleetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate bonus geometry"):
                 fleet.inventory(self.root)
 
+    def test_generated_pivots_use_daytime_indexed_geometry_for_every_owner(self):
+        def centres(team, model, night, high):
+            height = (model + 2 * night + high) / 8
+            return {key: (team if key[1] == "l" else -team, height, -2 if key[0] == "f" else 2)
+                    for key in fleet.CORNERS}
+
+        def variant(root, team, model, night, high):
+            return dict(night=night, high=high), (team, model), centres(team, model, night, high)
+
+        with mock.patch.object(fleet, "inspect_variant", side_effect=variant) as inspect:
+            inventory, pivots = fleet.inventory(self.root)
+        self.assertEqual(inspect.call_count, 4 * len(inventory))
+        cars = [inventory[0], inventory[-1]]
+        self.assertTrue(cars[1]["bonus"])
+        parts = {car["id"]: car["part"] for car in cars}
+        path = self.root / "example.scrm"
+        scene = generated(path, cars)
+
+        def check(changed=None, night=False, high=False):
+            positions = [centres(car["team"], car["model"], False, False) for car in cars]
+            if changed is not None:
+                car = cars[changed]
+                positions[changed] = centres(car["team"], car["model"], night, high)
+            for record in scene.parts:
+                if record[3] in (2, 3):
+                    corner = record[0].removesuffix("_hub").split("_")[-1]
+                    record[5] = positions[record[4]][corner]
+            scrm_io.save_scrm(scene, path)
+            fleet.check_set(path, list(parts), parts, pivots)
+
+        check()
+        for owner in (0, 1):
+            for night, high in ((False, True), (True, False), (True, True)):
+                with self.subTest(owner=owner, night=night, high=high), \
+                        self.assertRaisesRegex(ValueError, "wheel pivots differ from source"):
+                    check(owner, night, high)
+
     def test_cli_fails_missing_inputs(self):
         output = io.StringIO()
         with contextlib.redirect_stderr(output):
@@ -196,7 +233,7 @@ class FleetTests(unittest.TestCase):
         ids = [e["id"] for e in entries]
         path = self.root / "sample.scrm"
         scene = generated(path, entries)
-        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in ids}
+        pivots = {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0)) for cid in ids}
         group = dict(file=path.name, cars=ids)
         index = dict(format="openscreamer-content-index", version=1,
                      games=[dict(id="s2", cars=ids, tracks=["loop"])],
@@ -236,7 +273,7 @@ class FleetTests(unittest.TestCase):
     def test_each_layout_has_one_selection_per_car_including_bonus(self):
         entries = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
         ids = [e["id"] for e in entries]
-        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in ids}
+        pivots = {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0)) for cid in ids}
         tracks = []
         for layout in ("east", "west"):
             groups = []
@@ -284,12 +321,12 @@ class FleetTests(unittest.TestCase):
         scrm_io.save_scrm(scene, path)
         cid = car["id"]
         with self.assertRaisesRegex(ValueError, "wrong owner for part extra"):
-            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))]})
+            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0))})
 
     def test_draw_ranges_belong_to_the_expected_model_and_role(self):
         entries = [fleet.identity(2, 3), fleet.identity(4, fleet.BONUS)]
         parts = {entry["id"]: entry["part"] for entry in entries}
-        pivots = {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))] for cid in parts}
+        pivots = {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0)) for cid in parts}
         path = self.root / "sample.scrm"
         scene = generated(path, entries)
 
@@ -327,7 +364,7 @@ class FleetTests(unittest.TestCase):
                     record[1] += extra
             scene.parts.reverse()
             scrm_io.save_scrm(scene, path)
-            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: [dict.fromkeys(fleet.CORNERS, (0, 0, 0))]})
+            fleet.check_set(path, [cid], {cid: car["part"]}, {cid: dict.fromkeys(fleet.CORNERS, (0, 0, 0))})
 
         check(3)
         with self.assertRaisesRegex(ValueError, "index range"):

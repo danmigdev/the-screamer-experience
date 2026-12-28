@@ -232,7 +232,10 @@ def inventory(datdir):
                         if shape in seen:
                             raise ValueError(f"{entry['id']}: duplicate bonus geometry in {variant['archive']}")
                         seen.append(shape)
-                    pivots.setdefault(entry["id"], []).append(centres)
+                    # add_cars and cars_only load the daytime indexed mesh
+                    # for every track. High colour changes the palette only.
+                    if not night and not high:
+                        pivots[entry["id"]] = centres
                     variants.append(variant)
             entries.append(dict(entry, variants=variants))
     return entries, pivots
@@ -287,8 +290,8 @@ def check_set(path, ids, parts, pivots):
             raise ValueError(f"{path.name}: incorrect index range for part {name}")
         index_end = start
     for owner, cid in enumerate(ids):
-        if centres[owner] not in pivots[cid]:
-            raise ValueError(f"{path.name}: wheel pivots differ from source for {cid}")
+        if centres[owner] != pivots[cid]:
+            raise ValueError(f"{path.name}: wheel pivots differ from source daytime indexed mesh for {cid}")
 
 
 def check_index(index, entries, pivots):
