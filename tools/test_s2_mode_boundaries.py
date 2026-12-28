@@ -49,7 +49,7 @@ class ModeBoundaries(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='mode checks ')
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.index = write_index(self.root/'index.json', None, ('MAP1', 'MAP2'))
+        self.index = write_index(self.root/'index.json', None, ('MAP1', 'MAP2'), s1_models=(0, 1))
         self.data = json.loads(self.index.read_text(encoding='utf-8'))
         self.data['cars'].append(dict(id='spare', game='s1', part='auto01', title='SPARE'))
         self.data['games'][0]['cars'].append('spare')
@@ -217,6 +217,39 @@ class ModeBoundaries(unittest.TestCase):
                 self.assertEqual({key: saved[key] for key in self.last}, self.last)
                 self.assertNotIn('relay.test', self.settings.read_text(encoding='utf-8'))
 
+    def test_stale_standalone_roster_cannot_save_the_draft_or_queue_a_launch(self):
+        self.data['tracks'][0]['grid'] = 1  # Destruction takes the first eligible layout.
+        sets = self.data['tracks'][1]['sets']
+        sets[0]['cars'] = ['s1_c1']
+        sets.append(dict(file='selected.scrm', cars=['spare'], s1_models=[1]))
+        selected = self.root/'selected.scrm'
+        scene = synthetic_track(models=(0, 1), paths=10)
+        # Leave the selected model intact. Only the other body has changed since indexing.
+        mixed = scene.replace(struct.pack('<32s', b'auto00'), struct.pack('<32s', b's2_99_body'))
+        selected.write_bytes(mixed)
+        before = self.settings.read_bytes()
+        for mode, _, value in MODES:
+            with self.subTest(mode=mode, value=value):
+                if mode == 'destruction':
+                    steps = 'select destruction\naccept\nselect time\nright\n'
+                else:
+                    steps = f'select multi\naccept\nselect {mode}\naccept\n'
+                    if mode == 'join':
+                        steps += 'select address\nerase 48\ntype other.test:28761\n'
+                    else:
+                        steps += 'select laps\nright\n'
+                    if mode == 'online':
+                        steps += f'select address\nerase 48\ntype {value}\n'
+                self.menu(steps + 'expect row CAR = SPARE\nselect start\naccept\nexpect command none\n'
+                          f'expect key start\nback\nexpect key {mode}\nexpect command none\n')
+                self.assertEqual(self.settings.read_bytes(), before)
+
+        # A stale unselected set must not block the valid selection.
+        (self.root/sets[0]['file']).write_bytes(mixed)
+        selected.write_bytes(scene)
+        self.menu('select multi\naccept\nselect host\naccept\nselect start\naccept\nexpect command launch\n'
+                  'expect arg --track selected.scrm\nexpect arg --player-car 1\nexpect command none\n')
+
     def test_direct_standalone_options_check_the_field_before_dispatch(self):
         # If argument validation succeeds, route to an offline script instead
         # of ever opening a socket or starting a split child in this test.
@@ -350,7 +383,8 @@ class ModeBoundaries(unittest.TestCase):
         records = self.root/'records.json'
         records.write_bytes(b'Unrelated records')
         before = self.settings.read_bytes(), records.read_bytes()
-        pack = self.root/self.data['tracks'][0]['sets'][0]['file']
+        pack = self.root/'invalid.scrm'
+        pack.write_bytes(b'synthetic track')
         args = [EXE, '--track', pack, '--sim-only', '1', '--settings', self.settings, '--records', records]
         for event in destruction_events():
             conflict = ('--playoffs',) if '--circuit-rule' in event else ('--circuit-rule', 'penalty')

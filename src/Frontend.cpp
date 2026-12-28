@@ -1009,7 +1009,9 @@ LaunchRequest Frontend::BuildLaunch()
     size_t set = 0;
     int model = 0;
     const bool found = t->FindCar(draft_.car, set, model);
-    if (StandaloneMode(draft_.mode) && (!found || !StandaloneField(*index_, *t))) return {};
+    // The chosen file can change after the index loads. Check it at Start before saving the draft.
+    if (StandaloneMode(draft_.mode) &&
+        (!found || !StandaloneField(*index_, *t) || !StandaloneTrackAllowed(t->sets[set].file))) return {};
     if (!found)
     {
         set = 0;

@@ -25,7 +25,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s1_frontend as fe  # noqa: E402
 import test_s1_frontend as synthetic  # noqa: E402
-from test_installation import synthetic_drive_data  # noqa: E402
+from test_installation import synthetic_drive_data, synthetic_track  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 EXE = Path(os.environ['TSE_INSTALL_TEST_EXE']).resolve() if os.environ.get('TSE_INSTALL_TEST_EXE') else None
@@ -49,14 +49,16 @@ CAMERAS = {'format': 'tse-s1-cameras', 'version': 1, 'track': 'MAP1', 'sources':
            'attract': [{'id': 0, 'x': 1.0, 'y': 2.0, 'z': 3.0, 'close_in': 0}, {'id': 1, 'x': 9.0, 'y': 2.5, 'z': 80.0, 'close_in': 1}]}
 
 
-def write_index(path, frontend, s1_bases=('MAP1',), cameras=True, props=None):
+def write_index(path, frontend, s1_bases=('MAP1',), cameras=True, props=None, *, s1_models=(0,)):
     """Build an index with invented track bytes for the recording checks and optional camera posts."""
     games, tracks, cars = [], [], []
     rows = [('s1', 'SCREAMER (1995)', 1995, base) for base in s1_bases]
     rows += [('s2', 'SCREAMER 2 (1996)', 1996, 'S2MAP1D'), ('rally', 'SCREAMER RALLY (1997)', 1997, 'RALLY1_TEST')]
     for gid, title, year, base in rows:
         tid, cid = gid + '_' + base.lower(), gid + '_c1'
-        (path.parent/(base + '.scrm')).write_bytes(b'synthetic track')
+        # Standalone starts read the S1 roster even in the offline menu harness.
+        scene = synthetic_track(models=s1_models, paths=10) if gid == 's1' else b'synthetic track'
+        (path.parent/(base + '.scrm')).write_bytes(scene)
         game = next((g for g in games if g['id'] == gid), None)
         if game is None:
             game = dict(id=gid, title=title, short=gid.upper(), year=year, tracks=[], cars=[cid], modes=[])
