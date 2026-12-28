@@ -4904,8 +4904,8 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
         device.BeginFrame(timings);
         const auto inset = preview && screamer ?
             screamer->PreviewMirror(*preview, float(device.Width()) / float(device.Height())) : MirrorInset{};
-        renderer.Render(hole ? static_cast<const IScene&>(*hole) : *scene, static_cast<float>(simTime),
-                        inset.mask ? &inset : nullptr);
+        const IScene& frameScene = hole ? static_cast<const IScene&>(*hole) : *scene;
+        renderer.Render(frameScene, static_cast<float>(simTime), inset.mask ? &inset : nullptr);
         if (link && endAfterFrame)
         {
             // Keep the original dark transitions, including PLAY AGAIN?.
@@ -5000,7 +5000,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
                 else if (wantScreenshot)
                 {
                     screenshotSaved = true;
-                    const CameraState& c = scene->Camera();
+                    const CameraState& c = frameScene.Camera();
                     LogInfo("Screenshot camera: eye %.3f %.3f %.3f target %.3f %.3f %.3f fovY %.4f", c.eye.x, c.eye.y,
                             c.eye.z, c.target.x, c.target.y, c.target.z, c.fovY);
                 }
