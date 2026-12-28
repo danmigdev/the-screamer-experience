@@ -30,6 +30,11 @@ LOG = """[info]  [race] single player, 1 laps, 4 cars, autopilot
 [info]  Body check: drawn body vs chassis mean 3.0 mm, max 8.0 mm (car 1 at 0.81 s), 0 of 960 car-frames beyond 250 mm [PASS]
 """
 
+UNFINISHED = """[info]  [race] single player, 2 laps, 4 cars, autopilot
+[info]  [race] summary: player P1, race clock 1.00 s, 0/2 laps (progress 0.1), timed laps -, best 0.00 s, not finished, wall hits 0
+[info]  [s2-check] replay 240 frames, 4 cars, 0 poses [FAIL]
+"""
+
 
 class InstalledRaces(unittest.TestCase):
     def setUp(self):
@@ -87,9 +92,48 @@ class InstalledRaces(unittest.TestCase):
             return mock.Mock(stdout=b"lost contact", returncode=1)
         with mock.patch.object(races.subprocess, "run", side_effect=run):
             result = races.attempt("engine", "grid", 2, False, 3, 0, self.root / "failed")
-        self.assertIn("error", result)
+        self.assertEqual(result, {"error": "engine exit 1"})
         self.assertEqual(next(self.root.rglob("run.log")).read_bytes(), b"lost contact")
         self.assertEqual(next(self.root.rglob("race.csv")).read_bytes(), self.trace)
+
+    def test_unfinished_race_preserves_error_only_result_and_private_evidence(self):
+        output = UNFINISHED.replace("\n", "\r\n").encode()
+
+        def run(args, cwd, **kwargs):
+            (Path(cwd) / "race.csv").write_bytes(self.trace)
+            return mock.Mock(stdout=output, returncode=1)
+        with mock.patch.object(races.subprocess, "run", side_effect=run):
+            result = races.attempt("engine", "grid", 2, False, 2, 0, self.root / "failed")
+        self.assertEqual(result, {"error": "engine exit 1 (player did not finish, 0/2 laps completed, "
+                                           "replay verification skipped)"})
+        self.assertEqual(next(self.root.rglob("run.log")).read_bytes(), output)
+        self.assertEqual(next(self.root.rglob("race.csv")).read_bytes(), self.trace)
+
+    def test_unfinished_second_slot_with_a_completed_lap(self):
+        log = "HD textures:\n" + UNFINISHED.replace("P1", "P2").replace("0/2", "1/2").replace(
+            "0.1), timed laps -, best 0.00", "1.1), timed laps 0.90, best 0.90")
+        self.assertEqual(races.engine_error(1, log, 2, True, 1),
+                         "engine exit 1 (player did not finish, 1/2 laps completed, replay verification skipped)")
+
+    def test_ambiguous_exit_keeps_the_engine_error(self):
+        start, summary, replay = UNFINISHED.splitlines(keepends=True)
+        for log in (start + replay, start + summary, start + replay + summary, summary + replay,
+                    start + UNFINISHED, UNFINISHED + replay, UNFINISHED + summary,
+                    UNFINISHED + "[race] summary: finished in 1.00 s, position 2\n",
+                    UNFINISHED + "[error] read failed", UNFINISHED + "Body check: [FAIL]",
+                    UNFINISHED + "[s2-check] replay 240 frames, 4 cars, 960 poses [PASS]",
+                    UNFINISHED.replace("0/2", "2/2"), UNFINISHED.replace("0/2", "1/3"),
+                    UNFINISHED.replace("0/2", "1/2").replace("timed laps -", "timed laps ..."),
+                    UNFINISHED.replace("wall hits", "finished, wall hits"),
+                    UNFINISHED.replace("not finished", "finished"), UNFINISHED.replace("P1", "P2"),
+                    UNFINISHED.replace("0 poses", "1 poses"), UNFINISHED.replace("0/2", "1/2"),
+                    UNFINISHED.replace("240 frames", "0 frames"), UNFINISHED.replace("[FAIL]", "[PASS]"),
+                    UNFINISHED.replace("frames, 4 cars", "frames, 2 cars"), "HD textures:\n" + UNFINISHED):
+            with self.subTest(log=log):
+                self.assertEqual(races.engine_error(1, log, 2, False, 0), "engine exit 1")
+        self.assertEqual(races.engine_error(2, UNFINISHED, 2, False, 0), "engine exit 2")
+        failed_replay = LOG.replace("960 poses [PASS]", "0 poses [FAIL]")
+        self.assertEqual(races.engine_error(1, failed_replay, 1, False, 0), "engine exit 1")
 
     def test_invalid_installed_case_refused(self):
         state = dict(id="w", tier="cpu")
