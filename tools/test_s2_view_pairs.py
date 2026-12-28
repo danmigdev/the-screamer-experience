@@ -5,11 +5,13 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
+import content_index
 from s2 import s2_view_pairs as pairs
-from test_s2_coverage import write_set
+from test_s2_coverage import scene_bytes, write_set
 
 
 class ViewPairsTests(unittest.TestCase):
@@ -52,7 +54,9 @@ class ViewPairsTests(unittest.TestCase):
         return output.getvalue()
 
     def test_explicit_skip_and_complete_pairs(self):
-        self.assertIn("SKIP camera", self.run_check())
+        output = self.run_check()
+        self.assertIn("SKIP camera", output)
+        self.assertIn("SKIP CPU installed map checks", output)
         self.assertIn("4 reported camera pairs", self.run_check("--views", *self.views))
         self.run_check("--views", self.views[0], self.views[0], failure="expected hd")
 
@@ -64,6 +68,103 @@ class ViewPairsTests(unittest.TestCase):
         self.run_check(failure="scene bytes")
         (scene.parent / "sample_hd.bin").unlink()
         self.run_check(failure="incomplete coverage")
+
+    def installed_maps(self, change_second=lambda points: points):
+        # Replace the four empty line samples in the coverage fixture with
+        # an asymmetric loop. Both tiers have identical scene bytes, no HUD art.
+        points = [(0, 0), (1, 0), (3, 1), (6, 2), (6, 4), (5, 6), (2, 6), (1, 5), (0, 4), (0, 2)]
+        expected = dict(tracks=["loop"], cars=["s2_sample", "s2_rival"])
+        self.expected.write_text(json.dumps(expected), encoding="utf-8")
+        for hd, path in enumerate(self.indices):
+            builder = content_index.Index(str(path.parent))
+            files = []
+            for name, line in (("sample", points), ("rival", change_second(points))):
+                scene = path.parent / (name + ".scrm")
+                head = scene_bytes([name])[:-struct.calcsize("<I16f")]
+                scene.write_bytes(head + struct.pack("<I", len(line)) +
+                                  b"".join(struct.pack("<4f", x, 0, z, 0) for x, z in line))
+                files.append(str(scene))
+                if hd:
+                    for suffix in ("_hd.bin", "_hd.png"):
+                        (path.parent / (name + suffix)).write_bytes(b"presence check")
+            self.assertTrue(builder.add_track("s2", "loop", "Épreuve" if hd else "Loop", "", files))
+            if hd:
+                builder.tracks[0]["sets"].reverse()
+            index = dict(format="openscreamer-content-index", version=1, s2_install=1,
+                         games=[dict(id="s2", **expected)], tracks=builder.tracks, cars=list(builder.cars.values()))
+            path.write_text(json.dumps(index), encoding="utf-8")
+
+    def test_installed_maps_allow_reordered_sets_and_localized_titles_without_art(self):
+        self.installed_maps()
+        output = self.run_check()
+        self.assertIn("2 car selections", output)
+        self.assertEqual(output.count("against both rosters"), 2)
+
+    def test_installed_maps_require_both_rosters(self):
+        path = self.indices[0]
+        data = json.loads(path.read_bytes())
+        for marker, error in ((True, "invalid S2 install version"), (1, "two installed rosters")):
+            data["s2_install"] = marker
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.run_check(failure=error)
+
+    def test_installed_paths_require_the_marker_after_lexical_normalization(self):
+        cpu, hd = self.indices
+        version = cpu.parent / "s2-local/versions/one"
+        nested = hd.parent / "S2-Local/Versions/two/sub"
+        version.mkdir(parents=True)
+        nested.mkdir(parents=True)
+        self.indices = [version / cpu.name, nested / ".." / hd.name]
+        self.installed_maps()
+        self.assertEqual(self.run_check().count("against both rosters"), 2)
+        for path in self.indices:
+            original = path.read_bytes()
+            with self.subTest(path=path):
+                data = json.loads(original)
+                del data["s2_install"]
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.run_check(failure="invalid S2 install version")
+            path.write_bytes(original)
+
+    def test_similar_loose_directories_do_not_require_the_marker(self):
+        cpu, hd = self.indices
+        self.indices = [cpu.parent / "loose/versions/one" / cpu.name,
+                        hd.parent / "s2-local/snapshots/two" / hd.name]
+        for path in self.indices:
+            path.parent.mkdir(parents=True)
+        self.installed_maps()
+        for path in self.indices:
+            data = json.loads(path.read_bytes())
+            del data["s2_install"]
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.run_check().count("installed map checks (loose index)"), 2)
+
+    def test_identical_tiers_can_hide_an_inconsistent_second_roster(self):
+        for field, change in (("outline", lambda p: p[:1] + p[:0:-1]),
+                              ("length", lambda p: [(x / 2, z / 2) for x, z in p])):
+            with self.subTest(field=field):
+                self.installed_maps(change)
+                self.run_check(failure=f"roster 2: {field}")
+
+    def test_installed_map_must_match_each_index(self):
+        self.installed_maps()
+        for path in self.indices:
+            original = path.read_bytes()
+            for error, change in (
+                    ("outline", lambda t: t.pop("outline")),
+                    ("outline", lambda t: t.update(outline=[[0, 0]] * len(t["outline"]))),
+                    ("outline", lambda t: t["outline"][0].append(0)),
+                    ("outline", lambda t: t.update(outline=[[False, 1]] + t["outline"][1:])),
+                    ("outline", lambda t: t.update(outline=[[float("nan"), 1]] + t["outline"][1:])),
+                    ("outline", lambda t: t["outline"].append(t["outline"].pop(0))),
+                    ("length", lambda t: t.update(length_m=t["length_m"] + 0.1)),
+                    ("line count", lambda t: t.update(lines=True))):
+                with self.subTest(tier=path.parent.name, field=error):
+                    data = json.loads(original)
+                    change(data["tracks"][0])
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    self.run_check(failure=error)
+            path.write_bytes(original)
 
     def test_explicit_clock_and_camera_settings(self):
         data = [json.loads(path.read_bytes()) for path in self.views]
