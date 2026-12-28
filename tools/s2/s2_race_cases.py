@@ -19,6 +19,18 @@ def document(path, digest):
     return json.loads(raw, object_pairs_hook=races.coverage.unique_object), len(raw)
 
 
+def scene_names(track):
+    """Match the two lighting-specific scene names accepted by CheckS2Index."""
+    base, variant = track.get("base"), track.get("variant")
+    if (not isinstance(base, str) or not base.startswith("S2") or len(base) <= 2
+            or variant not in ("day", "night") or track.get("sky") != variant):
+        return set()
+    stem = base.lower() + ("n" if variant == "night" else "d")
+    if track["id"] != "s2_" + stem[2:]:
+        return set()
+    return {"tracks/" + stem + suffix for suffix in (".scrm", "_cars2.scrm")}
+
+
 def roster(path, recorded, catalogue):
     state = recorded["selection"]
     receipt, _ = document(path, state["id"])
@@ -54,6 +66,10 @@ def roster(path, recorded, catalogue):
             raise ValueError("Receipt and index disagree on game or roster size")
         listed[kind] = races.coverage.check_catalogue(kind, index["games"][0][kind], ids, problems)
         listed[kind] &= races.coverage.check_catalogue(kind, [row["id"] for row in index[kind]], ids, problems)
+    for model in index["cars"]:
+        part = model.get("part")
+        if not isinstance(part, str) or not part or model["id"] != "s2_" + part.lower():
+            listed["cars"].discard(model["id"])
 
     hd = state["tier"] != "cpu"
     scenes = {name for name in files if name.endswith(".scrm")}
@@ -61,6 +77,7 @@ def roster(path, recorded, catalogue):
     seen = Counter()
     invalid = set()
     for track in index["tracks"]:
+        allowed = scene_names(track)
         groups = track["sets"]
         if not isinstance(groups, list) or len(groups) != 2:
             problems.append("expected two installed sets per track")
@@ -76,7 +93,7 @@ def roster(path, recorded, catalogue):
                 problems.append("empty model set")
             # The HD worker uppercases the scene stem for companion names.
             sidecars = [name[:-5] + suffix for suffix in ("_hd.bin", "_hd.png")]
-            if (name not in scenes or group["hd"] is not hd or len(ids) > 16
+            if (name not in allowed or name not in scenes or group["hd"] is not hd or len(ids) > 16
                     or any((sidecar in files) != hd for sidecar in sidecars)):
                 invalid.update(pairs)
             if name in used:
@@ -84,7 +101,8 @@ def roster(path, recorded, catalogue):
                 invalid.update(pairs)
             used[name] = pairs
             if name in scenes:
-                owners.update((key, (slot, files[name]["sha256"])) for slot, key in enumerate(pairs))
+                file = files[name]
+                owners.update((key, (slot, file["size"], file["sha256"])) for slot, key in enumerate(pairs))
 
     duplicates = {key for key, n in seen.items() if n > 1}
     available = expected.intersection(seen) - invalid - duplicates
