@@ -262,6 +262,64 @@ class ViewPairsTests(unittest.TestCase):
                 error = "paused or incomplete pan" if paused or count == 29 else None
                 self.run_check("--views", *self.views, failure=error)
 
+    def test_fixed_views_compare_eye_and_directed_ray_at_engine_precision(self):
+        for path in self.views:
+            data = json.loads(path.read_bytes())
+            near, mid, far, _ = data["views"]
+            near.update(camera_fix=[0, 1, 5, 0, 1, 4])
+            mid.update(camera_fix=[0, 1, 5, 0, 1, 3])
+            far.update(camera_fix=[0, 1, 5, 0, 1, 2])
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_check("--views", *self.views, failure="repeated fixed")
+        # Looking the other way or moving the eye by one float step still counts.
+        for path in self.views:
+            data = json.loads(path.read_bytes())
+            data["views"][1].update(camera_fix=[0, 1, 5, 0, 1, 6])
+            data["views"][2].update(camera_fix=[0, 1, 5 + 2**-21, 0, 1, 2])
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_check("--views", *self.views)
+        for path in self.views:
+            data = json.loads(path.read_bytes())
+            data["views"][2]["camera_fix"][2] = 5 + 2**-23
+            path.write_text(json.dumps(data), encoding="utf-8")
+        self.run_check("--views", *self.views, failure="repeated fixed")
+
+    def test_pan_requires_different_displayed_directions(self):
+        for end, seconds, error in (
+                (1.00000001, 1, "invalid camera movement"),
+                (1 + 2**-23, 1, None),
+                (2, 1 / 60, "invalid camera movement"),
+                (2, 2 / 60, None),
+                (2, 1e-50, "invalid camera movement")):
+            with self.subTest(end=end, seconds=seconds):
+                for path in self.views:
+                    data = json.loads(path.read_bytes())
+                    data["views"][3].update(camera_fix=[1, 1, 5, 0, 0, 0, end, 1, 5, seconds])
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                self.run_check("--views", *self.views, failure=error)
+
+    def test_negative_start_resets_travel_until_the_first_nonnegative_frame(self):
+        # The double clock is still just below zero after 30 ticks from -0.5.
+        for start, count, complete in ((-2, 60, False), (-0.5, 60, False),
+                                       (-0.5, 61, True), (-1 / 60, 31, True)):
+            with self.subTest(start=start, frames=count):
+                for path in self.views:
+                    data = json.loads(path.read_bytes())
+                    data["views"][3].update(time=start, frames=count)
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                self.run_check("--views", *self.views, failure=None if complete else "paused or incomplete pan")
+
+    def test_pan_clock_matches_repeated_double_ticks(self):
+        for start in (-17.0, -0.5, -1 / 60, 0.0, 0.1, 2**45, 2**50):
+            now = origin = float(start)
+            for frame in range(1, 1201):
+                now += 1 / 60
+                if origin < 0:
+                    origin = now
+                if frame in (1, 30, 31, 60, 61, 1024, 1200):
+                    observed = struct.unpack("f", struct.pack("f", now - origin))[0]
+                    self.assertEqual(pairs.pan_elapsed(start, frame), observed, (start, frame))
+
     def test_invalid_or_unmatched_views(self):
         source = self.views[1].read_text(encoding="utf-8")
         for error, change in (
@@ -271,9 +329,13 @@ class ViewPairsTests(unittest.TestCase):
                 ("repeated fixed", lambda rows: rows[0].update(camera_fix=rows[1]["camera_fix"])),
                 ("invalid camera pose", lambda rows: rows[0].update(camera_fix=[0, True, 2, 0, 0, 0])),
                 ("invalid camera pose", lambda rows: rows[0].update(camera_fix=[0, float("nan"), 2, 0, 0, 0])),
+                ("invalid camera pose", lambda rows: rows[0].update(camera_fix=[0, 1, 1e99, 0, 0, 0])),
+                ("view comparison failed", lambda rows: rows[0].update(camera_fix=[0, 1, 10**400, 0, 0, 0])),
+                ("invalid camera pose", lambda rows: rows[0].update(camera_fix=[1, 1, 2, 1.00000001, 1, 2])),
                 ("invalid camera movement", lambda rows: rows[3].update(camera_fix=[1, 1, 2, 0, 0, 0, 2, 2, 4, 1])),
                 ("invalid camera movement", lambda rows: rows[3].update(camera_fix=[1, 1, 2, 0, 0, 0, 2, 1, 2, 0])),
                 ("records differ", lambda rows: rows[0].update(size=[800, 600])),
+                ("records differ", lambda rows: rows[0].update(camera_fix=[0, 1.00000001, 2, 0, 0, 0])),
                 ("records differ", lambda rows: rows[0].update(frames=100)),
                 ("records differ", lambda rows: rows[0].update(camera_pitch=7)),
                 ("records differ", lambda rows: rows[0].update(camera="interior")),
@@ -281,6 +343,7 @@ class ViewPairsTests(unittest.TestCase):
                 ("records differ", lambda rows: rows[0].update(paused=True)),
                 ("invalid camera or clock", lambda rows: rows[0].update(time=True)),
                 ("invalid camera or clock", lambda rows: rows[0].update(camera_pitch=float("inf"))),
+                ("invalid camera or clock", lambda rows: rows[0].update(camera_pitch=1e99)),
                 ("invalid camera or clock", lambda rows: rows[0].update(paused=1)),
                 ("records differ", lambda rows: rows[3].update(camera_fix=[-1, 1, 5, 0, 0, 0, 1, 1, 5, 1]))):
             with self.subTest(error=error):

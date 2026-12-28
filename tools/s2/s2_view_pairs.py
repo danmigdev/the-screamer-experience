@@ -20,6 +20,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import sys
 
 if __name__ == "__main__":
@@ -101,12 +102,64 @@ def scenes(index, expected, hd):
     return selections
 
 
+def f32(value):
+    return struct.unpack("f", struct.pack("f", float(value)))[0]
+
+
+def direction(eye, target):
+    # LookAt uses the ray. Moving the target farther along it keeps the view.
+    delta = [f32(t - e) for e, t in zip(eye, target)]
+    scale = max(map(abs, delta))
+    if not scale or not math.isfinite(scale):
+        raise ValueError("invalid camera pose")
+    return tuple(d / scale for d in delta)
+
+
+def pan_elapsed(start, frames):
+    # Lighting sets the origin before frame one. ScreamerScene resets it on
+    # every update while negative. Preserve double additions at zero crossings.
+    origin = now = float(start)
+    while frames:
+        tick = (now + 1 / 60) - now
+        if not tick:
+            break
+        # Within a single exponent the rounded increment is constant. Skip
+        # these ticks in bulk so an untrusted frame count cannot stall us.
+        count = 1
+        if now:
+            edge = math.ldexp(-0.5 if now < 0 else 1, math.frexp(now)[1])
+            count = min(frames, max(1, int((edge - now) / tick) - 1))
+        now += 1 / 60 if count == 1 else count * tick
+        frames -= count
+        if origin < 0:
+            origin = now
+    return f32(now - origin)
+
+
+def check_pan(eye, target, end, duration, start, frames, where):
+    ray = direction(eye, target)
+    if frames < 2 or duration <= 0 or direction(end, target) in (ray, tuple(-d for d in ray)):
+        raise ValueError(f"{where}: invalid camera movement")
+    if pan_elapsed(start, frames) < duration:
+        raise ValueError(f"{where}: paused or incomplete pan")
+    # The first presented frame may already be at the final eye.
+    k = min(1, f32(pan_elapsed(start, 1) / duration))
+    first = f32(f32(k * k) * f32(3 - 2 * k))
+
+    def at(fraction):
+        return [f32(a + f32(f32(b - a) * fraction)) for a, b in zip(eye, end)]
+
+    if direction(at(first), target) == direction(at(1), target):
+        raise ValueError(f"{where}: invalid camera movement")
+
+
 def cameras(manifest, tier, layouts):
     data = read(manifest)
     if not isinstance(data, dict) or data.get("tier") != tier or not isinstance(data.get("views"), list):
         raise ValueError(f"expected {tier} camera records")
     pending = {(track, view) for track in layouts for view in ("near", "mid", "far", "pan")}
     records = {}
+    fixed = {track: set() for track in layouts}
     for row in data["views"]:
         track, view = row["track"], row["view"]
         key = track, view
@@ -121,32 +174,34 @@ def cameras(manifest, tier, layouts):
                 or any(type(n) is not int or n <= 0 for n in [*size, frames])):
             raise ValueError(f"{tier} {key}: invalid dimensions or frame count")
         if (not isinstance(pose, list) or len(pose) != (10 if view == "pan" else 6)
-                or not all(type(v) in (float, int) and math.isfinite(v) for v in pose)
-                or pose[:3] == pose[3:6]):
+                or not all(type(v) in (float, int) for v in pose)):
             raise ValueError(f"{tier} {key}: invalid camera pose")
+        # main.cpp parses --camera-fix as floats. Keep the supplied values
+        # separately so sub-float changes across tiers are still caught.
+        values = tuple(map(f32, pose))
+        if not all(map(math.isfinite, values)):
+            raise ValueError(f"{tier} {key}: invalid camera pose")
+        eye, target = values[:3], values[3:6]
         # ScreamerScene applies pitch after setting the fixed eye and target.
         # A different clock or pause state also changes the sampled scene.
         start, pitch = row.get("time", 0), row.get("camera_pitch", 0)
         camera, paused = row.get("camera", "chase"), row.get("paused", False)
-        if (not all(type(v) in (float, int) and math.isfinite(v) for v in (start, pitch))
+        if (type(start) not in (float, int) or not math.isfinite(start)
+                or type(pitch) not in (float, int) or not math.isfinite(f32(pitch))
                 or camera not in ("chase", "orbit", "static", "interior") or type(paused) is not bool):
             raise ValueError(f"{tier} {key}: invalid camera or clock settings")
         if view == "pan":
-            # --camera-fix holds the target fixed. Travelling straight at it
-            # changes the distance but provides no angular sweep.
-            a = [pose[i] - pose[i + 3] for i in range(3)]
-            b = [pose[i + 6] - pose[i + 3] for i in range(3)]
-            turns = any(a[i] * b[j] != a[j] * b[i] for i, j in ((0, 1), (1, 2), (2, 0)))
-            if frames < 2 or pose[9] <= 0 or not turns:
-                raise ValueError(f"{tier} {key}: invalid camera movement")
-            # Direct --frames runs advance by at most 1/60 s per frame.
             if paused or pose[9] > frames / 60:
                 raise ValueError(f"{tier} {key}: paused or incomplete pan")
+            check_pan(eye, target, values[6:9], values[9], start, frames, f"{tier} {key}")
+        else:
+            fixed[track].add((eye, direction(eye, target), 0 if camera == "interior" else f32(pitch)))
         records[key] = digest, pose, size, frames, start, pitch, camera, paused
     if pending:
         raise ValueError(f"{tier}: missing views {sorted(pending)}")
     for track in layouts:
-        if len({tuple(records[track, label][1]) for label in ("near", "mid", "far")}) != 3:
+        supplied = {tuple(records[track, label][1]) for label in ("near", "mid", "far")}
+        if len(fixed[track]) != 3 or len(supplied) != 3:
             raise ValueError(f"{tier} {track}: repeated fixed camera pose")
     return records
 
