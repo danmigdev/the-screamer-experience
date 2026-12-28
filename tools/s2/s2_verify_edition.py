@@ -1,6 +1,7 @@
 """Verify both generated rosters for every supported English DOS layout.
 
     python -B -I tools/s2/s2_verify_edition.py DATDIR TRACKDIR OUTDIR --gates FILE --require-hd
+    python -B -I tools/s2/s2_verify_edition.py DATDIR CPU_TRACKS OUTDIR --compare-hd HD_TRACKS --structure-only
 
 Use --structure-only to omit independent timing evidence. The report then
 covers structure alone. Use s2_verify.py for previews and simulation.
@@ -8,6 +9,7 @@ covers structure alone. Use s2_verify.py for previews and simulation.
 
 import argparse
 import contextlib
+from copy import copy
 from hashlib import file_digest, sha256
 import io
 import json
@@ -245,12 +247,84 @@ def verify(args, report):
         report["errors"].append(f"unexpected gate identifiers {sorted(gates.keys() - layouts)}")
 
 
+def review(args, prefix=""):
+    report = dict(scope="structure only" if args.structure_only else "structure and supplied gates",
+                  require_hd=args.require_hd, optional_absent=[], entries=[], errors=[])
+    try:
+        verify(args, report)
+    except (OSError, ValueError) as exc:
+        report["errors"].append(str(exc))
+    for row in report["entries"]:
+        print(prefix + row["export"], "CPU", row["cpu"], "HD", row["hd"], "gates", row["gates"], *row["errors"])
+    for error in report["errors"]:
+        print(prefix + error, file=sys.stderr)
+    report["failed"] = bool(report["errors"] or any(row["errors"] for row in report["entries"]))
+    return report
+
+
+def compare(cpu, hd, measured):
+    """Compare fresh reviews against the supported edition, including omissions common to both."""
+    layouts = {"S2" + t + light for t in s2_track.TRACKS for light in "DN"}
+    omitted = {"S2" + t + "N" for t in s2_track.TRACKS if t + "H11.DAT" in s2_track.OPTIONAL_ARCHIVES}
+    expected = {(layout, layout + suffix) for layout in layouts - omitted for suffix in rosters()}
+    errors = []
+    tables = []
+    for tier, report in (("CPU", cpu), ("HD", hd)):
+        if report["failed"]:
+            errors.append(f"{tier} verification failed")
+        if sorted(report["optional_absent"]) != sorted(omitted):
+            errors.append(f"{tier} optional omissions differ from the edition")
+        rows = {(r["layout"], r["export"]): r for r in report["entries"]}
+        if rows.keys() != expected or len(rows) != len(report["entries"]):
+            errors.append(f"{tier} missing, duplicate or unexpected layout/export")
+        tables.append(rows)
+    if errors:
+        return errors
+
+    reference = cpu.get("gate_reference_sha256")
+    if measured and (not reference or reference != hd.get("gate_reference_sha256")):
+        errors.append("CPU and HD require the same gate reference")
+    checkpoints = {}
+    for layout, name in sorted(expected):
+        a, b = (table[layout, name] for table in tables)
+        if a["cpu"] != "PASS" or b["cpu"] != "PASS" or b["hd"] != "PASS":
+            errors.append(f"{name}: incomplete CPU or HD verification")
+        for field in ("export_sha256", "layout_sha256"):
+            if a[field] != b[field]:
+                errors.append(f"{name}: CPU and HD differ in {field}")
+        if any(row["gates"] != ("PASS" if measured else "SKIP") for row in (a, b)):
+            errors.append(f"{name}: inconsistent gate checks")
+        elif measured:
+            count = checkpoints.setdefault(layout, a.get("checked_checkpoints_per_line"))
+            if not count or any(row.get("checked_lines") != track_check.MAX_CARS or
+                                row.get("checked_checkpoints_per_line") != count for row in (a, b)):
+                errors.append(f"{name}: inconsistent gate coverage")
+    return errors
+
+
+def review_pair(args):
+    cpu = review(args, "CPU/")
+    other = copy(args)
+    other.trackdir, other.require_hd = args.compare_hd, True
+    hd = review(other, "HD/")
+    errors = compare(cpu, hd, bool(args.gates))
+    for error in errors:
+        print(error, file=sys.stderr)
+    checks = [r["gates"] for tier in (cpu, hd) for r in tier["entries"]]
+    summary = dict(passed=checks.count("PASS"), failed=checks.count("FAIL"), skipped=checks.count("SKIP"))
+    print("Timing checks", summary["passed"], "passed,", summary["failed"], "failed,", summary["skipped"], "skipped")
+    return dict(scope=cpu["scope"], cpu=cpu, hd=hd, gate_checks=summary, errors=errors, failed=bool(errors))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("datdir", type=Path)
     parser.add_argument("trackdir", type=Path)
     parser.add_argument("outdir", type=Path)
-    parser.add_argument("--require-hd", action="store_true")
+    tiers = parser.add_mutually_exclusive_group()
+    tiers.add_argument("--require-hd", action="store_true")
+    tiers.add_argument("--compare-hd", type=Path, metavar="HD_TRACKS",
+                       help="also review a separate HD folder and compare all layouts to the CPU folder")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--structure-only", action="store_true")
     mode.add_argument("--gates", type=Path)
@@ -259,17 +333,9 @@ def main(argv=None):
     output = args.outdir / "edition.json"
     if args.gates and args.gates.resolve() == output.resolve():
         parser.error("keep timing evidence separate from the report")
-    report = dict(scope="structure only" if args.structure_only else "structure and supplied gates",
-                  require_hd=args.require_hd, optional_absent=[], entries=[], errors=[])
-    try:
-        verify(args, report)
-    except (OSError, ValueError) as exc:
-        report["errors"].append(str(exc))
-    for row in report["entries"]:
-        print(row["export"], "CPU", row["cpu"], "HD", row["hd"], "gates", row["gates"], *row["errors"])
-    for error in report["errors"]:
-        print(error, file=sys.stderr)
-    report["failed"] = bool(report["errors"] or any(row["errors"] for row in report["entries"]))
+    if args.compare_hd and args.trackdir.resolve() == args.compare_hd.resolve():
+        parser.error("choose separate CPU and HD folders")
+    report = review_pair(args) if args.compare_hd else review(args)
     args.outdir.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(report["scope"], "FAIL" if report["failed"] else "PASS", output)
