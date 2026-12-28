@@ -100,6 +100,7 @@ outside both inputs. Use Python with the pinned dependencies.
 ```powershell
 python -B -I tools/s2/s2_verify_edition.py .\data .\cpu\tracks .\work\check-cpu --structure-only
 python -B -I tools/s2/s2_verify_edition.py .\data .\offline-hd\tracks .\work\check-hd --require-hd --gates .\work\planes.json
+python -B -I tools/s2/s2_verify_edition.py .\data .\cpu\tracks .\work\check-pair --compare-hd .\offline-hd\tracks --structure-only
 ```
 
 Each command writes `edition.json` in the specified output directory.
@@ -112,13 +113,24 @@ between model sets. Wheel support and braking still require driving
 measurements. `--require-hd` requires a complete pack for
 every scene. The report lists omitted night variants separately.
 
-Compare successful CPU and HD reports by `layout` and `export`. Check
-that each supported layout has both model sets exactly once in each
-report and that the optional omissions agree. For each CPU pass,
+Use `--compare-hd` to check two separate track folders together. Supply
+the CPU folder first and the offline or GPU HD folder after the option.
+The command requires every HD pack in the second folder. It compares
+both fresh reports against the supported layouts, both model sets and
+the expected omissions. A failed tier or mismatch returns a nonzero
+status even if the other tier passes. The combined `edition.json`
+contains the individual `cpu` and `hd` reports and a `gate_checks`
+summary. A successful `--structure-only` pair skips all 48 timing checks.
+To check measured planes, replace `--structure-only` with `--gates FILE`.
+Both tiers must use the same reference bytes and cover the same lines
+and checkpoints for each layout.
+
+The comparison matches entries by `layout` and `export`. For each CPU pass,
 `export_sha256` identifies the exact `.scrm` file. Compare it with the
-matching receipt entry for that tier and roster. The two rosters may
-use different files. Their `layout_sha256` should match across rosters
-and tiers for the same layout. It covers triangle positions in drawing
+matching receipt entry for that tier and roster. The same export must
+match across tiers. The two rosters may use different files. Their
+`layout_sha256` must match across rosters and tiers for the same
+layout. It covers triangle positions in drawing
 order and every racing line in order. Separate HD files, the source
 archives and the origin of timing measurements require their own checks.
 

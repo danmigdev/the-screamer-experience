@@ -1,6 +1,7 @@
 """Strict edition checks with one invented day circuit and two different rosters."""
 
 import contextlib
+from copy import deepcopy
 from hashlib import sha256
 import io
 import json
@@ -42,15 +43,18 @@ class EditionTests(unittest.TestCase):
             scene.surf.entries[1].grip_raw = (1., 1., 1.)
             scrm_io.save_scrm(scene, path)
 
-    def check_run(self, *, measured=None, hd=False, error=None):
+    def check_run(self, *, measured=None, hd=False, compare_hd=None, error=None):
         args = [str(self.root), str(self.root), str(self.out)]
         if measured is None:
             args.append("--structure-only")
         else:
-            self.gates.write_text(json.dumps(measured), encoding="utf-8")
+            text = measured if isinstance(measured, str) else json.dumps(measured)
+            self.gates.write_text(text, encoding="utf-8")
             args.extend(["--gates", str(self.gates)])
         if hd:
             args.append("--require-hd")
+        if compare_hd:
+            args.extend(["--compare-hd", str(compare_hd)])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = edition.main(args)
         report = json.loads((self.out / "edition.json").read_bytes())
@@ -256,17 +260,29 @@ class EditionTests(unittest.TestCase):
         path[2, 2] = np.nextafter(path[2, 2], np.float32(0))
         edition.check_planes([path], evidence)
 
-    def test_hd_needs_the_matching_mask_and_unambiguous_metadata(self):
-        cpu = self.check_run()["entries"]
-        self.check_run(hd=True, error="missing S2MAP8D_hd.bin")
+    def packs(self, folder):
         for name in ("S2MAP8D", "S2MAP8D_CARS2"):
-            write_synthetic_hd(self.root, name)
-            path = self.root / (name + "_hd_materials.json")
+            write_synthetic_hd(folder, name)
+            path = folder / (name + "_hd_materials.json")
             info = json.loads(path.read_bytes())
             info["pane_mask"] = name + "_hd_panes.png"
             path.write_text(json.dumps(info), encoding="utf-8")
-            mask = self.root / info["pane_mask"]
+            mask = folder / info["pane_mask"]
             Image.new("L", info["atlas_size"]).save(mask)
+        return path, info, mask
+
+    def hd_folder(self):
+        folder = self.root / "hd"
+        folder.mkdir()
+        for path in (self.day, self.other):
+            (folder / path.name).write_bytes(path.read_bytes())
+        self.packs(folder)
+        return folder
+
+    def test_hd_needs_the_matching_mask_and_unambiguous_metadata(self):
+        cpu = self.check_run()["entries"]
+        self.check_run(hd=True, error="missing S2MAP8D_hd.bin")
+        path, info, mask = self.packs(self.root)
         hd = self.check_run(hd=True)["entries"]
         self.assertEqual([r["hd"] for r in hd], ["PASS", "PASS"])
         for key in ("export_sha256", "layout_sha256"):
@@ -284,6 +300,84 @@ class EditionTests(unittest.TestCase):
         self.check_run(error="S2MAP8D_CARS2_hd_panes.png")
         path.write_text('{"track": "wrong", ' + json.dumps(info)[1:], encoding="utf-8")
         self.check_run(error="duplicate JSON key")
+
+    def test_paired_reports_keep_structural_checks_separate_from_timing(self):
+        folder = self.hd_folder()
+        report = self.check_run(compare_hd=folder, measured={"S2MAP8D": gates()})
+        self.assertEqual(report["gate_checks"], dict(passed=4, failed=0, skipped=0))
+        self.assertEqual(report["cpu"]["gate_reference_sha256"], report["hd"]["gate_reference_sha256"])
+        report = self.check_run(compare_hd=folder)
+        self.assertEqual(report["scope"], "structure only")
+        self.assertEqual(report["gate_checks"], dict(passed=0, failed=0, skipped=4))
+        for tier in ("cpu", "hd"):
+            self.assertNotIn("gate_reference_sha256", report[tier])
+            self.assertEqual(report[tier]["optional_absent"], ["S2MAP8N"])
+            self.assertEqual(report[tier]["require_hd"], tier == "hd")
+        (folder / "S2MAP8D_hd.bin").unlink()
+        self.check_run(compare_hd=folder, error="missing S2MAP8D_hd.bin")
+        with self.assertRaises(SystemExit) as exc:
+            self.check_run(compare_hd=self.root)
+        self.assertEqual(exc.exception.code, 2)
+
+    def test_paired_review_refuses_different_individually_valid_exports(self):
+        folder = self.hd_folder()
+        path = folder / self.day.name
+        scene = scrm_io.load_scrm(path)
+        scene.vertices["pos"][-1, 0] += 1
+        scrm_io.save_scrm(scene, path)
+        report = self.check_run(compare_hd=folder, error="differ in export_sha256")
+        self.assertFalse(report["cpu"]["failed"] or report["hd"]["failed"])
+        self.assertEqual(len(report["errors"]), 1)
+        for name in (self.day.name, self.other.name):
+            scene = scrm_io.load_scrm(folder / name)
+            scene.paths[1][8, 0] += 0.1
+            scrm_io.save_scrm(scene, folder / name)
+        report = self.check_run(compare_hd=folder, error="differ in layout_sha256")
+        self.assertFalse(report["cpu"]["failed"] or report["hd"]["failed"])
+
+    def test_paired_review_checks_expected_sets_and_gate_coverage(self):
+        report = self.check_run(compare_hd=self.hd_folder(), measured={"S2MAP8D": gates()})
+        for change in ("missing", "duplicate", "foreign", "omission", "repeated omission"):
+            with self.subTest(change=change):
+                cpu, hd = deepcopy(report["cpu"]), deepcopy(report["hd"])
+                for tier in (cpu, hd):
+                    rows = tier["entries"]
+                    if change == "missing":
+                        rows.pop()
+                    elif change == "duplicate":
+                        rows.append(rows[0])
+                    elif change == "foreign":
+                        rows[0]["layout"] = "S2MAP9D"
+                    elif change == "omission":
+                        tier["optional_absent"].clear()
+                    else:
+                        tier["optional_absent"] *= 2
+                self.assertTrue(edition.compare(cpu, hd, True))
+        for key, value in (("gates", "SKIP"), ("checked_lines", 9), ("checked_checkpoints_per_line", 1)):
+            with self.subTest(key=key):
+                hd = deepcopy(report["hd"])
+                hd["entries"][1][key] = value
+                self.assertTrue(edition.compare(report["cpu"], hd, True))
+
+    def test_paired_review_rejects_duplicate_gate_keys_in_both_tiers(self):
+        data = json.dumps({"S2MAP8D": gates()})
+        report = self.check_run(compare_hd=self.hd_folder(), measured=data[:-1] + "," + data[1:],
+                                error="duplicate JSON key")
+        self.assertTrue(report["cpu"]["failed"] and report["hd"]["failed"])
+
+    def test_paired_review_rejects_an_edited_reference_between_checks(self):
+        folder = self.hd_folder()
+        review = edition.review
+
+        def between(args, prefix):
+            report = review(args, prefix)
+            if not args.require_hd:
+                self.gates.write_bytes(self.gates.read_bytes() + b"\n")
+            return report
+
+        with mock.patch.object(edition, "review", between):
+            report = self.check_run(compare_hd=folder, measured={"S2MAP8D": gates()}, error="same gate reference")
+        self.assertFalse(report["cpu"]["failed"] or report["hd"]["failed"])
 
     def test_nonzero_process_result_and_separate_timing_input(self):
         command = [sys.executable, "-B", "-I", edition.__file__, str(self.root), str(self.root), str(self.out)]
