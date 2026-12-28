@@ -53,6 +53,14 @@ def check_installed_map(track, folder):
         where = f"{tid} roster {number}"
         if type(track.get("lines")) is not int or track["lines"] != header["lines"]:
             raise ValueError(f"{where}: line count differs from index")
+        expected_grid = min(header["lines"], 10)
+        grid = track.get("grid", expected_grid)
+        if type(grid) is not int or grid != expected_grid:
+            raise ValueError(f"{where}: grid differs from expected size {expected_grid}")
+        # Overlay.cpp draws the generic map and markers only above eight points.
+        # read_header keeps every short line point and at least OUTLINE_POINTS on long lines.
+        if len(header["outline"]) <= 8:
+            raise ValueError(f"{where}: line too short for HUD map")
         if type(length) not in (float, int) or length <= 0 or length != header["length_m"]:
             raise ValueError(f"{where}: length differs from index")
         if outline != header["outline"]:

@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import struct
 import tempfile
@@ -69,10 +70,11 @@ class ViewPairsTests(unittest.TestCase):
         (scene.parent / "sample_hd.bin").unlink()
         self.run_check(failure="incomplete coverage")
 
-    def installed_maps(self, change_second=lambda points: points, *, variant="day", tid=None):
+    def installed_maps(self, change_second=lambda points: points, *, variant="day", tid=None, points=None, lines=1):
         # Replace the four empty line samples in the coverage fixture with
         # an asymmetric loop. Both tiers have identical scene bytes, no HUD art.
-        points = [(0, 0), (1, 0), (3, 1), (6, 2), (6, 4), (5, 6), (2, 6), (1, 5), (0, 4), (0, 2)]
+        if points is None:
+            points = [(0, 0), (1, 0), (3, 1), (6, 2), (6, 4), (5, 6), (2, 6), (1, 5), (0, 4), (0, 2)]
         stem = "S2LOOPN" if variant == "night" else "S2LOOPD"
         tid = tid or "s2_" + stem[2:].lower()
         expected = dict(tracks=[tid], cars=["s2_sample", "s2_rival"])
@@ -84,9 +86,10 @@ class ViewPairsTests(unittest.TestCase):
             folder.mkdir(exist_ok=True)
             for name, line in (("sample", points), ("rival", change_second(points))):
                 scene = folder / (stem + ("_cars2" if files else "") + ".scrm")
-                head = scene_bytes([name])[:-struct.calcsize("<I16f")]
-                scene.write_bytes(head + struct.pack("<I", len(line)) +
-                                  b"".join(struct.pack("<4f", x, 0, z, 0) for x, z in line))
+                head = bytearray(scene_bytes([name])[:-struct.calcsize("<I16f")])
+                struct.pack_into("<I", head, struct.calcsize("<4s6I"), lines)
+                path_data = struct.pack("<I", len(line)) + b"".join(struct.pack("<4f", x, 0, z, 0) for x, z in line)
+                scene.write_bytes(head + path_data * lines)
                 files.append(str(scene))
                 if hd:
                     for suffix in ("_hd.bin", "_hd.png"):
@@ -145,6 +148,33 @@ class ViewPairsTests(unittest.TestCase):
         output = self.run_check()
         self.assertIn("2 car selections", output)
         self.assertEqual(output.count("against both rosters"), 2)
+
+    def test_installed_maps_require_a_line_drawn_by_the_generic_hud(self):
+        for n in (4, 8, 9, 2 * content_index.OUTLINE_POINTS + 1):
+            with self.subTest(points=n):
+                points = [(math.cos(math.tau * i / n), math.sin(math.tau * i / n)) for i in range(n)]
+                self.installed_maps(points=points)
+                self.run_check(failure="too short for HUD" if n <= 8 else None)
+        self.installed_maps(lambda p: p[:8])
+        self.run_check(failure="roster 2: line too short for HUD")
+
+    def test_installed_map_grid_matches_the_header_or_uses_the_default(self):
+        for lines in (1, 10, 12):
+            self.installed_maps(lines=lines)
+            self.run_check()
+            for path in self.indices:
+                original = path.read_bytes()
+                data = json.loads(original)
+                track = data["tracks"][0]
+                self.assertEqual(track.pop("grid"), min(lines, 10))
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.run_check()
+                for wrong in (True, 0, 2, 12):
+                    with self.subTest(lines=lines, tier=path.parent.name, grid=wrong):
+                        track["grid"] = wrong
+                        path.write_text(json.dumps(data), encoding="utf-8")
+                        self.run_check(failure="grid differs")
+                path.write_bytes(original)
 
     def test_installed_maps_require_both_rosters(self):
         path = self.indices[0]
