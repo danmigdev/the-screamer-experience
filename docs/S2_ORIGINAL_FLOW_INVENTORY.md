@@ -121,6 +121,14 @@ about 127 and 126 seconds respectively. Host load, sampling intervals
 and capture overhead limit these observations. Keep the 27.497-second
 median above specific to backing out of initials.
 
+The [opening key comparison](plans/20261228_122042_s2_opening_keys.md)
+used separate fresh profiles. At about 11 seconds, a tap of Escape
+or Enter, or a single held Enter, led to the starting team footer
+in all four samples on each of two profiles. The no-input control
+and taps of Space, Right and Backspace showed no such match from
+14 to 16.61 seconds. Both held-Escape trials lost verified window
+identity before the key sequence finished. Their outcome is unknown.
+
 Separate controls sent Right at about 96 seconds on a cold launch
 and at about 12 seconds from startup on a run with Escape at 11
 seconds. Each moved one place. Left, Enter and
