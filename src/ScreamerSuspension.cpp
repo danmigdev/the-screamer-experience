@@ -6,6 +6,7 @@
 // leaves the road). The chassis frame (CarState pos / fwd / right / up, the road plane under the
 // wheels), the footprints and the contacts are those of the collision pass: unchanged.
 #include "ScreamerScene.h"
+#include "S2BodyLean.h"
 #include "TyreSupport.h"
 #include "WheelArch.h"
 
@@ -630,6 +631,18 @@ XMMATRIX ScreamerScene::BodyLocal(size_t car, bool forContacts) const
     const CarState& c = cars_[car];
     const CarModel& m = models_[car % models_.size()];
     const XMMATRIX face = carFacing_ < 0.0f ? XMMatrixRotationY(XM_PI) : XMMatrixIdentity();
+    if (!forContacts && !physicsLegacy_ && !m.reconstructed && !m.contactShell.indexCount &&
+        (c.pitch != 0 || c.roll != 0) && s2lean::Applies(surfaces_, track_, m.Shell(), indices_, vertices_))
+    {
+        const XMMATRIX chassis(XMLoadFloat3(&c.right), XMLoadFloat3(&c.up), XMLoadFloat3(&c.fwd),
+                               XMVectorSetW(XMLoadFloat3(&c.pos), 1));
+        const XMMATRIX springs = SuspendedBody(car, false);
+        return s2lean::Limit(LeanScale(car), m.collisionPoints, world_, chassis, [&](float fraction) {
+            const XMMATRIX lean = XMMatrixTranslation(0, -kBodyPivot, 0) * XMMatrixRotationZ(c.roll * fraction) *
+                XMMatrixRotationX(c.pitch * fraction) * XMMatrixTranslation(0, kBodyPivot, 0);
+            return face * lean * springs;
+        });
+    }
     const XMMATRIX lean = m.reconstructed && !physicsLegacy_ ? XMMatrixIdentity() :
         XMMatrixTranslation(0, -kBodyPivot, 0) * XMMatrixRotationZ(c.roll * LeanScale(car)) *
         XMMatrixRotationX(c.pitch * LeanScale(car)) * XMMatrixTranslation(0, kBodyPivot, 0);

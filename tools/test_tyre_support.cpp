@@ -1,4 +1,5 @@
 #include "CollisionWorld.h"
+#include "S2BodyLean.h"
 #include "Flipbook.h"
 #include "PlayerCar.h"
 #include "Road.h"
@@ -988,6 +989,110 @@ void CheckKnockOnBank()
     }
 }
 
+void CheckBodyLean()
+{
+    Fixture mesh;
+    mesh.Quad(-2, 2, -2, 2, 0);
+    mesh.Quad(-1, 1, -1, 1, .2f);
+    SurfaceData tags;
+    tags.game = 2;
+    tags.perFace = true;
+    tags.trackTriangles = 2;
+    const auto applies = [&](MeshRange road, MeshRange shell) {
+        return s2lean::Applies(tags, road, shell, mesh.indices, mesh.vertices);
+    };
+    const MeshRange road{0, 6}, body{6, 6};
+    Vertex& first = mesh.vertices[mesh.indices[body.indexStart]];
+    first.pattern = kPatternAtlas;
+    Expect(applies(road, body) && applies({0, 3}, body), "generated road, including a shortened draw");
+    Expect(!applies({}, body) && !applies({12, 6}, body), "empty and replacement roads retain their pose");
+    Expect(!applies(road, {}) && !applies(road, {8, 6}), "empty and incomplete shells cannot qualify");
+    tags.game = 1;
+    Expect(!applies(road, body), "other games keep the usual body lean");
+    tags.game = 2;
+    tags.perFace = false;
+    Expect(!applies(road, body), "unmatched road tags do not establish eligibility");
+    tags.perFace = true;
+    first.pattern = kPatternPack | (1u << 25);
+    Expect(!applies(road, body), "contributed bodies on the same road retain their pose");
+    mesh.indices[body.indexStart] = uint32_t(mesh.vertices.size());
+    Expect(!applies(road, body), "a missing shell vertex cannot qualify");
+
+    Fixture floor;
+    floor.Quad(-5, 5, -5, 5, 0);
+    floor.Quad(-5, 5, -5, 5, 1);
+    floor.Build();
+    const XMMATRIX frame = XMMatrixIdentity();
+    const auto pose = [](float angle) { return XMMatrixRotationX(angle); };
+    const auto pitch = [&](float angle, XMFLOAT3 point) {
+        return s2lean::Limit(angle, {point}, floor.world, frame, pose);
+    };
+    const auto height = [](XMFLOAT3 point, FXMMATRIX matrix) {
+        return XMVectorGetY(XMVector3TransformCoord(XMLoadFloat3(&point), matrix));
+    };
+    for (float sign : {-1.0f, 1.0f})
+    {
+        const XMFLOAT3 low(0, .04f, sign * 2);
+        const float request = sign * .05f;
+        const XMMATRIX limited = pitch(request, low);
+        const float lifted = height(low, limited);
+        Expect(height(low, pose(request)) < 0 && lifted >= .005f && lifted < .006f,
+               "only as much pitch as the lower shell permits");
+        Expect(height(low, pitch(-request, low)) == height(low, pose(-request)),
+               "pitch lifting the low end stays unchanged");
+        Expect(height(low, pitch(request, {0, .3f, sign * 2})) == height(low, pose(request)),
+               "safe shell below a bridge keeps its pitch");
+        Expect(height(low, pitch(request, low)) == lifted, "repeated pose is deterministic");
+        Expect(height(low, pitch(request, {0, -.2f, -sign * 2})) == height(low, pose(request)),
+               "never deepen an existing overlap to reach neutral");
+    }
+
+    Fixture hill;
+    hill.Quad(-5, 5, -5, 5, .03f, .15f);
+    hill.Build();
+    const XMMATRIX tilted = XMMatrixRotationX(-std::atan(.15f));
+    const XMFLOAT3 nose(.4f, .12f, 2.0f);
+    const XMMATRIX springs = XMMatrixTranslation(0, -.015f, 0);
+    const auto rolled = [&](float angle) {
+        return XMMatrixRotationZ(.015f) * XMMatrixRotationX(angle) * springs;
+    };
+    const auto gap = [&](FXMMATRIX local) {
+        XMFLOAT3 q;
+        XMStoreFloat3(&q, XMVector3TransformCoord(XMLoadFloat3(&nose), local * tilted));
+        return q.y - .15f * q.z - .03f;
+    };
+    const XMMATRIX result = s2lean::Limit(.05f, {nose}, hill.world, tilted, rolled);
+    Expect(gap(rolled(.05f)) < 0 && gap(result) >= .005f && gap(result) < .006f,
+           "road offset measured about the inclined chassis with spring travel and roll");
+    Expect(height(nose, s2lean::Limit(.05f, {}, hill.world, tilted, rolled)) == height(nose, rolled(.05f)),
+           "no eligible points retain the original pose");
+    Fixture distant;
+    distant.Quad(-5, 5, -5, 5, .6f);
+    distant.Build();
+    Expect(height(nose, s2lean::Limit(.05f, {nose}, distant.world, frame, rolled)) == height(nose, rolled(.05f)),
+           "a different road deck cannot limit acceleration pitch");
+    const XMFLOAT3 front(0, .08f, 2), rear(0, -.01f, -2);
+    const XMMATRIX mid = s2lean::Limit(.05f, {front, rear}, floor.world, frame, pose);
+    Expect(height(rear, pose(0)) < 0 && height(front, pose(.05f)) < 0 &&
+           height(front, mid) >= .005f && height(rear, mid) >= .005f,
+           "both endpoints intersect but an intermediate pitch clears both ends");
+    const auto combined = [](float t) {
+        return XMMatrixRotationZ(.08f * t) * XMMatrixRotationX(.04f * t);
+    };
+    const XMFLOAT3 corner(-1, .06f, 1);
+    const XMMATRIX fit = s2lean::Limit(1, {corner}, floor.world, frame, combined);
+    const float roll = std::atan2(XMVectorGetX(fit.r[1]) * -1, XMVectorGetX(fit.r[0]));
+    const float angle = std::atan2(-XMVectorGetY(fit.r[2]), XMVectorGetZ(fit.r[2]));
+    Expect(height(corner, combined(1)) < 0 && height(corner, fit) >= .005f &&
+           roll > 0 && roll < .08f && std::fabs(roll - 2 * angle) < 1e-5f,
+           "adjust both acceleration angles in the same proportion");
+    const XMMATRIX reverse = XMMatrixRotationY(XM_PI);
+    const auto flipped = [&](float angle) { return reverse * pose(angle); };
+    const XMMATRIX back = s2lean::Limit(-.05f, {front}, floor.world, frame, flipped);
+    Expect(height(front, flipped(-.05f)) < 0 && height(front, back) >= .005f,
+           "opposite facing is included when measuring the complete draw");
+}
+
 void CheckKerbPresentation()
 {
     Fixture lip;
@@ -1233,6 +1338,7 @@ int main()
     CheckTreadFit();
     CheckBankedTurn();
     CheckKnockOnBank();
+    CheckBodyLean();
     CheckKerbPresentation();
     CheckSlidingVerge();
     CheckDrivenTravel();
