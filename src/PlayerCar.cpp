@@ -472,7 +472,7 @@ DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, fl
 DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, float wheelbase,
                               const CollisionWorld& world, const CollisionWorld::Box& car, float impactSpeed)
 {
-    const bool continuing = holding_;
+    const Hold previous = hold_;
     DriveInput in = Drive(st, model, wheelbase);
     if (!line_ || line_->Empty() || st.airborne || !(st.speed > impactSpeed && wheelbase > 0 && car.halfL > 0)) return in;
 
@@ -481,8 +481,9 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     const float look = PursuitLook(st.speed);
     // The projected box keeps its current pitch. On a grade that can put its nose
     // through a lip that the real chassis clears as the road levels out.
-    if (std::fabs(car.fwd.y) * look > car.clearance) return in;
+    const bool grade = std::fabs(car.fwd.y) * look > car.clearance;
     const float maxSteer = model.MaxSteer(st.speed);
+    if (grade && !(maxSteer > 0)) return in;
     const float fl = std::max(1e-4f, std::hypot(car.fwd.x, car.fwd.z));
     const float fx = car.fwd.x / fl, fz = car.fwd.z / fl;
     const auto destination = line_->At(hint_ + look).pos;
@@ -498,7 +499,8 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     const float ox = car.base.x - st.pos.x, oz = car.base.z - st.pos.z;
     std::vector<uint32_t> faces;
     float entry = 0; // Arc distance to the latest successful contact query.
-    auto blocked = [&](float steer, bool impactsOnly, int density = 1, float endpoint = -1.0f) {
+    auto blocked = [&](float steer, bool impactsOnly, int density = 1, float endpoint = -1.0f,
+                       float extraClearance = 0.0f) {
         const float k = std::tan(steer * maxSteer) / wheelbase;
         float closing = 0;
         auto touches = [&](float i) {
@@ -515,6 +517,7 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
             box.base.x = st.pos.x + fx * ahead + fz * across + cs * ox + sn * oz;
             box.base.z = st.pos.z + fz * ahead - fx * across + cs * oz - sn * ox;
             box.base.y += line_->At(hint_ + look * i / steps).pos.y - refY;
+            box.clearance += extraClearance;
             world.GatherWalls(box, 0, faces);
             CollisionWorld::WallContact hit{};
             if (!world.DeepestWallContact(box, faces, hit)) return false;
@@ -552,14 +555,26 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     // Do not turn back into the rail while passing it. Recheck both
     // arcs on every step, cancelling if the normal path has cleared.
     constexpr int density = 16; // Subdivide each half-length to check clearance past the tip.
-    if (continuing && legal && blocked(in.steer, false, density) && !blocked(current, false, density))
+    if (!grade && previous == Hold::Wheel && legal && blocked(in.steer, false, density) &&
+        !blocked(current, false, density))
     {
         in.steer = current;
-        holding_ = true;
+        hold_ = Hold::Wheel;
         return in;
     }
-    if (!blocked(in.steer, true)) return in;
-    const float initial = entry;
+    // A turn already in progress may have reduced a hit to a graze. Continue
+    // only if the wheel is still legal and the obstacle survives a raised sill.
+    auto tall = [&](bool impactsOnly) {
+        if (!blocked(in.steer, impactsOnly, density)) return false;
+        const float first = entry;
+        if (!blocked(in.steer, impactsOnly, density, -1.0f, car.clearance)) return false;
+        // A later rail cannot justify steering around a low lip. Allow one
+        // refined sample for the change in height on a pitched chassis.
+        return entry <= first + horizon / (steps * density);
+    };
+    const bool carry = grade && previous == Hold::NearTarget && legal && tall(false);
+    if (!carry && !blocked(in.steer, true)) return in;
+    float initial = entry;
 
     // Only shorten the target on this same line if the alternative clears the
     // obstacle over the original horizon. Preserve the existing speed plan.
@@ -569,6 +584,39 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     const float k = 2 * (dx * fz - dz * fx) / std::max(1.0f, dx * dx + dz * dz);
     const float wheel = std::atan(wheelbase * Clamp(k, -limit, limit));
     const float steer = Clamp(wheel / std::max(1e-3f, maxSteer), -1.0f, 1.0f);
+    if (grade)
+    {
+        if (blocked(steer, false) || blocked(steer, false, density)) return in;
+        if (!carry)
+        {
+            // Require a sharper turn in the same direction. Do not start a
+            // correction for a low lip or if the present angle already clears.
+            if (st.steer * steer <= 0 || in.steer * steer <= 0 || std::fabs(steer) <= std::fabs(in.steer)) return in;
+            if (!tall(true)) return in;
+            initial = std::max(initial, entry);
+            if (!blocked(st.steer / maxSteer, true, density)) return in;
+        }
+
+        // Match the constant chassis pitch to the line samples used by the
+        // projection. A change of slope beyond a passing obstacle is irrelevant
+        // once the turn has started. A new turn must also fit the near target.
+        const float contact = look * initial / horizon;
+        const float nearDistance = look * 0.5f;
+        const float through = carry ? contact : std::max(contact, nearDistance);
+        auto fits = [&](float distance) {
+            const float rise = line_->At(hint_ + distance).pos.y - refY;
+            return std::fabs(rise - car.fwd.y * distance) <= car.clearance;
+        };
+        if (!fits(contact) || (through >= nearDistance && !fits(nearDistance))) return in;
+        for (int i = 1; i <= steps; ++i)
+        {
+            const float distance = look * i / steps;
+            if (distance < through && !fits(distance)) return in;
+        }
+        in.steer = steer;
+        hold_ = Hold::NearTarget;
+        return in;
+    }
     if (!blocked(steer, false))
     {
         in.steer = steer;
@@ -589,7 +637,7 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     if (!legal || !imminent(in.steer, initial) || !blocked(steer, true)) return in;
     if (blocked(steer, true, density) && imminent(steer, entry) && !blocked(current, false, density))
     {
-        holding_ = true;
+        hold_ = Hold::Wheel;
         in.steer = current;
     }
     return in;
