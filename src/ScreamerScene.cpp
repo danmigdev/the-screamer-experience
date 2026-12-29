@@ -632,7 +632,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     const Path& line = paths_.front();
     if (surfaces_.game == 2 && !vegetation_.Empty())
     {
-        const auto moved = s2trees::ClearRoad(vegetation_,vertices_,indices_,line.points,world_);
+        const auto moved = s2trees::ClearRoad(vegetation_,vertices_,indices_,line.points,world_,track_,trees.planted);
         LogInfo("S2 trees: %zu crosses, %zu panels, %zu solids, %zu new plants, %zu triangles retired, %zu moved",
                 trees.crossed,trees.panels,trees.solids,trees.planted,trees.retired,moved);
     }

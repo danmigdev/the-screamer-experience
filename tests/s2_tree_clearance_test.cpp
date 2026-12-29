@@ -72,6 +72,56 @@ void Placement()
           "do not push a tree across the divider onto a return straight");
 }
 
+void ElevatedBank()
+{
+    auto place = [](float offset, uint32_t material, bool shelf, float lean, bool fill = false, float divider = 0) {
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+        auto quad = [&](V a, V b, V c, V d, uint32_t pattern) {
+            const auto start = uint32_t(vertices.size());
+            for (V p : {a, b, c, d}) vertices.push_back({p, {}, {}, 0xffffffffu, pattern});
+            for (auto k : {0u, 1u, 2u, 2u, 1u, 3u}) indices.push_back(start + k);
+        };
+        quad({-16,0,-12}, {-16,0,12}, {16,0,-12}, {16,0,12}, kPatternAtlas);
+        if (shelf) quad({5,6,-3}, {5,6,3}, {7,6,-3}, {7,6,3}, kPatternAtlas);
+        if (fill)
+            for (size_t j = 4; j < vertices.size(); ++j) vertices[j].color = 0xfeffffffu;
+        if (divider > 0) quad({divider,4,-3}, {divider,4,3}, {divider,9,-3}, {divider,9,3}, kPatternAtlas);
+        const float bottom = 6 + offset + lean, top = 6 + offset - lean;
+        quad({bottom,0,-5}, {bottom,0,5}, {top,12,-5}, {top,12,5}, material);
+        CollisionWorld world;
+        CollisionWorld::BuildInput input;
+        input.vertices = &vertices;
+        input.indices = &indices;
+        input.range = {0, uint32_t(indices.size())};
+        input.keepNear = {{0, 0, 0}};
+        world.Build(input);
+        // A rotated prototype with its root away from the origin. Both feet start at (6,6,0).
+        quad({2,-4,2.8f}, {2,-4,3.2f}, {2,4,2.8f}, {2,4,3.2f}, kPatternFlat);
+        VegetationData veg;
+        veg.prototypes = {{0, input.range.indexCount, 6, 0, 0, {}, 10, 8}};
+        veg.instances.assign(2, VegetationInstance{{10.5f,12,-3}, 0, 1, 1.5f, 0, 123});
+        const std::vector<V> line = {{0,0,-8}, {0,0,8}};
+        s2trees::ClearRoad(veg, vertices, indices, line, world, input.range, 1);
+        Check(veg.instances.size() == 2 && veg.instances[0].pos.x == 10.5f, "leave the original tree alone");
+        const auto& tree = veg.instances.back();
+        Check(tree.pos.y == 12 && tree.pos.z == -3 && tree.tint == 123, "height and station retained");
+        return tree.pos.x - 4.5f;
+    };
+    Check(std::abs(place(2, kPatternAtlas, false, 1) - 8.3f) < .001f, "seat the floating replacement on its bank");
+    Check(std::abs(place(2, kPatternAtlas | (7u << 16), false, 1) - 8.3f) < .001f, "HD uses the same bank");
+    Check(place(2, kPatternAtlas, true, 1, true) == 6, "retain a shelf omitted from the driving mesh");
+    Check(place(2, kPatternAtlas, false, 1, false, 7) == 6, "never cross a divider to find support");
+    Check(place(2, kPatternAtlas, false, 1, false, 8.15f) == 6, "never cross a divider while seating the foot");
+    Check(std::abs(place(2, kPatternAtlas, false, 1, false, 9) - 8.3f) < .001f, "stop short of a distant divider");
+    Check(place(2, kPatternAtlas, true, 1) == 6, "leave a supported root on its shelf");
+    Check(place(2, kPatternAtlas | 0x4000u, false, 1) == 6, "preserve non-HD flags");
+    Check(place(2, kPatternAtlasAlpha, false, 1) == 6, "ignore foliage and cutouts");
+    Check(place(2, kPatternAtlas, false, 0) == 6, "ignore vertical walls");
+    Check(place(7, kPatternAtlas, false, 1) == 6, "ignore distant banks");
+    Check(place(-2, kPatternAtlas, false, 1) == 6, "never move toward the road");
+}
+
 void Conversion()
 {
     uint32_t rows = 64;
@@ -192,6 +242,7 @@ void Models(bool snow)
 int main()
 {
     Placement();
+    ElevatedBank();
     Conversion();
     Models(false);
     Models(true);
