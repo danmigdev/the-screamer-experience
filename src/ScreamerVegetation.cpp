@@ -4,6 +4,7 @@
 
 #include "ScreamerScene.h"
 
+#include "S2Trees.h"
 #include "Device.h"
 
 #include <chrono>
@@ -48,6 +49,11 @@ void ScreamerScene::LoadVegetation(const uint8_t* data, size_t size, size_t& use
 
 void ScreamerScene::UseClassicVegetation(bool classic)
 {
+    if (surfaces_.game == 2 && atlasW_ == 256 && !paths_.empty())
+    {
+        const auto raised = s2trees::LiftOverhangs(vertices_, indices_, track_, atlas_, paths_[0].points);
+        if (raised) LogInfo("S2 low foliage panels raised: %zu", raised);
+    }
     // S2 tree cards and their contact proxies have already been replaced.
     if (classic && surfaces_.game != 2)
     {

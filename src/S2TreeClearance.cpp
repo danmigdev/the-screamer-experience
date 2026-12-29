@@ -169,6 +169,14 @@ bool SeatOnBank(VegetationInstance& inst, XMFLOAT3 root, const Bounds& foot, con
 }
 }
 
+bool OverRoadEdge(const std::vector<XMFLOAT3>& line, XMFLOAT3 foot, XMFLOAT3 tip)
+{
+    if (line.empty()) return false;
+    CollisionWorld::Box slab;
+    tip.y = foot.y; // compare both ends at the planting level
+    return Nearest(line, tip, slab, .75f) < 1.5f && Nearest(line, foot, slab, .75f) >= 1.5f;
+}
+
 size_t ClearRoad(VegetationData& veg, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
                  const std::vector<XMFLOAT3>& line, const CollisionWorld& world, MeshRange track,
                  size_t planted)

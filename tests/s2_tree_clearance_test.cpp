@@ -202,6 +202,71 @@ void Conversion()
           indices[tail+2] == unrelated+2 && indices.back() == 1, "retire only the backup surface");
 }
 
+void Overhang()
+{
+    std::vector<uint8_t> atlas(256 * 32 * 4);
+    for (unsigned y = 0; y < 32; ++y)
+        for (unsigned x = 0; x < 32; ++x)
+        {
+            auto* p = &atlas[4 * (y * 256 + x)];
+            p[1] = 160;
+            p[3] = x < 12 + y % 9 ? 255 : 0;
+        }
+    std::vector<Vertex> panel;
+    std::vector<uint32_t> indices;
+    const V points[] = {{-1, 10, 0}, {3, 10, 0}, {-3, 0, 0}, {0, 1, 0}};
+    for (unsigned k : {3,2,0, 1,3,0, 2,3,1, 0,2,1})
+    {
+        const DirectX::XMFLOAT2 uv{(k & 1) ? 250.f : 0.f, (k & 2) ? 250.f : 0.f};
+        indices.push_back(uint32_t(panel.size()));
+        panel.push_back({points[k], {}, uv, 0xffffffffu, kPatternAtlasAlpha | (7u << 16), 0, 31 | (31 << 16)});
+    }
+    const std::vector<V> line = {{0, 0, -1}, {0, 0, 1}};
+    auto lift = [&](std::vector<Vertex>& vertices) {
+        return s2trees::LiftOverhangs(vertices, indices, {0, 12}, atlas, line);
+    };
+    auto v = panel;
+    Check(lift(v) == 1, "two-sided foliage above the line");
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        const V p = panel[i].pos;
+        Check(v[i].pos.y == (p.y == 1 ? 3.25f : p.y) && v[i].pos.x == p.x && v[i].pos.z == p.z,
+              "only the lane-side corner moves on both faces");
+    }
+    Check(!lift(v), "unchanged on a second pass");
+    v = panel;
+    Check(!s2trees::LiftOverhangs(v, indices, {0, 12}, atlas, {{8, 0, -1}, {8, 0, 1}}), "off the road");
+    Check(!s2trees::LiftOverhangs(v, indices, {0, 12}, atlas, {{0, 5, -1}, {0, 5, 1}}), "different road level");
+    Check(!s2trees::LiftOverhangs(v, indices, {0, 12}, atlas, {{0, 0, 0}, {-3, 0, 0}}), "foot in lane");
+    for (auto& vertex : v)
+        if (vertex.pos.x == -3) vertex.pos.x = -2.8f;
+    Check(!s2trees::LiftOverhangs(v, indices, {0, 12}, atlas, {{-1.35f, 0, -.5f}, {-1.35f, 0, .5f}}),
+          "foot inside the road between samples");
+    v = panel;
+    for (auto& vertex : v)
+        if (vertex.pos.x == 3) vertex.pos.x = 7;
+    Check(!lift(v), "a lift cannot reverse the face along the longer diagonal");
+    for (size_t i = 0; i < v.size(); ++i)
+        Check(v[i].pos.y == panel[i].pos.y, "rejected lift leaves the entire panel intact");
+    v = panel;
+    v[5].pattern = kPatternAtlas;
+    Check(!lift(v), "mixed draw types");
+    v = panel;
+    v[2].pos.x += 1;
+    Check(!lift(v), "unrelated corner");
+    v = panel;
+    std::swap(indices[0], indices[1]);
+    Check(!lift(v), "mismatched winding");
+    std::swap(indices[0], indices[1]);
+    indices.push_back(1);
+    Check(!lift(v), "vertex shared outside track");
+    indices.pop_back();
+    std::fill(atlas.begin(), atlas.end(), uint8_t(255));
+    Check(!lift(v), "solid sign");
+    indices[2] = 99;
+    Check(!lift(v), "invalid index");
+}
+
 void Models(bool snow)
 {
     VegetationData veg;
@@ -243,6 +308,7 @@ int main()
 {
     Placement();
     ElevatedBank();
+    Overhang();
     Conversion();
     Models(false);
     Models(true);
