@@ -19,6 +19,7 @@ float Smooth(float current, float target, float dt, float tau)
 }
 float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 float Sign(float v) { return v > 0.0f ? 1.0f : (v < 0.0f ? -1.0f : 0.0f); }
+float PursuitLook(float speed) { return 7.0f + 0.42f * speed; }
 float WrapAngle(float a)
 {
     while (a > kPi) a -= 2.0f * kPi;
@@ -443,7 +444,7 @@ DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, fl
     const float v = std::max(0.0f, st.speed);
 
     // Pure pursuit on the line.
-    const float look = 7.0f + 0.42f * v;
+    const float look = PursuitLook(v);
     const XMFLOAT3 target = line_->At(pr.s + look).pos;
     const float dx = target.x - st.pos.x, dz = target.z - st.pos.z;
     const float dist = std::max(1.0f, std::sqrt(dx * dx + dz * dz));
@@ -464,5 +465,92 @@ DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, fl
     if (v < vt - 0.5f) in.throttle = 1.0f;
     else if (v > vt + 1.0f) in.brake = Clamp((v - vt) / 5.0f, 0.25f, 1.0f);
     else in.throttle = 0.4f;
+    return in;
+}
+
+DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, float wheelbase,
+                              const CollisionWorld& world, const CollisionWorld::Box& car, float impactSpeed)
+{
+    DriveInput in = Drive(st, model, wheelbase);
+    if (!line_ || line_->Empty() || st.airborne || !(st.speed > impactSpeed && wheelbase > 0 && car.halfL > 0)) return in;
+
+    // Pure pursuit can cut across the end of a barrier on the inside of a bend.
+    // Check the finite arc of this command with the actual footprint and height band.
+    const float look = PursuitLook(st.speed);
+    // The projected box keeps its current pitch. On a grade that can put its nose
+    // through a lip that the real chassis clears as the road levels out.
+    if (std::fabs(car.fwd.y) * look > car.clearance) return in;
+    const float maxSteer = model.MaxSteer(st.speed);
+    const float fl = std::max(1e-4f, std::hypot(car.fwd.x, car.fwd.z));
+    const float fx = car.fwd.x / fl, fz = car.fwd.z / fl;
+    const auto destination = line_->At(hint_ + look).pos;
+    const float x = destination.x - st.pos.x, z = destination.z - st.pos.z;
+    if (x * fx + z * fz <= 0) return in; // leave a turnaround to the normal driver
+    const float chord = std::hypot(x, z);
+    const float bend = std::fabs(std::tan(in.steer * maxSteer) / wheelbase);
+    const float horizon = bend == 0 ? chord : 2 * std::asin(std::min(1.0f, 0.5f * chord * bend)) / bend;
+    const float count = std::ceil(horizon / car.halfL);
+    if (!(count >= 1 && count <= 16)) return in; // bound the queries without leaving long gaps
+    const int steps = int(count);
+    const float refY = line_->At(hint_).pos.y;
+    const float ox = car.base.x - st.pos.x, oz = car.base.z - st.pos.z;
+    std::vector<uint32_t> faces;
+    auto blocked = [&](float steer, bool impactsOnly) {
+        const float k = std::tan(steer * maxSteer) / wheelbase;
+        float closing = 0;
+        auto touches = [&](float i) {
+            const float s = horizon * i / steps;
+            const float snHalf = std::sin(0.5f * k * s), csHalf = std::cos(0.5f * k * s);
+            const float cs = 1 - 2 * snHalf * snHalf, sn = 2 * snHalf * csHalf;
+            auto turn = [&](XMFLOAT3 v) { return XMFLOAT3(cs * v.x + sn * v.z, v.y, cs * v.z - sn * v.x); };
+            const float ahead = k == 0 ? s : sn / k;
+            const float across = k == 0 ? 0 : 2 * snHalf * snHalf / k;
+            auto box = car;
+            box.right = turn(car.right);
+            box.fwd = turn(car.fwd);
+            box.up = turn(car.up);
+            box.base.x = st.pos.x + fx * ahead + fz * across + cs * ox + sn * oz;
+            box.base.z = st.pos.z + fz * ahead - fx * across + cs * oz - sn * ox;
+            box.base.y += line_->At(hint_ + look * i / steps).pos.y - refY;
+            world.GatherWalls(box, 0, faces);
+            CollisionWorld::WallContact hit{};
+            if (!world.DeepestWallContact(box, faces, hit)) return false;
+            const float n = std::hypot(hit.dir.x, hit.dir.z);
+            const float approach = (fx * cs + fz * sn) * hit.dir.x + (fz * cs - fx * sn) * hit.dir.z;
+            closing = n > 0 ? -st.speed * approach / n : 0;
+            return true;
+        };
+        for (int i = 1; i <= steps; ++i)
+        {
+            if (!touches(float(i))) continue;
+            if (!impactsOnly) return true;
+
+            // Deep inside a panel the shortest separation may already be sideways.
+            // Refine the entry within this interval to 1/32 of the step. Ignore a
+            // graze unless even the slowest corner closes at impact speed.
+            float lo = float(i - 1), hi = float(i);
+            for (int j = 0; j < 5; ++j)
+            {
+                const float mid = 0.5f * (lo + hi);
+                if (touches(mid)) hi = mid;
+                else lo = mid;
+            }
+            const float spin = st.speed * std::fabs(k) * std::hypot(car.halfW, car.halfL);
+            return closing - spin > impactSpeed;
+        }
+        return false;
+    };
+    if (!blocked(in.steer, true)) return in;
+
+    // Only shorten the target on this same line if the alternative clears the
+    // obstacle over the original horizon. Preserve the existing speed plan.
+    const auto target = line_->At(hint_ + look * 0.5f).pos;
+    const float dx = target.x - st.pos.x, dz = target.z - st.pos.z;
+    if (dx * fx + dz * fz <= 0) return in;
+    const float k = 2 * (dx * fz - dz * fx) / std::max(1.0f, dx * dx + dz * dz);
+    const float limit = grip * gripScale / (st.speed * st.speed);
+    const float wheel = std::atan(wheelbase * Clamp(k, -limit, limit));
+    const float steer = Clamp(wheel / std::max(1e-3f, maxSteer), -1.0f, 1.0f);
+    if (!blocked(steer, false)) in.steer = steer;
     return in;
 }

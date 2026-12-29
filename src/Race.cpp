@@ -1588,7 +1588,11 @@ void RaceSession::OnStep(float dt)
         else if (finished_ || opt_.autopilot)
         {
             autopilot_.gripScale = scene_->GripScale();
-            in = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
+            if (opt_.autopilot && !finished_ && scene_->surfaces_.game == 2 && !opt_.splitSeat &&
+                opt_.host.empty() && opt_.join.empty() && !opt_.matchmaking)
+                in = autopilot_.DriveS2(driver_->State(), *driver_, wheelbase_, scene_->world_,
+                                         scene_->CarBox(size_t(localSlot_)), scene_->contactParams_.impactSpeed);
+            else in = autopilot_.Drive(driver_->State(), *driver_, wheelbase_);
         }
         else in = frameInput_.drive;
         if (!classic_ && !opt_.autopilot) in.steer = opt_.effects.Steering(in.steer);
