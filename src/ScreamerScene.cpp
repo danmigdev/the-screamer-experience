@@ -637,7 +637,7 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
                 trees.crossed,trees.panels,trees.solids,trees.planted,trees.retired,moved);
     }
     tunnels_.Build(line.length, [&](float s) { return SamplePath(line, s).pos; },
-                   [&](const XMFLOAT3& p) { return CoveredRoad(p); });
+                   [&](const XMFLOAT3& p) { return world_.CoveredRoad(p); });
 
     LogInfo("Screamer track: %u vertices, %u triangles, %zu car models, %zu racing lines (%.0f m), atlas %ux%u",
             vertexCount, indexCount / 3, models_.size(), paths_.size(), paths_[0].length, atlasW_, atlasH_);
@@ -1307,12 +1307,6 @@ void ScreamerScene::FindLamps(CarModel& m) const
         }
         for (const Side& s : rears) finish(s, 1.0f, m.rears);
     }
-}
-
-bool ScreamerScene::CoveredRoad(const XMFLOAT3& p) const
-{
-    float y;
-    return world_.SurfaceAbove(p.x, p.z, p.y + 2.0f, p.y + 12.0f, y);
 }
 
 void ScreamerScene::UpdateLamps()
@@ -2237,7 +2231,7 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         const CarModel& m = models_[k % models_.size()];
         CarState& car = cars_[k];
         car.inTunnel = tunnels_.Inside(car.pos, car.fwd, m.halfL,
-                                       [&](const XMFLOAT3& p) { return CoveredRoad(p); });
+                                       [&](const XMFLOAT3& p) { return world_.CoveredRoad(p); });
         if (m.lamps.indexCount == 0) continue;
         const float running = car.RunningLights(std::clamp(lampsOn_, 0.0f, 1.0f));
         const size_t d = carDrawStart_[k] + 1 + m.wheels.size();

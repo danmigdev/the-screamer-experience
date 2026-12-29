@@ -702,7 +702,6 @@ private:
     // the frame.
     void FindLamps(CarModel& m) const;
     TunnelLighting tunnels_;
-    bool CoveredRoad(const DirectX::XMFLOAT3& p) const;
     void UpdateLamps();
     std::vector<CarLamp> lamps_;
     // Tunnel light fixtures (feat/props3d: tools/props3d.py write_lights, <track>_lights.bin):
