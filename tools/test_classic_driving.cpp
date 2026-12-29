@@ -3168,6 +3168,165 @@ void TestS2AutopilotClearance()
     }
 }
 
+void TestS2SeparatedContacts()
+{
+    for (float side : {-1.0f, 1.0f})
+    {
+        std::vector<XMFLOAT3> path;
+        for (int z = -80; z <= 80; ++z) path.push_back({side * 0.25f * (10 - z), 0, float(z)});
+        path.push_back({side * 90, 0, 80});
+        path.push_back({side * 90, 0, -80});
+        LineFrame line;
+        line.Build(path, {});
+        RoadModel road;
+        ArcadeDrivingModel driver(road, 2.6f);
+        const auto box = Body(0, 0.18f, 1.15f, 2.45f, false).box;
+        DriveState st;
+        st.speed = st.vel.z = 20;
+        Autopilot guide;
+        guide.SetLine(&line);
+        const float normal = guide.Drive(st, driver, 2.6f).steer;
+        auto decide = [&](const WallWorld& w) {
+            auto fresh = guide;
+            return fresh.DriveS2(st, driver, 2.6f, w.world, box, ContactParams{}.impactSpeed).steer;
+        };
+        // The short arc brushes one post before the waypoint and hits another beyond it.
+        // The earlier graze must not give the later impact an earlier entry distance.
+        const XMFLOAT3 rail(-1.4f * side, 9.0f, 0.2f), graze(1.43f * side, 3.1f, 0.2f), late(2 * side, 14, 0.2f);
+        Check(normal * side < 0 && decide(WallWorld({}, {rail, late})) == normal &&
+              decide(WallWorld({}, {rail, graze, late})) == normal,
+              "S2 separate graze and distant impact on side %.0f", side);
+    }
+}
+
+void TestS2Continuity()
+{
+    // At the approach to a narrowing, both targets point into a barrier,
+    // yet the current wheel already leads past the tip on the open side.
+    const WallWorld unobstructed({});
+    const float impactSpeed = ContactParams{}.impactSpeed;
+    for (float side : {-1.0f, 1.0f})
+        for (bool closed : {false, true})
+        {
+            WallWorld w({});
+            w.Face({-130, 0, -130}, {-130, 0, 130}, {130, 0, 130}, {130, 0, -130});
+            const float edge = closed ? 0.75f : 1.55f;
+            auto barrier = [&](float sign) {
+                const float a = -18 * sign, b = -edge * sign;
+                w.Face({a, 0, 0}, {a, 1.6f, 0}, {b, 1.6f, 0}, {b, 0, 0});
+            };
+            barrier(side);
+            if (closed) barrier(-side);
+            std::vector<XMFLOAT3> path;
+            for (int z = -80; z <= 80; ++z)
+                path.push_back({-0.35f * side * std::abs(z), 0, float(z)});
+            path.push_back({90 * side, 0, 80});
+            path.push_back({90 * side, 0, -80});
+            CollisionWorld::BuildInput input;
+            input.vertices = &w.vertices;
+            input.indices = &w.indices;
+            input.range = {0, uint32_t(w.indices.size())};
+            input.keepNear = path;
+            input.lines = {&path};
+            w.world.Build(input);
+            RoadModel road;
+            const bool valid = road.Build(w.vertices, w.indices, input.range, {path}, {}) &&
+                               w.world.GetStats().wallFaces == (closed ? 4u : 2u);
+            Check(valid, "S2 continuity builds the intended rail");
+            if (!valid) continue;
+            const auto& line = road.Line();
+            constexpr float wheelbase = 2.6f, dt = 1.0f / 120;
+            ArcadeDrivingModel driver(road, wheelbase);
+            driver.Reset({0, 0, -12}, {0, 0, 1}, 20);
+            DriveInput warm{};
+            warm.steer = 0.025f * side;
+            for (int i = 0; i < 6; ++i) driver.Step(warm, dt);
+            auto box = [](const DriveState& s) {
+                const auto m = XMMatrixRotationQuaternion(XMLoadFloat4(&s.rot));
+                auto q = Body(s.pos.x, s.pos.z, 1.15f, 2.45f, false).box;
+                XMStoreFloat3(&q.right, m.r[0]);
+                XMStoreFloat3(&q.up, m.r[1]);
+                XMStoreFloat3(&q.fwd, m.r[2]);
+                q.base.x += 0.18f * q.fwd.x;
+                q.base.y = s.pos.y + 0.18f * q.fwd.y;
+                q.base.z += 0.18f * q.fwd.z;
+                return q;
+            };
+            Autopilot guide, ordinary;
+            guide.SetLine(&line);
+            ordinary.SetLine(&line);
+            bool limits = true, intervened = false, independent = true;
+            bool distinct = false, released = true;
+            int continued = 0;
+            float depth = 0, separation = 1;
+            const auto& st = driver.State();
+            for (int i = 0; i < 180 && st.pos.z < 4 && depth == 0; ++i)
+            {
+                const auto expected = ordinary.Drive(st, driver, wheelbase);
+                auto decide = [&](Autopilot& ap) {
+                    return ap.DriveS2(st, driver, wheelbase, w.world, box(st), impactSpeed);
+                };
+                const auto prior = guide;
+                auto repositioned = prior;
+                const auto actual = decide(guide);
+                repositioned.CancelHold();
+                const auto fresh = decide(repositioned);
+                auto duplicate = prior, normal = prior, changedLine = prior, airborne = prior;
+                normal.Drive(st, driver, wheelbase);
+                changedLine.SetLine(&line);
+                auto lifted = st;
+                lifted.airborne = true;
+                airborne.DriveS2(lifted, driver, wheelbase, w.world, box(lifted), impactSpeed);
+                independent &= decide(normal).steer == fresh.steer && decide(changedLine).steer == fresh.steer &&
+                               decide(airborne).steer == fresh.steer && decide(duplicate).steer == actual.steer;
+                if (fresh.steer != actual.steer)
+                {
+                    limits &= std::fabs(actual.steer * driver.MaxSteer(st.speed) - st.steer) <= 1e-6f;
+                    ++continued;
+                    distinct |= actual.steer != expected.steer;
+
+                    // Remove the rail at the same pose. The copy must resume normal
+                    // steering immediately and forget the hold when the rail returns.
+                    auto clear = prior;
+                    const auto resume = clear.DriveS2(st, driver, wheelbase, unobstructed.world, box(st), impactSpeed);
+                    released &= resume.steer == expected.steer && decide(clear).steer == fresh.steer;
+                }
+                if (actual.steer != expected.steer)
+                {
+                    intervened = true;
+                    const float k = std::tan(actual.steer * driver.MaxSteer(st.speed)) / wheelbase;
+                    limits &= std::fabs(k) * st.speed * st.speed <= guide.grip * guide.gripScale + 1e-4f;
+                }
+                limits &= std::fabs(actual.steer) <= 1 && actual.throttle == expected.throttle &&
+                          actual.brake == expected.brake;
+                const auto p = st.pos;
+                const auto a = box(st).fwd;
+                driver.Step(actual, dt);
+                const auto b = box(st);
+                limits &= !st.airborne;
+                depth = w.Depth(b);
+                // Bound lateral separation from the finite tip even if yaw and
+                // translation happen in a different order within this step.
+                for (float x : {p.x, st.pos.x})
+                    for (float z : {p.z, st.pos.z})
+                        for (auto f : {a, b.fwd})
+                        {
+                            limits &= f.z > 0;
+                            const float clearance = (side * x + edge) * f.z - side * z * f.x - b.halfW;
+                            separation = std::min(separation, clearance);
+                        }
+            }
+            Check(independent && (closed ? continued == 0 : continued > 0),
+                  "S2 continuity copies, airborne, ordinary drive, line and reset %d", continued);
+            if (!closed) Check(distinct && released, "S2 continuity releases steering on a clear path");
+            Check(limits && !st.wallHits, "S2 continuity keeps pedals, grip and steering limits");
+            const bool outcome = closed ? depth > 0 && !intervened : depth == 0 && st.pos.z >= 4 &&
+                                 intervened && separation > 0;
+            Check(outcome, "S2 continuity side %.0f closed %d overlap %.5f clearance %.5f",
+                  side, int(closed), depth, separation);
+        }
+}
+
 void TestS2ResetProgress()
 {
     // The start is just ahead of a stationary car. Its rear overlaps a post after recentering.
@@ -4249,6 +4408,8 @@ int main()
     TestIndexDrivingData();
     TestS2ResetProgress();
     TestS2AutopilotClearance();
+    TestS2SeparatedContacts();
+    TestS2Continuity();
     TestStaticResetMotion();
     TestSettlingResetPair();
     TestShallowBarrier();
