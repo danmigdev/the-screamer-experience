@@ -1,5 +1,6 @@
 #include "S2Trees.h"
 
+#include "S2TreeClearance.h"
 #include "S2TreeModel.h"
 
 #include <algorithm>
@@ -456,6 +457,92 @@ void Plant(const Group& group, const std::vector<Model>& models, VegetationData&
         veg.instances.push_back({pos,c,s,scale,best->id,(h&0xff000000u) | tone*0x010101u});
     }
 }
+}
+
+// A draped, double-sided cutout uses a different diagonal on each side.
+// Each corner appears three times. The lower edge runs from a rooted foot
+// to the part over the racing line. Raise only the latter, after contacts
+// have been built. The trunk, crown and texture coordinates stay in place.
+size_t LiftOverhangs(std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, MeshRange track,
+                     const std::vector<uint8_t>& atlas, const std::vector<Vec>& line)
+{
+    constexpr float clearance = 3.25f; // keep the visible foot planted at the edge of the road
+    const size_t end = size_t(track.indexStart) + track.indexCount;
+    if (line.empty() || end > indices.size() || track.indexCount % 3) return 0;
+    std::vector<uint8_t> uses(vertices.size());
+    for (uint32_t i : indices)
+    {
+        if (i >= vertices.size()) return 0;
+        if (uses[i] < 2) ++uses[i];
+    }
+
+    size_t lifted = 0;
+    for (size_t t = track.indexStart; t + 12 <= end; t += 3)
+    {
+        const Vertex& first = vertices[indices[t]];
+        if (!Scan::Alpha(first)) continue;
+        const Vertex* corners[4] = {};
+        auto corner = [](const Vertex& v) {
+            return (v.uv.x > 0 ? 1u : 0u) | (v.uv.y > 0 ? 2u : 0u);
+        };
+        unsigned directed = 0;
+        for (size_t i = 0; i < 12; ++i)
+        {
+            const uint32_t index = indices[t + i];
+            const Vertex& v = vertices[index];
+            if (uses[index] != 1 || !Scan::Same(first, v) || (v.color >> 24) != 255 ||
+                (v.pattern & ~(kHdMaterialMask << 16)) != kPatternAtlasAlpha) break;
+            const unsigned k = corner(v);
+            const Vertex* p = corners[k];
+            if (p && (p->pos.x != v.pos.x || p->pos.y != v.pos.y || p->pos.z != v.pos.z ||
+                      p->uv.x != v.uv.x || p->uv.y != v.uv.y)) break;
+            corners[k] = &v;
+            const Vertex& next = vertices[indices[t + (i / 3) * 3 + (i + 1) % 3]];
+            directed |= 1u << (4 * k + corner(next));
+        }
+        // Every directed edge exactly once, including both diagonals.
+        if (directed != 0x7bdeu) continue;
+        const auto& a = *corners[0];
+        const auto& b = *corners[1];
+        const auto& c = *corners[2];
+        const auto& d = *corners[3];
+        if (a.uv.x != 0 || a.uv.y != 0 || b.uv.y != 0 || c.uv.x != 0 ||
+            b.uv.x != d.uv.x || c.uv.y != d.uv.y) continue;
+        const auto& foot = c.pos.y < d.pos.y ? c : d;
+        const auto& tip = c.pos.y < d.pos.y ? d : c;
+        const float target = foot.pos.y + clearance;
+        if (tip.pos.y < foot.pos.y + .25f || tip.pos.y >= target ||
+            std::min(a.pos.y, b.pos.y) < target + clearance || std::abs(a.pos.y - b.pos.y) > .5f) continue;
+        const Texture tex = Classify(first, atlas);
+        if (!tex.green || tex.forest || tex.snow) continue;
+        if (!OverRoadEdge(line, foot.pos, tip.pos)) continue;
+
+        // A wide crown can put the raised corner across one diagonal.
+        // Test the whole panel before moving any of its vertices.
+        using namespace DirectX;
+        auto normal = [&](size_t i, bool lift) {
+            auto point = [&](size_t j) {
+                const Vertex& v = vertices[indices[j]];
+                Vec p = v.pos;
+                if (lift && v.uv.x == tip.uv.x && v.uv.y == tip.uv.y) p.y = target;
+                return XMLoadFloat3(&p);
+            };
+            const XMVECTOR p = point(i);
+            return XMVector3Cross(point(i+1) - p, point(i+2) - p);
+        };
+        bool valid = true;
+        for (size_t i = t; i < t+12; i += 3)
+            if (!(XMVectorGetX(XMVector3Dot(normal(i, false), normal(i, true))) > 0)) valid = false;
+        if (!valid) continue;
+        for (size_t i = 0; i < 12; ++i)
+        {
+            auto& v = vertices[indices[t + i]];
+            if (v.uv.x == tip.uv.x && v.uv.y == tip.uv.y) v.pos.y = target;
+        }
+        ++lifted;
+        t += 9;
+    }
+    return lifted;
 }
 
 Report Convert(VegetationData& veg, std::vector<Vertex>& vertices, std::vector<uint32_t>& indices,
