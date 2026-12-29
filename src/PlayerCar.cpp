@@ -433,6 +433,7 @@ void S2ResetProgress::BeforeStep(const LineFrame& line, const DriveState& st, fl
 
 DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, float wheelbase)
 {
+    CancelHold();
     DriveInput in;
     if (!line_ || line_->Empty()) return in;
     XMFLOAT3 f;
@@ -471,6 +472,7 @@ DriveInput Autopilot::Drive(const DriveState& st, const IDrivingModel& model, fl
 DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, float wheelbase,
                               const CollisionWorld& world, const CollisionWorld::Box& car, float impactSpeed)
 {
+    const bool continuing = holding_;
     DriveInput in = Drive(st, model, wheelbase);
     if (!line_ || line_->Empty() || st.airborne || !(st.speed > impactSpeed && wheelbase > 0 && car.halfL > 0)) return in;
 
@@ -495,7 +497,8 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     const float refY = line_->At(hint_).pos.y;
     const float ox = car.base.x - st.pos.x, oz = car.base.z - st.pos.z;
     std::vector<uint32_t> faces;
-    auto blocked = [&](float steer, bool impactsOnly) {
+    float entry = 0; // Arc distance to the latest successful contact query.
+    auto blocked = [&](float steer, bool impactsOnly, int density = 1, float endpoint = -1.0f) {
         const float k = std::tan(steer * maxSteer) / wheelbase;
         float closing = 0;
         auto touches = [&](float i) {
@@ -517,18 +520,20 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
             if (!world.DeepestWallContact(box, faces, hit)) return false;
             const float n = std::hypot(hit.dir.x, hit.dir.z);
             const float approach = (fx * cs + fz * sn) * hit.dir.x + (fz * cs - fx * sn) * hit.dir.z;
+            entry = s;
             closing = n > 0 ? -st.speed * approach / n : 0;
             return true;
         };
-        for (int i = 1; i <= steps; ++i)
+        if (endpoint >= 0) return touches(endpoint * steps / horizon);
+        for (int i = 1; i <= steps * density; ++i)
         {
-            if (!touches(float(i))) continue;
+            if (!touches(float(i) / density)) continue;
             if (!impactsOnly) return true;
 
             // Deep inside a panel the shortest separation may already be sideways.
             // Refine the entry within this interval to 1/32 of the step. Ignore a
             // graze unless even the slowest corner closes at impact speed.
-            float lo = float(i - 1), hi = float(i);
+            float lo = float(i - 1) / density, hi = float(i) / density;
             for (int j = 0; j < 5; ++j)
             {
                 const float mid = 0.5f * (lo + hi);
@@ -540,7 +545,21 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
         }
         return false;
     };
+    const float limit = grip * gripScale / (st.speed * st.speed);
+    const bool legal = maxSteer > 0 && std::fabs(st.steer) <= maxSteer &&
+                       std::fabs(std::tan(st.steer) / wheelbase) <= limit;
+    const float current = legal ? st.steer / maxSteer : 0;
+    // Do not turn back into the rail while passing it. Recheck both
+    // arcs on every step, cancelling if the normal path has cleared.
+    constexpr int density = 16; // Subdivide each half-length to check clearance past the tip.
+    if (continuing && legal && blocked(in.steer, false, density) && !blocked(current, false, density))
+    {
+        in.steer = current;
+        holding_ = true;
+        return in;
+    }
     if (!blocked(in.steer, true)) return in;
+    const float initial = entry;
 
     // Only shorten the target on this same line if the alternative clears the
     // obstacle over the original horizon. Preserve the existing speed plan.
@@ -548,9 +567,30 @@ DriveInput Autopilot::DriveS2(const DriveState& st, const IDrivingModel& model, 
     const float dx = target.x - st.pos.x, dz = target.z - st.pos.z;
     if (dx * fx + dz * fz <= 0) return in;
     const float k = 2 * (dx * fz - dz * fx) / std::max(1.0f, dx * dx + dz * dz);
-    const float limit = grip * gripScale / (st.speed * st.speed);
     const float wheel = std::atan(wheelbase * Clamp(k, -limit, limit));
     const float steer = Clamp(wheel / std::max(1e-3f, maxSteer), -1.0f, 1.0f);
-    if (!blocked(steer, false)) in.steer = steer;
+    if (!blocked(steer, false))
+    {
+        in.steer = steer;
+        return in;
+    }
+
+    // Both targets would hit the rail. Hold the wheel only if both hits
+    // are within the nearer waypoint radius and this arc clears the tip.
+    // Check the endpoint too when a sample interval straddles that radius.
+    const float radius = std::hypot(dx, dz);
+    auto imminent = [&](float command, float first) {
+        const float turn = std::fabs(std::tan(command * maxSteer) / wheelbase);
+        const float u = 0.5f * radius * turn;
+        if (!(u <= 1)) return false;
+        const float end = turn == 0 ? radius : 2 * std::asin(u) / turn;
+        return end <= horizon && (first <= end || blocked(command, false, 1, end));
+    };
+    if (!legal || !imminent(in.steer, initial) || !blocked(steer, true)) return in;
+    if (blocked(steer, true, density) && imminent(steer, entry) && !blocked(current, false, density))
+    {
+        holding_ = true;
+        in.steer = current;
+    }
     return in;
 }

@@ -1049,6 +1049,7 @@ void RaceSession::LogTestStep()
 
 void RaceSession::PlaceOnGrid()
 {
+    autopilot_.CancelHold();
     resetProgress_.Place(false);
     effectContacts_.clear();
     if (localSlot_ < 0 || !driver_) return;
@@ -1088,6 +1089,7 @@ bool RaceSession::TakeOver()
 {
     net::CarRecord r;
     if (localSlot_ < 0 || !driver_ || !net_.OwnRecord(r)) return false;
+    autopilot_.CancelHold();
     const net::CarSample s = net::Decode(r);
     driver_->Reset(s.pos, FlatForward(s.rot), std::max(0.0f, s.speed));
     const float len = road_.Line().Length();
@@ -1109,6 +1111,7 @@ void RaceSession::OnReset() { PlaceOnGrid(); }
 
 void RaceSession::ResetToRoad()
 {
+    autopilot_.CancelHold();
     if (!driver_) return;
     const DriveState& st = driver_->State();
     const LineFrame::Sample g = road_.Line().At(st.s);
