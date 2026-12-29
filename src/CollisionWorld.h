@@ -49,6 +49,8 @@ public:
     // The lowest flat face over (x, z) between yLo and yHi (a roof, a bridge deck or an overhang
     // above the road); false if none.
     bool SurfaceAbove(float x, float z, float yLo, float yHi, float& y) const;
+    // Lighting only. The sampling point is at road height.
+    bool CoveredRoad(DirectX::XMFLOAT3 p) const;
 
     // Repeated height queries in a small area (the tread of a tyre): the surface faces whose
     // bounds overlap [xa, xb] x [za, zb], then SurfaceHeight among them only.
@@ -137,9 +139,14 @@ private:
         DirectX::XMFLOAT3 a, b, c;
         DirectX::XMFLOAT3 n; // upward unit normal
     };
+    struct RoofFace { DirectX::XMFLOAT3 a, b, c; };
 
     template <class Face>
     static void BuildGrid(Grid& g, const std::vector<Face>& faces, const Grid& shape);
+    template <class Face>
+    static bool LowestAbove(const Grid& grid, const std::vector<Face>& faces, float x, float z,
+                            float yLo, float yHi, float& y);
+    bool NearestSurface(float x, float z, float yRef, float& y, uint32_t& face) const;
     void Query(const Grid& g, float xa, float za, float xb, float zb, std::vector<uint32_t>& out) const;
 
     bool SupportedLip(const Box& box, float top, float x0, float z0, float x1, float z1) const;
@@ -148,6 +155,9 @@ private:
     std::vector<SurfaceFace> surfaces_;
     bool traceSurfaceEntries_ = false;
     std::vector<uint8_t> surfaceEntries_; // aligned with retained faces only during wheel tracing
+    std::vector<uint8_t> coveredRoad_; // S2 lighting only, aligned with the retained floors
+    std::vector<RoofFace> roofs_;
+    Grid roofGrid_;
     std::vector<uint32_t> fordSheets_;
     Grid wallGrid_, surfaceGrid_;
     mutable std::vector<uint32_t> stamp_; // de-duplication of faces spanning several cells

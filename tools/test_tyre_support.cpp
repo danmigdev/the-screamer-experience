@@ -3,6 +3,7 @@
 #include "PlayerCar.h"
 #include "Road.h"
 #include "ScreamerScene.h"
+#include "TunnelLighting.h"
 #include "TyreSupport.h"
 #include "WheelArch.h"
 
@@ -36,7 +37,7 @@ struct Fixture
         for (uint32_t i : {0u, 2u, 1u, 0u, 3u, 2u}) indices.push_back(first + i);
     }
 
-    void Build(const SurfaceData* tags = nullptr)
+    void Build(const SurfaceData* tags = nullptr, const std::vector<XMFLOAT3>* line = nullptr)
     {
         CollisionWorld::BuildInput input;
         input.vertices = &vertices;
@@ -44,6 +45,8 @@ struct Fixture
         input.range = {0, static_cast<uint32_t>(indices.size())};
         input.surfaceData = tags;
         input.keepNear.push_back({0, 0, 0});
+        if (line) input.lines.push_back(line);
+        input.openLines = line != nullptr;
         world.Build(input);
     }
 };
@@ -740,6 +743,125 @@ void CheckWheelSurfaceEntries()
     Expect(sample(1, .9f) && entry == -1, "a rebuild without aligned tags clears prior IDs");
 }
 
+void CheckCoveredRoad()
+{
+    Fixture tunnel;
+    tunnel.Quad(-4, 4, -40, 40, 0);
+    tunnel.Quad(-2, 2, -29, 29, 7);
+    auto reverseRoof = [&] {
+        for (size_t t : {6u, 9u}) std::swap(tunnel.indices[t + 1], tunnel.indices[t + 2]);
+    };
+    reverseRoof();
+    for (size_t i = 4; i < 8; ++i)
+    {
+        auto& v = tunnel.vertices[i];
+        v.pattern = kPatternAtlas;
+        v.pos.y += 1.5f * v.pos.x; // Steep across the road, level along it.
+    }
+    SurfaceData tags;
+    tags.game = 2;
+    tags.perFace = true;
+    tags.trackTriangles = 4;
+    tags.faceIds = {1, 1, 0, 0};
+    tags.entries.resize(2);
+    tags.entries[1].cls = SurfaceClass::Asphalt;
+    tags.entries[1].flags = kSurfaceRoad | kSurfaceCovered;
+    auto covered = [&](XMFLOAT3 p) { return tunnel.world.CoveredRoad(p); };
+    auto rebuild = [&](const SurfaceData& data) {
+        tunnel.Build(&data);
+        return covered({0, 0, 0});
+    };
+    float y = 0;
+    Expect(rebuild(tags) && !covered({3, 0, 0}), "a steep solid roof covers only the road under its footprint");
+    Expect(!tunnel.world.SurfaceAbove(0, 0, 2, 12, y) && tunnel.world.SurfaceHeight(0, 0, 0, y) && y == 0 &&
+           tunnel.world.GetStats().wallFaces == 2 && !tunnel.world.HasSurfaceEntries(),
+           "lighting preserves walls, wheel support and the ordinary overhead query without tracing");
+    TunnelLighting lights;
+    auto position = [](float s) { return XMFLOAT3{0, 0, s - 40}; };
+    lights.Build(80, position, covered);
+    for (float direction : {-1.f, 1.f})
+        Expect(lights.Inside({0, 0, 30}, {0, 0, direction}, 2, covered) &&
+               !lights.Inside({0, 0, 32}, {0, 0, direction}, 2, covered),
+               "the last end of a car clears the steep portal in either direction");
+
+    // Both triangles reach the ground at one edge but stand 3 m over the line.
+    const std::vector<XMFLOAT3> line = {{0, 0, -36}, {0, 0, 36}};
+    for (size_t i = 4; i < 8; ++i) tunnel.vertices[i].pos.y -= 4;
+    tunnel.Build(&tags, &line);
+    Expect(tunnel.world.GetStats().passableFaces == 2 && tunnel.world.GetStats().wallFaces == 0 &&
+           !tunnel.world.SurfaceAbove(0, 0, 2, 12, y) && covered({0, 0, 0}),
+           "removing passable walls preserves the solid roof above the road");
+    for (size_t i = 4; i < 8; ++i) tunnel.vertices[i].pos.y += 4;
+
+    SurfaceData other = tags;
+    other.game = 1;
+    Expect(!rebuild(other), "rebuilding as S1 drops supplemental cover");
+    other = tags;
+    other.trackStart = 3;
+    Expect(!rebuild(other), "face tags from another mesh range cannot light the road");
+    other = tags;
+    ++other.trackTriangles;
+    Expect(!rebuild(other), "a mismatched face count disqualifies the cover flags");
+    other = tags;
+    other.faceIds.back() = 2;
+    Expect(!rebuild(other), "an invalid face ID disqualifies the table");
+    other = tags;
+    other.faceIds = {0, 0, 0, 0};
+    other.entries[0].flags = kSurfaceRoad | kSurfaceCovered;
+    Expect(!rebuild(other), "cover flags on unclassified faces cannot light a road");
+    other = tags;
+    other.entries[1].cls = SurfaceClass::None;
+    Expect(!rebuild(other), "a missing surface class cannot identify a covered road");
+    other = tags;
+    other.faceIds = {0, 0, 1, 1};
+    other.entries[0] = other.entries[1];
+    Expect(!rebuild(other), "reserved entry zero cannot identify a covered road");
+    for (uint8_t flags : {kSurfaceRoad, kSurfaceCovered})
+    {
+        other = tags;
+        other.entries[1].flags = flags;
+        Expect(!rebuild(other), "the supporting face needs both road and cover flags");
+    }
+    reverseRoof();
+    Expect(!rebuild(tags), "upward-facing steep scenery is not a roof");
+    reverseRoof();
+    tunnel.vertices[6].pattern |= 0x4000u;
+    Expect(!rebuild(tags), "rebuilt vegetation cannot supply opaque cover");
+    tunnel.vertices[6].pattern = kPatternAtlas;
+    for (size_t i = 4; i < 8; ++i) tunnel.vertices[i].pattern = kPatternAtlasAlpha;
+    Expect(!rebuild(tags), "cutout panels cannot extend a tunnel");
+    for (size_t i = 4; i < 8; ++i)
+    {
+        tunnel.vertices[i].pattern = kPatternAtlas;
+        tunnel.vertices[i].color = (kFlipbookAlpha << 24) | 0x10001u;
+    }
+    Expect(!rebuild(tags), "animated atlas faces cannot extend a tunnel");
+    for (size_t i = 4; i < 8; ++i)
+    {
+        tunnel.vertices[i].color = 0xFFFFFFFFu;
+        tunnel.vertices[i].pos.z *= .25f;
+        tunnel.vertices[i].pos.y = 13;
+    }
+    Expect(rebuild(tags) && !tunnel.world.SurfaceAbove(0, 0, 2, 12, y), "a high opaque ceiling supplies local cover");
+    lights.Build(80, position, covered);
+    Expect(!lights.Inside({0, 0, 0}, {0, 0, 1}, 2, covered), "a short canopy alone cannot qualify as a tunnel");
+    tunnel.Quad(-4, 4, -40, 40, 1);
+    tags.trackTriangles += 2;
+    tags.faceIds.insert(tags.faceIds.end(), {0, 0});
+    Expect(rebuild(tags) && !covered({0, .9f, 0}), "the closer untagged deck masks the lower covered road");
+
+    Fixture deck;
+    deck.Quad(-4, 4, -4, 4, 12);
+    deck.Build();
+    XMFLOAT4X4 identity;
+    XMStoreFloat4x4(&identity, XMMatrixIdentity());
+    tunnel.world.Merge({{&deck.world, identity}});
+    Expect(covered({0, 0, 0}) && !covered({0, 10, 0}) && !covered({0, -1, 0}),
+           "merged geometry keeps the ordinary overhead interval (2, 12] and forgets prior cover");
+    deck.world.Build({});
+    Expect(!deck.world.CoveredRoad({0, 0, 0}), "an empty rebuild clears the old overhead deck");
+}
+
 void CheckLedge()
 {
     Fixture shoulder;
@@ -1066,6 +1188,7 @@ void CheckCrest()
 int main()
 {
     CheckWheelSurfaceEntries();
+    CheckCoveredRoad();
     CheckPlayerVerge();
     CheckChangingVerge();
     CheckWheelArch();

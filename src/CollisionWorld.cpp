@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 
@@ -235,9 +236,17 @@ void CollisionWorld::Build(const BuildInput& in)
     walls_.clear();
     surfaces_.clear();
     surfaceEntries_.clear();
+    coveredRoad_.clear();
+    roofs_.clear();
+    roofGrid_ = {};
     fordSheets_.clear();
     stats_ = Stats{};
-    if (!in.vertices || !in.indices || in.keepNear.empty()) return;
+    if (!in.vertices || !in.indices || in.keepNear.empty())
+    {
+        surfaceGrid_ = {};
+        wallGrid_ = {};
+        return;
+    }
     const std::vector<Vertex>& vs = *in.vertices;
     const std::vector<uint32_t>& ids = *in.indices;
 
@@ -311,6 +320,16 @@ void CollisionWorld::Build(const BuildInput& in)
                     tags->faceIds.size() * 3 == in.range.indexCount;
     const bool tagged = s2 && std::all_of(tags->faceIds.begin(), tags->faceIds.end(),
                                           [&](uint8_t id) { return id < tags->entries.size(); });
+    auto covered = [&](uint8_t id) {
+        constexpr unsigned mask = kSurfaceRoad | kSurfaceCovered;
+        const auto& entry = tags->entries[id];
+        return id != 0 && entry.cls != SurfaceClass::None && (entry.flags & mask) == mask;
+    };
+    const bool tunnels = tagged && tags->trackTriangles == tags->faceIds.size() &&
+                         std::any_of(tags->faceIds.begin(), tags->faceIds.end(), covered);
+    auto solid = [](const Vertex& v) {
+        return (v.pattern & 255u) == kPatternAtlas && !(v.pattern & 0x4000u) && (v.color >> 24) == 255;
+    };
     CollisionWorld fords;
     std::vector<std::pair<size_t, uint32_t>> sheets;
     std::vector<uint8_t> thin;
@@ -340,6 +359,10 @@ void CollisionWorld::Build(const BuildInput& in)
         const float fxa = std::min({a.x, b.x, c.x}), fxb = std::max({a.x, b.x, c.x});
         const float fza = std::min({a.z, b.z, c.z}), fzb = std::max({a.z, b.z, c.z});
         if (!touchesNear(fxa, fza, fxb, fzb)) continue;
+        // A pitched ceiling can be too steep for wheel support, or be removed
+        // as a passable wall. Keep its original winding for lighting only.
+        if (tunnels && n.y < 0 && solid(va) && solid(vb) && solid(vc))
+            roofs_.push_back({va.pos, vb.pos, vc.pos});
         if (std::fabs(n.y) >= kWallMaxNy)
         {
             if (n.y < 0.0f) n = n * -1.0f; // windings are not consistent: normals point up
@@ -347,6 +370,7 @@ void CollisionWorld::Build(const BuildInput& in)
             if (s2)
             {
                 const uint8_t id = tags->faceIds[(t - in.range.indexStart) / 3];
+                if (tunnels) coveredRoad_.push_back(covered(id));
                 if (traceSurfaceEntries_) surfaceEntries_.push_back(id);
                 if (id >= tags->entries.size()) continue;
                 const auto& tag = tags->entries[id];
@@ -456,12 +480,15 @@ void CollisionWorld::Build(const BuildInput& in)
             }
             if (keep != i) surfaces_[keep] = f;
             if (!surfaceEntries_.empty()) surfaceEntries_[keep] = surfaceEntries_[i];
+            if (!coveredRoad_.empty()) coveredRoad_[keep] = coveredRoad_[i];
             ++keep;
         }
         surfaces_.resize(keep);
         if (!surfaceEntries_.empty()) surfaceEntries_.resize(keep);
+        if (!coveredRoad_.empty()) coveredRoad_.resize(keep);
     }
 
+    if (!roofs_.empty()) BuildGrid(roofGrid_, roofs_, shape);
     // Thin steep faces lying on the road (seam skirts of banked planes, kerb lips) are not
     // walls; thin faces above it (rails, bars) are.
     BuildGrid(surfaceGrid_, surfaces_, shape);
@@ -508,6 +535,9 @@ void CollisionWorld::Merge(const std::vector<std::pair<const CollisionWorld*, XM
     walls_.clear();
     surfaces_.clear();
     surfaceEntries_.clear(); // different source tables cannot share local entry numbers
+    coveredRoad_.clear();
+    roofs_.clear();
+    roofGrid_ = {};
     fordSheets_.clear();
     stats_ = Stats{};
     float xa = 1e30f, za = 1e30f, xb = -1e30f, zb = -1e30f;
@@ -586,6 +616,15 @@ void CollisionWorld::Query(const Grid& g, float xa, float za, float xb, float zb
 bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLOAT3* normal, int* entry) const
 {
     if (entry) *entry = -1;
+    uint32_t face;
+    if (!NearestSurface(x, z, yRef, y, face)) return false;
+    if (normal) *normal = surfaces_[face].n;
+    if (entry && !surfaceEntries_.empty()) *entry = surfaceEntries_[face];
+    return true;
+}
+
+bool CollisionWorld::NearestSurface(float x, float z, float yRef, float& y, uint32_t& face) const
+{
     int i0, k0, i1, k1;
     if (!surfaceGrid_.CellRange(x, z, x, z, i0, k0, i1, k1)) return false;
     const size_t cell = size_t(k0) * surfaceGrid_.nx + i0;
@@ -607,8 +646,7 @@ bool CollisionWorld::SurfaceHeight(float x, float z, float yRef, float& y, XMFLO
         {
             best = h;
             found = true;
-            if (normal) *normal = f.n;
-            if (entry && !surfaceEntries_.empty()) *entry = surfaceEntries_[surfaceGrid_.items[j]];
+            face = surfaceGrid_.items[j];
         }
     }
     if (found) y = best;
@@ -679,15 +717,33 @@ bool CollisionWorld::ContinueSurface(XMFLOAT3 from, float x, float z, float& hei
     return true;
 }
 
+bool CollisionWorld::CoveredRoad(XMFLOAT3 p) const
+{
+    float y;
+    if (SurfaceAbove(p.x, p.z, p.y + 2.0f, p.y + 12.0f, y)) return true;
+    // Higher vaults still need both a covered carriageway on this
+    // level and a solid underside directly over the sample.
+    uint32_t floor;
+    return !roofs_.empty() && NearestSurface(p.x, p.z, p.y, y, floor) && coveredRoad_[floor] &&
+           LowestAbove(roofGrid_, roofs_, p.x, p.z, p.y + 2.0f, std::numeric_limits<float>::max(), y);
+}
+
 bool CollisionWorld::SurfaceAbove(float x, float z, float yLo, float yHi, float& y) const
 {
+    return LowestAbove(surfaceGrid_, surfaces_, x, z, yLo, yHi, y);
+}
+
+template <class Face>
+bool CollisionWorld::LowestAbove(const Grid& grid, const std::vector<Face>& faces, float x, float z,
+                                 float yLo, float yHi, float& y)
+{
     int i0, k0, i1, k1;
-    if (!surfaceGrid_.CellRange(x, z, x, z, i0, k0, i1, k1)) return false;
-    const size_t cell = size_t(k0) * surfaceGrid_.nx + i0;
+    if (!grid.CellRange(x, z, x, z, i0, k0, i1, k1)) return false;
+    const size_t cell = size_t(k0) * grid.nx + i0;
     bool found = false;
-    for (uint32_t j = surfaceGrid_.start[cell]; j < surfaceGrid_.start[cell + 1]; ++j)
+    for (uint32_t j = grid.start[cell]; j < grid.start[cell + 1]; ++j)
     {
-        const SurfaceFace& f = surfaces_[surfaceGrid_.items[j]];
+        const Face& f = faces[grid.items[j]];
         const float d = (f.b.z - f.c.z) * (f.a.x - f.c.x) + (f.c.x - f.b.x) * (f.a.z - f.c.z);
         if (std::fabs(d) < 1e-9f) continue;
         const float w0 = ((f.b.z - f.c.z) * (x - f.c.x) + (f.c.x - f.b.x) * (z - f.c.z)) / d;
