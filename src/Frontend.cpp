@@ -3445,7 +3445,7 @@ bool LoadMenuScript(const std::wstring& path, std::vector<MenuScriptLine>& lines
         l.arg = a == std::string::npos ? std::string() : l.arg.substr(a);
         while (!l.arg.empty() && (l.arg.back() == ' ' || l.arg.back() == '\t' || l.arg.back() == '\r')) l.arg.pop_back();
         static const char* counted[] = {"up", "down", "left", "right", "accept", "back", "pause", "prev", "next", "erase",
-                                        "held-accept", "held-back", "held-erase"};
+                                        "held-left", "held-right", "held-accept", "held-back", "held-erase"};
         for (const char* c : counted)
             if (l.verb == c && !l.arg.empty() && std::isdigit(static_cast<unsigned char>(l.arg[0]))) l.count = std::atoi(l.arg.c_str());
         lines.push_back(l);

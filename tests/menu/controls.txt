@@ -61,6 +61,11 @@ expect row GEAR DOWN = E  |  RB
 select deadzone
 right
 expect row PAD DEADZONE = 0.26
+held-right 3
+expect row PAD DEADZONE = 0.32
+left
+held-left 2
+expect row PAD DEADZONE = 0.26
 select defaults
 accept
 reload-settings
