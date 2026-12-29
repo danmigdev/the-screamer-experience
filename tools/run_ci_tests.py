@@ -26,7 +26,7 @@ MODULES = [
     'test_s2_driving_probe', 'test_s2_opponent_probe', 'test_s2_wheel_samples',
     'test_s2_audio',
     'test_cockpit_hood',
-    'test_s2_scene_checks', 'test_s2_verify_edition',
+    'test_s2_scene_checks', 'test_s2_verify_edition', 'test_s2_obstacle_preview',
     'test_s2_generation',
     'test_s2_generate',
     'test_s2_gpu_packs',

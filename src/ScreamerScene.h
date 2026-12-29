@@ -730,6 +730,7 @@ private:
     uint64_t bankLimitedSteps_ = 0;
 
     MeshRange track_;
+    MeshRange obstaclePreview_{}; // Optional S2 placement review, outside the track and contact ranges.
     S1DetailLayout lowLayout_;
     MeshRange lowTrack_;
     std::vector<DrawItem> lowExtras_;
