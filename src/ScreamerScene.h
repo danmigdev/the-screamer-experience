@@ -156,6 +156,7 @@ public:
     const SurfaceData* Surfaces() const { return surfaces_.Empty() ? nullptr : &surfaces_; }
     // Before the first Update: true keeps the classic plants (vegetation3d) and drops the realistic
     // data; false cuts the classic plants off the track draw (the renderer draws the new trees).
+    void ClosePortalCorners();
     void UseClassicVegetation(bool classic);
     bool UseLowDetail();
     // --check-veg: headless checks and statistics along the race (no device). Returns 0 if OK.

@@ -13,6 +13,7 @@
 #include "S1RivalLine.h"
 #include "S1Paint.h"
 #include "S2Lighting.h"
+#include "S2Portal.h"
 #include "S2StreetLamps.h"
 #include "S2Trees.h"
 #include "S2TreeClearance.h"
@@ -1831,6 +1832,15 @@ void ScreamerScene::TraceScenery(const char* mode) const
                      moving ? "path" : "pose", slot, int(enabled), size_t(std::max(0.0, frame)),
                      draw.world._41, draw.world._42, draw.world._43);
     }
+}
+
+// Only once packs and collisions are final. The repaired corners belong
+// to the drawn mesh, not to the clearance tests along the racing lines.
+void ScreamerScene::ClosePortalCorners()
+{
+    if (surfaces_.game != 2) return;
+    if (const auto joins = s2portal::CloseCorners(vertices_, indices_, track_))
+        LogInfo("S2 portal corners closed: %zu", joins);
 }
 
 // Called once after choosing the vegetation renderer. Keep the original track
