@@ -25,10 +25,14 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s2_verify  # sets up the same import paths as the pinned verifier
+import export_track
+import flipbook
 import s2_cars
 import s2_checks
+import s2_export
 import s2_generation
 import s2_scene_checks
+import s2_tex
 import s2_track
 import surfaces
 import track_check
@@ -268,7 +272,52 @@ def surface_signature(surf, roads):
     return palette, sha256(remap[surf.face_ids]).digest()
 
 
-def check_entry(row, source, roads, path, owners, gates, require_hd):
+def glow_masks(datdir, track, night):
+    """The cutout comes from the indexed palette, before high-colour RGB substitution."""
+    gfx = Path(s2_track.gfx_dir(datdir, track, night))
+    table = s2_tex.MaterialTable(gfx / (track + ".MLB"), col_path=gfx / (track + ".COL"))
+    red, green, blue = table.pal.astype(np.int16).T
+    haze = (blue - red > 40) & (blue >= green)
+    alpha = np.where(haze, 0, 255).astype(np.uint8)
+    alpha[0] = 0
+    masks = {}
+    for offset in range(0, table.count * table.entry, table.entry):
+        kind, _, u, v, _ = table.entry_at(offset)
+        if kind == s2_export.MAT_GLOW:
+            for frame, base in enumerate(table.frames(offset)):
+                masks[base, u | (v << 16)] = alpha[table.indices(offset, frame)]
+    return masks
+
+
+def check_glow(scene, masks):
+    if not masks:
+        return
+    if scene.atlas_w != flipbook.ATLAS_WIDTH:
+        raise ValueError("invalid glow atlas width")
+    start, count = scene.track_range()
+    track = scene.indices[start:start + count]
+    vertices = scene.vertices
+    bases = vertices["tex_base"][track]
+    sizes = vertices["tex_size"][track]
+    patterns = vertices["pattern"][track] & 255
+    alpha = np.frombuffer(scene.atlas, np.uint8)[3::4]
+    for (base, size), mask in masks.items():
+        # A later animation frame may have no direct vertex references.
+        used = (bases == base) & (sizes == size)
+        # Collision reads the first corner. A damaged reference there
+        # must not hide a matching cutout on the other two corners.
+        corners = used.reshape(-1, 3)
+        if np.any(corners[:, 0] != corners[:, 1]) or np.any(corners[:, 0] != corners[:, 2]):
+            raise ValueError(f"inconsistent glow material at {base}")
+        if np.any(patterns[used] != export_track.PATTERN_ATLAS_ALPHA):
+            raise ValueError(f"wrong glow cutout pattern at {base}")
+        height, width = mask.shape
+        rows = base + np.arange(height) * scene.atlas_w
+        if rows[-1] + width > len(alpha) or not np.array_equal(alpha[rows[:, None] + np.arange(width)], mask):
+            raise ValueError(f"wrong glow alpha at {base}")
+
+
+def check_entry(row, source, roads, masks, path, owners, gates, require_hd):
     try:
         if path is None:
             raise ValueError("missing required export")
@@ -276,6 +325,7 @@ def check_entry(row, source, roads, path, owners, gates, require_hd):
         scene, animations = s2_checks.check_export(path, source)
         check_roster(scene, owners)
         s2_scene_checks.check_scene(scene, source[0])
+        check_glow(scene, masks)
         surface = surface_signature(scene.surf, roads)
         row["animations"] = animations
         log = io.StringIO()
@@ -343,6 +393,7 @@ def verify(args, report):
         try:
             source = s2_checks.check_sources(args.datdir, track, night)
             roads = surfaces.Source.screamer2(args.datdir / "DATA", int(track.removeprefix("MAP")))
+            masks = glow_masks(args.datdir, track, night)
             problem = None
         except (Exception, SystemExit) as exc:
             problem = f"source: {exc}"
@@ -355,7 +406,7 @@ def verify(args, report):
                 row["cpu"] = "FAIL"
                 row["errors"].append(problem)
             else:
-                signature = check_entry(row, source, roads, files.get(name), owners, gates, args.require_hd)
+                signature = check_entry(row, source, roads, masks, files.get(name), owners, gates, args.require_hd)
                 if signature is not None:
                     signatures.add(signature[0])
                     assignments.add(signature[1])

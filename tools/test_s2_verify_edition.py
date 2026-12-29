@@ -20,6 +20,7 @@ from PIL import Image
 from test_s2_verify import gates, write_sources, write_synthetic_hd, write_track
 import s2_verify_edition as edition
 import scrm_io
+import s2_export
 import surfaces
 
 
@@ -153,6 +154,67 @@ class EditionTests(unittest.TestCase):
         self.assertEqual(other["cpu"], "PASS")
         self.assertNotIn("export_sha256", failed)
         self.assertNotIn("layout_sha256", failed)
+
+    def glow_scene(self):
+        # Two frames with a padding gap. Only the first has direct vertex
+        # references. The palette contains haze, a neutral edge and a tint
+        # with more green than blue.
+        gfx = Path(edition.s2_track.gfx_dir(self.root, "MAP8", False))
+        colours = bytes([0, 0, 0, 1, 11, 11, 11, 21, 21, 1, 14, 13, 63, 0, 1])
+        (gfx / "MAP8.COL").write_bytes(colours.ljust(768, b"\0"))
+        frames = (80, 95)
+        blob = bytearray(512)
+        struct.pack_into("<8i", blob, 0, s2_export.MAT_GLOW, 16, 4, 1, 2, 0, *frames)
+        for path in (self.day, self.other):
+            scene = scrm_io.load_scrm(path)
+            scene.vertices["tex_base"][:3] = frames[0]
+            scene.vertices["pattern"][:3] = 0x106
+            scene.vertices["tex_size"][:3] = 4 | (1 << 16)
+            pixels = np.frombuffer(scene.atlas, np.uint8).reshape(-1, 4).copy()
+            for base in frames:
+                for row in (base, base + 256):
+                    blob[row:row + 5] = bytes(range(5))
+                    # Recolouring may replace RGB, but never coverage.
+                    pixels[row:row + 5, :3] = (255, 255, 255)
+                    pixels[row:row + 5, 3] = (0, 0, 255, 255, 255)
+            scene.atlas = pixels.tobytes()
+            scrm_io.save_scrm(scene, path)
+        (gfx / "MAP8.MLB").write_bytes(blob)
+        return frames
+
+    def test_glow_cutout_checks_each_track_corner(self):
+        self.glow_scene()
+        self.check_run()
+        scene = scrm_io.load_scrm(self.other)
+        scene.vertices["pattern"][2] = 5
+        scrm_io.save_scrm(scene, self.other)
+        rows = self.check_run(error="glow cutout pattern")["entries"]
+        self.assertEqual([row["cpu"] for row in rows], ["PASS", "FAIL"])
+
+    def test_glow_triangle_cannot_lose_its_first_corner(self):
+        for field in ("tex_base", "tex_size"):
+            with self.subTest(field=field):
+                self.glow_scene()
+                scene = scrm_io.load_scrm(self.other)
+                scene.vertices[field][0] -= 1
+                scene.vertices["pattern"][0] = 5
+                scrm_io.save_scrm(scene, self.other)
+                self.check_run(error="inconsistent glow material")
+
+    def test_glow_alpha_uses_source_palette_in_both_rosters(self):
+        first, later = self.glow_scene()
+        self.check_run()
+        for address in (first, first + 1, first + 2, first + 3, later + 256 + 4):
+            with self.subTest(address=address):
+                for path in (self.day, self.other):
+                    scene = scrm_io.load_scrm(path)
+                    pixels = bytearray(scene.atlas)
+                    pixels[address * 4 + 3] ^= 255
+                    scene.atlas = bytes(pixels)
+                    scrm_io.save_scrm(scene, path)
+                rows = self.check_run(error="glow alpha")["entries"]
+                self.assertEqual([row["cpu"] for row in rows], ["FAIL", "FAIL"])
+                self.glow_scene()
 
     def test_surface_data_must_match_source_even_when_rosters_agree(self):
         baseline = [path.read_bytes() for path in (self.day, self.other)]
