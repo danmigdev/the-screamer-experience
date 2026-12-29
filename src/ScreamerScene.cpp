@@ -350,6 +350,8 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     constexpr float kLegacyContactsRevision = -9.0f;
     constexpr float kLegacyMirrorsRevision = -10.0f;
     float expectedContacts[16] = {};
+    uint64_t partEnd = 0;
+    obstaclePreview_ = {};
     for (uint32_t i = 0; i < partCount && r.ok; ++i)
     {
         char name[32];
@@ -364,6 +366,22 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
         offset.y = r.F32();
         offset.z = r.F32();
         const float radius = r.F32();
+        // A private placement preview appends one draw after all existing parts.
+        // Never feed its triangles to track collision, vegetation or a car model.
+        if (kind == 7)
+        {
+            if (owner != UINT32_MAX || version != 5 || i + 1 != partCount || !track_.indexCount ||
+                range.indexStart < partEnd || range.indexStart % 3 || !range.indexCount || range.indexCount % 3 ||
+                uint64_t(range.indexStart) + range.indexCount != indexCount)
+            {
+                LogError("Invalid S2 obstacle preview range");
+                return false;
+            }
+            obstaclePreview_ = range;
+            sceneryTrackStart_ = track_.indexStart;
+            continue;
+        }
+        partEnd = std::max(partEnd, uint64_t(range.indexStart) + range.indexCount);
         if (kind == 0)
         {
             track_ = range;
@@ -549,6 +567,15 @@ bool ScreamerScene::Load(const std::wstring& path, const std::wstring& propFile)
     {
         LogError("%s is truncated, or has no racing line / car model", WideToUtf8(path).c_str());
         return false;
+    }
+    if (obstaclePreview_.indexCount)
+    {
+        if (surfaces_.game != 2)
+        {
+            LogError("Obstacle preview requires an S2 track");
+            return false;
+        }
+        LogInfo("S2 obstacle preview: %u visual triangles, no contact response", obstaclePreview_.indexCount / 3);
     }
     LoadFixtureLights(path);
     for (const CarModel& m : models_) SmoothNormals(m.body, m.lamps);
@@ -965,6 +992,7 @@ size_t ScreamerScene::KeepCarsOnly()
             for (Wheel& w : m.wheels) shift(w.mesh);
         }
         track_ = MeshRange{};
+        obstaclePreview_ = {};
         // Realistic vegetation (VEG1) belongs to the dropped track: its vertex and classic-plant
         // ranges are gone (course mode draws the legs' plants from their slots). So do its surfaces.
         vegetation_ = VegetationData{};
@@ -2086,6 +2114,12 @@ void ScreamerScene::Update(double t, CameraMode cameraMode)
         {
             scenery_.clear();
             sceneryPoses_.clear();
+        }
+        if (!debugCarsOnly_ && obstaclePreview_.indexCount && track_.indexCount && track_.indexStart == sceneryTrackStart_)
+        {
+            DrawItem obstacles = track;
+            obstacles.mesh = obstaclePreview_;
+            draws_.push_back(obstacles);
         }
         sceneryDrawStart_ = draws_.size();
         auto movingDraw = [&](const auto& object) {
