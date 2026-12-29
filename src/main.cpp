@@ -2923,6 +2923,7 @@ int Run(Options opt, Platform* platform = nullptr, SessionLink* link = nullptr, 
     // Realistic vegetation (VEG1): the classic plants instead (A/B), or the headless checks.
     if (screamer)
     {
+        if (opt.trackPack.empty()) screamer->ClosePortalCorners();
         screamer->UseClassicVegetation(opt.vegClassic);
         if (opt.s1Detail == 0 && !screamer->UseLowDetail())
             LogInfo("S1 LOW: old track without a static layout. Regenerate local content for reduced scenery.");
