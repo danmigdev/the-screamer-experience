@@ -3327,6 +3327,121 @@ void TestS2Continuity()
         }
 }
 
+void TestS2GradeContinuity()
+{
+    // On a steady climb the ordinary target cuts the tip of a rail. A nearer target clears it.
+    for (float side : {-1.0f, 1.0f})
+        for (bool second : {false, true})
+        {
+            constexpr float grade = 0.04f, wheelbase = 2.6f;
+            WallWorld w({});
+            for (auto& v : w.vertices) v.pos.y = grade * v.pos.z;
+            auto rail = [&](float a, float b) {
+                w.Face({a, 0.36f, 9}, {a, 2.36f, 9}, {b, 2.36f, 9}, {b, 0.36f, 9});
+            };
+            rail(-16 * side, -0.45f * side);
+            if (second) rail(16 * side, 3.2f * side);
+            std::vector<XMFLOAT3> path;
+            for (int z = -60; z <= 60; ++z)
+            {
+                const float x = z < 8 ? 0.16f * z : 1.28f - 0.1f * (z - 8);
+                path.push_back({side * x, grade * z, float(z)});
+            }
+            CollisionWorld::BuildInput in;
+            in.vertices = &w.vertices;
+            in.indices = &w.indices;
+            in.range = {0, uint32_t(w.indices.size())};
+            in.keepNear = path;
+            in.lines = {&path};
+            in.openLines = true;
+            w.world.Build(in);
+            LineFrame line;
+            line.Build(path, {}, true);
+            RoadModel road;
+            ArcadeDrivingModel driver(road, wheelbase);
+            Autopilot guide;
+            guide.SetLine(&line);
+            DriveState st;
+            auto box = Body(0, 0, 1.15f, 2.45f, false).box;
+            auto incline = [&](float slope) {
+                const auto m = XMMatrixRotationX(-std::atan(slope));
+                XMStoreFloat4(&st.rot, XMQuaternionRotationMatrix(m));
+                XMStoreFloat3(&box.right, m.r[0]);
+                XMStoreFloat3(&box.up, m.r[1]);
+                XMStoreFloat3(&box.fwd, m.r[2]);
+            };
+            auto steer = [&](Autopilot& ap) {
+                return ap.DriveS2(st, driver, wheelbase, w.world, box, ContactParams{}.impactSpeed).steer;
+            };
+
+            // Compare decisions at the same pose. Only the guide has begun the shorter turn.
+            incline(grade);
+            st.speed = 20;
+            st.steer = 0.005f * side;
+            auto plain = guide;
+            const float normal = plain.Drive(st, driver, wheelbase).steer;
+            const float first = steer(guide);
+            st.steer = side * (second ? 0.11f : 0.14f);
+            const float continued = steer(guide), fresh = steer(plain);
+            Check(w.world.GetStats().wallFaces == (second ? 4u : 2u) && side * first > side * normal &&
+                      continued == first && fresh == normal,
+                  "S2 uphill pursuit continues a legal turn, side %.0f, second rail %d", side, int(second));
+
+            // The wheel clears the first rail but exceeds the grip limit as speed rises.
+            // With a second rail it predicts a hit, but the pitch no longer fits the nearer target.
+            st.steer = 0.14f * side;
+            const float k = std::fabs(std::tan(st.steer)) / wheelbase;
+            const float limit = guide.grip * guide.gripScale;
+            const float before = k * st.speed * st.speed;
+            st.speed = 20.25f;
+            if (second) incline(0.07f);
+            Check(before < limit && k * st.speed * st.speed > limit && std::fabs(st.steer) < driver.MaxSteer(st.speed),
+                  "S2 uphill pursuit crosses the grip limit within the steering lock");
+            const float expected = steer(plain), actual = steer(guide);
+            Check(actual == expected && expected == plain.Drive(st, driver, wheelbase).steer,
+                  "S2 uphill pursuit drops the turn, side %.0f, second rail %d", side, int(second));
+            st.speed = 20;
+            Check(steer(guide) == normal, "S2 uphill pursuit stays clear, side %.0f, second rail %d", side, int(second));
+
+            // The grade steepens just beyond the near rail. A low lip there must
+            // not borrow a tall contact farther on, where the pitch no longer fits.
+            if (second) continue;
+            st.steer = 0.005f * side;
+            auto rise = [&](float z) { return grade * z + 0.12f * std::max(0.0f, z - 9); };
+            for (auto& p : path) p.y = rise(p.z);
+            line.Build(path, {}, true);
+            in.keepNear = path;
+            auto check = [&](float height, bool distant, bool divert) {
+                w.vertices.clear();
+                w.indices.clear();
+                auto slope = [&](float a, float b) {
+                    w.Face({-20, rise(a), a}, {20, rise(a), a}, {20, rise(b), b}, {-20, rise(b), b});
+                };
+                slope(-60, 9);
+                slope(9, 60);
+                auto barrier = [&](float z, float tip, float h) {
+                    const float a = -16 * side, b = tip * side, y = rise(z);
+                    w.Face({a, y, z}, {a, y + h, z}, {b, y + h, z}, {b, y, z});
+                };
+                if (height > 0) barrier(9, -0.45f, height);
+                if (distant) barrier(14, 0, 2);
+                in.range = {0, uint32_t(w.indices.size())};
+                w.world.Build(in);
+                plain.SetLine(&line);
+                guide.SetLine(&line);
+                const float ordinary = plain.Drive(st, driver, wheelbase).steer;
+                const float chosen = steer(guide);
+                Check(w.world.GetStats().wallFaces == 2u * ((height > 0) + distant) &&
+                          (divert ? side * chosen > side * ordinary : chosen == ordinary),
+                      "S2 uphill rail side %.0f height %.2f far %d", side, height, int(distant));
+            };
+            check(0.34f, false, false);
+            check(0, true, false);
+            check(0.34f, true, false);
+            check(2, false, true);
+        }
+}
+
 void TestS2ResetProgress()
 {
     // The start is just ahead of a stationary car. Its rear overlaps a post after recentering.
@@ -4410,6 +4525,7 @@ int main()
     TestS2AutopilotClearance();
     TestS2SeparatedContacts();
     TestS2Continuity();
+    TestS2GradeContinuity();
     TestStaticResetMotion();
     TestSettlingResetPair();
     TestShallowBarrier();

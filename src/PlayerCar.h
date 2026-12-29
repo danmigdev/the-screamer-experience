@@ -135,7 +135,7 @@ class Autopilot
 public:
     void SetLine(const LineFrame* line) { line_ = line; hint_ = -1.0f; CancelHold(); }
     // The projected clearance only applies while the driver stays on the same approach.
-    void CancelHold() { holding_ = false; }
+    void CancelHold() { hold_ = Hold::None; }
     DriveInput Drive(const DriveState& st, const IDrivingModel& model, float wheelbase);
     DriveInput DriveS2(const DriveState& st, const IDrivingModel& model, float wheelbase,
                        const CollisionWorld& world, const CollisionWorld::Box& car, float impactSpeed);
@@ -147,5 +147,6 @@ public:
 private:
     const LineFrame* line_ = nullptr;
     float hint_ = -1.0f;
-    bool holding_ = false;
+    enum class Hold : uint8_t { None, Wheel, NearTarget };
+    Hold hold_ = Hold::None;
 };
