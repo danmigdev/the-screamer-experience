@@ -130,6 +130,82 @@ void CheckPlayerVerge()
     }
 }
 
+// An inner ridge gets steeper while the driving strip beyond it stays flat.
+// The car must not move through a wall between the two lines to follow a change
+// in the transverse scan. Nor may it follow its own path onto a different deck.
+void CheckChangingVerge()
+{
+    enum Edge { Open, Gap, Lower, Barrier };
+    for (Edge edge : {Open, Gap, Lower, Barrier})
+    {
+        Fixture ground;
+        ground.Quad(-4, 2, -8, 8, 0);
+        ground.Quad(2, 2.5f, -8, 8, 0);
+        ground.Quad(2.5f, 3, -8, 8, 0);
+        const bool broken = edge == Gap || edge == Lower;
+        ground.Quad(3, 16, -8, broken ? .1f : 8, 0);
+        if (broken) ground.Quad(3, 16, edge == Gap ? .11f : .1f, 8, edge == Gap ? 0 : -.2f);
+        for (auto& v : ground.vertices) if (v.pos.x == 2.5f) v.pos.y = .35f + .01f * v.pos.z;
+        const size_t first = ground.vertices.size();
+        ground.Quad(5, 6, -2, 2, 0);
+        for (size_t i = first; i < ground.vertices.size(); ++i)
+        {
+            auto& p = ground.vertices[i].pos;
+            p.y = 3 * (p.x - 5);
+            p.x = 5;
+        }
+        if (edge == Barrier)
+        {
+            const size_t start = ground.vertices.size();
+            ground.Quad(8, 10, 0, 2, 0);
+            for (size_t i = start; i < ground.vertices.size(); ++i)
+            {
+                auto& p = ground.vertices[i].pos;
+                p.y = p.z;
+                p.z = .1f;
+            }
+        }
+        ground.Build();
+        const std::vector<std::vector<XMFLOAT3>> lines = {
+            {{0, 0, -80}, {0, 0, 80}, {120, 0, 80}, {120, 0, -80}}, {{9, 0, -6}, {9, 0, 0}, {9, 0, 6}}};
+        RoadModel road;
+        Expect(road.Build(ground.vertices, ground.indices, {0, uint32_t(ground.indices.size())}, lines, {}),
+               "test road with two separated lanes");
+        ArcadeDrivingModel car(road, 2.5f, &ground.world);
+        car.Reset({9, 0, -.05f}, {0, 0, 1}, 12);
+        Expect(std::fabs(car.State().pos.x - 9) < .001f && ground.world.RayWall({9, .5f, 0}, {-1, 0, 0}, 7) < 5,
+               "the car starts outside a solid barrier");
+        car.Step({}, 1.0f / 120.0f);
+        const auto& s = car.State();
+        Expect(std::fabs(s.pos.x - 9) < .001f && s.pos.z > 0 && !s.airborne && !s.wallHits,
+               "a change to a distant ridge cannot carry the car through a solid wall");
+        car.ApplyContact({.05f, 0, 0}, {}, 0);
+        car.Step({}, 1.0f / 120.0f);
+        Expect(std::fabs(s.pos.x - 9.05f) < .001f && std::fabs(s.pos.y) < .001f &&
+               (edge == Open ? s.pos.z > .1f : s.pos.z <= .1f),
+               "retain contact separation without crossing a gap, a drop or a wall");
+        const float before = s.pos.z;
+        car.ApplyContact({0, 0, .1f}, {}, 0);
+        car.Step({}, 1.0f / 120.0f);
+        Expect(std::fabs(s.pos.x - 9.05f) < .001f && std::fabs(s.pos.y) < .001f &&
+               (edge == Open ? s.pos.z > before + .1f : s.pos.z <= .1f),
+               "a push across a break cannot pull the car through the distant barrier");
+        car.Reset({9, 0, 1}, {0, 0, 1}, 0);
+        Expect(car.State().pos.x < 3, "a new placement cannot reuse the previous lane's support");
+    }
+
+    // At the far end of this slope a flat lower deck is nearer to the
+    // initial height. Keep following the incline across its triangle seam.
+    Fixture decks;
+    decks.Quad(-1, 1, -1, 1, -.06f);
+    decks.Quad(-1, 1, -1, 1, 0, .4f);
+    decks.Build();
+    XMFLOAT2 edge{};
+    float y = 0;
+    Expect(decks.world.ContinueSurface({0, -.04f, -.1f}, 0, .1f, y, edge) && std::fabs(y - .04f) < .001f,
+           "an overlapping deck cannot replace a continuing surface");
+}
+
 void CheckFrontPresentation()
 {
     Expect(wheelArch::FlushFront(0, -15) && wheelArch::FlushFront(0, -16) &&
@@ -991,6 +1067,7 @@ int main()
 {
     CheckWheelSurfaceEntries();
     CheckPlayerVerge();
+    CheckChangingVerge();
     CheckWheelArch();
     CheckFrontPresentation();
     CheckRoadPresentation();

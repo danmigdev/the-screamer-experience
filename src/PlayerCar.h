@@ -91,11 +91,13 @@ public:
     float reverseSpeed = 12.0f;
 
 private:
-    void Settle(float dt, bool snap);
+    void Settle(float dt, bool snap, DirectX::XMFLOAT3 start);
 
     const RoadModel& road_;
     // Local S2 uses the scene's contact pass for walls and follows connected ground on verges.
     const CollisionWorld* ground_;
+    DirectX::XMFLOAT3 support_ = {}; // floor under the previous step, including during flight
+    bool followingSupport_ = false;
     bool wheelContactPlane_ = false;
     float frontContact_ = 1.4f, rearContact_ = -1.4f, halfTrack_ = 0.9f;
     float wheelbase_;

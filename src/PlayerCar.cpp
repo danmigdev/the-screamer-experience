@@ -29,23 +29,38 @@ float WrapAngle(float a)
 // Follow the layer under the reference point. Use the same step and rise/drop
 // tolerance as the road scan, but only walk to the requested point. A deck
 // overhead, a lower road or a gap must not provide a shortcut to another layer.
-float FollowGround(const CollisionWorld& world, XMFLOAT3 from, float x, float z, float& height)
+float FollowGround(const CollisionWorld& world, XMFLOAT3 from, float x, float z, float& height,
+                   bool* rise = nullptr, XMFLOAT2* edge = nullptr)
 {
     const float dx = x - from.x, dz = z - from.z;
     const float distance = std::sqrt(dx * dx + dz * dz);
     height = from.y;
+    XMFLOAT3 last = from;
     float covered = 0.0f;
     while (covered < distance)
     {
         const float next = std::min(distance, covered + 0.5f);
         const float t = next / distance;
         float y;
-        if (!world.SurfaceHeight(from.x + t * dx, from.z + t * dz, height, y) ||
-            y > height + 0.35f || y < height - 0.5f) break;
+        const float px = from.x + t * dx, pz = from.z + t * dz;
+        if (!(edge ? world.ContinueSurface(last, px, pz, y, *edge) : world.SurfaceHeight(px, pz, height, y)) ||
+            y < height - 0.5f) break;
+        if (y > height + 0.35f)
+        {
+            if (rise) *rise = true;
+            break;
+        }
         height = y;
+        last = {px, y, pz};
         covered = next;
     }
     return distance - covered;
+}
+
+bool FollowSupport(const CollisionWorld& world, XMFLOAT3 from, XMFLOAT3& to, XMFLOAT2& edge)
+{
+    if (from.x == to.x && from.z == to.z) return world.ContinueSurface(from, to.x, to.z, to.y, edge);
+    return FollowGround(world, from, to.x, to.z, to.y, nullptr, &edge) == 0;
 }
 } // namespace
 
@@ -63,7 +78,7 @@ void ArcadeDrivingModel::Reset(const XMFLOAT3& pos, const XMFLOAT3& fwd, float s
     sHint_ = -1.0f;
     st_.vel = XMFLOAT3(std::sin(yaw_) * speed, 0.0f, std::cos(yaw_) * speed);
     st_.speed = speed;
-    Settle(1.0f / 120.0f, true);
+    Settle(1.0f / 120.0f, true, pos);
 }
 
 void ArcadeDrivingModel::SetRoadReference(float s)
@@ -156,6 +171,7 @@ void ArcadeDrivingModel::Step(const DriveInput& in, float dt)
     }
     st_.vel.x = fwd2.x * vf2 + right2.x * vl2;
     st_.vel.z = fwd2.z * vf2 + right2.z * vl2;
+    const XMFLOAT3 start = st_.pos;
     st_.pos.x += st_.vel.x * dt;
     st_.pos.z += st_.vel.z * dt;
 
@@ -173,11 +189,11 @@ void ArcadeDrivingModel::Step(const DriveInput& in, float dt)
     if (st_.aLong > 3.0f) st_.thrust = true;
     else if (st_.aLong < 1.0f) st_.thrust = false;
 
-    Settle(dt, false);
+    Settle(dt, false, start);
 }
 
 // Road edges, height and tilt from the surface under the car.
-void ArcadeDrivingModel::Settle(float dt, bool snap)
+void ArcadeDrivingModel::Settle(float dt, bool snap, XMFLOAT3 start)
 {
     const LineFrame& line = road_.Line();
     LineFrame::Projection pr = line.Project(st_.pos, sHint_, kProjectionWindow);
@@ -217,8 +233,60 @@ void ArcadeDrivingModel::Settle(float dt, bool snap)
         XMFLOAT3 anchor = ls.pos;
         float y;
         if (ground_->SurfaceHeight(anchor.x, anchor.z, anchor.y, y)) anchor.y = y;
-        const float gap = FollowGround(*ground_, anchor, st_.pos.x, st_.pos.z, supportedY);
-        if (gap > 0.0f && pr.d != 0.0f) wall(Sign(pr.d), std::min(std::fabs(pr.d), gap));
+        bool rise = false;
+        const float gap = FollowGround(*ground_, anchor, st_.pos.x, st_.pos.z, supportedY, &rise);
+        const float depth = std::min(std::fabs(pr.d), gap);
+        const float dx = st_.pos.x - start.x, dz = st_.pos.z - start.z;
+        // A ridge far inside the verge may rise past the scan limit between
+        // steps. Do not pull a car on the far side back through the scenery.
+        // Stay on the same floor until the line scan reaches it again.
+        // Check any contact displacement separately, before this step's drive.
+        XMFLOAT2 edge{ls.fwd.x, ls.fwd.z};
+        const bool continuing = !snap && followingSupport_;
+        const bool check = continuing || (!snap && rise && depth > std::hypot(dx, dz));
+        const bool connected = check && FollowSupport(*ground_, support_, start, edge);
+        if (continuing || connected)
+        {
+            auto clear = [&](XMFLOAT3 from, XMFLOAT3 to) {
+                // Use the road scan's barrier height at the body, even in flight.
+                const float x = to.x - from.x, z = to.z - from.z;
+                const float length = std::hypot(x, z);
+                return length == 0 || ground_->RayWall({from.x, st_.pos.y + .5f, from.z},
+                                                        {x / length, 0, z / length}, length) == length;
+            };
+            auto supported = [&](XMFLOAT3& p) {
+                return FollowSupport(*ground_, start, p, edge) && clear(start, p);
+            };
+            // A push across a local break must not reactivate the distant
+            // transverse correction. Keep the last supported position instead.
+            const bool blockedPush = continuing && (!connected || !clear(support_, start));
+            XMFLOAT3 next = st_.pos;
+            if (blockedPush || !supported(next))
+            {
+                if (blockedPush) next = support_;
+                else
+                {
+                    // Try only the supported part along the blocking edge.
+                    const float along = dx * edge.x + dz * edge.y;
+                    next = {start.x + along * edge.x, start.y, start.z + along * edge.y};
+                    if (!supported(next)) next = start;
+                    wall(Sign(pr.d), 0);
+                }
+                st_.pos.x = next.x;
+                st_.pos.z = next.z;
+                pr = line.Project(st_.pos, pr.s, kProjectionWindow);
+                sHint_ = pr.s;
+                followingSupport_ = true;
+            }
+            else followingSupport_ = gap != 0 || std::fabs(next.y - supportedY) > .0001f;
+            if (followingSupport_) supportedY = next.y;
+        }
+        else
+        {
+            followingSupport_ = false;
+            if (depth > 0) wall(Sign(pr.d), depth);
+        }
+        support_ = {st_.pos.x, supportedY, st_.pos.z};
     }
     else
     {
